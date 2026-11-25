@@ -2449,6 +2449,27 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(message, "Transcription was interrupted.", "A no-file meeting must not claim to have retryable audio")
     }
 
+    func testCompletedPartialHistoryShowsStoredWordsBeforeSpeakerGrouping() throws {
+        let track = self.makeMicrophoneTrack(chunks: [])
+        var session = self.makeSession(state: .completed, endedAt: Date(), audioTracks: [track])
+        session.transcriptIsComplete = false
+        var last = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        last.start = .init(value: 39 * 60, timescale: 1)
+        last.end = .init(value: 39 * 60 + 1, timescale: 1)
+        let first = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        var echo = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        echo.isLikelyEcho = true
+        session.transcriptSegments = [last, echo, first]
+        guard case let .result(saved) = MeetingTranscriptionCanvasState.history(session) else {
+            return XCTFail("A completed partial keeps its result screen after reopening")
+        }
+        let reader = try XCTUnwrap(MeetingStoredTranscriptRows(session: saved))
+        XCTAssertEqual(reader.segments.map(\.id), [first.id, last.id])
+        session.requiresEncryptedPersistence = true
+        session.profileOwnership = .init(profileID: "concealed", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        XCTAssertNil(MeetingStoredTranscriptRows(session: session))
+    }
+
     func testRecoveryHistoryRestoresBeforeReadingPersistedTranscript() async throws {
         let directory = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

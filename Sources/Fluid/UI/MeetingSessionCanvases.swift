@@ -651,8 +651,12 @@ struct MeetingResultCanvas: View {
                             .foregroundStyle(self.theme.palette.warning)
                     }
                     if !isReadingCurrent {
-                        ProgressView(PichiLocalization.text("Preparing your transcript"))
-                            .padding(.vertical, self.theme.metrics.spacing.sm)
+                        if let saved = MeetingStoredTranscriptRows(session: self.session) {
+                            saved
+                        } else {
+                            ProgressView(PichiLocalization.text("Preparing your transcript"))
+                                .padding(.vertical, self.theme.metrics.spacing.sm)
+                        }
                     } else if rows.isEmpty {
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                             Text("No transcript text")
@@ -1259,6 +1263,32 @@ struct MeetingFailureCanvas: View {
     }
 }
 
+/// The saved words are readable even while the asynchronous speaker grouping is loading.
+/// Use the current session on every render so a previous profile's rows cannot survive.
+struct MeetingStoredTranscriptRows: View {
+    let segments: [MeetingTranscriptSegment]
+    @Environment(\.theme) private var theme
+
+    init?(session: MeetingSession) {
+        guard !session.isLocalContentConcealed else { return nil }
+        let readable = session.transcriptSegments.filter { !$0.isEcho && $0.hasReadableContent }
+        guard !readable.isEmpty else { return nil }
+        self.segments = readable.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            ForEach(self.segments) { segment in
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
+                        .font(self.theme.typography.codeCaption)
+                    MeetingParagraphText(paragraph: .init(segments: [segment]))
+                }
+            }
+        }
+    }
+}
+
 /// Recovery actions remain on the failure screen while the reader shows only
 /// the same persisted, non-echo paragraphs available in transcript export.
 struct MeetingRecoveryTranscript: View {
@@ -1281,6 +1311,9 @@ struct MeetingRecoveryTranscript: View {
             Text("Saved transcript (may be incomplete)")
                 .font(self.theme.typography.bodyStrong)
                 .accessibilityAddTraits(.isHeader)
+            if self.projection?.source != source, let saved = MeetingStoredTranscriptRows(session: self.session) {
+                saved
+            }
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                     HStack {
