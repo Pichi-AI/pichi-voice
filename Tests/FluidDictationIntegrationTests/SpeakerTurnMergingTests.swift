@@ -2654,8 +2654,8 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(harness.arbiter.releaseCallCount, 0)
         XCTAssertEqual(harness.coordinator.activeSession?.transcriptIsComplete, false)
         XCTAssertEqual(harness.coordinator.state, .recordingDegraded(started.id))
-        do { _ = try await harness.coordinator.stopAndTranscribe(); XCTFail("Deferred speech must remain explicit") }
-        catch {}
+        do { _ = try await harness.coordinator.stopAndTranscribe(); XCTFail("A missing transcript must remain explicit") }
+        catch MeetingCoordinatorError.retainedTranscriptionDeferred { }
         let stopped = await harness.capture.snapshot()
         XCTAssertEqual(stopped.stopCallCount, 1)
         XCTAssertNotNil(harness.coordinator.activeSession?.endedAt)
@@ -2672,7 +2672,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         let started = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
         await harness.capture.deferTranscriptionOnStop()
         do { _ = try await harness.coordinator.stopAndTranscribe(); XCTFail("The stop receipt must retain the processing omission") }
-        catch {}
+        catch MeetingCoordinatorError.retainedTranscriptionDeferred { }
         XCTAssertEqual(harness.processing.processCallCount, 0)
         XCTAssertEqual(harness.coordinator.activeSession?.id, started.id)
         XCTAssertEqual(harness.coordinator.activeSession?.transcriptIsComplete, false)

@@ -41,12 +41,12 @@ exhausted, release it, defer transcription and keep writing audio.
 
 | Failure | Capture | Transcript and recovery |
 | --- | --- | --- |
-| Recognizer preparation or inference fails | Continue | Mark deferred; release attempt resources; retry retained audio explicitly |
+| Recognizer preparation or inference fails | Continue | Mark deferred; release attempt resources; keep protected text readable and retry retained audio explicitly |
 | Metadata/index unavailable or slow | Continue | Keep audio and conservative in-memory provenance; retry metadata |
 | PCM queue temporarily saturated | Accept later valid audio | Record dropped-input health and measured gaps; never claim complete coverage |
 | Optional live queue saturated | Continue | Discard only optional copies; defer recognition |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
-| User stops | Join capture, close files, join optional workers | Healthy live mode finalizes without replay; failed live mode offers retained retry |
+| User stops | Join capture, close files, join optional workers | Healthy live mode finalizes without replay; deferred speech returns the protected partial transcript as interrupted and offers an explicit retained retry |
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,

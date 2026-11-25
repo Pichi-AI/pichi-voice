@@ -2965,7 +2965,33 @@ final class MeetingSessionCoordinator: ObservableObject {
         #endif
         var session = inputSession
         do {
-            if deferFailedLiveTranscription { throw MeetingCapturePCMError.transcriptionStopped }
+            if deferFailedLiveTranscription {
+                // The Stop receipt can arrive before the live failure callback. Join the old PCM
+                // owner here too, so only an explicit retry can start file-backed inference.
+                await self.processing.cancelMemoryAudio(sessionID: session.id)
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                guard session.hasRetryableAudio else { throw MeetingCoordinatorError.noRecoverableAudio }
+                guard session.transcriptSegments.contains(where: { !$0.isEcho && $0.hasReadableContent }) else {
+                    throw MeetingCoordinatorError.retainedTranscriptionDeferred
+                }
+                // Only privacy-admitted checkpoints are in the manifest. Expose that exact text
+                // as an interrupted result, without completing an ASR attempt or expiring audio.
+                session.state = .interrupted
+                session.transcriptIsComplete = false
+                session.updatedAt = Date()
+                if let index = session.processingAttempts.indices.last {
+                    session.processingAttempts[index].completedAt = session.updatedAt
+                    session.processingAttempts[index].errorCode = "liveTranscriptionDeferred"
+                }
+                try await self.store.save(session)
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                self.publishRetryOutcome(session, failure: nil)
+                await self.releaseActivityLease()
+                await MeetingTimelineTrace.shared?.finish()
+                diagnosticOutcome = "partial"
+                return session
+            }
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
@@ -3130,7 +3156,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.releaseActivityLease()
                 throw error
             }
-            let failure = Self.failure(from: error, domain: .processing, recoverable: true)
+            let failure = Self.failure(from: error, domain: .processing,
+                recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
             diagnosticFailure = failure
             // A failed completed-session save must not durably publish a sidecar or overwrite the
             // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
@@ -3143,6 +3170,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.failures.append(failure)
             self.restoreRetainedLanguage(&session, retainedLanguage: retainedLanguage)
             session.state = hadVisibleTranscript ? .completed : .failed
+            if case MeetingCoordinatorError.retainedTranscriptionDeferred = error {
+                session.state = .interrupted
+            }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
             try? await self.store.save(session)
@@ -3788,6 +3818,7 @@ enum MeetingCoordinatorError: LocalizedError {
     case noCorrectionToUndo
     case maintenanceInProgress
     case unsupportedRetranscriptionLanguage
+    case retainedTranscriptionDeferred
 
     var errorDescription: String? {
         switch self {
@@ -3809,6 +3840,8 @@ enum MeetingCoordinatorError: LocalizedError {
             return AppBrand.text("FluidVoice is tidying up meeting storage. Try again in a moment.")
         case .unsupportedRetranscriptionLanguage:
             return String(localized: "Choose a language the meeting transcription model supports.")
+        case .retainedTranscriptionDeferred:
+            return PichiLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
         }
     }
 }
