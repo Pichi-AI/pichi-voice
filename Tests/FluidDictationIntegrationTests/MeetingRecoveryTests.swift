@@ -3937,12 +3937,13 @@ final class MeetingRecoveryTests: XCTestCase {
         let directory = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = MeetingSessionStore(rootDirectory: directory)
+        let queuedStore = GatedHealthPersistenceStore(inner: store)
         let capture = StubCaptureController()
         let track = self.makeMicrophoneTrack(chunks: [])
         capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
         let processing = MemoryCheckpointProcessingController()
         let arbiter = StubArbiter()
-        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+        let coordinator = MeetingSessionCoordinator(store: queuedStore, capture: capture, processing: processing,
             audioArbiter: arbiter, settings: settings, registeredModelsExistOnDisk: { _ in true })
         self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
         var configuration = self.makeConfiguration()
@@ -3962,7 +3963,24 @@ final class MeetingRecoveryTests: XCTestCase {
         capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
             transcriptionDeferred: true)
 
-        let partial = try await coordinator.stopAndTranscribe()
+        capture.onStop = {
+            await queuedStore.arm()
+            capture.emit(.interrupted(kind: .voiceProcessingDeclined, trackID: track.id, detail: nil))
+            try await queuedStore.waitUntilHeld()
+        }
+        let stopping = Task { try await coordinator.stopAndTranscribe() }
+        // The late capture callback has now queued an older snapshot after Stop's initial flush.
+        // Hold that write until the partial-result branch has joined the streaming worker.
+        for _ in 0..<1_000 where processing.cancelCount == 0 {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let workerJoined = processing.cancelCount == 1
+        await queuedStore.release()
+        let partial = try await stopping.value
+        XCTAssertTrue(workerJoined)
+        let saved = await queuedStore.snapshots
+        XCTAssertTrue(saved.contains { $0.state == .stopping && $0.events.contains { $0.kind == .voiceProcessingDeclined } })
+        XCTAssertEqual(saved.last?.state, .interrupted)
         XCTAssertEqual(partial.state, .interrupted)
         XCTAssertEqual(partial.transcriptIsComplete, false)
         XCTAssertEqual(partial.transcriptSegments, [segment])
