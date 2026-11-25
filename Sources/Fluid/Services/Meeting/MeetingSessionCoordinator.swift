@@ -2992,6 +2992,10 @@ final class MeetingSessionCoordinator: ObservableObject {
                     session.processingAttempts[index].completedAt = session.updatedAt
                     session.processingAttempts[index].errorCode = "liveTranscriptionDeferred"
                 }
+                // A final capture callback can enqueue an older manifest while Stop is draining.
+                await self.flushQueuedPersistence()
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                try Task.checkCancellation()
                 try await self.store.save(session)
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 self.publishRetryOutcome(session, failure: nil)
