@@ -2419,6 +2419,75 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(restartedIDs, [retained.id], "Missing or strict input never reaches the durable restart service")
     }
 
+    func testRecoveryTranscriptAdmissionExcludesConcealedEmptyAndEchoOnlyMeetings() throws {
+        let track = self.makeMicrophoneTrack(chunks: [])
+        var session = self.makeSession(state: .failed, endedAt: Date(), audioTracks: [track])
+        session.audioStorageMode = .memoryOnly
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        var segment = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        segment.isLikelyEcho = true
+        session.transcriptSegments = [segment]
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        segment.isLikelyEcho = false
+        session.transcriptSegments = [segment]
+        guard case let .failed(failed, _) = MeetingTranscriptionCanvasState.history(session) else {
+            return XCTFail("Failed history entries must retain the recovery screen")
+        }
+        XCTAssertEqual(failed?.id, session.id)
+        XCTAssertNotNil(MeetingRecoveryTranscript(session: session))
+
+        session.requiresEncryptedPersistence = true
+        session.profileOwnership = .init(profileID: "protected", issuer: nil, subject: nil,
+            internalUserID: nil, organizationID: nil, workspaceID: nil)
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        session.profileOwnership = .guest
+        XCTAssertNotNil(MeetingRecoveryTranscript(session: session), "Encrypted device guest history remains readable")
+
+        guard case let .failed(_, message) = MeetingTranscriptionCanvasState.interrupted(session) else {
+            return XCTFail("An interrupted meeting remains on the recovery screen")
+        }
+        XCTAssertEqual(message, "Transcription was interrupted.", "A no-file meeting must not claim to have retryable audio")
+    }
+
+    func testRecoveryHistoryRestoresBeforeReadingPersistedTranscript() async throws {
+        let directory = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let track = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        var session = self.makeSession(state: .processing, endedAt: Date(), audioTracks: [track])
+        session.transcriptIsComplete = false
+        var saved = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        saved.text = "Retained synthetic words"
+        var echo = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        echo.isLikelyEcho = true
+        session.transcriptSegments = [saved, echo]
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+
+        let reopened = MeetingSessionStore(rootDirectory: directory)
+        let coordinator = MeetingSessionCoordinator(store: reopened, capture: StubCaptureController(),
+            processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let history = MeetingHistorySnapshot { try await reopened.loadHistory() }
+        await history.refresh(afterRestoring: coordinator)
+        let restored = try XCTUnwrap(history.sessions.first { $0.id == session.id })
+        XCTAssertEqual(coordinator.state, .interrupted(session.id))
+        XCTAssertEqual(restored.state, .interrupted)
+        guard case let .failed(selected, message) = MeetingTranscriptionCanvasState.history(restored) else {
+            return XCTFail("Selecting a recovered record must show its saved text alongside recovery actions")
+        }
+        let canvas = MeetingFailureCanvas(session: selected, message: message, isRetrying: false,
+            onRetrySession: { _ in XCTFail("Reading must not retry") }, onRestartSession: { _ in XCTFail("Reading must not restart") },
+            onRevealAudio: { _ in XCTFail("Reading must not reveal audio") }, onRecordAgain: { _ in XCTFail("Reading must not record") },
+            onClose: nil)
+        XCTAssertTrue(canvas.canRestartProcessing)
+        let reader = try XCTUnwrap(canvas.savedTranscript)
+        let projection = try await MeetingResultTranscriptProjection.make(for: reader.session)
+        XCTAssertEqual(projection.rows(matching: .init(reader.session), includeEchoes: false).map(\.paragraph.text), [saved.text])
+        let persisted = try await reopened.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptSegments, [saved, echo])
+        XCTAssertEqual(persisted?.transcriptIsComplete, false)
+    }
+
     func testRetainedRecoveryCanvasNativeVisuals() throws {
         guard let path = ProcessInfo.processInfo.environment["PICHI_RETAINED_RECOVERY_VISUAL_DIR"] else {
             throw XCTSkip("Opt-in native retained recovery visual check")
