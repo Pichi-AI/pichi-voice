@@ -2669,7 +2669,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
 
     func testRouteCoverageGapPreservesLiveAttemptAndMarksFinalResultPartial() async throws {
         for receiptOnly in [false, true] {
-            let harness = self.makeHarness()
+            let harness = self.makeHarness(registeredModelsExistOnDisk: { _ in true })
             var configuration = MeetingModelFixture.makeOnlineConfiguration()
             configuration.speakerLabelsEnabled = true
             configuration.speakerProcessingMode = .streaming
@@ -2834,7 +2834,8 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         blockStart: Bool = false,
         blockStop: Bool = false,
         failStop: Bool = false,
-        failingSaveState: MeetingSessionState? = nil
+        failingSaveState: MeetingSessionState? = nil,
+        registeredModelsExistOnDisk: @escaping @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) }
     ) -> MeetingCoordinatorHarness {
         let defaults = UserDefaults.standard
         let keys = ["SelectedSpeechModel", "MeetingTranscriptionBackendID"]
@@ -2855,7 +2856,8 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
             store: store,
             capture: capture,
             processing: processing,
-            audioArbiter: arbiter
+            audioArbiter: arbiter,
+            registeredModelsExistOnDisk: registeredModelsExistOnDisk
         )
         self.addTeardownBlock { @MainActor in
             await capture.resumeStart()
