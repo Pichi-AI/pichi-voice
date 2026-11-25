@@ -1477,6 +1477,58 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(processing.cancelCount, path == "normal" ? 0 : 1)
     }
 
+    func testSavedTranscriptIsReadableWhileStopJoinsAudioHandback() async throws {
+        let suite = "ReadableDuringHandback.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let track = self.makeMicrophoneTrack(chunks: [])
+        let capture = StubCaptureController()
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let processing = MemoryCheckpointProcessingController()
+        let leasing = SuspendedHandbackASRActivityLeasing(holdFirstHandback: false)
+        var logs: [String] = []
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: AudioActivityArbiter { leasing }, settings: settings, registeredModelsExistOnDisk: { _ in true },
+            processingLogger: { logs.append($0) })
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .memoryOnly
+        configuration.speakerLabelsEnabled = false
+        configuration.languageCode = "en"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        leasing.holdNextHandback()
+        defer { leasing.resumeHandback() }
+        let segment = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        try await processing.checkpoint(.init(segments: [segment], speakers: []))
+        capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(2))
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+
+        for _ in 0..<200 {
+            if leasing.handbackStarted { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(leasing.handbackStarted)
+        XCTAssertEqual(coordinator.state, .completed(session.id))
+        XCTAssertEqual(coordinator.latestCompletedSession?.transcriptSegments.map(\.text), [segment.text])
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), [segment.text])
+        XCTAssertFalse(coordinator.isQuiescent)
+        XCTAssertThrowsError(try leasing.acquireExclusiveActivity(.dictation))
+
+        leasing.resumeHandback()
+        let completed = try await stop.value
+        XCTAssertEqual(completed.id, session.id)
+        XCTAssertTrue(logs.contains { $0.contains("outcome=completed") && $0.contains("handbackMs=") })
+        let next = try leasing.acquireExclusiveActivity(.dictation)
+        leasing.releaseExclusiveActivity(next)
+    }
+
     func testUnexpectedStopPublishesQuiescenceAfterDelayedAudioHandback() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -10826,6 +10878,13 @@ private final class SuspendedHandbackASRActivityLeasing: ASRActivityLeasing {
     private(set) var handbackCount = 0
     private var activeLease: ASRActivityLease?
     private var handbackContinuation: CheckedContinuation<Void, Never>?
+    private var shouldHoldHandback: Bool
+
+    init(holdFirstHandback: Bool = true) {
+        self.shouldHoldHandback = holdFirstHandback
+    }
+
+    func holdNextHandback() { self.shouldHoldHandback = true }
 
     func acquireExclusiveActivity(_ activity: ASRExclusiveActivity) throws -> ASRActivityLease {
         guard self.activeLease == nil else { throw ASRActivityError.activityInProgress(activity) }
@@ -10844,13 +10903,14 @@ private final class SuspendedHandbackASRActivityLeasing: ASRActivityLeasing {
     func completeMeetingAudioHandback(_ lease: ASRActivityLease) async {
         self.handbackCount += 1
         self.handbackStarted = true
-        if self.handbackCount == 1 {
+        if self.shouldHoldHandback {
             await withCheckedContinuation { self.handbackContinuation = $0 }
         }
         self.releaseExclusiveActivity(lease)
     }
 
     func resumeHandback() {
+        self.shouldHoldHandback = false
         let continuation = self.handbackContinuation
         self.handbackContinuation = nil
         continuation?.resume()

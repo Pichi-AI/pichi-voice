@@ -2938,10 +2938,15 @@ final class MeetingSessionCoordinator: ObservableObject {
         var diagnosticStage = MeetingProcessingStage.pending
         var diagnosticOutcome = "failed"
         var diagnosticFailure: MeetingSessionFailure?
+        var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
             let elapsedMs = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
             var line = "Meeting processing outcome=\(diagnosticOutcome) session=\(inputSession.id) stage=\(diagnosticStage.rawValue) elapsedMs=\(elapsedMs)"
+            if let duration = handbackDuration?.components {
+                let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
+                line += " handbackMs=\(handbackMs)"
+            }
             if let failure = diagnosticFailure, inputSession.piiRedactionEnabled != true {
                 // One bounded line; never add meeting titles, transcripts or audio contents.
                 let detail = String(failure.message.prefix(512)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
@@ -3119,8 +3124,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.latestCompletedSession = session
             self.state = .completed(session.id)
             self.operationGeneration = nil
-            await self.releaseActivityLease()
             MeetingPCMRuntimeDiagnostics.completedDetailed(.resultPublish, since: publishBegan)
+            let handbackStarted = ContinuousClock.now
+            await self.releaseActivityLease()
+            handbackDuration = handbackStarted.duration(to: .now)
             MeetingTimelineTrace.shared?.record("meeting_processing_completed", fields: ["sessionID": session.id.uuidString,
                 "isComplete": String(result.isComplete)])
             await MeetingTimelineTrace.shared?.finish()
