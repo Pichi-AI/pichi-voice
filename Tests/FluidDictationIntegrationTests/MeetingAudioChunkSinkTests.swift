@@ -110,16 +110,25 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         let gate = MeetingMicrophoneTranscriptGate(.unprotected), offers = MeetingPCMFailureCounter()
         let committer = MeetingAECOutputCommitter(writer: writer, transcriptGate: gate,
             liveAudioHandler: { _, _ in offers.increment(); _ = gate.invalidate() }, terminalFailure: { _ in })
+        let routeChangeTime: TimeInterval = 39 * 60
         for index in 0..<2 {
             committer.commitCaptured(try self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil,
-                frameCount: 480, pts: Double(index) / 100), protection: .acousticallyClosed)
+                frameCount: 480, pts: routeChangeTime + Double(index) / 100), protection: .acousticallyClosed)
         }
         _ = await writer.snapshot()
         held.release.signal(); await committer.waitForPendingCommits()
         XCTAssertEqual(offers.value(), 1)
-        XCTAssertTrue(committer.hasDeferredLiveAudio, "Coverage must include offers removed before epoch admission failed")
+        XCTAssertEqual(committer.liveCoverageInterruption, .transcriptCoverageIncomplete, "Coverage must include offers removed before epoch admission failed")
+        committer.retire()
+        let successor = MeetingAECOutputCommitter(writer: writer, expectedGateEpoch: gate.invalidationEpoch,
+            transcriptGate: gate, liveAudioHandler: { _, _ in offers.increment() }, terminalFailure: { _ in })
+        successor.commitCaptured(try self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil,
+            frameCount: 480, pts: routeChangeTime + 0.02), protection: .acousticallyClosed)
+        await successor.waitForPendingCommits()
+        XCTAssertEqual(offers.value(), 2, "The new epoch admits subsequent speech without publishing the revoked offer")
+        XCTAssertNil(successor.liveCoverageInterruption)
         let captured = await writer.stop()
-        XCTAssertEqual(captured.chunks.compactMap { $0.captureAnalysisAsset?.frameCount }.reduce(0, +), 960)
+        XCTAssertEqual(captured.chunks.compactMap { $0.captureAnalysisAsset?.frameCount }.reduce(0, +), 1440)
     }
 
     func testDelayedPromotionReceiptCannotUndoEmergencyConservativeMetadata() async throws {
@@ -173,7 +182,7 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         committer.finish()
         held.release.signal(); await committer.waitForPendingCommits()
         let captured = await writer.stop()
-        XCTAssertTrue(committer.hasDeferredLiveAudio, "Stop may not silently call an omitted owned offer complete")
+        XCTAssertEqual(committer.liveCoverageInterruption, .transcriptCoverageIncomplete, "Stop may not silently call an omitted owned offer complete")
         XCTAssertFalse(gate.admitsTranscript())
         XCTAssertEqual(captured.chunks.first?.captureAnalysisAsset?.frameCount, 480)
     }

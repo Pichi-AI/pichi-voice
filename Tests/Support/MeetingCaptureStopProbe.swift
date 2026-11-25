@@ -11,6 +11,7 @@ struct MeetingCaptureStopResult: Sendable {
     let tracks: [MeetingAudioTrack]; let stoppedAt: Date
     var stoppedHostTime: UInt64? = nil
     var transcriptionDeferred: Bool = false
+    var liveCoverageIncomplete: Bool = false
 }
 // PRODUCTION_CAPTURE_ERROR
 // PRODUCTION_CAPTURE_CONTINUITY

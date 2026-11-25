@@ -2684,6 +2684,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             generation: generation,
             retainedLanguage: session.languageCode,
             hadVisibleTranscript: false,
+            liveCoverageIncomplete: session.effectiveSpeakerProcessingMode == .streaming &&
+                (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
             deferFailedLiveTranscription: session.audioStorageMode != .memoryOnly && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
         )
         profileSucceeded = true
@@ -2932,6 +2934,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         retainedLanguage: String,
         hadVisibleTranscript: Bool,
         requestedLanguageCode: String? = nil,
+        liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false
     ) async throws -> MeetingSession {
         let diagnosticStarted = ContinuousClock.now
@@ -3000,7 +3003,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
-            let result = try await self.processing.process(
+            var result = try await self.processing.process(
                 session: processingSession,
                 sessionDirectory: sessionDirectory
             ) { [weak self] stage in
@@ -3013,6 +3016,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             else {
                 throw CancellationError()
             }
+            // A live recognizer can finish all its accepted input while a retired route
+            // withheld other captured frames. A later explicit file retry has fresh coverage.
+            if liveCoverageIncomplete { result.isComplete = false }
             session.languageCode = processingSession.languageCode
             var completedAttempt = result.attempt
             if requestedLanguageCode != nil { completedAttempt.languageCode = processingSession.languageCode }
@@ -3097,7 +3103,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                     occurredAt: Date(),
                     kind: .transcriptCoverageIncomplete,
                     trackID: nil,
-                    detail: "Some recognized text could not be safely placed on the meeting timeline."
+                    detail: liveCoverageIncomplete
+                        ? PichiLocalization.text("Transcription can be retried from the saved audio.")
+                        : "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
             session.state = .completed
@@ -3330,6 +3338,11 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.degradeReason = nil
             }
         case let .interrupted(kind, trackID, detail):
+            if kind == .transcriptCoverageIncomplete {
+                if session.events.contains(where: { $0.kind == kind }) { return }
+                session.transcriptIsComplete = false
+                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_microphone_frames")
+            }
             if kind == .liveTranscriptionDeferred {
                 if session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) { return }
                 let live = self.liveTranscriptionCoordinator
@@ -3416,7 +3429,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 {
                     self.degradeReason = .silence
                 }
-            } else if kind != .sourceRecovered, kind != .voiceProcessingDeclined,
+            } else if kind != .sourceRecovered, kind != .voiceProcessingDeclined, kind != .transcriptCoverageIncomplete,
                       session.state == .recording || session.state == .recordingDegraded
             {
                 session.state = .recordingDegraded
@@ -3689,6 +3702,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private static func apply(_ stopResult: MeetingCaptureStopResult, to session: inout MeetingSession) {
         session.audioTracks = stopResult.tracks
         session.endedAt = stopResult.stoppedAt
+        if stopResult.liveCoverageIncomplete { session.transcriptIsComplete = false }
         if stopResult.transcriptionDeferred {
             session.transcriptIsComplete = false
             if !session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) {

@@ -30,7 +30,7 @@ root.joinpath('Contracts.swift').write_text('import Foundation\nimport CoreMedia
     + 'final class DebugLogger: Sendable { static let shared = DebugLogger(); func info(_ message: String, source: String) {} }\n'
     + 'struct MeetingPCMTranscriptBatch: Sendable { var segments: [String]; var speakers: [String]; var isComplete: Bool = true; var speakerRevisions: [String] = []; var protectedSourceThroughSample: Int? = nil; var protectedSourceIntervals: [Range<TimeInterval>] = [] }\n'
     + 'enum MeetingAudioTrackKind: Sendable { case microphone, applicationAudio }\n'
-    + 'enum MeetingCaptureEvent: Sendable { enum Kind: Sendable { case writerBackpressure, captureStoppedUnexpectedly, liveTranscriptionDeferred }; case interrupted(kind: Kind, trackID: UUID?, detail: String) }\n'
+    + 'enum MeetingCaptureEvent: Sendable { enum Kind: Sendable { case writerBackpressure, captureStoppedUnexpectedly, liveTranscriptionDeferred, transcriptCoverageIncomplete }; case interrupted(kind: Kind, trackID: UUID?, detail: String) }\n'
     + 'struct MeetingBackendSpeakerActivity: Sendable {}\n'
     + 'final class MeetingMemoryAudioArchive: @unchecked Sendable { private let lock = NSLock(); private var count = 0; var totalSampleCount: Int { lock.withLock { count } }; func append(_ samples: UnsafeBufferPointer<Float>) throws { lock.withLock { count += samples.count } }; func seal() throws {} }\n')
 source = pathlib.Path('Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift').read_text()
