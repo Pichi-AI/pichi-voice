@@ -73,10 +73,10 @@ extension SettingsStore {
         var id: Int { self.rawValue }
         var displayName: String {
             switch self {
-            case .threeQuarters: PichiLocalization.text("0.75 seconds")
-            case .one: PichiLocalization.text("1 second")
-            case .two: PichiLocalization.text("2 seconds")
-            case .three: PichiLocalization.text("3 seconds")
+            case .threeQuarters: AppLocalization.text("0.75 seconds")
+            case .one: AppLocalization.text("1 second")
+            case .two: AppLocalization.text("2 seconds")
+            case .three: AppLocalization.text("3 seconds")
             }
         }
 
@@ -374,8 +374,8 @@ extension SettingsStore {
             guard newValue != self.interfaceLanguage else { return }
             objectWillChange.send()
             newValue.persist(in: self.defaults)
-            PichiLocalization.configureApplicationLanguage()
-            NotificationCenter.default.post(name: PichiLocalization.languageChanged, object: nil)
+            AppLocalization.configureApplicationLanguage()
+            NotificationCenter.default.post(name: AppLocalization.languageChanged, object: nil)
         }
     }
 

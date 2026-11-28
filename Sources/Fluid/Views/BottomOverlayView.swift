@@ -1695,7 +1695,7 @@ private struct BottomOverlayModeMenuView: View {
             self.onDismissRequested()
         }) {
             HStack(alignment: .center, spacing: 8) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: 15, weight: .semibold))
                 Spacer()
                 if !shortcut.isEmpty {
@@ -1737,7 +1737,7 @@ private struct BottomOverlayModeMenuView: View {
         .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: 8)
         .frame(maxWidth: self.maxWidth)
         .preferredColorScheme(.dark)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
         .onHover { hovering in
             self.onHoverChanged(hovering)
         }
@@ -1915,7 +1915,7 @@ private struct BottomOverlayPromptMenuView: View {
         }
         .buttonStyle(.plain)
         .disabled(!isAvailable)
-        .help(PichiLocalization.text(isAvailable ? "Use your default provider" : "Add an API key to a provider to enable this prompt"))
+        .help(AppLocalization.text(isAvailable ? "Use your default provider" : "Add an API key to a provider to enable this prompt"))
         .onHover { hovering in
             self.hoveredRowID = hovering && isAvailable ? "default" : nil
         }
@@ -1952,7 +1952,7 @@ private struct BottomOverlayPromptMenuView: View {
         }
         .buttonStyle(.plain)
         .disabled(!isAvailable)
-        .help(PichiLocalization.format(isAvailable ? "Use %@" : "Select %@ to enable this prompt", PrivateAIProviderFeature.displayName))
+        .help(AppLocalization.format(isAvailable ? "Use %@" : "Select %@ to enable this prompt", PrivateAIProviderFeature.displayName))
         .onHover { hovering in
             self.hoveredRowID = hovering && isAvailable ? PrivateAIProviderFeature.shared.providerID : nil
         }
@@ -1976,7 +1976,7 @@ private struct BottomOverlayPromptMenuView: View {
             self.onDismissRequested()
         }) {
             HStack {
-                Text(profile.name.isEmpty ? PichiLocalization.text("Untitled") : profile.name)
+                Text(profile.name.isEmpty ? AppLocalization.text("Untitled") : profile.name)
                 Spacer()
                 if isSelected {
                     Image(systemName: "checkmark")
@@ -2045,7 +2045,7 @@ private struct BottomOverlayPromptMenuView: View {
         .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: self.isCompact ? 9 : 8)
         .frame(width: self.settings.overlaySize == .pill ? 96 : min(self.maxWidth, 250), alignment: .leading)
         .preferredColorScheme(.dark)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
         .onHover { hovering in
             self.onHoverChanged(hovering)
         }
@@ -2147,7 +2147,7 @@ private struct BottomOverlayActionsMenuView: View {
             self.onDismissRequested()
         }) {
             HStack(spacing: 8) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                 Spacer()
                 Image(systemName: icon)
@@ -2178,7 +2178,7 @@ private struct BottomOverlayActionsMenuView: View {
             self.onDismissRequested()
         }) {
             HStack(spacing: 8) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                 Spacer()
                 if !shortcut.isEmpty {
@@ -2264,7 +2264,7 @@ private struct BottomOverlayActionsMenuView: View {
         .bottomOverlaySurface(self.settings.bottomOverlayAppearance, cornerRadius: 8)
         .frame(maxWidth: self.maxWidth)
         .preferredColorScheme(.dark)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
         .onHover { hovering in
             self.onHoverChanged(hovering)
         }
@@ -2711,21 +2711,21 @@ struct BottomOverlayView: View {
     }
 
     private var selectedPromptLabel: String {
-        guard let activePromptMode else { return PichiLocalization.text("N/A") }
+        guard let activePromptMode else { return AppLocalization.text("N/A") }
         if activePromptMode.normalized == .dictate {
             return self.contentState.stopSnapshotLabel ?? self.dictationPresentation.label
         }
         if let profile = self.settings.resolvedPromptProfile(for: activePromptMode, appBundleID: self.promptResolutionBundleID) {
             let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? PichiLocalization.text("Untitled") : name
+            return name.isEmpty ? AppLocalization.text("Untitled") : name
         }
-        return PichiLocalization.text("Default")
+        return AppLocalization.text("Default")
     }
 
     private var promptSelectorBuiltInLabel: String? {
         guard let activePromptMode else { return nil }
         if activePromptMode.normalized == .dictate { return self.dictationPresentation.builtInLabel }
-        return self.settings.resolvedPromptProfile(for: activePromptMode, appBundleID: self.promptResolutionBundleID) == nil ? PichiLocalization.text("Default") : nil
+        return self.settings.resolvedPromptProfile(for: activePromptMode, appBundleID: self.promptResolutionBundleID) == nil ? AppLocalization.text("Default") : nil
     }
 
     private var promptSelectorDisplayLabel: String {
@@ -2741,7 +2741,7 @@ struct BottomOverlayView: View {
         }
         let selectedLabel = self.selectedPromptLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = self.promptSelectorBuiltInLabel ?? selectedLabel
-        guard !label.isEmpty else { return PichiLocalization.text("Default") }
+        guard !label.isEmpty else { return AppLocalization.text("Default") }
 
         let maxLength: Int
         if self.promptSelectorBuiltInLabel == nil {
@@ -3091,7 +3091,7 @@ struct BottomOverlayView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            Text(PichiLocalization.text(self.modeLabel))
+            Text(AppLocalization.text(self.modeLabel))
                 .font(.fluidSystem(size: self.promptSelectorFontSize, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.75))
                 .lineLimit(1)
@@ -3160,7 +3160,7 @@ struct BottomOverlayView: View {
         .contentShape(Rectangle())
         .help(self.selectedPromptLabel)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.text("Select dictation mode"))
+        .accessibilityLabel(AppLocalization.text("Select dictation mode"))
         .accessibilityValue(self.selectedPromptLabel)
     }
 
@@ -3221,7 +3221,7 @@ struct BottomOverlayView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.text("Actions"))
+        .accessibilityLabel(AppLocalization.text("Actions"))
     }
 
     private var actionsSelectorView: some View {
@@ -3278,7 +3278,7 @@ struct BottomOverlayView: View {
             self.closeActionsMenu()
             self.contentState.onOpenPreferencesRequested?()
         }
-        .help(PichiLocalization.text("Open Preferences"))
+        .help(AppLocalization.text("Open Preferences"))
     }
 
     private func failureIconButton(systemName: String, help: String, action: @escaping () -> Void) -> some View {
@@ -3298,7 +3298,7 @@ struct BottomOverlayView: View {
 
     private var aiProcessingFailureView: some View {
         HStack(spacing: 8) {
-            Text(PichiLocalization.text(self.contentState.aiProcessingFailureMessage))
+            Text(AppLocalization.text(self.contentState.aiProcessingFailureMessage))
                 .font(.fluidSystem(size: self.layout.transFontSize, weight: .semibold))
                 .foregroundStyle(
                     self.contentState.canRetryAIProcessingFailure
@@ -3443,7 +3443,7 @@ struct BottomOverlayView: View {
                 self.promptSelectorView
                     .transition(self.reduceMotion ? .opacity : .pillChip)
             } else if !self.isPromptSelectableMode {
-                Text(PichiLocalization.text(self.modeLabel))
+                Text(AppLocalization.text(self.modeLabel))
                     .font(.fluidSystem(size: self.layout.modeFontSize, weight: .semibold))
                     .foregroundStyle(self.modeColor)
                     .lineLimit(1)
@@ -3685,7 +3685,7 @@ struct BottomOverlayView: View {
         )
         // Reserve space around the pill so its drop shadow isn't clipped by the (content-sized) window.
         .padding(self.isPillSize ? 26 : 0)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
         .onAppear { self.promptPresentation.start() }
         .onChange(of: self.contentState.isBottomOverlayPresented) { _, presented in
             self.borderAnimationStartedAt = presented ? Date() : nil

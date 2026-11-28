@@ -68,7 +68,7 @@ final class EditModeRouteTests: XCTestCase {
             isInstalled: { _ in true }
         )
         XCTAssertEqual(route, .notOffered)
-        XCTAssertEqual(route.failureMessage, PichiLocalization.text("Choose an AI provider to use Edit Mode."))
+        XCTAssertEqual(route.failureMessage, AppLocalization.text("Choose an AI provider to use Edit Mode."))
     }
 
     func testUnsupportedHardwareDoesNotCheckOrDownloadTheLocalModel() {
@@ -83,7 +83,7 @@ final class EditModeRouteTests: XCTestCase {
             }
         )
         XCTAssertEqual(route, .unsupportedHardware)
-        XCTAssertEqual(route.failureMessage, PichiLocalization.text("On-device Edit Mode needs Apple Silicon. Choose an AI provider."))
+        XCTAssertEqual(route.failureMessage, AppLocalization.text("On-device Edit Mode needs Apple Silicon. Choose an AI provider."))
         XCTAssertNotEqual(route.failureMessage, EditModeRoute.modelMissing.failureMessage)
         XCTAssertEqual(EditModeRoute.resolve(
             providerID: "openai",

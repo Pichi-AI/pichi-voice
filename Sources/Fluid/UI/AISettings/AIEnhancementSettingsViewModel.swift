@@ -434,7 +434,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         }
 
         switch providerID {
-        case "": return PichiLocalization.text("No Provider")
+        case "": return AppLocalization.text("No Provider")
         case "openai": return "OpenAI"
         case "groq": return "Groq"
         default:
@@ -862,8 +862,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
     var providerCredentialStatusMessage: String? {
         switch self.providerAPIKeyReadiness {
-        case .pending: PichiLocalization.text("Provider credentials are loading.")
-        case .unavailable: PichiLocalization.text("Provider credentials are unavailable. Open API key settings to retry.")
+        case .pending: AppLocalization.text("Provider credentials are loading.")
+        case .unavailable: AppLocalization.text("Provider credentials are unavailable. Open API key settings to retry.")
         case .loaded: nil
         }
     }
@@ -898,7 +898,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     private func keychainPermissionExplanation(for status: OSStatus) -> String {
         var message = AppBrand.text("FluidVoice stores provider API keys securely in your macOS Keychain but does not currently have permission to access it.")
         if let detail = SecCopyErrorMessageString(status, nil) as String? {
-            message += PichiLocalization.format("\n\nmacOS reported: %@ (%lld)", detail, Int(status))
+            message += AppLocalization.format("\n\nmacOS reported: %@ (%lld)", detail, Int(status))
         }
         message += AppBrand.text("\n\nClick \"Always Allow\" when the Keychain prompt appears, or open Keychain Access > login > Passwords, locate the FluidVoice entry, and grant access.")
         return message
@@ -909,14 +909,14 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         if let keychainError = error as? KeychainServiceError {
             switch keychainError {
             case .invalidData:
-                message += PichiLocalization.text("\n\nmacOS returned unreadable Keychain data.")
+                message += AppLocalization.text("\n\nmacOS returned unreadable Keychain data.")
             case .unavailable, .readbackMismatch, .cleanupUnconfirmed:
                 message += "\n\n\(keychainError.localizedDescription)"
             case let .unhandled(status):
                 if let detail = SecCopyErrorMessageString(status, nil) as String? {
-                    message += PichiLocalization.format("\n\nmacOS reported: %@ (%lld)", detail, Int(status))
+                    message += AppLocalization.format("\n\nmacOS reported: %@ (%lld)", detail, Int(status))
                 } else {
-                    message += PichiLocalization.format("\n\nmacOS reported Keychain status %lld.", Int(status))
+                    message += AppLocalization.format("\n\nmacOS reported Keychain status %lld.", Int(status))
                 }
             }
         } else {
@@ -950,11 +950,11 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             : message
 
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text("Keychain Access Required")
+        alert.messageText = AppLocalization.text("Keychain Access Required")
         alert.informativeText = msg
         alert.alertStyle = .warning
-        alert.addButton(withTitle: PichiLocalization.text("Open Keychain Access"))
-        alert.addButton(withTitle: PichiLocalization.text("OK"))
+        alert.addButton(withTitle: AppLocalization.text("Open Keychain Access"))
+        alert.addButton(withTitle: AppLocalization.text("OK"))
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
@@ -2135,7 +2135,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     func addAppPromptBinding(for mode: SettingsStore.PromptMode, appBundleID: String, appName: String) {
         let normalizedBundleID = self.normalizedBundleID(appBundleID)
         guard !normalizedBundleID.isEmpty else {
-            self.appPromptBindingErrorMessage = PichiLocalization.text("The selected app is missing a valid bundle identifier.")
+            self.appPromptBindingErrorMessage = AppLocalization.text("The selected app is missing a valid bundle identifier.")
             return
         }
 
@@ -2173,9 +2173,9 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
     func addAppPromptBindingFromFilePicker(for mode: SettingsStore.PromptMode) {
         let panel = NSOpenPanel()
-        panel.title = PichiLocalization.text("Choose Application")
-        panel.message = PichiLocalization.text("Pick an app to add an app-specific prompt override.")
-        panel.prompt = PichiLocalization.text("Add App")
+        panel.title = AppLocalization.text("Choose Application")
+        panel.message = AppLocalization.text("Pick an app to add an app-specific prompt override.")
+        panel.prompt = AppLocalization.text("Add App")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -2186,7 +2186,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         guard panel.runModal() == .OK, let appURL = panel.url else { return }
 
         guard let target = self.bindingTarget(fromApplicationURL: appURL) else {
-            self.appPromptBindingErrorMessage = PichiLocalization.text("Could not read that app. Please choose a valid .app bundle.")
+            self.appPromptBindingErrorMessage = AppLocalization.text("Could not read that app. Please choose a valid .app bundle.")
             return
         }
 

@@ -1168,33 +1168,33 @@ final class ASRService: ObservableObject {
 
     /// Returns a user-friendly status message for model loading state
     var modelStatusMessage: String {
-        if self.isAsrReady { return PichiLocalization.text("Model ready") }
-        if self.isCancellingModelPreparation { return PichiLocalization.text("Cancelling model preparation...") }
-        if self.isCancellingModelDownload { return PichiLocalization.text("Cancelling model download...") }
+        if self.isAsrReady { return AppLocalization.text("Model ready") }
+        if self.isCancellingModelPreparation { return AppLocalization.text("Cancelling model preparation...") }
+        if self.isCancellingModelDownload { return AppLocalization.text("Cancelling model download...") }
         if self.downloadingModelId != nil || self.isDownloadingModel || self.isLoadingModel {
             return self.modelPreparationStatusText
         }
-        if self.modelsExistOnDisk { return PichiLocalization.text("Model cached, needs loading") }
-        return PichiLocalization.text("Model not downloaded")
+        if self.modelsExistOnDisk { return AppLocalization.text("Model cached, needs loading") }
+        return AppLocalization.text("Model not downloaded")
     }
 
     var modelPreparationStatusText: String {
         switch self.modelPreparationPhase {
         case .preparingDownload:
-            return PichiLocalization.text("Preparing download...")
+            return AppLocalization.text("Preparing download...")
         case .downloading:
             if let progress = self.downloadProgress {
-                return PichiLocalization.format("Downloading %@%%", String(Int(progress * 100)))
+                return AppLocalization.format("Downloading %@%%", String(Int(progress * 100)))
             }
-            return PichiLocalization.text("Downloading model...")
+            return AppLocalization.text("Downloading model...")
         case .optimizing:
-            return PichiLocalization.text("Optimizing model...")
+            return AppLocalization.text("Optimizing model...")
         case .loading:
-            return PichiLocalization.text("Loading voice engine...")
+            return AppLocalization.text("Loading voice engine...")
         case nil:
-            if self.isDownloadingModel { return PichiLocalization.text("Preparing model...") }
-            if self.isLoadingModel { return PichiLocalization.text("Loading voice engine...") }
-            return PichiLocalization.text("Preparing model...")
+            if self.isDownloadingModel { return AppLocalization.text("Preparing model...") }
+            if self.isLoadingModel { return AppLocalization.text("Loading voice engine...") }
+            return AppLocalization.text("Preparing model...")
         }
     }
 

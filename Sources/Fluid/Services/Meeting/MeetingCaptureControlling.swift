@@ -55,33 +55,33 @@ nonisolated enum MeetingCaptureError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .captureAlreadyActive:
-            return PichiLocalization.text("Another meeting recording is already active.")
+            return AppLocalization.text("Another meeting recording is already active.")
         case .noActiveCapture:
-            return PichiLocalization.text("There is no active meeting recording.")
+            return AppLocalization.text("There is no active meeting recording.")
         case .wrongActiveSession:
-            return PichiLocalization.text("A different meeting recording is active.")
+            return AppLocalization.text("A different meeting recording is active.")
         case .applicationNotSelected:
-            return PichiLocalization.text("Choose the application that contains the online meeting.")
+            return AppLocalization.text("Choose the application that contains the online meeting.")
         case let .applicationUnavailable(name):
-            return PichiLocalization.format("%@ is no longer available to record.", name)
+            return AppLocalization.format("%@ is no longer available to record.", name)
         case .noCaptureDisplay:
-            return PichiLocalization.text("No display is available for meeting-audio capture.")
+            return AppLocalization.text("No display is available for meeting-audio capture.")
         case .microphoneUnavailable:
-            return PichiLocalization.text("The selected microphone is unavailable.")
+            return AppLocalization.text("The selected microphone is unavailable.")
         case .microphonePermissionDenied:
-            return PichiLocalization.text("Microphone permission is required to record this meeting.")
+            return AppLocalization.text("Microphone permission is required to record this meeting.")
         case let .screenCapturePermissionDenied(detail):
-            return PichiLocalization.format("Screen & System Audio permission is required. %@", detail)
+            return AppLocalization.format("Screen & System Audio permission is required. %@", detail)
         case .insufficientDiskSpace:
-            return PichiLocalization.text("Not enough free space is available for PCM meeting capture. Free space for at least a one-hour recording and processing workspace, then try again.")
+            return AppLocalization.text("Not enough free space is available for PCM meeting capture. Free space for at least a one-hour recording and processing workspace, then try again.")
         case let .captureStartFailed(detail):
-            return PichiLocalization.format("Meeting recording could not start. %@", detail)
+            return AppLocalization.format("Meeting recording could not start. %@", detail)
         case let .captureStopFailed(detail, _):
-            return PichiLocalization.format("Meeting recording could not stop cleanly. %@", detail)
+            return AppLocalization.format("Meeting recording could not stop cleanly. %@", detail)
         case .unsupportedAudioFormat:
-            return PichiLocalization.text("The selected audio source uses an unsupported format.")
+            return AppLocalization.text("The selected audio source uses an unsupported format.")
         case let .writerFailed(detail):
-            return PichiLocalization.format("Meeting audio could not be saved. %@", detail)
+            return AppLocalization.format("Meeting audio could not be saved. %@", detail)
         }
     }
 }

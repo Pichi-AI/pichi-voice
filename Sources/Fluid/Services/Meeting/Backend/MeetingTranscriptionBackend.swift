@@ -115,7 +115,7 @@ nonisolated struct MeetingPCMAdmissionRestriction: Equatable, Sendable {
     }
 
     var localizedDescription: String {
-        PichiLocalization.format(
+        AppLocalization.format(
             "%@ with speaker identification and sensitive data redaction can be stopped by the system in the background on this iPad. For recording without saving audio, select %@ in Voice Engine settings.",
             self.modelDisplayName, self.alternativeModelDisplayName
         )
@@ -526,11 +526,11 @@ nonisolated enum MeetingBackendError: LocalizedError, Equatable, Sendable {
         case let .unknownBackend(id):
             return "Meeting transcription backend \"\(id.rawValue)\" is not available."
         case let .backendDescriptorMismatch(backend):
-            return PichiLocalization.format("Meeting backend \"%@\" produced capabilities different from its registration.", backend.rawValue)
+            return AppLocalization.format("Meeting backend \"%@\" produced capabilities different from its registration.", backend.rawValue)
         case let .unsupportedInput(backend, input):
-            return PichiLocalization.format("Meeting backend \"%@\" does not support %@ input.", backend.rawValue, input.rawValue)
+            return AppLocalization.format("Meeting backend \"%@\" does not support %@ input.", backend.rawValue, input.rawValue)
         case .unsupportedSpeakerProcessingMode:
-            return PichiLocalization.text("The selected voice model cannot identify speakers in this recording mode.")
+            return AppLocalization.text("The selected voice model cannot identify speakers in this recording mode.")
         case let .unsupportedPCMConfiguration(_, restriction):
             return restriction.localizedDescription
         case let .backendIdentityMismatch(requested, produced):

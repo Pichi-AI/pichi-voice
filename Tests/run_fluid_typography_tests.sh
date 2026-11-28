@@ -5,7 +5,7 @@ cd "$task_repo_dir"
 task_test_dir="$task_repo_dir/.build/typography-tests"
 mkdir -p "$task_test_dir"
 xcrun swiftc -parse-as-library \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift \
     Sources/Fluid/Branding/BrandDistribution.swift \

@@ -762,7 +762,7 @@ extension ExternalDictationHistoryCorrectionTests {
             let dark = ProcessInfo.processInfo.environment["PICHI_CORRECTION_NATIVE_THEME"] != "light"
             let theme = AppTheme.adaptive(accent: Color(hex: dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? .purple, colorScheme: dark ? .dark : .light)
             let controller = NSHostingController(rootView: NativeDictionaryHistoryFixture(history: history, service: service, entryID: id)
-                .appTheme(theme).environment(\.locale, PichiLocalization.locale).environment(\.colorScheme, dark ? .dark : .light))
+                .appTheme(theme).environment(\.locale, AppLocalization.locale).environment(\.colorScheme, dark ? .dark : .light))
             let window = NSWindow(contentViewController: controller)
             window.title = "Pichi Voice - dictionary correction acceptance"
             window.isReleasedWhenClosed = false
@@ -3465,7 +3465,7 @@ extension DictationE2ETests {
             settings.commandModeSelectedModel = PrivateAIProviderFeature.shared.providerID
 
             XCTAssertEqual(settings.effectiveCommandModeProviderID, "")
-            XCTAssertEqual(settings.commandModeReadinessIssue, PichiLocalization.format("%@ for Command Mode is coming soon. Choose a model from a verified chat provider.", PrivateAIProviderFeature.displayName))
+            XCTAssertEqual(settings.commandModeReadinessIssue, AppLocalization.format("%@ for Command Mode is coming soon. Choose a model from a verified chat provider.", PrivateAIProviderFeature.displayName))
             XCTAssertFalse(settings.isCommandModeProviderVerified(PrivateAIProviderFeature.shared.providerID))
         }
     }

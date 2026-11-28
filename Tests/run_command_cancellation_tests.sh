@@ -60,7 +60,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
     Tests/Support/StandaloneGuestProfileDefaults.swift \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift \

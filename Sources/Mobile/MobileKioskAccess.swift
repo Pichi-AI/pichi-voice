@@ -62,12 +62,12 @@ final class MobileKioskAccess: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .invalidPassword: PichiLocalization.text("Use a password with 6 to 128 characters.")
-            case .confirmationMismatch: PichiLocalization.text("The passwords do not match.")
-            case .incorrectPassword: PichiLocalization.text("The administrator password is incorrect.")
-            case .temporarilyLocked: PichiLocalization.text("Too many attempts. Wait one minute before trying again.")
-            case .unavailable: PichiLocalization.text("Administrator access is unavailable. Try again after unlocking the device.")
-            case .busy: PichiLocalization.text("A password check is already in progress.")
+            case .invalidPassword: AppLocalization.text("Use a password with 6 to 128 characters.")
+            case .confirmationMismatch: AppLocalization.text("The passwords do not match.")
+            case .incorrectPassword: AppLocalization.text("The administrator password is incorrect.")
+            case .temporarilyLocked: AppLocalization.text("Too many attempts. Wait one minute before trying again.")
+            case .unavailable: AppLocalization.text("Administrator access is unavailable. Try again after unlocking the device.")
+            case .busy: AppLocalization.text("A password check is already in progress.")
             }
         }
     }

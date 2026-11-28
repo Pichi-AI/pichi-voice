@@ -22,7 +22,7 @@ struct ScreenContextChip: View {
                 Image(systemName: self.isOn ? "checkmark.circle.fill" : "circle")
                     .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(self.isOn ? self.theme.palette.accent : self.theme.palette.secondaryText)
-                Text(PichiLocalization.text("On-screen context"))
+                Text(AppLocalization.text("On-screen context"))
                     .foregroundStyle(self.isOn ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
                 Image(systemName: "chevron.right")
                     .font(.fluidSystem(size: 9, weight: .semibold))
@@ -41,8 +41,8 @@ struct ScreenContextChip: View {
         }
         .buttonStyle(.plain)
         .animation(self.reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: self.isOn)
-        .help(PichiLocalization.text(self.isOn ? "On. Click to change it in Settings." : "Off. Click to turn it on in Settings."))
-        .accessibilityLabel(PichiLocalization.format("On-screen context, %@", PichiLocalization.text(self.isOn ? "on" : "off")))
-        .accessibilityHint(PichiLocalization.text("Opens the setting in Settings, Experimental."))
+        .help(AppLocalization.text(self.isOn ? "On. Click to change it in Settings." : "Off. Click to turn it on in Settings."))
+        .accessibilityLabel(AppLocalization.format("On-screen context, %@", AppLocalization.text(self.isOn ? "on" : "off")))
+        .accessibilityHint(AppLocalization.text("Opens the setting in Settings, Experimental."))
     }
 }

@@ -52,7 +52,7 @@ nonisolated enum FluidServeSkillInstaller {
             case .toolMissing:
                 return AppBrand.format("This build of FluidVoice does not include %@.", FluidServeMeetings.toolName)
             case .recoveryLimit:
-                return PichiLocalization.text("The skill folder contains too many saved entries. Review and clean up its recovery files before updating the skill.")
+                return AppLocalization.text("The skill folder contains too many saved entries. Review and clean up its recovery files before updating the skill.")
             }
         }
     }

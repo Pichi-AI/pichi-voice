@@ -9,7 +9,7 @@ trap 'rm -rf "$task_test_dir"' EXIT
 # Reuse the brand schema without admitting the production disk/defaults store.
 sed '/^nonisolated final class BrandPackageStore:/,$d' Sources/Fluid/Branding/BrandPackage.swift > "$task_test_dir/BrandPackageTypes.swift"
 xcrun swiftc -parse-as-library \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift \

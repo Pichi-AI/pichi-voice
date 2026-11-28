@@ -123,11 +123,11 @@ nonisolated enum MeetingProviderOptionsError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unsupportedASRModel(model):
-            return PichiLocalization.format("The meeting backend cannot use the requested speech model (%@).", String(describing: model))
+            return AppLocalization.format("The meeting backend cannot use the requested speech model (%@).", String(describing: model))
         case let .unsupportedLanguageCode(language):
-            return PichiLocalization.format("The selected speech model does not support meeting language %@. Choose a compatible model or change the meeting language.", String(describing: language))
+            return AppLocalization.format("The selected speech model does not support meeting language %@. Choose a compatible model or change the meeting language.", String(describing: language))
         case let .unsupportedFeature(feature):
-            return PichiLocalization.format("Meeting transcription does not support %@.", String(describing: feature))
+            return AppLocalization.format("Meeting transcription does not support %@.", String(describing: feature))
         case .unsupportedArchitecture:
             return AppBrand.text("The selected meeting model requires Apple Silicon.")
         }

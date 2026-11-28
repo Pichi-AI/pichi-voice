@@ -372,7 +372,7 @@ struct MeetingRecordingPillContent: View {
     }
 
     private var interfaceLanguage: PichiInterfaceLanguage {
-        PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? PichiLocalization.language
+        PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language
     }
 
     private var isRecordingActive: Bool {
@@ -431,7 +431,7 @@ struct MeetingRecordingPillContent: View {
         .background(self.compactSurface)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(self.coordinator.activeSession?.isLocalContentConcealed == true
-            ? PichiLocalization.text("recording.protection.concealed.title") : PichiLocalization.text("Show live captions"))
+            ? AppLocalization.text("recording.protection.concealed.title") : AppLocalization.text("Show live captions"))
         .accessibilityValue(self.mutePresentation.isMonitored
             ? self.mutePresentation.title(language: self.interfaceLanguage) : "")
         .accessibilityAction(named: "Show Captions") {

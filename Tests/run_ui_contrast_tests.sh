@@ -32,7 +32,7 @@ copy = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                '                        Button { self.copyToClipboard(entry.text) } label: {',
                '                        Menu {')
 explore = snippet('Sources/Fluid/UI/ReleaseHighlightsView.swift',
-                  '                Button(PichiLocalization.text(feature.action), systemImage: "arrow.up.right")',
+                  '                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right")',
                   '            }\n            .padding(.top, 18)')
 toast = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                 '                Text("Copied!")', '                    .padding()\n')
@@ -43,7 +43,7 @@ accessibility = snippet(settings, '                                    Button("O
                         '                                }\n\n                                self.instructionsBox(')
 backup = snippet(settings, '                Button(action: self.exportBackup) {',
                  '                Button(action: self.importBackup) {')
-updates = snippet(settings, '                Button(PichiLocalization.text(self.updateActionTitle)) {',
+updates = snippet(settings, '                Button(AppLocalization.text(self.updateActionTitle)) {',
                   '\n\n                if self.updater.availableUpdateVersion != nil {')
 update_title = declaration(Path(settings).read_text(), '    private var updateActionTitle:').replace('private ', '', 1)
 for control in [microphone, accessibility, backup]:
@@ -209,7 +209,7 @@ stats_share = snippet('Sources/Fluid/UI/StatsView.swift',
     '        }\n        .sheet(isPresented: self.$showShareSheet)')
 for contract in ['.fluidToolbarIcon()', '.accessibilityLabel("Share my stats")',
                  '.disabled(self.statsStore.snapshot == nil)',
-                 '.help(PichiLocalization.text("Make an image of your stats to post or send"))']:
+                 '.help(AppLocalization.text("Make an image of your stats to post or send"))']:
     assert contract in stats_share
 with Path(sys.argv[1]).open('a') as output:
     output.write(menu_reference)
@@ -481,7 +481,7 @@ assert 'MeetingSpeakerPalette.tintIndices(for: self.session.speakers)' in speake
 assert 'activeSpeakers' not in speaker_producer
 assert '.foregroundStyle(tint)' in assignment
 # Owner status copy may vary; participant colors still cannot branch on owner identity.
-owner_status_label = 'Text(PichiLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :'
+owner_status_label = 'Text(AppLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :'
 assert assignment.count('speaker.isLocalUser ?') == assignment.count(owner_status_label)
 with Path(sys.argv[1]).open('a') as output:
     # Reuse the complete participant sheet's inert Identifiable metadata.
@@ -725,7 +725,7 @@ last = '                            .settingsSearchTarget(.transcriptionPreviewL
 def caption_block(text):
     assert text.count(first) == text.count(last) == 1
     return text[text.index(first) + len(first):text.index(last)]
-pattern = re.compile(r'Text\((PichiLocalization\.text\("scale.more", defaultValue: "More"\)|"Less")\)\n(?:\s+\.[^\n]+\n)+')
+pattern = re.compile(r'Text\((AppLocalization\.text\("scale.more", defaultValue: "More"\)|"Less")\)\n(?:\s+\.[^\n]+\n)+')
 current_block = caption_block(settings_source)
 legacy_block = caption_block(old_source) if old_source else None
 current_caps = list(pattern.finditer(current_block))
@@ -787,7 +787,7 @@ PY
 
 python3 Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/ProfileTypes.swift"
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift \
     Sources/Fluid/Branding/BrandDistribution.swift \

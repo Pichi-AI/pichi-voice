@@ -13,17 +13,17 @@ enum AudioBufferConverter {
         var errorDescription: String? {
             switch self {
             case .invalidSourceFormat:
-                return PichiLocalization.text("Audio buffer has an invalid sample rate or channel count.")
+                return AppLocalization.text("Audio buffer has an invalid sample rate or channel count.")
             case .invalidTargetSampleRate:
-                return PichiLocalization.text("Target audio sample rate must be greater than zero.")
+                return AppLocalization.text("Target audio sample rate must be greater than zero.")
             case .inaccessibleChannelData:
-                return PichiLocalization.text("Could not access Float32 audio channel data.")
+                return AppLocalization.text("Could not access Float32 audio channel data.")
             case .targetFormatCreationFailed:
-                return PichiLocalization.text("Could not create the target mono audio format.")
+                return AppLocalization.text("Could not create the target mono audio format.")
             case .converterCreationFailed:
-                return PichiLocalization.text("Could not create an audio converter.")
+                return AppLocalization.text("Could not create an audio converter.")
             case .outputBufferAllocationFailed:
-                return PichiLocalization.text("Could not allocate the converted audio buffer.")
+                return AppLocalization.text("Could not allocate the converted audio buffer.")
             }
         }
     }

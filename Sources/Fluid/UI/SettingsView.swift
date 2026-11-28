@@ -363,8 +363,8 @@ struct SettingsView: View {
                                                     .padding(4)
                                             }
                                             .buttonStyle(.plain)
-                                            .accessibilityLabel(PichiLocalization.text(option.rawValue))
-                                            .help(PichiLocalization.text(option.rawValue))
+                                            .accessibilityLabel(AppLocalization.text(option.rawValue))
+                                            .help(AppLocalization.text(option.rawValue))
                                         }
 
                                         let isCustom = self.settings.customAccentColorHex != nil
@@ -393,8 +393,8 @@ struct SettingsView: View {
                                                 .padding(4)
                                         }
                                         .buttonStyle(.plain)
-                                        .accessibilityLabel(PichiLocalization.text("Custom"))
-                                        .help(PichiLocalization.text("Custom"))
+                                        .accessibilityLabel(AppLocalization.text("Custom"))
+                                        .help(AppLocalization.text("Custom"))
                                     }
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 4)
@@ -469,9 +469,9 @@ struct SettingsView: View {
                                 self.instructionsBox(
                                     title: "How to enable microphone access:",
                                     steps: self.asr.micStatus == .notDetermined
-                                        ? [PichiLocalization.text("Click **Grant Access** above"), PichiLocalization.text("Choose **Allow** in the system dialog")]
+                                        ? [AppLocalization.text("Click **Grant Access** above"), AppLocalization.text("Choose **Allow** in the system dialog")]
                                         : [
-                                            PichiLocalization.text("Click **Open Settings** above"),
+                                            AppLocalization.text("Click **Open Settings** above"),
                                             AppBrand.format("Find **%@** in the microphone list", self.appDisplayName),
                                             AppBrand.format("Toggle **%@ ON** to allow access", self.appDisplayName),
                                         ]
@@ -647,7 +647,7 @@ struct SettingsView: View {
                                                     iconColor: .secondary,
                                                     title: "Start / Stop Meeting",
                                                     description: self.settings.fluidMeetEnabled
-                                                        ? PichiLocalization.text("Choose sources, press again to record, or stop an active meeting")
+                                                        ? AppLocalization.text("Choose sources, press again to record, or stop an active meeting")
                                                         : AppBrand.text("Enable FluidMeet in FluidMeet Settings to use this shortcut")
                                                 ),
                                                 shortcut: self.settings.meetingRecordingHotkeyShortcut,
@@ -679,16 +679,16 @@ struct SettingsView: View {
                                                 Text("Activation Mode")
                                                     .font(self.theme.typography.bodyStrong)
                                                     .foregroundStyle(self.settingsTitleText)
-                                                Text(PichiLocalization.text(self.hotkeyMode.description))
+                                                Text(AppLocalization.text(self.hotkeyMode.description))
                                                     .font(self.theme.typography.bodySmall)
                                                     .foregroundStyle(self.settingsSecondaryText)
                                                     .fixedSize(horizontal: false, vertical: true)
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                                            FluidDropdownPicker("Activation mode", selectedTitle: PichiLocalization.text(self.hotkeyMode.displayName), selection: self.$hotkeyMode) {
+                                            FluidDropdownPicker("Activation mode", selectedTitle: AppLocalization.text(self.hotkeyMode.displayName), selection: self.$hotkeyMode) {
                                                 ForEach(HotkeyActivationMode.allCases) { mode in
-                                                    Text(PichiLocalization.text(mode.displayName)).tag(mode)
+                                                    Text(AppLocalization.text(mode.displayName)).tag(mode)
                                                 }
                                             }
                                             .fluidDropdownStyle()
@@ -714,7 +714,7 @@ struct SettingsView: View {
 
                                             Spacer()
 
-                                            FluidDropdownPicker("Transcription sound", selectedTitle: PichiLocalization.text(SettingsStore.shared.transcriptionStartSound.displayName), selection: Binding(
+                                            FluidDropdownPicker("Transcription sound", selectedTitle: AppLocalization.text(SettingsStore.shared.transcriptionStartSound.displayName), selection: Binding(
                                                 get: { SettingsStore.shared.transcriptionStartSound },
                                                 set: { newValue in
                                                     SettingsStore.shared.transcriptionStartSound = newValue
@@ -722,7 +722,7 @@ struct SettingsView: View {
                                                 }
                                             )) {
                                                 ForEach(SettingsStore.TranscriptionStartSound.allCases) { option in
-                                                    Text(PichiLocalization.text(option.displayName)).tag(option)
+                                                    Text(AppLocalization.text(option.displayName)).tag(option)
                                                 }
                                             }
                                             .fluidDropdownStyle()
@@ -786,19 +786,19 @@ struct SettingsView: View {
                                                 Text("Text Insertion Mode")
                                                     .font(self.theme.typography.bodyStrong)
                                                     .foregroundStyle(self.settingsTitleText)
-                                                Text(PichiLocalization.text(SettingsStore.shared.textInsertionMode.description))
+                                                Text(AppLocalization.text(SettingsStore.shared.textInsertionMode.description))
                                                     .font(self.theme.typography.bodySmall)
                                                     .foregroundStyle(self.settingsSecondaryText)
                                                     .fixedSize(horizontal: false, vertical: true)
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                                            FluidDropdownPicker("Text insertion", selectedTitle: PichiLocalization.text(SettingsStore.shared.textInsertionMode.displayName), selection: Binding(
+                                            FluidDropdownPicker("Text insertion", selectedTitle: AppLocalization.text(SettingsStore.shared.textInsertionMode.displayName), selection: Binding(
                                                 get: { SettingsStore.shared.textInsertionMode },
                                                 set: { SettingsStore.shared.textInsertionMode = $0 }
                                             )) {
                                                 ForEach(SettingsStore.TextInsertionMode.allCases) { mode in
-                                                    Text(PichiLocalization.text(mode.displayName)).tag(mode)
+                                                    Text(AppLocalization.text(mode.displayName)).tag(mode)
                                                 }
                                             }
                                             .fluidDropdownStyle()
@@ -943,8 +943,8 @@ struct SettingsView: View {
                                 self.instructionsBox(
                                     title: "Follow these steps to enable Accessibility:",
                                     steps: [
-                                        PichiLocalization.text("Click **Open Accessibility Settings** above"),
-                                        PichiLocalization.text("In the Accessibility window, click the **+ button**"),
+                                        AppLocalization.text("Click **Open Accessibility Settings** above"),
+                                        AppLocalization.text("In the Accessibility window, click the **+ button**"),
                                         AppBrand.format("Select **%@**; use **Reveal in Finder** below if needed", self.appDisplayName),
                                         AppBrand.format("Click **Open**, then toggle **%@ ON** in the list", self.appDisplayName),
                                     ],
@@ -1151,7 +1151,7 @@ struct SettingsView: View {
                                 Spacer()
                                 FluidDropdownPicker(
                                     "Output device",
-                                    selectedTitle: self.outputDevices.first(where: { $0.uid == self.selectedOutputUID }).map { Self.outputDeviceDisplayName($0.name, isSystemDefault: $0.name == self.cachedDefaultOutputName) } ?? PichiLocalization.text("Loading..."),
+                                    selectedTitle: self.outputDevices.first(where: { $0.uid == self.selectedOutputUID }).map { Self.outputDeviceDisplayName($0.name, isSystemDefault: $0.name == self.cachedDefaultOutputName) } ?? AppLocalization.text("Loading..."),
                                     selection: self.$selectedOutputUID
                                 ) {
                                     // Handle empty state gracefully
@@ -1240,9 +1240,9 @@ struct SettingsView: View {
                                 Spacer()
 
                                 if self.settings.overlayPosition == .bottom {
-                                    FluidDropdownPicker("Overlay size", selectedTitle: PichiLocalization.text(self.settings.overlaySize.displayName), selection: self.$settings.overlaySize) {
+                                    FluidDropdownPicker("Overlay size", selectedTitle: AppLocalization.text(self.settings.overlaySize.displayName), selection: self.$settings.overlaySize) {
                                         ForEach(SettingsStore.OverlaySize.allCases, id: \.self) { size in
-                                            Text(PichiLocalization.text(size.displayName)).tag(size)
+                                            Text(AppLocalization.text(size.displayName)).tag(size)
                                         }
                                     }
                                     .fluidDropdownStyle()
@@ -1250,11 +1250,11 @@ struct SettingsView: View {
                                 } else {
                                     FluidDropdownPicker(
                                         "Notch presentation",
-                                        selectedTitle: PichiLocalization.text(self.settings.notchPresentationMode.displayName),
+                                        selectedTitle: AppLocalization.text(self.settings.notchPresentationMode.displayName),
                                         selection: self.$settings.notchPresentationMode
                                     ) {
                                         ForEach(SettingsStore.NotchPresentationMode.allCases, id: \.self) { mode in
-                                            Text(PichiLocalization.text(mode.displayName)).tag(mode)
+                                            Text(AppLocalization.text(mode.displayName)).tag(mode)
                                         }
                                     }
                                     .fluidDropdownStyle()
@@ -1356,9 +1356,9 @@ struct SettingsView: View {
 
                                 Spacer()
 
-                                FluidDropdownPicker("Overlay position", selectedTitle: PichiLocalization.text(self.settings.overlayPosition.displayName), selection: self.$settings.overlayPosition) {
+                                FluidDropdownPicker("Overlay position", selectedTitle: AppLocalization.text(self.settings.overlayPosition.displayName), selection: self.$settings.overlayPosition) {
                                     ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
-                                        Text(PichiLocalization.text(position.displayName)).tag(position)
+                                        Text(AppLocalization.text(position.displayName)).tag(position)
                                     }
                                 }
                                 .fluidDropdownStyle()
@@ -1390,7 +1390,7 @@ struct SettingsView: View {
                             .settingsSearchTarget(.overlaySensitivity)
 
                             HStack(spacing: 10) {
-                                Text(PichiLocalization.text("scale.more", defaultValue: "More"))
+                                Text(AppLocalization.text("scale.more", defaultValue: "More"))
                                     .font(.fluidSystem(.caption))
                                     .foregroundStyle(self.settingsSecondaryText)
                                     .lineLimit(1)
@@ -1451,7 +1451,7 @@ struct SettingsView: View {
                                     )
                                     .controlSize(.regular)
 
-                                    Text(PichiLocalization.text("scale.more", defaultValue: "More"))
+                                    Text(AppLocalization.text("scale.more", defaultValue: "More"))
                                         .font(.fluidSystem(.caption))
                                         .foregroundStyle(self.settingsSecondaryText)
                                         .lineLimit(1)
@@ -1589,7 +1589,7 @@ struct SettingsView: View {
                 if !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty {
                     ThemedCard(style: .standard) {
                         VStack(alignment: .leading, spacing: 16) {
-                            Label(PichiLocalization.text("On-screen context"), systemImage: "sparkles")
+                            Label(AppLocalization.text("On-screen context"), systemImage: "sparkles")
                                 .font(.fluidSystem(.headline))
                             DictationScreenContextSettings(settings: self.settings, isBusy: self.asr.isRunningOrStarting)
                         }
@@ -1685,16 +1685,16 @@ struct SettingsView: View {
             let document = try BackupService.shared.decode(data)
 
             let formatter = DateFormatter()
-            formatter.locale = PichiLocalization.locale
+            formatter.locale = AppLocalization.locale
             formatter.dateStyle = .medium
             formatter.timeStyle = .short
 
             let confirm = NSAlert()
-            confirm.messageText = PichiLocalization.text("Import this backup?")
-            confirm.informativeText = PichiLocalization.format("This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed.", formatter.string(from: document.exportedAt))
+            confirm.messageText = AppLocalization.text("Import this backup?")
+            confirm.informativeText = AppLocalization.format("This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed.", formatter.string(from: document.exportedAt))
             confirm.alertStyle = .warning
-            confirm.addButton(withTitle: PichiLocalization.text("Import"))
-            confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+            confirm.addButton(withTitle: AppLocalization.text("Import"))
+            confirm.addButton(withTitle: AppLocalization.text("Cancel"))
 
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
@@ -1703,7 +1703,7 @@ struct SettingsView: View {
 
             self.presentInfoAlert(
                 title: "Backup Imported",
-                message: PichiLocalization.text("Your settings, prompt profiles, and stats were restored successfully.")
+                message: AppLocalization.text("Your settings, prompt profiles, and stats were restored successfully.")
             )
         } catch {
             self.presentErrorAlert(
@@ -1730,7 +1730,7 @@ struct SettingsView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: ".")
         guard let value = Double(normalized), value > 0 else {
-            self.presentErrorAlert(title: "Invalid Budget", message: PichiLocalization.text("Enter a positive number of GB."))
+            self.presentErrorAlert(title: "Invalid Budget", message: AppLocalization.text("Enter a positive number of GB."))
             self.refreshAudioHistoryUsage()
             return
         }
@@ -1739,11 +1739,11 @@ struct SettingsView: View {
         let newBudgetBytes = DictationAudioHistoryStore.bytes(forGigabytes: newBudget)
         if self.audioHistoryUsageBytes > newBudgetBytes {
             let confirm = NSAlert()
-            confirm.messageText = PichiLocalization.text("Prune saved audio?")
-            confirm.informativeText = PichiLocalization.format("This budget is below current audio usage. %@ will delete the oldest saved audio first and keep transcript history.", AppBrand.appName)
+            confirm.messageText = AppLocalization.text("Prune saved audio?")
+            confirm.informativeText = AppLocalization.format("This budget is below current audio usage. %@ will delete the oldest saved audio first and keep transcript history.", AppBrand.appName)
             confirm.alertStyle = .warning
-            confirm.addButton(withTitle: PichiLocalization.text("Apply and Prune"))
-            confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+            confirm.addButton(withTitle: AppLocalization.text("Apply and Prune"))
+            confirm.addButton(withTitle: AppLocalization.text("Cancel"))
             guard confirm.runModal() == .alertFirstButtonReturn else {
                 self.refreshAudioHistoryUsage()
                 return
@@ -1759,23 +1759,23 @@ struct SettingsView: View {
             guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
             self.refreshAudioHistoryUsage()
             if pruned > 0 {
-                self.presentInfoAlert(title: "Audio Pruned", message: PichiLocalization.format("Deleted oldest saved audio from %lld history entries.", Int64(pruned)))
+                self.presentInfoAlert(title: "Audio Pruned", message: AppLocalization.format("Deleted oldest saved audio from %lld history entries.", Int64(pruned)))
             }
         }
     }
 
     private func deleteSavedAudio() {
         let confirm = NSAlert()
-        confirm.messageText = PichiLocalization.text("Delete saved audio?")
-        confirm.informativeText = PichiLocalization.text("This removes saved dictation audio only. Transcript history stays intact.")
+        confirm.messageText = AppLocalization.text("Delete saved audio?")
+        confirm.informativeText = AppLocalization.text("This removes saved dictation audio only. Transcript history stays intact.")
         confirm.alertStyle = .warning
-        confirm.addButton(withTitle: PichiLocalization.text("Delete Audio"))
-        confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+        confirm.addButton(withTitle: AppLocalization.text("Delete Audio"))
+        confirm.addButton(withTitle: AppLocalization.text("Cancel"))
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
         let removed = TranscriptionHistoryStore.shared.deleteAllSavedAudio()
         self.refreshAudioHistoryUsage()
-        self.presentInfoAlert(title: "Audio Deleted", message: PichiLocalization.format("Removed audio from %lld history entries.", Int64(removed)))
+        self.presentInfoAlert(title: "Audio Deleted", message: AppLocalization.format("Removed audio from %lld history entries.", Int64(removed)))
     }
 
     private func exportAudioZip() {
@@ -1796,7 +1796,7 @@ struct SettingsView: View {
                 entries: TranscriptionHistoryStore.shared.entries,
                 to: url
             )
-            self.presentInfoAlert(title: "Audio Export Saved", message: PichiLocalization.format("Saved your dictation audio export to:\n%@", url.path))
+            self.presentInfoAlert(title: "Audio Export Saved", message: AppLocalization.format("Saved your dictation audio export to:\n%@", url.path))
         } catch {
             self.presentErrorAlert(title: "Audio Export Failed", message: error.localizedDescription)
         }
@@ -1804,19 +1804,19 @@ struct SettingsView: View {
 
     private func presentInfoAlert(title: String, message: String) {
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text(title)
+        alert.messageText = AppLocalization.text(title)
         alert.informativeText = message
         alert.alertStyle = .informational
-        alert.addButton(withTitle: PichiLocalization.text("OK"))
+        alert.addButton(withTitle: AppLocalization.text("OK"))
         alert.runModal()
     }
 
     private func presentErrorAlert(title: String, message: String) {
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text(title)
+        alert.messageText = AppLocalization.text(title)
         alert.informativeText = message
         alert.alertStyle = .critical
-        alert.addButton(withTitle: PichiLocalization.text("OK"))
+        alert.addButton(withTitle: AppLocalization.text("OK"))
         alert.runModal()
     }
 
@@ -1837,11 +1837,11 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(PichiLocalization.text(title))
+                    Text(AppLocalization.text(title))
                         .font(self.theme.typography.bodyStrong)
                         .foregroundStyle(self.settingsTitleText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(PichiLocalization.text(description))
+                    Text(AppLocalization.text(description))
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.settingsSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1853,11 +1853,11 @@ struct SettingsView: View {
                     .toggleStyle(.switch)
                     .tint(self.theme.palette.accent)
                     .labelsHidden()
-                    .accessibilityLabel(PichiLocalization.text(title))
+                    .accessibilityLabel(AppLocalization.text(title))
             }
 
             if let footnote = footnote {
-                Text(PichiLocalization.text(footnote))
+                Text(AppLocalization.text(footnote))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.settingsSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2000,10 +2000,10 @@ struct SettingsView: View {
     ) -> some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(self.settingsTitleText)
-                Text(PichiLocalization.text(description))
+                Text(AppLocalization.text(description))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.settingsSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2027,7 +2027,7 @@ struct SettingsView: View {
                 Image(systemName: "info.circle.fill")
                     .foregroundStyle(warningStyle ? self.theme.palette.warning : self.theme.palette.accentText)
                     .font(.fluidSystem(.caption))
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(self.settingsTitleText)
             }
@@ -2056,7 +2056,7 @@ struct SettingsView: View {
 
     /// Append owned interface copy without translating or rewriting a CoreAudio device name.
     private static func outputDeviceDisplayName(_ name: String, isSystemDefault: Bool) -> String {
-        isSystemDefault ? PichiLocalization.format("%@ (System Default)", name) : name
+        isSystemDefault ? AppLocalization.format("%@ (System Default)", name) : name
     }
 
     private func primaryDictationShortcutsList() -> some View {
@@ -2130,8 +2130,8 @@ private extension SettingsView {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon).foregroundStyle(self.theme.palette.readableText(color)).frame(width: 20).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(PichiLocalization.text(title)).font(self.theme.typography.bodyStrong).foregroundStyle(self.settingsTitleText)
-                Text(PichiLocalization.text(description)).font(self.theme.typography.bodySmall).foregroundStyle(self.settingsSecondaryText)
+                Text(AppLocalization.text(title)).font(self.theme.typography.bodyStrong).foregroundStyle(self.settingsTitleText)
+                Text(AppLocalization.text(description)).font(self.theme.typography.bodySmall).foregroundStyle(self.settingsSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -2531,7 +2531,7 @@ private extension SettingsView {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Priority \(rank), \(entry.name)")
-        .accessibilityValue(isActive ? PichiLocalization.text("microphone.active", defaultValue: "Active") : PichiLocalization.text(isAvailable ? "Available" : "Unavailable"))
+        .accessibilityValue(isActive ? AppLocalization.text("microphone.active", defaultValue: "Active") : AppLocalization.text(isAvailable ? "Available" : "Unavailable"))
         .accessibilityAction(named: "Move up") {
             guard self.isMicrophonePriorityEditingDisabled == false, rank > 1 else { return }
             self.settings.moveMicrophonePriority(uid: entry.uid, by: -1)
@@ -2935,11 +2935,11 @@ private struct DictionarySuggestionsSettingsRow: View {
 
                     FluidDropdownPicker(
                         "Ask after",
-                        selectedTitle: PichiLocalization.text(self.settings.automaticDictionarySuggestionFrequency.displayName),
+                        selectedTitle: AppLocalization.text(self.settings.automaticDictionarySuggestionFrequency.displayName),
                         selection: self.$settings.automaticDictionarySuggestionFrequency
                     ) {
                         ForEach(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases) { frequency in
-                            Text(PichiLocalization.text(frequency.displayName)).tag(frequency)
+                            Text(AppLocalization.text(frequency.displayName)).tag(frequency)
                         }
                     }
                     .fluidDropdownStyle()
@@ -2985,8 +2985,8 @@ struct AnalyticsConfirmationView: View {
     @Environment(\.theme) private var theme
 
     private var contactInfoText: AttributedString {
-        var text = AttributedString(PichiLocalization.text("For privacy questions, contact our support team."))
-        if let range = text.range(of: PichiLocalization.text("support team")) {
+        var text = AttributedString(AppLocalization.text("For privacy questions, contact our support team."))
+        if let range = text.range(of: AppLocalization.text("support team")) {
             text[range].link = AppBrand.supportURL
             text[range].foregroundColor = self.theme.palette.accentText
         }
@@ -3132,7 +3132,7 @@ private extension SettingsView {
 
     private var installedVersionLabel: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(PichiLocalization.format("Version %@", self.currentAppVersion))
+            Text(AppLocalization.format("Version %@", self.currentAppVersion))
                 .font(self.theme.typography.bodyStrong)
                 .foregroundStyle(self.settingsTitleText)
                 .textSelection(.enabled)
@@ -3145,14 +3145,14 @@ private extension SettingsView {
 
     private var lastUpdateCheckLabel: String {
         self.settings.lastUpdateCheckDate.map {
-            PichiLocalization.format("Checked %@", $0.formatted(.dateTime.locale(PichiLocalization.locale).month(.abbreviated).day().hour().minute()))
-        } ?? PichiLocalization.text("Not checked yet")
+            AppLocalization.format("Checked %@", $0.formatted(.dateTime.locale(AppLocalization.locale).month(.abbreviated).day().hour().minute()))
+        } ?? AppLocalization.text("Not checked yet")
     }
 
     private var updateActions: some View {
         FluidGlassControlGroup {
             HStack(spacing: 8) {
-                Button(PichiLocalization.text(self.updateActionTitle)) {
+                Button(AppLocalization.text(self.updateActionTitle)) {
                     if self.updater.availableUpdateVersion != nil {
                         self.updater.showAvailableUpdate()
                     } else {
@@ -3193,11 +3193,11 @@ private extension SettingsView {
         } else if self.updater.isCheckingForUpdates || self.updater.isUpdateInProgress {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(PichiLocalization.text(self.updater.isUpdateInProgress ? "Installing an update…" : "Checking for updates…"))
+                Text(AppLocalization.text(self.updater.isUpdateInProgress ? "Installing an update…" : "Checking for updates…"))
                     .font(self.theme.typography.bodySmall)
             }
         } else if let version = self.updater.availableUpdateVersion {
-            Label(PichiLocalization.format("Version %@ is available", version), systemImage: "arrow.down.circle")
+            Label(AppLocalization.format("Version %@ is available", version), systemImage: "arrow.down.circle")
                 .font(self.theme.typography.bodySmallStrong)
                 .foregroundStyle(self.theme.palette.accentText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3228,7 +3228,7 @@ private extension SettingsView {
 
     private var rollbackControls: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            FluidManagementRow(title: PichiLocalization.text("Roll back"), detail: AppBrand.text("Choose an earlier version. FluidVoice will restart.")) {
+            FluidManagementRow(title: AppLocalization.text("Roll back"), detail: AppBrand.text("Choose an earlier version. FluidVoice will restart.")) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     FluidDropdownPicker(
                         "Rollback version",
@@ -3237,7 +3237,7 @@ private extension SettingsView {
                     ) {
                         Text("Choose a version").tag("")
                         if !self.rollbackVersion.isEmpty {
-                            Text(PichiLocalization.format("%@ · Saved on this Mac", self.rollbackVersion)).tag("local")
+                            Text(AppLocalization.format("%@ · Saved on this Mac", self.rollbackVersion)).tag("local")
                         }
                         ForEach(self.rollbackOptions, id: \.version) { option in
                             Text(option.displayVersion).tag(option.version)
@@ -3245,7 +3245,7 @@ private extension SettingsView {
                     }
                     .fluidDropdownStyle()
                     .disabled(self.isRollingBack || self.updater.isUpdateInProgress)
-                    Button(PichiLocalization.text(self.isRollingBack ? "Rolling Back…" : "Roll Back")) {
+                    Button(AppLocalization.text(self.isRollingBack ? "Rolling Back…" : "Roll Back")) {
                         self.restorePreviousVersion()
                     }
                     .fluidGlassAction()
@@ -3274,8 +3274,8 @@ private extension SettingsView {
     }
 
     private var selectedRollbackTitle: String {
-        if self.selectedRollbackVersion == "local" { return PichiLocalization.format("%@ · Saved on this Mac", self.rollbackVersion) }
-        return self.selectedRollbackVersion.isEmpty ? PichiLocalization.text("Choose a version") : (self.rollbackOptions.first { $0.version == self.selectedRollbackVersion }?.displayVersion ?? self.selectedRollbackVersion)
+        if self.selectedRollbackVersion == "local" { return AppLocalization.format("%@ · Saved on this Mac", self.rollbackVersion) }
+        return self.selectedRollbackVersion.isEmpty ? AppLocalization.text("Choose a version") : (self.rollbackOptions.first { $0.version == self.selectedRollbackVersion }?.displayVersion ?? self.selectedRollbackVersion)
     }
 
     private func loadRollbackVersions() async {
@@ -3298,8 +3298,8 @@ private extension SettingsView {
             self.rollbackVersionsLoaded = true
         } catch {
             self.rollbackVersionsError = self.rollbackVersion.isEmpty
-                ? PichiLocalization.text("Couldn't load versions. Check your connection and try again.")
-                : PichiLocalization.text("Couldn't load online versions. Your saved version is still available.")
+                ? AppLocalization.text("Couldn't load versions. Check your connection and try again.")
+                : AppLocalization.text("Couldn't load online versions. Your saved version is still available.")
         }
     }
 
@@ -3311,11 +3311,11 @@ private extension SettingsView {
         guard !targetVersion.isEmpty else { return }
         let infoText = useLocalBackup ? targetVersion : self.selectedRollbackTitle
         let confirm = NSAlert()
-        confirm.messageText = PichiLocalization.format("Roll back to %@?", infoText)
+        confirm.messageText = AppLocalization.format("Roll back to %@?", infoText)
         confirm.informativeText = AppBrand.text("This will restore a previous app version and relaunch FluidVoice.")
         confirm.alertStyle = .warning
-        confirm.addButton(withTitle: PichiLocalization.text("Roll Back"))
-        confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+        confirm.addButton(withTitle: AppLocalization.text("Roll Back"))
+        confirm.addButton(withTitle: AppLocalization.text("Cancel"))
 
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
@@ -3335,11 +3335,11 @@ private extension SettingsView {
                 }
                 await MainActor.run {
                     let success = NSAlert()
-                    success.messageText = PichiLocalization.text("Rollback Successful")
+                    success.messageText = AppLocalization.text("Rollback Successful")
                     success.informativeText = AppBrand.format("Rolled back to %@. FluidVoice will relaunch shortly.", infoText)
                     success.alertStyle = .informational
-                    success.addButton(withTitle: PichiLocalization.text("Report Bug"))
-                    success.addButton(withTitle: PichiLocalization.text("OK"))
+                    success.addButton(withTitle: AppLocalization.text("Report Bug"))
+                    success.addButton(withTitle: AppLocalization.text("OK"))
                     let response = success.runModal()
                     if response == .alertFirstButtonReturn {
                         self.openIssueReportingPage()
@@ -3348,10 +3348,10 @@ private extension SettingsView {
             } catch {
                 await MainActor.run {
                     let fail = NSAlert()
-                    fail.messageText = PichiLocalization.text("Rollback Failed")
+                    fail.messageText = AppLocalization.text("Rollback Failed")
                     fail.informativeText = error.localizedDescription
                     fail.alertStyle = .critical
-                    fail.addButton(withTitle: PichiLocalization.text("OK"))
+                    fail.addButton(withTitle: AppLocalization.text("OK"))
                     fail.runModal()
                     self.refreshRollbackState()
                 }
@@ -3407,7 +3407,7 @@ private struct LegacyHistoryRecoveryControls: View {
                     .font(self.theme.typography.bodyStrong)
                 Text("Older history needs recovery. Your recordings are being kept, even above the storage budget.")
                     .font(self.theme.typography.bodySmall)
-                Button(PichiLocalization.text(self.isRecovering ? "Saving recovery copy…" : "Review recovery options…"), action: self.reviewRecovery)
+                Button(AppLocalization.text(self.isRecovering ? "Saving recovery copy…" : "Review recovery options…"), action: self.reviewRecovery)
                     .fluidOutlinedButton()
                     .disabled(self.isRecovering)
             }
@@ -3422,15 +3422,15 @@ private struct LegacyHistoryRecoveryControls: View {
         guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
         let history = self.history
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text("Resume audio cleanup?")
-        alert.informativeText = PichiLocalization.text("""
+        alert.messageText = AppLocalization.text("Resume audio cleanup?")
+        alert.informativeText = AppLocalization.text("""
         Restart the app first to import any readable older history. If this warning remains, save the unresolved older history and all saved audio to a recovery folder and resume cleanup.
 
         Saved transcripts stay intact. Cleanup may remove older audio from the app, but the recovery copy keeps every saved recording and stays outside your audio budget.
         """)
         alert.alertStyle = .warning
-        alert.addButton(withTitle: PichiLocalization.text("Cancel"))
-        alert.addButton(withTitle: PichiLocalization.text("Save Recovery Copy and Resume"))
+        alert.addButton(withTitle: AppLocalization.text("Cancel"))
+        alert.addButton(withTitle: AppLocalization.text("Save Recovery Copy and Resume"))
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         self.isRecovering = true
         Task { @MainActor in
@@ -3443,7 +3443,7 @@ private struct LegacyHistoryRecoveryControls: View {
             } catch {
                 guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
                 let failure = NSAlert()
-                failure.messageText = PichiLocalization.text("Audio cleanup remains paused")
+                failure.messageText = AppLocalization.text("Audio cleanup remains paused")
                 failure.informativeText = error.localizedDescription
                 failure.runModal()
             }

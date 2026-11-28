@@ -16,29 +16,29 @@ struct BrandSettingsSection: View {
                 Text("Appearance").font(self.theme.typography.bodyStrong)
                 Spacer()
                 AppSegmentedPicker(title: "Theme", options: SettingsStore.ThemePreference.allCases.map {
-                    (value: $0, title: PichiLocalization.text($0.displayName, locale: self.interfaceLocale))
+                    (value: $0, title: AppLocalization.text($0.displayName, locale: self.interfaceLocale))
                 }, selection: Binding(get: { self.settings.themePreference }, set: { self.settings.themePreference = $0 }))
                 .frame(width: 240)
             }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(PichiLocalization.text("Brand package")).font(self.theme.typography.bodyStrong)
+                    Text(AppLocalization.text("Brand package")).font(self.theme.typography.bodyStrong)
                     Text(AppBrand.appName).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
                 }
                 Spacer()
                 if self.importing { ProgressView().controlSize(.small) }
-                Button(PichiLocalization.text("Import brand"), action: self.importPackage).controlSize(.small)
-                Button(PichiLocalization.text("Export brand"), action: self.exportPackage).controlSize(.small)
+                Button(AppLocalization.text("Import brand"), action: self.importPackage).controlSize(.small)
+                Button(AppLocalization.text("Export brand"), action: self.exportPackage).controlSize(.small)
                 Button("Import logo", action: self.importLogo).controlSize(.small)
                 Button("Reset", action: self.reset).controlSize(.small)
             }
             .disabled(self.importing)
-            Text(PichiLocalization.text("One JSON file contains names, logos, light and dark palettes, style and links. Import applies them immediately. Installation identity and network policy belong to the signed distribution."))
+            Text(AppLocalization.text("One JSON file contains names, logos, light and dark palettes, style and links. Import applies them immediately. Installation identity and network policy belong to the signed distribution."))
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
             if let errorMessage {
-                Text(PichiLocalization.text(errorMessage)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                Text(AppLocalization.text(errorMessage)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
             }
         }
     }

@@ -23,16 +23,16 @@ struct MobileSensitiveDictionarySettings: View {
                     MobileSensitiveBusinessGroupSettings(group: group)
                 } label: {
                     VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
-                        Text(PichiLocalization.text(group.titleKey))
-                        Text(PichiLocalization.text(settings.sensitiveBusinessGroupIDs.contains(group.id) ? "Enabled" : "Off"))
+                        Text(AppLocalization.text(group.titleKey))
+                        Text(AppLocalization.text(settings.sensitiveBusinessGroupIDs.contains(group.id) ? "Enabled" : "Off"))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                 }.accessibilityIdentifier("privacy.groups.\(group.id)")
             }
         } header: {
-            Text(PichiLocalization.text("Expression groups"))
+            Text(AppLocalization.text("Expression groups"))
         } footer: {
-            MobileSettingsFooter(PichiLocalization.text("Choose expression groups for text cleanup. Supported topics also clean related sentences on this device. Review before sharing."))
+            MobileSettingsFooter(AppLocalization.text("Choose expression groups for text cleanup. Supported topics also clean related sentences on this device. Review before sharing."))
         }
     }
 
@@ -50,9 +50,9 @@ struct MobileSensitiveDictionarySettings: View {
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("privacy.dictionary.entry.\(entry.id)")
                         .swipeActions {
-                            Button(PichiLocalization.text("Delete"), role: .destructive) {
+                            Button(AppLocalization.text("Delete"), role: .destructive) {
                                 do { try mutationSettings.removeSensitiveDataDictionaryPhrase(id: entry.id); settings.objectWillChange.send() }
-                                catch { self.error = PichiLocalization.text("Could not update the private dictionary.") }
+                                catch { self.error = AppLocalization.text("Could not update the private dictionary.") }
                             }.accessibilityIdentifier("privacy.dictionary.delete")
                         }
                 }
@@ -61,7 +61,7 @@ struct MobileSensitiveDictionarySettings: View {
                 editor(draft)
             } else {
                 Button { error = nil; edit = .init(entry: nil) } label: {
-                    Label(PichiLocalization.text("Add word or phrase"), systemImage: "plus")
+                    Label(AppLocalization.text("Add word or phrase"), systemImage: "plus")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         .foregroundStyle(theme.palette.accentText)
                 }.buttonStyle(.plain).accessibilityIdentifier("privacy.dictionary.add")
@@ -69,9 +69,9 @@ struct MobileSensitiveDictionarySettings: View {
             if let error { Text(error).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
                 .accessibilityIdentifier("privacy.dictionary.error") }
         } header: {
-            Text(PichiLocalization.text("Words and phrases for cleanup"))
+            Text(AppLocalization.text("Words and phrases for cleanup"))
         } footer: {
-            MobileSettingsFooter(PichiLocalization.text("Words and their Russian forms are cleaned from new transcripts when data cleanup is enabled. Recognized topics also clean related sentences. Everything runs on this device."))
+            MobileSettingsFooter(AppLocalization.text("Words and their Russian forms are cleaned from new transcripts when data cleanup is enabled. Recognized topics also clean related sentences. Everything runs on this device."))
         }
     }
 
@@ -108,7 +108,7 @@ private struct MobileSensitiveDictionaryInlineEditor: View {
             if let error { Text(error).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
                 .accessibilityIdentifier("privacy.dictionary.error") }
             HStack(spacing: theme.metrics.spacing.xs) {
-                TextField(PichiLocalization.text("Word or phrase"), text: $phrase)
+                TextField(AppLocalization.text("Word or phrase"), text: $phrase)
                     .font(theme.typography.body)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($focused).submitLabel(.done)
@@ -119,13 +119,13 @@ private struct MobileSensitiveDictionaryInlineEditor: View {
                     Image(systemName: "checkmark.circle.fill").imageScale(.large)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(canSave ? theme.palette.accentText : theme.palette.secondaryText)
-                    .disabled(!canSave).accessibilityLabel(PichiLocalization.text("Save"))
+                    .disabled(!canSave).accessibilityLabel(AppLocalization.text("Save"))
                     .accessibilityIdentifier("privacy.dictionary.save")
                 Button { focused = false; cancel() } label: {
                     Image(systemName: "xmark.circle").imageScale(.large)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(theme.palette.secondaryText)
-                    .accessibilityLabel(PichiLocalization.text("Cancel"))
+                    .accessibilityLabel(AppLocalization.text("Cancel"))
                     .accessibilityIdentifier("privacy.dictionary.cancel")
             }
         }.accessibilityElement(children: .contain)
@@ -148,10 +148,10 @@ private struct MobileSensitiveDictionaryInlineEditor: View {
             focused = false
             saved()
         } catch SensitiveDataDictionaryError.duplicatePhrase {
-            self.error = PichiLocalization.text("Already in Dictionary")
+            self.error = AppLocalization.text("Already in Dictionary")
             focused = true
         } catch {
-            self.error = PichiLocalization.text("Use a unique phrase of up to 16 words and 256 characters. The dictionary can contain up to 128 entries.")
+            self.error = AppLocalization.text("Use a unique phrase of up to 16 words and 256 characters. The dictionary can contain up to 128 entries.")
             focused = true
         }
     }
@@ -169,39 +169,39 @@ private struct MobileSensitiveBusinessGroupSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle(PichiLocalization.text("Clean this group's expressions"), isOn: Binding(
+                Toggle(AppLocalization.text("Clean this group's expressions"), isOn: Binding(
                     get: { settings.sensitiveBusinessGroupIDs.contains(group.id) },
                     set: { enabled in
                         do { try mutationSettings.setSensitiveBusinessGroup(id: group.id, enabled: enabled); settings.objectWillChange.send(); self.error = nil }
-                        catch { self.error = PichiLocalization.text("Could not update privacy rules. The existing rules were kept.") }
+                        catch { self.error = AppLocalization.text("Could not update privacy rules. The existing rules were kept.") }
                     }))
                     .accessibilityIdentifier("privacy.groups.\(group.id).enabled")
                 if let error { Text(error).font(theme.typography.caption).foregroundStyle(theme.palette.warning) }
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text(group.descriptionKey))
+                MobileSettingsFooter(AppLocalization.text(group.descriptionKey))
             }
             Section {
                 Button { editingExpressions = true } label: {
-                    Label(PichiLocalization.text("Edit expressions"), systemImage: "pencil")
+                    Label(AppLocalization.text("Edit expressions"), systemImage: "pencil")
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("privacy.groups.\(group.id).edit")
                 ForEach(settings.sensitiveBusinessGroupTerms(id: group.id), id: \.self) { term in
                     Text(term).textSelection(.enabled)
                 }
             } header: {
-                Text(PichiLocalization.text("Expressions for cleanup"))
+                Text(AppLocalization.text("Expressions for cleanup"))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("The listed expressions and their Russian forms are cleaned from text, including quotations, denials and training examples."))
+                MobileSettingsFooter(AppLocalization.text("The listed expressions and their Russian forms are cleaned from text, including quotations, denials and training examples."))
             }
             Section {
                 ForEach(group.contextualExamples, id: \.self) { example in Text(example).textSelection(.enabled) }
             } header: {
-                Text(PichiLocalization.text("Examples that need context"))
+                Text(AppLocalization.text("Examples that need context"))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("These examples explain the context. Supported groups clean related sentences automatically. Other groups clean the listed expressions and their word forms."))
+                MobileSettingsFooter(AppLocalization.text("These examples explain the context. Supported groups clean related sentences automatically. Other groups clean the listed expressions and their word forms."))
             }
         }.mobileSettingsPage()
-            .navigationTitle(PichiLocalization.text(group.titleKey))
+            .navigationTitle(AppLocalization.text(group.titleKey))
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("privacy.groups.\(group.id).detail")
             .sheet(isPresented: $editingExpressions) {
@@ -233,34 +233,34 @@ private struct MobileSensitiveBusinessGroupEditor: View {
                         .font(theme.typography.body)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .frame(minHeight: 240)
-                        .accessibilityLabel(PichiLocalization.text("Expressions for cleanup"))
+                        .accessibilityLabel(AppLocalization.text("Expressions for cleanup"))
                         .accessibilityIdentifier("privacy.groups.\(group.id).expressions")
                 } header: {
-                    Text(PichiLocalization.text(group.titleKey))
+                    Text(AppLocalization.text(group.titleKey))
                 } footer: {
-                    MobileSettingsFooter(PichiLocalization.text("Use one expression per line. Groups can contain up to 128 expressions in total. Changes stay on this device and apply to new recordings."))
+                    MobileSettingsFooter(AppLocalization.text("Use one expression per line. Groups can contain up to 128 expressions in total. Changes stay on this device and apply to new recordings."))
                 }
                 Section {
                     Button { expressions = group.terms.joined(separator: "\n"); self.error = nil } label: {
-                        Text(PichiLocalization.text("Restore suggested expressions"))
+                        Text(AppLocalization.text("Restore suggested expressions"))
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("privacy.groups.\(group.id).restore")
                     if let error { Text(error).font(theme.typography.caption).foregroundStyle(theme.palette.warning) }
                 }
             }.mobileSettingsPage()
-                .navigationTitle(PichiLocalization.text("Edit group expressions"))
+                .navigationTitle(AppLocalization.text("Edit group expressions"))
                 .navigationBarTitleDisplayMode(.inline)
                 .accessibilityIdentifier("privacy.groups.\(group.id).editor")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: {
-                            Text(PichiLocalization.text("Cancel")).font(theme.typography.body)
+                            Text(AppLocalization.text("Cancel")).font(theme.typography.body)
                                 .fixedSize(horizontal: true, vertical: false)
                         }.buttonStyle(.plain).accessibilityIdentifier("privacy.groups.\(group.id).cancel")
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button { save() } label: {
-                            Text(PichiLocalization.text("Save")).font(theme.typography.body)
+                            Text(AppLocalization.text("Save")).font(theme.typography.body)
                                 .fixedSize(horizontal: true, vertical: false)
                         }.buttonStyle(.plain).accessibilityIdentifier("privacy.groups.\(group.id).save")
                     }
@@ -277,7 +277,7 @@ private struct MobileSensitiveBusinessGroupEditor: View {
             settings.objectWillChange.send()
             dismiss()
         } catch {
-            self.error = PichiLocalization.text("Could not save group expressions. Use unique expressions of up to 16 words and 256 characters, with at most 128 expressions across all groups. The existing rules were kept.")
+            self.error = AppLocalization.text("Could not save group expressions. Use unique expressions of up to 16 words and 256 characters, with at most 128 expressions across all groups. The existing rules were kept.")
         }
     }
 }

@@ -33,7 +33,7 @@ xcrun xcstringstool compile Sources/Fluid/Localization/Localizable.xcstrings \
 xcrun swiftc -parse-as-library \
     -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/ModelRepository.swift" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
     Sources/Fluid/UI/ModelDisplayName.swift \
@@ -338,7 +338,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Services/DictationPromptRequest.swift Sources/Fluid/Services/DictationAIPostProcessingGate.swift \
     Sources/Fluid/Services/LocalAPI/LocalAPIModels.swift Sources/Fluid/Services/LocalAPI/InferenceAPIController.swift \
     Tests/LocalAPICredentialAdmissionSupport.swift \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Persistence/KeychainService.swift \
     Sources/Fluid/Persistence/SettingsStoreKeys.swift \
     Sources/Fluid/Persistence/SettingsStore+CommandMode.swift \

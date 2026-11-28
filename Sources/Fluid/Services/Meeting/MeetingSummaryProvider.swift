@@ -15,7 +15,7 @@ nonisolated enum MeetingSummaryOnDevice {
     static let providerID = "on-device"
     /// Shown beside the model and on saved summaries, for example "On device - Fluid Intelligence".
     static var providerName: String {
-        PichiLocalization.format("On device - %@", PrivateAIProviderFeature.shared.providerName)
+        AppLocalization.format("On device - %@", PrivateAIProviderFeature.shared.providerName)
     }
 
     /// The on-device model reads the whole transcript in one request.
@@ -31,7 +31,7 @@ nonisolated enum MeetingSummaryOnDevice {
 
     static func memoryWarning(recommendedMemoryGB: Int?, memoryGB: Int) -> String? {
         guard (recommendedMemoryGB ?? 0) > self.comfortableMemoryGB, memoryGB <= self.comfortableMemoryGB else { return nil }
-        return PichiLocalization.format("Recommended only for Macs with more than %d GB of memory.", self.comfortableMemoryGB)
+        return AppLocalization.format("Recommended only for Macs with more than %d GB of memory.", self.comfortableMemoryGB)
     }
 }
 
@@ -118,14 +118,14 @@ nonisolated struct MeetingSummaryRoute {
         let repository = ModelRepository.shared
         let key = repository.providerKey(for: providerID)
         guard !providerID.isEmpty else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Choose a provider to summarize with, or add one in AI Providers."))
+            throw LLMError.invalidRequest(AppLocalization.text("Choose a provider to summarize with, or add one in AI Providers."))
         }
         let model = selection.modelsByProvider[key] ?? ""
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Choose a summary model."))
+            throw LLMError.invalidRequest(AppLocalization.text("Choose a summary model."))
         }
         guard let verified = settings.verifiedChatModelConfiguration(providerID: providerID, modelID: model) else {
-            throw LLMError.invalidRequest(PichiLocalization.text("This model is unavailable or its provider needs verification. Update it in AI Providers."))
+            throw LLMError.invalidRequest(AppLocalization.text("This model is unavailable or its provider needs verification. Update it in AI Providers."))
         }
         let baseURL = verified.baseURL
         guard let url = URL(string: baseURL), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
@@ -236,11 +236,11 @@ final nonisolated class MeetingSummaryRemoteService: @unchecked Sendable {
     ) async throws -> String {
         try Task.checkCancellation()
         guard kind != .custom || !customInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Write a custom prompt before generating."))
+            throw LLMError.invalidRequest(AppLocalization.text("Write a custom prompt before generating."))
         }
         // An explicit safety bound, not a claim about every provider's context window.
         guard transcript.utf8.count <= 512_000 else {
-            throw LLMError.invalidRequest(PichiLocalization.text("This transcript is too large to summarize in one request. Export it in sections or use a shorter meeting."))
+            throw LLMError.invalidRequest(AppLocalization.text("This transcript is too large to summarize in one request. Export it in sections or use a shorter meeting."))
         }
         let response = try await self.client.call(self.configuration(
             transcript: transcript,
@@ -250,7 +250,7 @@ final nonisolated class MeetingSummaryRemoteService: @unchecked Sendable {
             languageCode: languageCode
         ))
         guard !response.isIncomplete else {
-            throw LLMError.invalidRequest(PichiLocalization.text("The provider returned an incomplete summary. Try a shorter summary type or a model with a larger output limit. Your previous summary has been kept."))
+            throw LLMError.invalidRequest(AppLocalization.text("The provider returned an incomplete summary. Try a shorter summary type or a model with a larger output limit. Your previous summary has been kept."))
         }
         try Task.checkCancellation()
         guard !response.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

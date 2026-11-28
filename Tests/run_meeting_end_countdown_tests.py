@@ -69,7 +69,7 @@ def main() -> None:
             work / "Modules.swift",
             observation, profile_types, work / "ProfileService.swift",
             ROOT / "Sources/Fluid/Account/PrivateProfileStorage.swift",
-            ROOT / "Sources/Fluid/Localization/PichiLocalization.swift",
+            ROOT / "Sources/Fluid/Localization/AppLocalization.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingEndCountdown.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAutoDetector.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAppRegistry.swift",

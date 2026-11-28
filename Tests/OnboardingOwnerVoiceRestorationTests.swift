@@ -1,6 +1,6 @@
 import Foundation
 
-private enum PichiLocalization {
+private enum AppLocalization {
     static func text(_ key: String) -> String { key }
 }
 

@@ -59,8 +59,8 @@ struct AdaptiveAppTheme<Content: View>: View {
 
         self.content
             .appTheme(theme)
-            .environment(\.locale, PichiLocalization.locale)
-            .environment(\.layoutDirection, PichiLocalization.language.usesRightToLeftLayout ? .rightToLeft : .leftToRight)
+            .environment(\.locale, AppLocalization.locale)
+            .environment(\.layoutDirection, AppLocalization.language.usesRightToLeftLayout ? .rightToLeft : .leftToRight)
             .tint(activeAccent)
             #if os(macOS)
             // Inherit the application's live appearance when it already matches

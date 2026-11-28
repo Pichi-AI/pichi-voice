@@ -10,14 +10,14 @@ final class UpdatePromptIntegrationTests: XCTestCase {
         defer { presenter.dismissAll() }
         var installs = 0
         presenter.presentFloatingPrompt(title: "No Updates",
-            message: PichiLocalization.text("No release notes available.", language: language, bundle: .main),
+            message: AppLocalization.text("No release notes available.", language: language, bundle: .main),
             actions: [FloatingPromptAction(title: "OK") {}])
         presenter.presentFloatingPrompt(title: "Update Available",
             message: AppBrand.format("Installing FluidVoice %@", profile: AppBrand.profile, language: language, arguments: ["0.2.3"]),
             actions: [FloatingPromptAction(title: "Install Now") { installs += 1 }])
         let english = try self.visibleWindow("No Updates")
         language = .russian
-        NotificationCenter.default.post(name: PichiLocalization.languageChanged, object: nil)
+        NotificationCenter.default.post(name: AppLocalization.languageChanged, object: nil)
         XCTAssertFalse(english.isVisible)
         let russian = try self.visibleWindow("Обновлений нет")
         let labels = russian.contentView?.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue) ?? []
@@ -40,7 +40,7 @@ final class UpdatePromptIntegrationTests: XCTestCase {
         try await self.finishCheck(context)
         let window = try self.visibleWindow("Обновлений нет")
         XCTAssertFalse(self.isVisible("No Updates"))
-        if PichiLocalization.language == .russian {
+        if AppLocalization.language == .russian {
             let labels = window.contentView?.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue) ?? []
             XCTAssertTrue(labels.contains("У вас уже установлена последняя доступная версия \(AppBrand.appName)."))
         }
@@ -994,7 +994,7 @@ private final class UpdateTestContext {
     let updater: SimpleUpdater
 
     init(language: PichiInterfaceLanguage? = nil) throws {
-        self.presenter = UpdatePromptPresenter(language: { language ?? PichiLocalization.language })
+        self.presenter = UpdatePromptPresenter(language: { language ?? AppLocalization.language })
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: self.token))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UpdateFixtureURLProtocol.self]

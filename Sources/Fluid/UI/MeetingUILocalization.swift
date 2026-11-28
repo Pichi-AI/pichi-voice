@@ -10,8 +10,8 @@ nonisolated enum MeetingUILocalization {
         ]
         for (prefix, format) in prefixes where reason.hasPrefix(prefix) {
             // The reason after the prefix is often a model's own message with a catalog translation.
-            return PichiLocalization.format(format, PichiLocalization.text(String(reason.dropFirst(prefix.count))))
+            return AppLocalization.format(format, AppLocalization.text(String(reason.dropFirst(prefix.count))))
         }
-        return PichiLocalization.text(reason)
+        return AppLocalization.text(reason)
     }
 }

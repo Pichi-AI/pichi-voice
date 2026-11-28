@@ -8,8 +8,8 @@ nonisolated enum MeetingSummaryWorkflow: String, CaseIterable, Identifiable {
     var id: String { self.rawValue }
     var title: String {
         switch self {
-        case .grounded: PichiLocalization.text("Summary with sources")
-        case .templates: PichiLocalization.text("Templates and custom prompt")
+        case .grounded: AppLocalization.text("Summary with sources")
+        case .templates: AppLocalization.text("Templates and custom prompt")
         }
     }
 }
@@ -156,7 +156,7 @@ struct TemplateMeetingSummaryView: View {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { self.controller.deleteModel(asr: self.asrService ?? AppServices.shared.asr) }
         } message: {
-            Text(PichiLocalization.format("Remove the %@download from this Mac. Your meetings and saved summaries stay. You can download it again anytime.", self.downloadSize.map { "\($0) " } ?? ""))
+            Text(AppLocalization.format("Remove the %@download from this Mac. Your meetings and saved summaries stay. You can download it again anytime.", self.downloadSize.map { "\($0) " } ?? ""))
         }
     }
 
@@ -238,11 +238,11 @@ struct TemplateMeetingSummaryView: View {
 
     private var destination: String {
         if self.usesOnDevice {
-            return PichiLocalization.text("Nothing leaves your Mac · Summaries are in English")
+            return AppLocalization.text("Nothing leaves your Mac · Summaries are in English")
         }
-        guard let route else { return PichiLocalization.text("Choose a configured provider and model to continue.") }
+        guard let route else { return AppLocalization.text("Choose a configured provider and model to continue.") }
         let host = URL(string: route.baseURL)?.host ?? route.providerName
-        return PichiLocalization.format("Transcript sent to %@ (%@) · Audio stays on your Mac", route.providerName, host)
+        return AppLocalization.format("Transcript sent to %@ (%@) · Audio stays on your Mac", route.providerName, host)
     }
 
     /// Every model a summary can use: the one on this Mac first, then each verified provider's.
@@ -294,7 +294,7 @@ struct TemplateMeetingSummaryView: View {
             .buttonStyle(.plain)
             .help("Search models on this Mac and from verified providers")
             .accessibilityLabel("Summary model")
-            .accessibilityValue(self.selectedOption.map { "\($0.displayName), \($0.providerName)" } ?? PichiLocalization.text("None"))
+            .accessibilityValue(self.selectedOption.map { "\($0.displayName), \($0.providerName)" } ?? AppLocalization.text("None"))
             .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
                 CommandModelPicker(
                     options: self.modelOptions,
@@ -326,8 +326,8 @@ struct TemplateMeetingSummaryView: View {
     private var kindPicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Summary type").font(self.theme.typography.caption)
-            FluidDropdownPicker("Summary type", selectedTitle: PichiLocalization.text(self.preferences.kind.title), selection: self.$preferences.kind) {
-                ForEach(MeetingSummaryKind.allCases) { kind in Text(PichiLocalization.text(kind.title)).tag(kind) }
+            FluidDropdownPicker("Summary type", selectedTitle: AppLocalization.text(self.preferences.kind.title), selection: self.$preferences.kind) {
+                ForEach(MeetingSummaryKind.allCases) { kind in Text(AppLocalization.text(kind.title)).tag(kind) }
             }
             .fluidDropdownStyle(fillsWidth: true)
         }
@@ -410,13 +410,13 @@ struct TemplateMeetingSummaryView: View {
                     ProgressView().controlSize(.small)
                     Text("Deleting download…").font(self.theme.typography.bodySmall)
                 } else if self.usesOnDevice, !self.controller.installed {
-                    Button(self.downloadSize.map { PichiLocalization.format("Download · %@", $0) } ?? PichiLocalization.text("Download"), systemImage: "arrow.down.circle") {
+                    Button(self.downloadSize.map { AppLocalization.format("Download · %@", $0) } ?? AppLocalization.text("Download"), systemImage: "arrow.down.circle") {
                         self.controller.download()
                     }
                     .fluidGlassAction(prominent: true)
                     .disabled(!self.isQuiescent)
                 } else {
-                    Button(PichiLocalization.text(self.controller.output.isEmpty ? "Generate summary" : "Regenerate summary"), systemImage: "sparkles") {
+                    Button(AppLocalization.text(self.controller.output.isEmpty ? "Generate summary" : "Regenerate summary"), systemImage: "sparkles") {
                         self.generate()
                     }
                     .fluidGlassAction(prominent: true)
@@ -474,8 +474,8 @@ struct TemplateMeetingSummaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(PichiLocalization.text(self.preferences.kind.title)).font(self.theme.typography.bodyStrong).accessibilityAddTraits(.isHeader)
-                    Text(PichiLocalization.format("Generated with %@", self.controller.outputProvenance))
+                    Text(AppLocalization.text(self.preferences.kind.title)).font(self.theme.typography.bodyStrong).accessibilityAddTraits(.isHeader)
+                    Text(AppLocalization.format("Generated with %@", self.controller.outputProvenance))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }

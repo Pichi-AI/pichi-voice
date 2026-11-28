@@ -71,7 +71,7 @@ struct FeedbackView: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.categoryChips }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(PichiLocalization.text("Feedback type"))
+        .accessibilityLabel(AppLocalization.text("Feedback type"))
     }
 
     private var categoryChips: some View {
@@ -81,7 +81,7 @@ struct FeedbackView: View {
                 self.category = category
                 self.messageFocused = true
             } label: {
-                Label(PichiLocalization.text(category.rawValue), systemImage: category.icon)
+                Label(AppLocalization.text(category.rawValue), systemImage: category.icon)
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(selected ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
                     .padding(.horizontal, self.theme.metrics.spacing.lg)
@@ -124,7 +124,7 @@ struct FeedbackView: View {
 
     private var messageField: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text(self.category.prompt))
+            Text(AppLocalization.text(self.category.prompt))
                 .font(self.theme.typography.bodyStrong)
                 .foregroundStyle(self.theme.palette.primaryText)
 
@@ -135,9 +135,9 @@ struct FeedbackView: View {
                     .focused(self.$messageFocused)
                     .padding(self.theme.metrics.spacing.sm)
                     .frame(minHeight: 168, maxHeight: 240)
-                    .accessibilityLabel(PichiLocalization.text(self.category.prompt))
+                    .accessibilityLabel(AppLocalization.text(self.category.prompt))
                 if self.message.isEmpty {
-                    Text(PichiLocalization.text(self.category.hint))
+                    Text(AppLocalization.text(self.category.hint))
                         .font(self.theme.typography.body)
                         .foregroundStyle(self.theme.palette.tertiaryText)
                         .padding(.horizontal, self.theme.metrics.spacing.md + 1)
@@ -148,7 +148,7 @@ struct FeedbackView: View {
             .background(self.fieldSurface(focused: self.messageFocused))
 
             HStack(alignment: .firstTextBaseline) {
-                Text(PichiLocalization.text(self.overLimit ? "Please shorten your message before sending." : "Leave out passwords and private information."))
+                Text(AppLocalization.text(self.overLimit ? "Please shorten your message before sending." : "Leave out passwords and private information."))
                     .foregroundStyle(self.overLimit ? self.theme.palette.warning : self.theme.palette.tertiaryText)
                 Spacer(minLength: self.theme.metrics.spacing.sm)
                 if self.nearLimit {
@@ -177,7 +177,7 @@ struct FeedbackView: View {
                 .padding(.horizontal, self.theme.metrics.spacing.md)
                 .frame(height: 38)
                 .background(self.fieldSurface(focused: false))
-                .accessibilityLabel(PichiLocalization.text("Your email, optional"))
+                .accessibilityLabel(AppLocalization.text("Your email, optional"))
             if self.emailLooksWrong {
                 Text("That doesn’t look like an email address.")
                     .font(self.theme.typography.caption)
@@ -230,7 +230,7 @@ struct FeedbackView: View {
                 .foregroundStyle(self.theme.palette.warning)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            Text(self.sending ? PichiLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
+            Text(self.sending ? AppLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.tertiaryText)
         }
@@ -240,7 +240,7 @@ struct FeedbackView: View {
         Button { Task { await self.submit() } } label: {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 if self.sending { ProgressView().controlSize(.small) }
-                Text(PichiLocalization.text(self.error == nil ? "Send feedback" : "Try again"))
+                Text(AppLocalization.text(self.error == nil ? "Send feedback" : "Try again"))
             }
         }
         .fluidGlassAction(prominent: true)

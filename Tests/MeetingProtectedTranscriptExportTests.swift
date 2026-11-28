@@ -132,13 +132,13 @@ extension MeetingSessionStoreCheckpointTests {
         var located = session
         located.defaultTitleBase = "In-room meeting"
         located.location = .init(latitude: 37, longitude: -122, horizontalAccuracy: 10,
-            capturedAt: located.startedAt, addresses: [PichiLocalization.language.rawValue: "10 Example Street, Sample City"])
+            capturedAt: located.startedAt, addresses: [AppLocalization.language.rawValue: "10 Example Street, Sample City"])
         let locatedObject = try JSONSerialization.jsonObject(with:
             MeetingTranscriptExporter.protectedTranscriptJSON(for: located)) as! [String: Any]
         check(locatedObject["title"] as? String == located.displayTitle
               && (locatedObject["title"] as? String)?.contains("Example Street") == false,
               "The export uses the canonical title without turning separate place metadata into its name")
-        located.location?.addresses[PichiLocalization.language.rawValue] = String(repeating: "я", count: 201)
+        located.location?.addresses[AppLocalization.language.rawValue] = String(repeating: "я", count: 201)
         let separatePlaceObject = try JSONSerialization.jsonObject(with:
             MeetingTranscriptExporter.protectedTranscriptJSON(for: located)) as! [String: Any]
         check(separatePlaceObject["title"] as? String == located.displayTitle,

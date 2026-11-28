@@ -456,7 +456,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         let clockPacket = MeetingCaptureClockMetadata.read(from: sourceSampleBuffer)
         if let clockContext {
             guard let clockPacket, clockContext.accepts(clockPacket) else {
-                self.reportWriterFailure(detail: PichiLocalization.text("Audio timing could not be verified."), sampleBuffer: sourceSampleBuffer)
+                self.reportWriterFailure(detail: AppLocalization.text("Audio timing could not be verified."), sampleBuffer: sourceSampleBuffer)
                 return
             }
         }
@@ -497,7 +497,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         var backwardReset = false
         if hostMapping != nil {
             if let previousEnd, presentationTime < previousEnd - CMTime(value: 1, timescale: 1_000_000) {
-                self.reportWriterFailure(detail: PichiLocalization.text("Audio timing could not be verified."), sampleBuffer: sourceSampleBuffer)
+                self.reportWriterFailure(detail: AppLocalization.text("Audio timing could not be verified."), sampleBuffer: sourceSampleBuffer)
                 return
             }
         } else if let previousEnd, presentationTime < previousEnd {
@@ -757,7 +757,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             try chunk.sink.writeRecoveryMetadata(JSONEncoder().encode(capsule))
         } catch {
             self.eventHandler(.interrupted(kind: .metadataPersistenceDelayed, trackID: self.track.id,
-                detail: PichiLocalization.text("Audio recording continues. Metadata recovery is pending.")))
+                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")))
         }
         do { try chunk.sink.sealForRecovery() }
         catch { self.reportWriterFailure(detail: "Audio container close will be retried during recovery.") }
@@ -787,7 +787,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         if error != nil, !self.metadataFailureReported {
             self.metadataFailureReported = true
             self.eventHandler(.interrupted(kind: .metadataPersistenceDelayed, trackID: self.track.id,
-                detail: PichiLocalization.text("Audio recording continues. Metadata recovery is pending.")))
+                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")))
         } else if error == nil, self.metadataFailureReported {
             self.metadataFailureReported = false
             self.eventHandler(.interrupted(kind: .metadataPersistenceRecovered, trackID: self.track.id, detail: nil))

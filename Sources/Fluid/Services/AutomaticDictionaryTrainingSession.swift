@@ -613,7 +613,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             return
         }
         self.capturePhase = .processing
-        self.statusMessage = PichiLocalization.text("Saving audio locally...")
+        self.statusMessage = AppLocalization.text("Saving audio locally...")
         let admitted = self.archiveSaves.accept(example, archive: self.archiveExample) { [weak self] warning in
             guard let self, !self.isCancelled, self.isProfileVisible else { return }
             self.capturePhase = .idle
@@ -622,7 +622,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         }
         if !admitted {
             self.capturePhase = .idle
-            self.archiveWarning = PichiLocalization.text("The correction is saved, but its audio example could not be stored.")
+            self.archiveWarning = AppLocalization.text("The correction is saved, but its audio example could not be stored.")
             self.completeSave(title: title)
         }
     }

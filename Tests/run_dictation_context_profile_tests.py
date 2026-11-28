@@ -105,7 +105,7 @@ nonisolated enum BrandDistribution { struct AccountConfiguration: Sendable {} }
                  onGranted: @escaping @MainActor () -> Void) -> UUID { UUID() }
     func dismiss(requestID: UUID) {}
 }
-nonisolated enum PichiLocalization {
+nonisolated enum AppLocalization {
     static func format(_ key: String, _ value: String) -> String { String(format: key, value) }
 }
 extension Bundle { nonisolated var fluidAppDisplayName: String { "Synthetic Voice" } }

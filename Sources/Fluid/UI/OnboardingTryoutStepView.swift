@@ -119,7 +119,7 @@ struct OnboardingTryoutStepView: View {
 
     private var promptText: String {
         if self.exampleTexts.isEmpty {
-            return PichiLocalization.format("Say anything you'd want to dictate in %@.", PichiLocalization.text(self.language.displayName))
+            return AppLocalization.format("Say anything you'd want to dictate in %@.", AppLocalization.text(self.language.displayName))
         }
         return "Try this, or say anything you'd want to dictate."
     }
@@ -143,7 +143,7 @@ struct OnboardingTryoutStepView: View {
         VStack(spacing: 12) {
             self.keyboardCard
 
-            Text(self.footerHint.map(PichiLocalization.text) ?? PichiLocalization.format("Feels slow or inaccurate? Go back and try another model for %@.", PichiLocalization.text(self.language.displayName)))
+            Text(self.footerHint.map(AppLocalization.text) ?? AppLocalization.format("Feels slow or inaccurate? Go back and try another model for %@.", AppLocalization.text(self.language.displayName)))
                 .font(self.theme.typography.captionStrong)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .multilineTextAlignment(.center)
@@ -215,7 +215,7 @@ struct OnboardingTryoutStepView: View {
         return Button {
             self.onToggleShortcut()
         } label: {
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
                 .font(self.theme.typography.captionStrong)
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineLimit(1)
@@ -267,7 +267,7 @@ struct OnboardingTryoutStepView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             if !examples.isEmpty {
-                Text(PichiLocalization.text(self.promptText))
+                Text(AppLocalization.text(self.promptText))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
 
@@ -275,7 +275,7 @@ struct OnboardingTryoutStepView: View {
                     self.examplePill(example)
                 }
             } else {
-                self.examplePill(PichiLocalization.format("Say anything in %@.", PichiLocalization.text(self.language.displayName)))
+                self.examplePill(AppLocalization.format("Say anything in %@.", AppLocalization.text(self.language.displayName)))
             }
 
             ZStack(alignment: .topLeading) {
@@ -299,7 +299,7 @@ struct OnboardingTryoutStepView: View {
                     .focused(self.$isEditorFocused)
 
                 if self.shouldShowPlaceholder {
-                    Text(PichiLocalization.text(self.placeholderText))
+                    Text(AppLocalization.text(self.placeholderText))
                         .font(self.theme.typography.bodySmallStrong)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)

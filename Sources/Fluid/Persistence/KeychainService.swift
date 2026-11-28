@@ -12,18 +12,18 @@ enum KeychainServiceError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidData:
-            return PichiLocalization.text("Failed to convert key data.")
+            return AppLocalization.text("Failed to convert key data.")
         case .unavailable:
-            return PichiLocalization.text("Provider credentials are unavailable. Open API key settings to retry.")
+            return AppLocalization.text("Provider credentials are unavailable. Open API key settings to retry.")
         case .readbackMismatch:
-            return PichiLocalization.text("Saved API keys could not be verified in Keychain.")
+            return AppLocalization.text("Saved API keys could not be verified in Keychain.")
         case .cleanupUnconfirmed:
-            return PichiLocalization.text("Legacy credentials could not be safely cleared. No credential edit was applied.")
+            return AppLocalization.text("Legacy credentials could not be safely cleared. No credential edit was applied.")
         case let .unhandled(status):
             if let message = SecCopyErrorMessageString(status, nil) as String? {
-                return PichiLocalization.format("%@ (OSStatus: %@)", String(describing: message), String(describing: status))
+                return AppLocalization.format("%@ (OSStatus: %@)", String(describing: message), String(describing: status))
             }
-            return PichiLocalization.format("Unhandled Keychain error (OSStatus: %@)", String(describing: status))
+            return AppLocalization.format("Unhandled Keychain error (OSStatus: %@)", String(describing: status))
         }
     }
 }

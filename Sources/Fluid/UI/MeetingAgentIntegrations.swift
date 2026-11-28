@@ -97,7 +97,7 @@ final class FluidServeSettingsModel: ObservableObject {
         self.copiedAgentInstructions = self.copyToClipboard(FluidServeSkill.agentInstructions(toolPath: tool.path, appName: AppBrand.appName))
         if !self.copiedAgentInstructions {
             self.issueAgent = nil
-            self.issue = PichiLocalization.text("Could not copy to the clipboard.")
+            self.issue = AppLocalization.text("Could not copy to the clipboard.")
             return
         }
         if self.issueAgent == nil { self.issue = nil }
@@ -189,7 +189,7 @@ final class FluidServeSettingsModel: ObservableObject {
         guard let url = FluidServeSkillInstaller.codexNewChatURL() else { return }
         if !NSWorkspace.shared.open(url) {
             self.issueAgent = .codex
-            self.issue = PichiLocalization.text("Could not open Codex.")
+            self.issue = AppLocalization.text("Could not open Codex.")
         }
     }
 
@@ -244,7 +244,7 @@ final class FluidServeSettingsModel: ObservableObject {
         } else {
             self.notices[agent] = nil
             self.issueAgent = agent
-            self.issue = failure ?? PichiLocalization.format("%@: the skill file is not in the expected place. Nothing was confirmed.", agent.displayName)
+            self.issue = failure ?? AppLocalization.format("%@: the skill file is not in the expected place. Nothing was confirmed.", agent.displayName)
         }
     }
 }
@@ -261,7 +261,7 @@ struct MeetingAgentIntegrations: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            FluidManagementGroup(title: PichiLocalization.text("Coding agents")) {
+            FluidManagementGroup(title: AppLocalization.text("Coding agents")) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     if self.model.toolIsBundled {
                         self.agentRow(.claudeCode, assetName: "Provider_Anthropic")
@@ -288,7 +288,7 @@ struct MeetingAgentIntegrations: View {
     private var checkLine: some View {
         switch self.model.check {
         case .accessOff:
-            self.statusLabel(PichiLocalization.text("Meetings are not reaching your agents yet. Remove the skill and add it again."), symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
+            self.statusLabel(AppLocalization.text("Meetings are not reaching your agents yet. Remove the skill and add it again."), symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
         case let .failed(reason):
             self.statusLabel(reason, symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
         case .working, nil:
@@ -343,7 +343,7 @@ struct MeetingAgentIntegrations: View {
                 if agent == .codex, self.model.codexAppIsInstalled {
                     Button("Open Codex") { self.model.openCodexChat() }
                         .meetingGlassAction(prominent: true)
-                        .help(PichiLocalization.text("Starts a new Codex chat with a first question typed in. Nothing is sent until you send it."))
+                        .help(AppLocalization.text("Starts a new Codex chat with a first question typed in. Nothing is sent until you send it."))
                 }
                 Button("Remove skill") { Task { await self.model.remove(agent) } }
                     .meetingGlassAction()
@@ -389,7 +389,7 @@ struct MeetingAgentIntegrations: View {
             if self.model.sharedOnlyWithOtherAgents {
                 Button("Stop sharing") { Task { await self.model.stopSharingWithOtherAgents() } }
                     .meetingGlassAction()
-                    .help(PichiLocalization.text("No agent can read your meetings until you add one again."))
+                    .help(AppLocalization.text("No agent can read your meetings until you add one again."))
             }
         }
         .padding(.vertical, self.theme.metrics.spacing.sm)
@@ -413,16 +413,16 @@ struct MeetingAgentIntegrations: View {
     /// The word and mark next to each agent's name: the state, never the next action.
     static func state(
         for status: FluidServeSkillInstaller.Status?,
-        language: PichiInterfaceLanguage = PichiLocalization.language,
+        language: PichiInterfaceLanguage = AppLocalization.language,
         bundle: Bundle = .main
     ) -> (title: String, symbol: String, tone: Tone) {
         switch status {
-        case nil: return (PichiLocalization.text("Checking…", language: language, bundle: bundle), "arrow.triangle.2.circlepath", .neutral)
-        case .agentNotFound: return (PichiLocalization.text("Not on this Mac", language: language, bundle: bundle), "minus.circle", .neutral)
-        case .notInstalled: return (PichiLocalization.text("Not added", language: language, bundle: bundle), "circle", .neutral)
-        case .installed: return (PichiLocalization.text("Skill added", language: language, bundle: bundle), "checkmark.circle.fill", .good)
-        case .needsUpdate: return (PichiLocalization.text("Needs update", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
-        case .foreign: return (PichiLocalization.text("Another fluidmeet skill is already there", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
+        case nil: return (AppLocalization.text("Checking…", language: language, bundle: bundle), "arrow.triangle.2.circlepath", .neutral)
+        case .agentNotFound: return (AppLocalization.text("Not on this Mac", language: language, bundle: bundle), "minus.circle", .neutral)
+        case .notInstalled: return (AppLocalization.text("Not added", language: language, bundle: bundle), "circle", .neutral)
+        case .installed: return (AppLocalization.text("Skill added", language: language, bundle: bundle), "checkmark.circle.fill", .good)
+        case .needsUpdate: return (AppLocalization.text("Needs update", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
+        case .foreign: return (AppLocalization.text("Another fluidmeet skill is already there", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
         }
     }
 }

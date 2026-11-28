@@ -25,15 +25,15 @@ nonisolated enum AIProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noVerifiedProvider:
-            return PichiLocalization.text("No verified AI provider selected")
+            return AppLocalization.text("No verified AI provider selected")
         case let .missingAPIKey(provider):
-            return PichiLocalization.format("API key not set for %@", String(describing: provider))
+            return AppLocalization.format("API key not set for %@", String(describing: provider))
         case let .missingModel(provider):
-            return PichiLocalization.format("No model selected for %@", String(describing: provider))
+            return AppLocalization.format("No model selected for %@", String(describing: provider))
         case .emptyResponse:
-            return PichiLocalization.text("AI returned an empty response")
+            return AppLocalization.text("AI returned an empty response")
         case .dictationExceedsAIContextWindow:
-            return PichiLocalization.text("Dictation exceeded the AI context window")
+            return AppLocalization.text("Dictation exceeded the AI context window")
         }
     }
 
@@ -55,7 +55,7 @@ nonisolated enum DictationAIFailurePresentationPolicy {
 
     static func notificationMessage(for error: Error) -> String {
         if let aiError = error as? AIProcessingError, aiError.isConfigurationError {
-            return PichiLocalization.format("%@. Open AI Settings to configure a provider.", aiError.localizedDescription)
+            return AppLocalization.format("%@. Open AI Settings to configure a provider.", aiError.localizedDescription)
         }
         return error.localizedDescription
     }
@@ -181,7 +181,7 @@ enum ShortcutRecordingTarget: Hashable {
         case .cancel:
             return "Cancel Recording"
         case .meeting:
-            return PichiLocalization.text("Start / Stop Meeting")
+            return AppLocalization.text("Start / Stop Meeting")
         case .pasteLast:
             return "Paste Last Transcription"
         case .dictationPrompt:
@@ -1082,7 +1082,7 @@ struct ContentView: View {
         DebugLogger.shared.debug("NSEvent monitor: Recording new mouse shortcut: \(newShortcut.displayString)", source: "ContentView")
 
         if newShortcut.isUnmodifiedLeftOrRightClick, let mouseButton = newShortcut.mouseButton {
-            self.shortcutRecordingMessage = PichiLocalization.format("%@ needs a modifier key", HotkeyShortcut.mouseButtonToString(mouseButton))
+            self.shortcutRecordingMessage = AppLocalization.format("%@ needs a modifier key", HotkeyShortcut.mouseButtonToString(mouseButton))
             self.resetPendingShortcutState()
             return event
         }
@@ -1351,7 +1351,7 @@ struct ContentView: View {
             return "Modifier-only keys can't cancel recording. Use Esc or include a regular key."
         }
         if target == .meeting, !shortcut.isMeetingRecordingShortcut {
-            return PichiLocalization.text("Use a keyboard key with a modifier for meeting recording")
+            return AppLocalization.text("Use a keyboard key with a modifier for meeting recording")
         }
         if shortcut.isMouseShortcut {
             guard target.allowsMouseShortcut else {
@@ -1359,7 +1359,7 @@ struct ContentView: View {
             }
 
             if shortcut.isUnmodifiedLeftOrRightClick, let mouseButton = shortcut.mouseButton {
-                return PichiLocalization.format("%@ needs a modifier key", HotkeyShortcut.mouseButtonToString(mouseButton))
+                return AppLocalization.format("%@ needs a modifier key", HotkeyShortcut.mouseButtonToString(mouseButton))
             }
         }
 
@@ -1609,7 +1609,7 @@ struct ContentView: View {
                 self.sidebarNavigationLink(.history, systemImage: "clock.arrow.circlepath")
                 self.sidebarNavigationLink(.stats, systemImage: "chart.bar.fill")
             } header: {
-                self.sidebarSectionHeader(PichiLocalization.text("Activity"))
+                self.sidebarSectionHeader(AppLocalization.text("Activity"))
             }
 
             Section {
@@ -1618,7 +1618,7 @@ struct ContentView: View {
                 self.sidebarNavigationLink(.cleanupStyles, systemImage: "wand.and.stars")
                 self.sidebarNavigationLink(.customDictionary, systemImage: "text.book.closed.fill")
             } header: {
-                self.sidebarSectionHeader(PichiLocalization.text("navigation.configure.section", defaultValue: "Configure"))
+                self.sidebarSectionHeader(AppLocalization.text("navigation.configure.section", defaultValue: "Configure"))
             }
 
             Section {
@@ -1631,14 +1631,14 @@ struct ContentView: View {
                     )
                 }
             } header: {
-                self.sidebarSectionHeader(PichiLocalization.text("Use"))
+                self.sidebarSectionHeader(AppLocalization.text("Use"))
             }
 
             Section {
                 self.sidebarNavigationLink(.changelog, systemImage: "doc.text.magnifyingglass")
                 self.sidebarNavigationLink(.feedback, systemImage: "envelope.fill")
             } header: {
-                self.sidebarSectionHeader(PichiLocalization.text("Help"))
+                self.sidebarSectionHeader(AppLocalization.text("Help"))
             }
         }
         .listStyle(.sidebar)
@@ -1947,7 +1947,7 @@ struct ContentView: View {
             Image(systemName: self.settings.themePreference.systemImageName)
                 .fluidToolbarIcon()
         }
-        .help(PichiLocalization.format("Theme: %@", PichiLocalization.text(self.settings.themePreference.displayName)))
+        .help(AppLocalization.format("Theme: %@", AppLocalization.text(self.settings.themePreference.displayName)))
         .accessibilityLabel("Theme")
     }
 
@@ -6003,7 +6003,7 @@ extension ContentView {
             await MainActor.run { self.aiOutputText = result }
         } catch {
             DebugLogger.shared.error("callOpenAIChat failed: \(error.localizedDescription)", source: "ContentView")
-            await MainActor.run { self.aiOutputText = PichiLocalization.format("Error: %@", error.localizedDescription) }
+            await MainActor.run { self.aiOutputText = AppLocalization.format("Error: %@", error.localizedDescription) }
         }
     }
 

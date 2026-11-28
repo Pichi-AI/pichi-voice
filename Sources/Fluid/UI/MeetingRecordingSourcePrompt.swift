@@ -32,7 +32,7 @@ nonisolated struct MeetingRecordingSourceSnapshot: Sendable {
         if let selected = self.microphones.identities.first(where: { $0.captureDeviceID == self.selectedMicrophoneID }) {
             return selected.displayName
         }
-        return PichiLocalization.text(self.microphones.identities.isEmpty ? "No microphone available" : "Choose a microphone…")
+        return AppLocalization.text(self.microphones.identities.isEmpty ? "No microphone available" : "Choose a microphone…")
     }
 
     var availableRecentApplication: MeetingApplicationIdentity? {
@@ -43,11 +43,11 @@ nonisolated struct MeetingRecordingSourceSnapshot: Sendable {
     }
 
     func applicationLabel(_ application: MeetingApplicationIdentity) -> String {
-        let name = application.displayName.isEmpty ? PichiLocalization.format("Audio source (%lld)", Int64(application.processID ?? 0)) : application.displayName
+        let name = application.displayName.isEmpty ? AppLocalization.format("Audio source (%lld)", Int64(application.processID ?? 0)) : application.displayName
         guard self.recentApplication?.bundleIdentifier == application.bundleIdentifier,
               let recent = self.availableRecentApplication,
               recent.bundleIdentifier == application.bundleIdentifier, recent.processID == application.processID else { return name }
-        return PichiLocalization.format("%@ (Last picked)", name)
+        return AppLocalization.format("%@ (Last picked)", name)
     }
 
     static func suggestedApplication(
@@ -213,7 +213,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                 if snapshot.defaults.mode == .onlineCall, snapshot.defaults.effectiveApplicationAudioScope == .selectedApplication, snapshot.recentApplication != nil {
                     snapshot.selectedApplication = snapshot.availableRecentApplication
                     if snapshot.selectedApplication == nil, snapshot.sourceMessage == nil, let recent = snapshot.recentApplication {
-                        snapshot.sourceMessage = PichiLocalization.format("%@, your last picked app, is unavailable. Choose an app or refresh sources.", recent.displayName)
+                        snapshot.sourceMessage = AppLocalization.format("%@, your last picked app, is unavailable. Choose an app or refresh sources.", recent.displayName)
                     }
                 }
                 if let selection {
@@ -370,7 +370,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                 sourceMessage = error.localizedDescription
             }
         } else if defaults.mode == .onlineCall {
-            sourceMessage = PichiLocalization.text("Allow Screen & System Audio access in System Settings, then refresh sources to choose an app.")
+            sourceMessage = AppLocalization.text("Allow Screen & System Audio access in System Settings, then refresh sources to choose an app.")
         }
         try Task.checkCancellation()
         let savedMicrophone = defaults.savedMicrophone(in: microphones.identities)
@@ -424,7 +424,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         if self.panel == nil {
             let content = AnyView(AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
                 MeetingRecordingSourcePromptContent(controller: self)
-                    .environment(\.locale, PichiLocalization.locale)
+                    .environment(\.locale, AppLocalization.locale)
             })
             self.panel = MeetingFloatingPanelFactory.make(
                 size: NSSize(width: 392, height: 300), resizable: false, content: content, allowsKeyboardFocus: true
@@ -467,7 +467,7 @@ struct MeetingRecordingSourcePromptContent: View {
                     Button("Refresh") { self.controller.refresh() }.fluidGlassAction()
                         .disabled(self.controller.isLoading || self.controller.isStarting)
                     Spacer()
-                    Button(PichiLocalization.text(self.controller.isStarting ? "Starting…" : "Record")) { self.controller.confirm() }
+                    Button(AppLocalization.text(self.controller.isStarting ? "Starting…" : "Record")) { self.controller.confirm() }
                         .keyboardShortcut(.defaultAction).fluidGlassAction(prominent: true)
                         .disabled(!self.controller.canConfirm)
                 }
@@ -484,13 +484,13 @@ struct MeetingRecordingSourcePromptContent: View {
     }
 
     private var recordingDescription: String {
-        guard let snapshot = self.controller.snapshot else { return PichiLocalization.text("Nothing is recording yet.") }
-        if snapshot.defaults.mode == .inRoom { return PichiLocalization.text("Only your microphone will be recorded.") }
+        guard let snapshot = self.controller.snapshot else { return AppLocalization.text("Nothing is recording yet.") }
+        if snapshot.defaults.mode == .inRoom { return AppLocalization.text("Only your microphone will be recorded.") }
         if snapshot.defaults.effectiveApplicationAudioScope == .systemAudio {
-            return PichiLocalization.text("System audio and your mic will be recorded, including apps opened during the meeting.")
+            return AppLocalization.text("System audio and your mic will be recorded, including apps opened during the meeting.")
         }
-        if snapshot.selectedApplication == nil { return PichiLocalization.text("Choose an app, or In person for mic only.") }
-        return PichiLocalization.text("App audio and your microphone will be recorded.")
+        if snapshot.selectedApplication == nil { return AppLocalization.text("Choose an app, or In person for mic only.") }
+        return AppLocalization.text("App audio and your microphone will be recorded.")
     }
 
     private func sourceSelector(_ snapshot: MeetingRecordingSourceSnapshot) -> some View {
@@ -533,9 +533,9 @@ struct MeetingRecordingSourcePromptContent: View {
     }
 
     private func sourceSelectionLabel(_ snapshot: MeetingRecordingSourceSnapshot) -> String {
-        if snapshot.defaults.mode == .inRoom { return PichiLocalization.text("In person · mic only") }
-        if snapshot.defaults.effectiveApplicationAudioScope == .systemAudio { return PichiLocalization.text("System audio · all apps") }
-        return snapshot.selectedApplication.map(snapshot.applicationLabel) ?? PichiLocalization.text("Choose an app…")
+        if snapshot.defaults.mode == .inRoom { return AppLocalization.text("In person · mic only") }
+        if snapshot.defaults.effectiveApplicationAudioScope == .systemAudio { return AppLocalization.text("System audio · all apps") }
+        return snapshot.selectedApplication.map(snapshot.applicationLabel) ?? AppLocalization.text("Choose an app…")
     }
 
     @ViewBuilder

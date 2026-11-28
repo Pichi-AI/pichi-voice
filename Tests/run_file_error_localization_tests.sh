@@ -43,7 +43,7 @@ assert len(actual) == len(metadata) and len(actual) >= 10, 'Production error sit
 rows = []
 for (case, expression), (expected_case, current_expression) in zip(actual, metadata):
     assert case == expected_case
-    match = re.search(r'PichiLocalization\.(?:format|text)\("([^"\\]+)"', current_expression)
+    match = re.search(r'AppLocalization\.(?:format|text)\("([^"\\]+)"', current_expression)
     key = match.group(1) if match else None
     rows.append('(kind: ' + json.dumps(case) + ', key: ' + (json.dumps(key) if key else 'nil')
                 + ', error: TranscriptionError.' + case + '(' + expression + '))')
@@ -91,7 +91,7 @@ PY
 xcrun xcstringstool compile Sources/Fluid/Localization/Localizable.xcstrings \
     --output-directory "$file_error_bundle/Contents/Resources" --language en --language ru
 xcrun swiftc -parse-as-library -module-cache-path "$file_error_test_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     "$file_error_test_dir/ProductionFileErrors.swift" Tests/FileErrorLocalizationTests.swift \
     -o "$file_error_bundle/Contents/MacOS/tests"
 "$file_error_bundle/Contents/MacOS/tests"

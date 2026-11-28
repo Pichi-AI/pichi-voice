@@ -140,6 +140,6 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
         // Apply numbering against the latest canonical aliases and owner flags. Delayed raw
         // observations may contain earlier generated numbers and must never restore them.
         return MeetingSessionSpeaker.numberingGeneratedParticipants(result,
-            speakerNameFormat: speakerNameFormat ?? self.speakerNameFormat ?? PichiLocalization.text("Speaker %lld"))
+            speakerNameFormat: speakerNameFormat ?? self.speakerNameFormat ?? AppLocalization.text("Speaker %lld"))
     }
 }

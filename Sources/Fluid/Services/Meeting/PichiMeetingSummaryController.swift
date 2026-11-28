@@ -6,14 +6,14 @@ final class PichiMeetingSummarySettings: ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
         case local, configuredProvider
         var id: String { self.rawValue }
-        var title: String { self == .local ? PichiLocalization.text("Local API endpoint") : PichiLocalization.text("Configured AI provider") }
+        var title: String { self == .local ? AppLocalization.text("Local API endpoint") : AppLocalization.text("Configured AI provider") }
     }
 
     enum TimeBudget: String, CaseIterable, Identifiable {
         case standard, extended
         var id: String { self.rawValue }
         var title: String {
-            self == .standard ? PichiLocalization.text("Standard: up to 10 minutes") : PichiLocalization.text("Extended: up to 60 minutes")
+            self == .standard ? AppLocalization.text("Standard: up to 10 minutes") : AppLocalization.text("Extended: up to 60 minutes")
         }
         var execution: PichiMeetingSummaryExecution { self == .standard ? .standard : .extended }
     }
@@ -131,12 +131,12 @@ final class PichiMeetingSummarySettings: ObservableObject {
 nonisolated enum PichiMeetingSummaryDiscoveryIssue: Equatable, Sendable {
     case noInstalledModels, localServerUnavailable
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         switch self {
         case .noInstalledModels:
-            return PichiLocalization.text("No installed models found. Install a model in Ollama or LM Studio, then refresh.", language: language, bundle: bundle)
+            return AppLocalization.text("No installed models found. Install a model in Ollama or LM Studio, then refresh.", language: language, bundle: bundle)
         case .localServerUnavailable:
-            return PichiLocalization.text("Could not list local models. Start Ollama or LM Studio's local server and check the endpoint.", language: language, bundle: bundle)
+            return AppLocalization.text("Could not list local models. Start Ollama or LM Studio's local server and check the endpoint.", language: language, bundle: bundle)
         }
     }
 }
@@ -145,8 +145,8 @@ nonisolated struct PichiMeetingSummaryProgress: Equatable, Sendable {
     let index: Int
     let total: Int
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
-        PichiLocalization.format("Processing transcript part %lld of %lld…", language: language, bundle: bundle, arguments: [self.index, self.total])
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
+        AppLocalization.format("Processing transcript part %lld of %lld…", language: language, bundle: bundle, arguments: [self.index, self.total])
     }
 }
 
@@ -158,7 +158,7 @@ private enum PichiMeetingSummaryFailure {
     var text: String {
         switch self {
         case .noSavedDirectory:
-            return PichiLocalization.text("The summary is ready, but this meeting has no saved directory yet.")
+            return AppLocalization.text("The summary is ready, but this meeting has no saved directory yet.")
         case let .underlying(error):
             return String(error.localizedDescription.prefix(500))
         }

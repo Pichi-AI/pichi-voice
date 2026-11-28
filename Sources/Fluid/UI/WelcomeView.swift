@@ -188,7 +188,7 @@ struct OnboardingFlowView: View {
             case .meetingLocation:
                 return "Meeting location"
             case .account:
-                return PichiLocalization.text("account.onboarding.title", defaultValue: "Optional account")
+                return AppLocalization.text("account.onboarding.title", defaultValue: "Optional account")
             }
         }
 
@@ -211,7 +211,7 @@ struct OnboardingFlowView: View {
             case .meetingLocation:
                 return "Optional: Add the meeting address using your location."
             case .account:
-                return PichiLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account.")
+                return AppLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account.")
             }
         }
     }
@@ -290,9 +290,9 @@ struct OnboardingFlowView: View {
 
     private var recommendedModelReasonText: String {
         guard let language = self.selectedOnboardingLanguage else {
-            return PichiLocalization.text("Choose a language", locale: self.locale)
+            return AppLocalization.text("Choose a language", locale: self.locale)
         }
-        return PichiLocalization.format("Recommended for %@. You can see more options if needed.", language.localizedDisplayName(locale: self.locale))
+        return AppLocalization.format("Recommended for %@. You can see more options if needed.", language.localizedDisplayName(locale: self.locale))
     }
 
     private var isRecommendedModelDownloaded: Bool {
@@ -395,8 +395,8 @@ struct OnboardingFlowView: View {
         case .meetingLocation:
             return self.includesAccountStep ? "Continue" : "Finish Setup"
         case .account:
-            return self.accountSession.state == .signedIn ? PichiLocalization.text("Finish Setup")
-                : PichiLocalization.text("account.action.guest", defaultValue: "Continue as guest")
+            return self.accountSession.state == .signedIn ? AppLocalization.text("Finish Setup")
+                : AppLocalization.text("account.action.guest", defaultValue: "Continue as guest")
         default:
             return "Continue"
         }
@@ -545,18 +545,18 @@ struct OnboardingFlowView: View {
                 .font(self.theme.typography.title)
                 .foregroundStyle(self.theme.palette.primaryText)
 
-            Text(PichiLocalization.text(self.step.subtitle))
+            Text(AppLocalization.text(self.step.subtitle))
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
 
             HStack {
-                Text(PichiLocalization.format("Step %lld of %lld",
+                Text(AppLocalization.format("Step %lld of %lld",
                     DesktopOnboardingNavigation.stepNumber(at: self.step.rawValue, includesAccount: self.includesAccountStep),
                     DesktopOnboardingNavigation.orderedSteps(includesAccount: self.includesAccountStep).count))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer()
-                Text(PichiLocalization.text(self.step.title))
+                Text(AppLocalization.text(self.step.title))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.accentText)
             }
@@ -832,7 +832,7 @@ struct OnboardingFlowView: View {
 
                 Text(isSelected
                     ? (self.selectedOnboardingLanguage?.localizedDisplayName(locale: self.locale) ?? "")
-                    : PichiLocalization.text("Other", locale: self.locale))
+                    : AppLocalization.text("Other", locale: self.locale))
                     .font(.fluidSystem(size: 15, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
                     .lineLimit(1)
@@ -1398,7 +1398,7 @@ struct OnboardingFlowView: View {
         case .notDetermined:
             return "Click Allow when macOS asks for microphone access."
         case .denied:
-            return PichiLocalization.format(
+            return AppLocalization.format(
                 "Enable %@ in System Settings > Privacy & Security > Microphone. You may need to allow access again after an update.",
                 self.appDisplayName
             )
@@ -1418,12 +1418,12 @@ struct OnboardingFlowView: View {
 
     private var accessibilityPermissionSubtitle: String {
         if self.isAccessibilityReady {
-            return PichiLocalization.format("%@ can place text into the app you're using.", self.appDisplayName)
+            return AppLocalization.format("%@ can place text into the app you're using.", self.appDisplayName)
         }
         if self.accessibilitySetupInProgress {
-            return PichiLocalization.format("Use the floating guide to drag %@ into the Accessibility apps list.", self.appDisplayName)
+            return AppLocalization.format("Use the floating guide to drag %@ into the Accessibility apps list.", self.appDisplayName)
         }
-        return PichiLocalization.format("Open Settings, then use the floating guide to add %@.", self.appDisplayName)
+        return AppLocalization.format("Open Settings, then use the floating guide to add %@.", self.appDisplayName)
     }
 
     private var appDisplayName: String {
@@ -1446,7 +1446,7 @@ struct OnboardingFlowView: View {
             self.toggleOtherModelRoutes()
         } label: {
             HStack(spacing: 6) {
-                Text(PichiLocalization.text(self.isShowingOtherModelRoutes ? "Hide other models" : "Show other models"))
+                Text(AppLocalization.text(self.isShowingOtherModelRoutes ? "Hide other models" : "Show other models"))
 
                 Image(systemName: self.isShowingOtherModelRoutes ? "chevron.up" : "chevron.down")
                     .font(.fluidSystem(size: 8, weight: .bold))
@@ -1555,7 +1555,7 @@ struct OnboardingFlowView: View {
                 // isn't stuck at a disabled button. The shared ContentView alert (bound to
                 // asr.showError) presents this during onboarding. See #355.
                 guard !Task.isCancelled else { return }
-                self.asr.errorTitle = PichiLocalization.text(self.isImportingModel ? "Model Import Failed" : "Voice Model Setup Failed")
+                self.asr.errorTitle = AppLocalization.text(self.isImportingModel ? "Model Import Failed" : "Voice Model Setup Failed")
                 self.asr.errorMessage = error.localizedDescription
                 self.asr.showError = true
             }
@@ -1648,7 +1648,7 @@ struct OnboardingFlowView: View {
             .frame(height: 38, alignment: .top)
 
             if isCompactModel {
-                Text(PichiLocalization.text(model.languageSupport))
+                Text(AppLocalization.text(model.languageSupport))
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -1854,7 +1854,7 @@ struct OnboardingFlowView: View {
                     .tint(self.theme.palette.accent)
 
                 HStack(spacing: 6) {
-                    Text(PichiLocalization.text(self.asr.modelPreparationStatusText))
+                    Text(AppLocalization.text(self.asr.modelPreparationStatusText))
                         .font(self.theme.typography.captionStrong)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(1)
@@ -1866,7 +1866,7 @@ struct OnboardingFlowView: View {
                         .controlSize(.small)
                         .fixedSize()
 
-                    Text(PichiLocalization.text(
+                    Text(AppLocalization.text(
                         isUninstalling
                             ? "Deleting..."
                             : (self.isImportingModel ? "Importing..." : self.asr.modelPreparationStatusText)
@@ -1910,7 +1910,7 @@ struct OnboardingFlowView: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.readableText(color))
 
-                Text(PichiLocalization.text(label))
+                Text(AppLocalization.text(label))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
@@ -2086,9 +2086,9 @@ struct OnboardingFlowView: View {
 
     private func onboardingModelTooltip(for route: VoiceEngineLanguageRoute) -> String {
         let model = route.model
-        let downloadSize = PichiLocalization.text(self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize, locale: self.locale)
-        let credit = model.creditLine.map { "\n\(PichiLocalization.text($0, locale: self.locale))" } ?? ""
-        return "\(self.onboardingModelSubtitle(for: model)) - \(downloadSize)\n\(PichiLocalization.text(model.cardDescription))\(credit)"
+        let downloadSize = AppLocalization.text(self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize, locale: self.locale)
+        let credit = model.creditLine.map { "\n\(AppLocalization.text($0, locale: self.locale))" } ?? ""
+        return "\(self.onboardingModelSubtitle(for: model)) - \(downloadSize)\n\(AppLocalization.text(model.cardDescription))\(credit)"
     }
 
     private func onboardingModelTitle(for model: SettingsStore.SpeechModel) -> String {
@@ -2383,7 +2383,7 @@ struct OnboardingFlowView: View {
                 guard !Task.isCancelled, self.isOnboardingFlowVisible, self.step == .ownerVoice,
                       self.settings.selectedSpeechModel == model, PrivateProfileStorage.acceptsNewWork,
                       PrivateProfileStorage.isReadable(profile) else { return }
-                self.asr.errorTitle = PichiLocalization.text("Voice Model Setup Failed")
+                self.asr.errorTitle = AppLocalization.text("Voice Model Setup Failed")
                 self.asr.errorMessage = error.localizedDescription
                 self.asr.showError = true
             }
@@ -2537,11 +2537,11 @@ private extension OnboardingFlowView {
                     VStack(spacing: self.theme.metrics.spacing.lg) {
                         FluidOnboardingCompactAppIconMark()
                             .padding(.bottom, self.theme.metrics.spacing.sm)
-                        Text(PichiLocalization.text("My voice"))
+                        Text(AppLocalization.text("My voice"))
                             .font(self.theme.typography.title)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .multilineTextAlignment(.center)
-                        Text(PichiLocalization.text("Set up your voice so matching speech is labelled You in future recordings. The voice profile stays on this device."))
+                        Text(AppLocalization.text("Set up your voice so matching speech is labelled You in future recordings. The voice profile stays on this device."))
                             .font(self.theme.typography.body)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .multilineTextAlignment(.center)
@@ -2550,10 +2550,10 @@ private extension OnboardingFlowView {
                             .fluidOnboardingStepCard()
                             .frame(maxWidth: 560, alignment: .leading)
                         if self.ownerVoiceStartTask != nil {
-                            ProgressView(PichiLocalization.text("Preparing microphone…"))
+                            ProgressView(AppLocalization.text("Preparing microphone…"))
                         }
                         if self.ownerVoiceSpeechRestoreTask != nil {
-                            ProgressView(PichiLocalization.text("Loading..."))
+                            ProgressView(AppLocalization.text("Loading..."))
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -2619,12 +2619,12 @@ private extension OnboardingFlowView {
                         FluidOnboardingCompactAppIconMark()
                             .padding(.bottom, self.theme.metrics.spacing.sm)
 
-                        Text(PichiLocalization.text("Meeting location"))
+                        Text(AppLocalization.text("Meeting location"))
                             .font(self.theme.typography.title)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .multilineTextAlignment(.center)
 
-                        Text(PichiLocalization.text("Optional: Add the meeting address using your location."))
+                        Text(AppLocalization.text("Optional: Add the meeting address using your location."))
                             .font(self.theme.typography.body)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .multilineTextAlignment(.center)
@@ -2667,7 +2667,7 @@ private extension OnboardingFlowView {
                 OnboardingFittedContent(width: 760) {
                     VStack(spacing: self.theme.metrics.spacing.lg) {
                         FluidOnboardingCompactAppIconMark()
-                        Text(PichiLocalization.text("account.onboarding.title", defaultValue: "Optional account"))
+                        Text(AppLocalization.text("account.onboarding.title", defaultValue: "Optional account"))
                             .font(self.theme.typography.title)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .multilineTextAlignment(.center)
@@ -2939,7 +2939,7 @@ private struct OnboardingMicrophoneSetupPanel: View {
                     .fill(self.status.color)
                     .frame(width: 6, height: 6)
 
-                Text(PichiLocalization.text(self.status.text))
+                Text(AppLocalization.text(self.status.text))
                     .font(.fluidSystem(size: 11, weight: .semibold))
                     .foregroundStyle(self.status.color)
 

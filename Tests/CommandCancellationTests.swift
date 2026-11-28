@@ -663,7 +663,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         // Reconstruct directly from persisted defaults before any switch or new request.
         let persisted = ChatHistoryStore(defaults: .standard)
         self.check(persisted.currentChatID == chatID, "Cancellation must retain the exact active chat")
-        self.check(persisted.currentSession?.messages.last?.content == PichiLocalization.text("Command cancelled.") &&
+        self.check(persisted.currentSession?.messages.last?.content == AppLocalization.text("Command cancelled.") &&
                    persisted.currentSession?.messages.last?.stepType == .failure,
                    "Explicit cancellation must survive immediate restart without a chat switch or new request")
 

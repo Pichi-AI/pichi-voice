@@ -285,5 +285,5 @@ extension MeetingParakeetNemotronRunning {
 
 nonisolated enum MeetingPCMInputError: LocalizedError {
     case unsupportedRuntime
-    var errorDescription: String? { PichiLocalization.text("The selected meeting runtime does not support in-memory audio.") }
+    var errorDescription: String? { AppLocalization.text("The selected meeting runtime does not support in-memory audio.") }
 }

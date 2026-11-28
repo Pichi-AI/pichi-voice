@@ -19,34 +19,34 @@ struct MobileAutomaticSettingsReview: View {
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             Button { showsDataCleanup = true } label: { Image(systemName: "lock.shield") }
-                                .accessibilityLabel(PichiLocalization.text("Data cleanup"))
+                                .accessibilityLabel(AppLocalization.text("Data cleanup"))
                                 .accessibilityIdentifier("automatic.review.openPrivacy")
                         }
                         ToolbarItem(placement: .confirmationAction) {
-                            Button(PichiLocalization.text("Close")) { state.close() }.accessibilityIdentifier("automatic.review.close")
+                            Button(AppLocalization.text("Close")) { state.close() }.accessibilityIdentifier("automatic.review.close")
                         }
                     }
                     .sheet(isPresented: $showsDataCleanup) {
                         NavigationStack {
                             Form {
-                                Section(PichiLocalization.text("recording.protection.section")) {
+                                Section(AppLocalization.text("recording.protection.section")) {
                                     MobileRecordingDataControls(session: fixture.account, service: fixture.cloud,
                                         interaction: fixture.cloudUI, settings: fixture.settings, profiles: fixture.profiles)
                                 }
-                            }.navigationTitle(PichiLocalization.text("Data cleanup"))
+                            }.navigationTitle(AppLocalization.text("Data cleanup"))
                                 .accessibilityIdentifier("automatic.review.privacy")
                                 .toolbar { ToolbarItem(placement: .confirmationAction) {
-                                    Button(PichiLocalization.text("Close")) { showsDataCleanup = false }
+                                    Button(AppLocalization.text("Close")) { showsDataCleanup = false }
                                         .accessibilityIdentifier("automatic.review.closePrivacy")
                                 } }
                         }
                     }
             } else if state.closed {
-                Text(PichiLocalization.text("Done")).accessibilityIdentifier("automatic.review.closed")
+                Text(AppLocalization.text("Done")).accessibilityIdentifier("automatic.review.closed")
             } else if state.failed {
-                Text(PichiLocalization.text("Unavailable")).accessibilityIdentifier("automatic.review.failed")
+                Text(AppLocalization.text("Unavailable")).accessibilityIdentifier("automatic.review.failed")
                     .toolbar { ToolbarItem(placement: .confirmationAction) {
-                        Button(PichiLocalization.text("Close")) { state.close() }.accessibilityIdentifier("automatic.review.close")
+                        Button(AppLocalization.text("Close")) { state.close() }.accessibilityIdentifier("automatic.review.close")
                     } }
             } else { ProgressView().accessibilityIdentifier("automatic.review.preparing") }
         }.task { await state.start() }.onDisappear { state.close() }
@@ -191,9 +191,9 @@ struct MobileSharedGuestHistoryReview: View {
                     accountSession: services.accountSession,
                     microphones: { .init(identities: [], defaultCoreAudioUID: nil) })
             } else if state.failed {
-                Text(PichiLocalization.text("Unavailable")).accessibilityIdentifier("shared.history.review.failed")
+                Text(AppLocalization.text("Unavailable")).accessibilityIdentifier("shared.history.review.failed")
             } else if state.closed {
-                Text(PichiLocalization.text("Done")).accessibilityIdentifier("shared.history.review.closed")
+                Text(AppLocalization.text("Done")).accessibilityIdentifier("shared.history.review.closed")
             } else {
                 ProgressView().accessibilityIdentifier("shared.history.review.preparing")
             }

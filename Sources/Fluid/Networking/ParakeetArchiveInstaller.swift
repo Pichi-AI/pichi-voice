@@ -29,11 +29,11 @@ nonisolated enum ParakeetArchiveInstaller {
 
         var errorDescription: String? {
             switch self {
-            case .invalidStaging: PichiLocalization.text("The model staging folder is not safe to use.")
-            case .missingFolder: PichiLocalization.text("The downloaded model is incomplete.")
-            case .manifestMismatch: PichiLocalization.text("The downloaded model is not the expected release.")
-            case let .fileMismatch(path): PichiLocalization.format("The downloaded model failed verification (%@).", String(describing: path))
-            case let .unlistedFile(path): PichiLocalization.format("The downloaded model holds an unexpected file (%@).", String(describing: path))
+            case .invalidStaging: AppLocalization.text("The model staging folder is not safe to use.")
+            case .missingFolder: AppLocalization.text("The downloaded model is incomplete.")
+            case .manifestMismatch: AppLocalization.text("The downloaded model is not the expected release.")
+            case let .fileMismatch(path): AppLocalization.format("The downloaded model failed verification (%@).", String(describing: path))
+            case let .unlistedFile(path): AppLocalization.format("The downloaded model holds an unexpected file (%@).", String(describing: path))
             }
         }
     }

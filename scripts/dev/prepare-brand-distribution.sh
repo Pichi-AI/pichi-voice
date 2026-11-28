@@ -4,7 +4,7 @@ pichi_brand_root="$(cd "$(dirname "$0")/../.." && pwd)"
 pichi_brand_tool_dir="$(mktemp -d /tmp/voice-brand-tool.XXXXXX)"
 trap 'rm -rf "$pichi_brand_tool_dir"' EXIT HUP INT TERM
 xcrun swiftc -parse-as-library \
-    "$pichi_brand_root/Sources/Fluid/Localization/PichiLocalization.swift" \
+    "$pichi_brand_root/Sources/Fluid/Localization/AppLocalization.swift" \
     "$pichi_brand_root/Sources/Fluid/Branding/AppBrand.swift" \
     "$pichi_brand_root/Sources/Fluid/Branding/BrandPackage.swift" \
     "$pichi_brand_root/Sources/Fluid/Branding/BrandDistribution.swift" \

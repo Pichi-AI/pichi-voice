@@ -21,7 +21,7 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable { let text: String }
 typealias MeetingAudioTrackID = UUID
 nonisolated enum MeetingModelResidencyError: Error { case unsupportedProvider }
 nonisolated enum MeetingParakeetNemotronRuntimeError: Error { case invalidPCMWindow }
-nonisolated enum PichiLocalization { static func text(_ key: String) -> String { key } }
+nonisolated enum AppLocalization { static func text(_ key: String) -> String { key } }
 private enum Refusal: Error { case observer }
 private actor Counter {
     private(set) var calls = 0

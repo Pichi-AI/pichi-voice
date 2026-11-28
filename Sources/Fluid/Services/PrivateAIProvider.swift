@@ -65,56 +65,56 @@ struct PrivateAIModelDownloadProgress: Sendable, Equatable {
 
 enum PrivateAIModelDownloadProgressText {
     static func buttonTitle(for progress: PrivateAIModelDownloadProgress?) -> String {
-        if progress?.isComplete == true { return PichiLocalization.text("Verifying") }
-        guard let fraction = progress?.fractionCompleted else { return PichiLocalization.text("Downloading") }
-        return PichiLocalization.format("Downloading %@%%", String(Int(fraction * 100)))
+        if progress?.isComplete == true { return AppLocalization.text("Verifying") }
+        guard let fraction = progress?.fractionCompleted else { return AppLocalization.text("Downloading") }
+        return AppLocalization.format("Downloading %@%%", String(Int(fraction * 100)))
     }
 
     static func statusText(for progress: PrivateAIModelDownloadProgress?) -> String {
         guard let progress else {
-            return PichiLocalization.text("Starting download. This can take a few minutes.")
+            return AppLocalization.text("Starting download. This can take a few minutes.")
         }
         if progress.isComplete {
-            return PichiLocalization.text("Verifying download. This can take a moment.")
+            return AppLocalization.text("Verifying download. This can take a moment.")
         }
         guard progress.hasWrittenBytes else {
-            return PichiLocalization.text("Downloading. This can take a few minutes.")
+            return AppLocalization.text("Downloading. This can take a few minutes.")
         }
         guard let fraction = progress.fractionCompleted else {
-            return PichiLocalization.text("Downloading. This can take a few minutes.")
+            return AppLocalization.text("Downloading. This can take a few minutes.")
         }
-        return PichiLocalization.format("Downloading %@%%. This can take a few minutes.", String(Int(fraction * 100)))
+        return AppLocalization.format("Downloading %@%%. This can take a few minutes.", String(Int(fraction * 100)))
     }
 
     static func byteText(for progress: PrivateAIModelDownloadProgress?) -> String? {
         guard let progress else { return nil }
 
         if progress.isComplete {
-            return PichiLocalization.format("%@ downloaded", Self.byteCountText(progress.totalBytesWritten))
+            return AppLocalization.format("%@ downloaded", Self.byteCountText(progress.totalBytesWritten))
         }
 
         guard progress.hasWrittenBytes else {
             guard let expected = progress.totalBytesExpected, expected > 0 else { return nil }
-            return PichiLocalization.format("%@ download", Self.byteCountText(expected))
+            return AppLocalization.format("%@ download", Self.byteCountText(expected))
         }
 
         let written = Self.byteCountText(progress.totalBytesWritten)
         guard let expected = progress.totalBytesExpected, expected > 0 else {
-            return PichiLocalization.format("%@ downloaded", written)
+            return AppLocalization.format("%@ downloaded", written)
         }
 
-        return PichiLocalization.format("%@ of %@", written, Self.byteCountText(expected))
+        return AppLocalization.format("%@ of %@", written, Self.byteCountText(expected))
     }
 
     static func detailText(for progress: PrivateAIModelDownloadProgress?) -> String {
-        guard let progress else { return PichiLocalization.text("Starting download...") }
+        guard let progress else { return AppLocalization.text("Starting download...") }
         if progress.isComplete {
-            return PichiLocalization.text("Verifying download...")
+            return AppLocalization.text("Verifying download...")
         }
-        guard let byteText = Self.byteText(for: progress) else { return PichiLocalization.text("Downloading...") }
+        guard let byteText = Self.byteText(for: progress) else { return AppLocalization.text("Downloading...") }
         guard progress.hasWrittenBytes else { return byteText }
         guard let fraction = progress.fractionCompleted else { return byteText }
-        return PichiLocalization.format("%@ (%@%%)", byteText, String(Int(fraction * 100)))
+        return AppLocalization.format("%@ (%@%%)", byteText, String(Int(fraction * 100)))
     }
 
     private static func byteCountText(_ bytes: Int64) -> String {
