@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "This model does not support weight updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This model does not support weight updates."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этой модели обновление весов недоступно."
+          }
+        }
+      }
+    },
+    "On-device Russian dictation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device Russian dictation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диктовка на русском на устройстве"
+          }
+        }
+      }
+    },
+    "GigaAM uses one Core ML package for live dictation and pronunciation matching.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM uses one Core ML package for live dictation and pronunciation matching."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM использует один пакет Core ML для диктовки и учёта произношения слов."
+          }
+        }
+      }
+    },
+    "ON-DEVICE DICTATION": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ON-DEVICE DICTATION"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЛОКАЛЬНАЯ ДИКТОВКА"
+          }
+        }
+      }
+    },
+    "One speech model package": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One speech model package"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Один пакет речевой модели"
+          }
+        }
+      }
+    },
+    "GigaAM uses the same weights for live previews, final word timings and pronunciation examples.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM uses the same weights for live previews, final word timings and pronunciation examples."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM использует одни и те же веса для промежуточного текста, временных меток слов и примеров произношения."
+          }
+        }
+      }
+    },
     "Transcription can be retried from the saved audio.": {
       "extractionState": "manual",
       "localizations": {

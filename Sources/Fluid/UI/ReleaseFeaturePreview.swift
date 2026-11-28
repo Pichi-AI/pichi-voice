@@ -104,9 +104,7 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Voice Engine", systemImage: "waveform")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.model("Fluid Speech Pro", detail: "Most accurate", symbol: "star")
-            self.model("Fluid Speech Mini", detail: "Half the size", symbol: "waveform")
-            self.model("Fluid Speech Pico", detail: "Smallest", symbol: "bolt")
+            self.model("GigaAM", detail: "Core ML", symbol: "waveform")
         }
     }
 

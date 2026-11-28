@@ -691,8 +691,8 @@ final class FluidAudioProvider: TranscriptionProvider {
         let progressRelay = ModelPreparationProgressRelay(progressHandler)
         progressRelay.report(.preparingDownload)
         if self.updateCompactWeights {
-            guard descriptor.variant == .mini || descriptor.variant == .pico else {
-                throw NSError(domain: "FluidAudioProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: "Only Mini and Pico support weight updates."])
+            guard descriptor.supportsWeightUpdates else {
+                throw NSError(domain: "FluidAudioProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: AppLocalization.text("This model does not support weight updates.")])
             }
             let release = descriptor
             _ = try await ParakeetArchiveDownloader.ensurePresent(
@@ -729,7 +729,7 @@ final class FluidAudioProvider: TranscriptionProvider {
             inspection.cancel()
         }
         try Task.checkCancellation()
-        if self.dictationCaptureOptions == nil, installedHash == nil, descriptor.variant == .mini || descriptor.variant == .pico {
+        if self.dictationCaptureOptions == nil, installedHash == nil, descriptor.supportsWeightUpdates {
             // Keep an installed checkpoint usable without a network wait. Only a
             // first download needs the bounded signed-catalog freshness check.
             await CompactSpeechModelReleaseCatalog.shared.refreshIfNeeded()

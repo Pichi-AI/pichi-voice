@@ -1536,8 +1536,8 @@ final class ASRService: ObservableObject {
         try Task.checkCancellation()
         let updateLease: ASRActivityLease?
         if updateWeights {
-            guard model == .fluidParakeetMini || model == .fluidParakeetPico else {
-                throw NSError(domain: "ASRService", code: -2003, userInfo: [NSLocalizedDescriptionKey: "Only Mini and Pico support weight updates."])
+            guard model.parakeetDescriptor?.supportsWeightUpdates == true else {
+                throw NSError(domain: "ASRService", code: -2003, userInfo: [NSLocalizedDescriptionKey: AppLocalization.text("This model does not support weight updates.")])
             }
             guard !self.isTerminating, !self.isRunning, !self.isStarting, !self.isStoppingFinalTranscription,
                   !self.recordingBufferHandoffGate.isActive, !self.recordingBufferHandoffGate.isRecovering,
@@ -2934,7 +2934,7 @@ final class ASRService: ObservableObject {
             } else {
                 exists = self.getAppleSpeechProvider().modelsExistOnDisk()
             }
-        } else if model == .fluidParakeetMini || model == .fluidParakeetPico {
+        } else if model.parakeetDescriptor?.supportsWeightUpdates == true {
             exists = (try? await self.modelArtifactsExist(provider: self.transcriptionProvider)) ?? false
         } else {
             exists = model.isInstalled

@@ -14,6 +14,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path('Tests').resolve()))
 from run_meeting_backup_refresh_tests import declaration
 
+def historical_source(revision, path):
+    import subprocess
+    source = subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
+    # Compile historical view projections against the current helper types.
+    return source.replace('PichiLocalization.', 'AppLocalization.').replace('FluidSearchField(', 'ThemeSearchField(')
+
 def snippet(file, start, end):
     text = Path(file).read_text()
     assert text.count(start) == 1, f"Expected one production label: {start}"
@@ -170,7 +176,7 @@ with Path(sys.argv[1]).open('a') as output:
 import os, subprocess, hashlib, json
 secondary_revision = os.environ.get('PICHI_SECONDARY_GLASS_LEGACY_REVISION')
 secondary_source_path = 'Sources/Fluid/Theme/Components/FluidGlassControls.swift'
-secondary_source = subprocess.check_output(['git', 'show', f'{secondary_revision}:{secondary_source_path}'], text=True) if secondary_revision else Path(secondary_source_path).read_text()
+secondary_source = historical_source(secondary_revision, secondary_source_path) if secondary_revision else Path(secondary_source_path).read_text()
 first = secondary_source.index('struct FluidGlassSecondaryActionStyle:')
 secondary_style = secondary_source[first:secondary_source.index('/// Native glass replaces an inherited foreground', first)]
 assert secondary_style.count('.buttonStyle(.glass)') == 1
@@ -384,7 +390,7 @@ import os, subprocess, hashlib, json
 ink_revision = os.environ.get('PICHI_NATIVE_INK_LEGACY_REVISION')
 ink_sources = {}
 def ink_source(path):
-    source = subprocess.check_output(['git', 'show', f'{ink_revision}:{path}'], text=True) if ink_revision else Path(path).read_text()
+    source = historical_source(ink_revision, path) if ink_revision else Path(path).read_text()
     ink_sources[path] = hashlib.sha256(source.encode()).hexdigest()
     return source
 def ink_snippet(path, start, end):
@@ -511,7 +517,7 @@ input_revision = os.environ.get('PICHI_NATIVE_INPUT_PRESENTATION_LEGACY_REVISION
 input_paths = ['Sources/Fluid/UI/StatsView.swift', 'Sources/Fluid/UI/MeetingSessionCanvases.swift',
                'Sources/Fluid/UI/CustomDictionaryView.swift',
                'Sources/Fluid/UI/MeetingWorkspaceComponents.swift']
-input_sources = {path: subprocess.check_output(['git', 'show', f'{input_revision}:{path}'], text=True)
+input_sources = {path: historical_source(input_revision, path)
                  if input_revision else Path(path).read_text() for path in input_paths}
 def input_part(path, start, end=None):
     source = input_sources[path]
@@ -574,7 +580,7 @@ Path(sys.argv[1]).with_name('NativeInputPresentationProductionSource.json').writ
 # Extract the complete production participant editor, not a parallel test field.
 participant_path = 'Sources/Fluid/UI/MeetingAssignSpeakersSheet.swift'
 participant_revision = os.environ.get('PICHI_PARTICIPANT_INPUT_LEGACY_REVISION')
-participant_source = subprocess.check_output(['git', 'show', f'{participant_revision}:{participant_path}'], text=True) if participant_revision else Path(participant_path).read_text()
+participant_source = historical_source(participant_revision, participant_path) if participant_revision else Path(participant_path).read_text()
 participant_match = re.search(r'(?m)^(?P<indent>[ \t]*)TextField\(\n(?P=indent)    speaker\.displayName,', participant_source)
 assert participant_match is not None, 'Expected the exact production participant-name field'
 participant_first = participant_match.start()
@@ -635,7 +641,7 @@ Path(sys.argv[1]).with_name('DashboardProductionSource.json').write_text(json.du
 import re
 toolbar_revision = os.environ.get('PICHI_TOOLBAR_INK_LEGACY_REVISION')
 def toolbar_source(path):
-    return subprocess.check_output(['git', 'show', f'{toolbar_revision}:{path}'], text=True) if toolbar_revision else Path(path).read_text()
+    return historical_source(toolbar_revision, path) if toolbar_revision else Path(path).read_text()
 page_layout = toolbar_source('Sources/Fluid/Theme/Components/FluidPageLayout.swift')
 paired = 'private func pairedActions(theme: AppTheme, colorScheme: ColorScheme)' in page_layout
 if paired:
@@ -719,7 +725,7 @@ settings_source = Path(settings_path).read_text()
 # Historical negative controls are opt-in. A normal shallow checkout only needs
 # its actual current source, never an older Git object to run the regression.
 old_revision = os.environ.get('PICHI_OVERLAY_CAPTION_LEGACY_REVISION')
-old_source = subprocess.check_output(['git', 'show', f'{old_revision}:{settings_path}'], text=True) if old_revision else None
+old_source = historical_source(old_revision, settings_path) if old_revision else None
 first = '                            .settingsSearchTarget(.overlaySensitivity)\n'
 last = '                            .settingsSearchTarget(.transcriptionPreviewLength)\n'
 def caption_block(text):
