@@ -70,6 +70,11 @@ struct FluidApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+            CommandGroup(replacing: .help) {
+                DocumentationButton()
+                    .environment(\.locale, AppLocalization.locale)
+                    .keyboardShortcut("?", modifiers: .command)
+            }
             CommandGroup(after: .textEditing) {
                 Button(AppLocalization.text("Find")) {
                     NotificationCenter.default.post(name: .sidebarSearchFocusRequested, object: nil)

@@ -225,6 +225,8 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var recordingSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            DocumentationButton(topic: .meetingAudio)
+            .buttonStyle(.link)
             FluidManagementGroup(title: AppLocalization.text("Audio sources")) {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(

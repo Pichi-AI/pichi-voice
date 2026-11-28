@@ -1531,10 +1531,6 @@ struct ContentView: View {
         NSWorkspace.shared.open(url)
     }
 
-    private func openHelpDocumentation() {
-        guard let url = URL(string: AppBrand.websiteURL.absoluteString) else { return }
-        NSWorkspace.shared.open(url)
-    }
 
     private var sidebarContent: some View {
         ZStack {
@@ -1844,7 +1840,7 @@ struct ContentView: View {
 
     private var helpEntryButton: some View {
         Menu {
-            Button("Documentation", systemImage: "book") { self.openHelpDocumentation() }
+            DocumentationButton()
             Button("What’s new", systemImage: "gift") { self.showsReleaseHighlights = true }
                 .disabled(self.asr.isRunningOrStarting || self.asr.activeExclusiveActivity != nil || NotchContentState.shared.isProcessing)
             if PrivateAIProviderFeature.shared.isAvailable {

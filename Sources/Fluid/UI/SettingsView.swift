@@ -537,6 +537,8 @@ struct SettingsView: View {
                                             self.primaryDictationShortcutsList()
                                                 .settingsSearchTarget(.primaryDictationShortcuts)
                                             self.shortcutGroupDivider
+                                            DocumentationButton(topic: .dictation)
+                                            .buttonStyle(.link)
                                             self.smartDictationShortcutRow
                                         }
                                         self.shortcutGroupDivider
