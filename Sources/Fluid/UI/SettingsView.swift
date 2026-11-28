@@ -537,7 +537,7 @@ struct SettingsView: View {
                                             self.primaryDictationShortcutsList()
                                                 .settingsSearchTarget(.primaryDictationShortcuts)
                                             self.shortcutGroupDivider
-                                            Button(AppLocalization.text("Dictation guide")) { MenuBarManager.openHelpDocumentation(topic: .dictation) }
+                                            DocumentationButton(topic: .dictation)
                                             .buttonStyle(.link)
                                             self.smartDictationShortcutRow
                                         }

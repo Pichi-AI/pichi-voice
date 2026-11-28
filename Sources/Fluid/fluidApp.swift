@@ -71,7 +71,8 @@ struct FluidApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(replacing: .help) {
-                Button(AppLocalization.text("Documentation")) { MenuBarManager.openHelpDocumentation() }
+                DocumentationButton()
+                    .environment(\.locale, AppLocalization.locale)
                     .keyboardShortcut("?", modifiers: .command)
             }
             CommandGroup(after: .textEditing) {
