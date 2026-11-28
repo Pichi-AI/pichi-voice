@@ -193,9 +193,9 @@ final class MeetingRecordingSourceTests: XCTestCase {
         XCTAssertEqual(entries.count, 3)
         XCTAssertEqual(entries[0].application, chrome)
         XCTAssertNil(entries[1].application)
-        XCTAssertEqual(entries[1].unavailableLabel, "Safari · \(PichiLocalization.text("Not running"))")
+        XCTAssertEqual(entries[1].unavailableLabel, "Safari · \(AppLocalization.text("Not running"))")
         XCTAssertNil(entries[2].application)
-        XCTAssertEqual(entries[2].unavailableLabel, "Messages · \(PichiLocalization.text("Not available"))")
+        XCTAssertEqual(entries[2].unavailableLabel, "Messages · \(AppLocalization.text("Not available"))")
         XCTAssertFalse(entries.contains { $0.bundleIdentifier == "us.zoom.xos" }, "never invent an uninstalled app")
         XCTAssertTrue(MeetingAppPickerEntry.entries(applications: [], installed: []).isEmpty)
     }
@@ -212,7 +212,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         var snapshot = self.snapshot()
         snapshot.microphones = MeetingMicrophoneCatalogSnapshot(identities: [], defaultCoreAudioUID: nil)
         snapshot.selectedMicrophoneID = nil
-        XCTAssertEqual(snapshot.microphoneSelectionLabel, PichiLocalization.text("No microphone available"))
+        XCTAssertEqual(snapshot.microphoneSelectionLabel, AppLocalization.text("No microphone available"))
     }
 
     func testDraftRestoresManualSourceWithoutPersistingAutomaticSuggestions() {
@@ -527,7 +527,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         controller.refresh()
         await self.waitUntil { !controller.isLoading }
         XCTAssertNil(controller.snapshot?.selectedMicrophoneID)
-        XCTAssertEqual(controller.snapshot?.microphoneSelectionLabel, PichiLocalization.text("Choose a microphone…"))
+        XCTAssertEqual(controller.snapshot?.microphoneSelectionLabel, AppLocalization.text("Choose a microphone…"))
         XCTAssertFalse(controller.canConfirm)
         controller.confirm()
         XCTAssertNil(recordedMicrophone)
@@ -647,11 +647,11 @@ final class MeetingRecordingSourceTests: XCTestCase {
         await self.waitUntil { !controller.isLoading }
         XCTAssertNil(controller.snapshot?.availableRecentApplication, "An automatic suggestion is not a recent explicit choice")
         controller.selectApplication(self.browser)
-        XCTAssertEqual(controller.snapshot?.applicationLabel(self.browser), PichiLocalization.format("%@ (Last picked)", "Browser"))
+        XCTAssertEqual(controller.snapshot?.applicationLabel(self.browser), AppLocalization.format("%@ (Last picked)", "Browser"))
         XCTAssertEqual(controller.snapshot?.applicationLabel(self.zoom), "Zoom")
         XCTAssertEqual(SettingsStore.shared.meetingRecentApplication, self.browser)
         controller.selectApplication(self.zoom)
-        XCTAssertEqual(controller.snapshot?.applicationLabel(self.zoom), PichiLocalization.format("%@ (Last picked)", "Zoom"))
+        XCTAssertEqual(controller.snapshot?.applicationLabel(self.zoom), AppLocalization.format("%@ (Last picked)", "Zoom"))
         XCTAssertEqual(controller.snapshot?.applicationLabel(self.browser), "Browser")
         controller.selectApplication(nil)
         XCTAssertEqual(SettingsStore.shared.meetingRecentApplication, self.zoom, "In person keeps the last explicit app choice")
@@ -667,7 +667,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         await self.waitUntil { !reopened.isLoading }
         XCTAssertEqual(reopened.snapshot?.availableRecentApplication, self.browser)
         XCTAssertEqual(reopened.snapshot?.selectedApplication, self.browser, "The last explicit pick wins over the detected or foreground suggestion")
-        XCTAssertEqual(reopened.snapshot?.applicationLabel(self.browser), PichiLocalization.format("%@ (Last picked)", "Browser"))
+        XCTAssertEqual(reopened.snapshot?.applicationLabel(self.browser), AppLocalization.format("%@ (Last picked)", "Browser"))
         XCTAssertEqual(SettingsStore.shared.meetingRecordingDefaults.applicationBundleIdentifier, self.browser.bundleIdentifier)
         XCTAssertEqual(SettingsStore.shared.meetingRecordingDefaults.languageCode, defaultsBefore.languageCode)
         XCTAssertEqual(SettingsStore.shared.meetingRecordingDefaults.microphoneCaptureDeviceID, defaultsBefore.microphoneCaptureDeviceID)
@@ -708,7 +708,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
         allInstances.capturesAllInstances = true
         snapshot.recentApplication = allInstances
         XCTAssertEqual(snapshot.availableRecentApplication, allInstances)
-        XCTAssertEqual(snapshot.applicationLabel(allInstances), PichiLocalization.format("%@ (Last picked)", "Browser"))
+        XCTAssertEqual(snapshot.applicationLabel(allInstances), AppLocalization.format("%@ (Last picked)", "Browser"))
         var duplicate = restarted
         duplicate.processID = 100
         snapshot.applications.append(duplicate)
@@ -719,15 +719,15 @@ final class MeetingRecordingSourceTests: XCTestCase {
         snapshot.recentApplication = duplicate
         XCTAssertEqual(snapshot.availableRecentApplication, duplicate)
         XCTAssertEqual(snapshot.applicationLabel(restarted), "Browser")
-        XCTAssertEqual(snapshot.applicationLabel(duplicate), PichiLocalization.format("%@ (Last picked)", "Browser"))
+        XCTAssertEqual(snapshot.applicationLabel(duplicate), AppLocalization.format("%@ (Last picked)", "Browser"))
         snapshot.applications = [self.zoom]
         XCTAssertNil(snapshot.availableRecentApplication)
         XCTAssertEqual(snapshot.selectedApplication, self.zoom)
     }
 
     func testRecentApplicationFormatsPreserveTheAppNameInBothCatalogLanguages() {
-        XCTAssertEqual(PichiLocalization.format("%@ (Last picked)", language: .russian, bundle: .main, arguments: ["Browser"]), "Browser (последний выбор)")
-        XCTAssertEqual(PichiLocalization.format("%@ (Last picked)", language: .english, bundle: .main, arguments: ["Browser"]), "Browser (Last picked)")
+        XCTAssertEqual(AppLocalization.format("%@ (Last picked)", language: .russian, bundle: .main, arguments: ["Browser"]), "Browser (последний выбор)")
+        XCTAssertEqual(AppLocalization.format("%@ (Last picked)", language: .english, bundle: .main, arguments: ["Browser"]), "Browser (Last picked)")
     }
 
     func testRecentAppPersistenceDoesNotKeepWindowOrDisplayTargets() {

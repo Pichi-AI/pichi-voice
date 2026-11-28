@@ -13,7 +13,7 @@ nonisolated enum S1MiniError: LocalizedError {
         case .unsafeDirectory: "The S1-mini model folder is not safe to modify."
         case .incompleteOutput: "S1-mini did not finish cleaning this dictation within its output limit."
         }
-        return PichiLocalization.text(key)
+        return AppLocalization.text(key)
     }
 }
 

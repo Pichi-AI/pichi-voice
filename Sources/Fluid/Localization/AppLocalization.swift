@@ -66,7 +66,7 @@ nonisolated struct PichiInterfaceLanguage: RawRepresentable, Hashable, CaseItera
 }
 
 /// Explicit UI-key lookup. Never pass transcripts, dictionary words, IDs, or URLs here.
-nonisolated enum PichiLocalization {
+nonisolated enum AppLocalization {
     static let languageChanged = Notification.Name("PichiInterfaceLanguageChanged")
 
     static var language: PichiInterfaceLanguage {
@@ -182,7 +182,7 @@ nonisolated enum PichiLocalization {
     /// Shared stats presentation. Keep the estimate numeric until rendering so
     /// compact share cards never have to interpret translated unit labels.
     static func formattedTimeSaved(minutes: Double, hoursOnly: Bool = false,
-                                   language: PichiInterfaceLanguage = PichiLocalization.language,
+                                   language: PichiInterfaceLanguage = AppLocalization.language,
                                    bundle: Bundle = .main) -> String {
         guard minutes >= 1 else { return self.text("< 1 min", language: language, bundle: bundle) }
         let wholeMinutes = Int(minutes)
@@ -199,7 +199,7 @@ nonisolated enum PichiLocalization {
 
     /// Stats renders its prominent number separately. The catalog's named
     /// quantity substitution selects grammar without repeating that number.
-    static func formattedStreakUnit(days: Int, language: PichiInterfaceLanguage = PichiLocalization.language,
+    static func formattedStreakUnit(days: Int, language: PichiInterfaceLanguage = AppLocalization.language,
                                     bundle: Bundle = .main) -> String {
         self.format("stats.streak.unit", language: language, bundle: bundle, arguments: [days], defaultValue: "day streak")
     }

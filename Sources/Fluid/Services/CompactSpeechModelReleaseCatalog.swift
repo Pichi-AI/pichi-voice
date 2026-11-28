@@ -86,11 +86,8 @@ final class CompactSpeechModelReleaseCatalog: ObservableObject {
     }
 
     func descriptor(for model: SettingsStore.SpeechModel) -> Descriptor? {
-        switch model {
-        case .fluidParakeetMini: self.descriptor(for: .mini)
-        case .fluidParakeetPico: self.descriptor(for: .pico)
-        default: nil
-        }
+        guard let bundled = model.parakeetDescriptor, bundled.supportsWeightUpdates else { return nil }
+        return self.descriptor(for: bundled.variant)
     }
 
     func descriptor(for variant: Variant) -> Descriptor {

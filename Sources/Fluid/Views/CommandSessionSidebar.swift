@@ -90,7 +90,7 @@ struct CommandSessionSidebar: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(self.theme.palette.contentBackground)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(PichiLocalization.text("Command sessions"))
+        .accessibilityLabel(AppLocalization.text("Command sessions"))
         .onChange(of: self.scope) { _, _ in self.keyboardSessionID = nil }
         .onChange(of: self.searchText) { _, _ in self.keyboardSessionID = nil }
         .onReceive(self.history.$sessions) { self.refreshRows(from: $0) }
@@ -118,7 +118,7 @@ struct CommandSessionSidebar: View {
                 Text(self.scopeTitle(self.scope))
             }
             .fluidDropdownStyle(fillsWidth: true)
-            .accessibilityLabel(PichiLocalization.text("Session history view"))
+            .accessibilityLabel(AppLocalization.text("Session history view"))
             .accessibilityValue(self.scopeTitle(self.scope))
             self.searchField
         }
@@ -129,8 +129,8 @@ struct CommandSessionSidebar: View {
 
     private func scopeTitle(_ scope: SessionScope) -> String {
         let title = scope == .active
-            ? PichiLocalization.text("sessions.scope.active", defaultValue: "Active")
-            : PichiLocalization.text(scope.rawValue)
+            ? AppLocalization.text("sessions.scope.active", defaultValue: "Active")
+            : AppLocalization.text(scope.rawValue)
         return "\(title) (\(self.rows.filter { $0.isArchived == scope.isArchived }.count))"
     }
 
@@ -161,7 +161,7 @@ struct CommandSessionSidebar: View {
         .buttonStyle(.plain)
         .onHover { self.newSessionHovered = $0 }
         .disabled(!self.canChangeSession)
-        .help(self.blockingReason ?? PichiLocalization.text("Start a new chat"))
+        .help(self.blockingReason ?? AppLocalization.text("Start a new chat"))
     }
 
     private var searchField: some View {
@@ -172,14 +172,14 @@ struct CommandSessionSidebar: View {
                 .accessibilityHidden(true)
             TextField("Search sessions", text: self.$searchText)
                 .textFieldStyle(.plain)
-                .accessibilityLabel(PichiLocalization.text("Search session titles and previews"))
+                .accessibilityLabel(AppLocalization.text("Search session titles and previews"))
             if !self.searchText.isEmpty {
                 Button { self.searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(PichiLocalization.text("Clear session search"))
+                .accessibilityLabel(AppLocalization.text("Clear session search"))
             }
         }
         .font(self.theme.typography.bodySmall)
@@ -219,7 +219,7 @@ struct CommandSessionSidebar: View {
                     ForEach(items) { item in
                         switch item {
                         case let .heading(group):
-                            Text(PichiLocalization.text(group.rawValue))
+                            Text(AppLocalization.text(group.rawValue))
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .padding(.horizontal, self.theme.metrics.spacing.md)
@@ -308,8 +308,8 @@ struct CommandSessionSidebar: View {
         }
 
         private var showsActions: Bool { self.keyboardSelected || self.hovered || self.focusedControl != nil }
-        private var actionTitle: String { PichiLocalization.text(self.row.isArchived ? "Restore session" : "Archive session") }
-        private var openHint: String { PichiLocalization.text(self.row.isArchived ? "Restore and open this session" : "Open this session") }
+        private var actionTitle: String { AppLocalization.text(self.row.isArchived ? "Restore session" : "Archive session") }
+        private var openHint: String { AppLocalization.text(self.row.isArchived ? "Restore and open this session" : "Open this session") }
 
         var body: some View {
             Button {
@@ -385,8 +385,8 @@ struct CommandSessionSidebar: View {
     private var emptyState: some View {
         let isSearching = !self.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let title = isSearching
-            ? PichiLocalization.text(self.scope.isArchived ? "No matching archived sessions" : "No matching active sessions")
-            : PichiLocalization.text(self.scope.isArchived ? "No archived sessions" : "No active sessions")
+            ? AppLocalization.text(self.scope.isArchived ? "No matching archived sessions" : "No matching active sessions")
+            : AppLocalization.text(self.scope.isArchived ? "No archived sessions" : "No active sessions")
         return VStack(spacing: self.theme.metrics.spacing.sm) {
             Image(systemName: isSearching ? "magnifyingglass" : (self.scope.isArchived ? "archivebox" : "bubble.left.and.bubble.right"))
                 .font(self.theme.typography.titleIcon)
@@ -394,7 +394,7 @@ struct CommandSessionSidebar: View {
                 .accessibilityHidden(true)
             Text(title)
                 .font(self.theme.typography.bodySmallStrong)
-            Text(PichiLocalization.text(isSearching ? "Try another title or phrase from the preview." : (self.scope.isArchived ? "Archived sessions stay here until you restore them." : "Start a new session to work with your Mac.")))
+            Text(AppLocalization.text(isSearching ? "Try another title or phrase from the preview." : (self.scope.isArchived ? "Archived sessions stay here until you restore them." : "Start a new session to work with your Mac.")))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -428,7 +428,7 @@ struct CommandSessionSidebar: View {
             return SessionRow(
                 id: session.id,
                 title: session.title,
-                preview: preview.isEmpty ? PichiLocalization.text("No messages yet") : preview,
+                preview: preview.isEmpty ? AppLocalization.text("No messages yet") : preview,
                 relativeTime: formatter.localizedString(for: session.updatedAt, relativeTo: now),
                 group: group,
                 isArchived: session.isArchived

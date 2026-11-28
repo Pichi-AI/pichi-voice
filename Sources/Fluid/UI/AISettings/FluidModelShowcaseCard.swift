@@ -26,18 +26,18 @@ struct FluidModelShowcaseCard: View {
                 Color.clear.frame(height: 20)
                     .overlay(alignment: .leading) {
                         if let badge = presentation.badge {
-                            Text(PichiLocalization.text(badge))
+                            Text(AppLocalization.text(badge))
                                 .font(self.theme.typography.captionSmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .lineLimit(1)
                                 .padding(.trailing, 24)
                         } else if self.isRecommended {
-                            Text(PichiLocalization.text(self.compact ? "Recommended" : "Recommended for your Mac"))
+                            Text(AppLocalization.text(self.compact ? "Recommended" : "Recommended for your Mac"))
                                 .font(self.theme.typography.captionStrong)
                                 .foregroundStyle(self.theme.palette.primaryText)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.trailing, 24)
-                                .help(PichiLocalization.text("Based on your Mac’s RAM. You can choose either model."))
+                                .help(AppLocalization.text("Based on your Mac’s RAM. You can choose either model."))
                         }
                     }
                 Text(self.model.displayName.replacingOccurrences(of: "Fluid-1", with: "Fluid 1"))
@@ -46,11 +46,11 @@ struct FluidModelShowcaseCard: View {
                     .lineLimit(self.compact ? 2 : 1).minimumScaleFactor(0.85)
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                        Text(PichiLocalization.text(presentation.summary))
+                        Text(AppLocalization.text(presentation.summary))
                             .font(self.theme.typography.bodyStrong)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(PichiLocalization.text(presentation.useCase))
+                        Text(AppLocalization.text(presentation.useCase))
                             .font(self.theme.typography.body)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +61,7 @@ struct FluidModelShowcaseCard: View {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         if let language = presentation.language { self.infoRow("Languages", value: language) }
                         if let memory = self.model.recommendedMemoryGB {
-                            self.infoRow("Recommended", value: PichiLocalization.format("Mac with %lld GB+ RAM", Int64(memory)))
+                            self.infoRow("Recommended", value: AppLocalization.format("Mac with %lld GB+ RAM", Int64(memory)))
                         }
                         if let bytes = self.model.artifact.byteCount, bytes > 0 {
                             self.infoRow("Download size", value: "≈\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
@@ -77,7 +77,7 @@ struct FluidModelShowcaseCard: View {
                 Color.clear.frame(height: 64)
                     .overlay(alignment: .bottomLeading) {
                         if self.compact, self.isSelected {
-                            Text(PichiLocalization.text("Active"))
+                            Text(AppLocalization.text("Active"))
                                 .font(self.theme.typography.captionStrong)
                                 .foregroundStyle(self.theme.palette.accent)
                         }
@@ -101,9 +101,9 @@ struct FluidModelShowcaseCard: View {
         .buttonStyle(.plain)
         .onHover { self.hovered = $0 }
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: self.hovered)
-        .accessibilityLabel(PichiLocalization.format("Preview %@", self.model.displayName.replacingOccurrences(of: "Fluid-1", with: "Fluid 1")))
-        .accessibilityValue([self.isPreview ? PichiLocalization.text("Previewed") : "", self.isSelected ? PichiLocalization.text("Selected") : "", self.isRecommended ? PichiLocalization.text("Recommended for your Mac") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityHint(self.showsInfo ? self.infoAccessibilityDescription : PichiLocalization.format("%@. %@ Browse without changing the selected model.", PichiLocalization.text(presentation.summary), PichiLocalization.text(presentation.useCase)))
+        .accessibilityLabel(AppLocalization.format("Preview %@", self.model.displayName.replacingOccurrences(of: "Fluid-1", with: "Fluid 1")))
+        .accessibilityValue([self.isPreview ? AppLocalization.text("Previewed") : "", self.isSelected ? AppLocalization.text("Selected") : "", self.isRecommended ? AppLocalization.text("Recommended for your Mac") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityHint(self.showsInfo ? self.infoAccessibilityDescription : AppLocalization.format("%@. %@ Browse without changing the selected model.", AppLocalization.text(presentation.summary), AppLocalization.text(presentation.useCase)))
         .overlay(alignment: .topTrailing) {
             // Sibling to the browse button: opening details never selects or activates a model.
             Button { self.showsInfo.toggle() } label: {
@@ -114,18 +114,18 @@ struct FluidModelShowcaseCard: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help(self.showsInfo ? PichiLocalization.text("Close model information") : PichiLocalization.format("About %@", self.model.displayName))
-            .accessibilityLabel(PichiLocalization.format(self.showsInfo ? "Close information for %@" : "About %@", self.model.displayName))
-            .accessibilityValue(PichiLocalization.text(self.showsInfo ? "Expanded" : "Collapsed"))
+            .help(self.showsInfo ? AppLocalization.text("Close model information") : AppLocalization.format("About %@", self.model.displayName))
+            .accessibilityLabel(AppLocalization.format(self.showsInfo ? "Close information for %@" : "About %@", self.model.displayName))
+            .accessibilityValue(AppLocalization.text(self.showsInfo ? "Expanded" : "Collapsed"))
             .padding(14)
         }
     }
 
     private func infoRow(_ title: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text(title)).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).foregroundStyle(self.theme.palette.secondaryText)
             Spacer(minLength: 0)
-            Text(PichiLocalization.text(value)).foregroundStyle(self.theme.palette.primaryText)
+            Text(AppLocalization.text(value)).foregroundStyle(self.theme.palette.primaryText)
                 .multilineTextAlignment(.trailing)
         }
         .font(self.theme.typography.caption)
@@ -135,12 +135,12 @@ struct FluidModelShowcaseCard: View {
     private var infoAccessibilityDescription: String {
         let presentation = self.model.presentation ?? PrivateAIModelPresentation.forModel(id: self.model.id)
         var details: [String] = []
-        if let language = presentation.language { details.append(PichiLocalization.format("Languages: %@", PichiLocalization.text(language))) }
+        if let language = presentation.language { details.append(AppLocalization.format("Languages: %@", AppLocalization.text(language))) }
         if let memory = self.model.recommendedMemoryGB {
-            details.append(PichiLocalization.format("Recommended: Mac with %lld GB or more RAM.", Int64(memory)))
+            details.append(AppLocalization.format("Recommended: Mac with %lld GB or more RAM.", Int64(memory)))
         }
         if let bytes = self.model.artifact.byteCount, bytes > 0 {
-            details.append(PichiLocalization.format("Download size: %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))
+            details.append(AppLocalization.format("Download size: %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))
         }
         return details.joined(separator: ". ")
     }
@@ -158,7 +158,7 @@ struct FluidModelMetrics: View {
                 FluidModelMetric(label: "Speed", value: speed, tint: .teal, compact: true)
             }
             .frame(width: AppTheme.Metrics.Showcase.compactMetricWidth)
-            .help(PichiLocalization.text("Illustrative design preview — not benchmark scores"))
+            .help(AppLocalization.text("Illustrative design preview — not benchmark scores"))
         }
     }
 }
@@ -173,7 +173,7 @@ private struct FluidModelMetric: View {
 
     var body: some View {
         HStack(spacing: self.theme.metrics.spacing.xs) {
-            Text(PichiLocalization.text(self.label))
+            Text(AppLocalization.text(self.label))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .lineLimit(1)
@@ -190,6 +190,6 @@ private struct FluidModelMetric: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.format("%@: illustrative level %lld of 5, not a benchmark score", PichiLocalization.text(self.label), self.value))
+        .accessibilityLabel(AppLocalization.format("%@: illustrative level %lld of 5, not a benchmark score", AppLocalization.text(self.label), self.value))
     }
 }

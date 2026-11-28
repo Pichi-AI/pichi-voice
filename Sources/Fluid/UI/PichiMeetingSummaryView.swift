@@ -55,7 +55,7 @@ struct PichiMeetingSummaryView: View {
                 if self.controller.generating {
                     Button("Cancel") { self.controller.cancel() }.meetingGlassAction()
                 } else {
-                    Button(PichiLocalization.text(self.controller.document == nil ? "Generate summary" : "Regenerate")) {
+                    Button(AppLocalization.text(self.controller.document == nil ? "Generate summary" : "Regenerate")) {
                         guard let session = self.session, let config = self.requestConfiguration else { return }
                         self.controller.summarize(session: session, configuration: config,
                                                   asr: self.asrService ?? AppServices.shared.asr)
@@ -88,7 +88,7 @@ struct PichiMeetingSummaryView: View {
             if self.controller.generating || self.controller.checking {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     ProgressView().controlSize(.small)
-                    Text(self.controller.generating ? (self.controller.progressState?.text(language: self.interfaceLanguage) ?? "") : PichiLocalization.text("Loading saved summary…", locale: self.interfaceLocale))
+                    Text(self.controller.generating ? (self.controller.progressState?.text(language: self.interfaceLanguage) ?? "") : AppLocalization.text("Loading saved summary…", locale: self.interfaceLocale))
                         .font(self.theme.typography.bodySmall)
                 }
             }
@@ -116,15 +116,15 @@ struct PichiMeetingSummaryView: View {
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.warning)
                 }
-                self.summarySection(PichiLocalization.text("Recap"), items: document.summary)
-                self.summarySection(PichiLocalization.text("Decisions"), items: document.decisions)
-                self.summarySection(PichiLocalization.text("Action items"), items: document.actions, actions: true)
-                self.summarySection(PichiLocalization.text("Questions and answers"), items: document.openQuestions, questions: true)
+                self.summarySection(AppLocalization.text("Recap"), items: document.summary)
+                self.summarySection(AppLocalization.text("Decisions"), items: document.decisions)
+                self.summarySection(AppLocalization.text("Action items"), items: document.actions, actions: true)
+                self.summarySection(AppLocalization.text("Questions and answers"), items: document.openQuestions, questions: true)
                 if let changes = document.changes, !changes.isEmpty {
-                    self.summarySection(PichiLocalization.text("Corrections"), items: changes)
+                    self.summarySection(AppLocalization.text("Corrections"), items: changes)
                 }
                 if let answers = document.answers, !answers.isEmpty {
-                    self.summarySection(PichiLocalization.text("Answers"), items: answers)
+                    self.summarySection(AppLocalization.text("Answers"), items: answers)
                 }
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("Copy summary", systemImage: "doc.on.doc") { self.copy(document) }
@@ -134,7 +134,7 @@ struct PichiMeetingSummaryView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
             } else if !self.controller.generating, !self.controller.checking {
-                Text(PichiLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
+                Text(AppLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
                      : "Finish the transcript, choose a model, then generate a summary. Russian is the default output language."))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -177,7 +177,7 @@ struct PichiMeetingSummaryView: View {
                         }
                         .fluidDropdownStyle()
                     }
-                    Button(PichiLocalization.text(self.preferences.discovering ? "Refreshing…" : "Refresh models")) {
+                    Button(AppLocalization.text(self.preferences.discovering ? "Refreshing…" : "Refresh models")) {
                         Task { await self.preferences.discoverModels() }
                     }
                     .meetingGlassAction()
@@ -256,36 +256,36 @@ struct PichiMeetingSummaryView: View {
                             CommandMarkdownContent(text: item.text)
                                 .strikethrough(item.superseded == true || item.status == .cancelled)
                             if item.superseded == true {
-                                Text(PichiLocalization.text(item.status == .completed ? "Completed later" : "Updated later", locale: self.interfaceLocale))
+                                Text(AppLocalization.text(item.status == .completed ? "Completed later" : "Updated later", locale: self.interfaceLocale))
                                     .font(self.theme.typography.captionStrong)
                                     .foregroundStyle(item.status == .completed ? self.theme.palette.success : self.theme.palette.warning)
                             }
                             if questions {
-                                Text(PichiLocalization.text(item.resolved == true ? "Answered later" : "Open question"))
+                                Text(AppLocalization.text(item.resolved == true ? "Answered later" : "Open question"))
                                     .font(self.theme.typography.captionStrong)
                                     .foregroundStyle(item.resolved == true ? self.theme.palette.success : self.theme.palette.secondaryText)
                             }
                             if actions {
                                 if item.superseded != true {
-                                    Text(item.status.map { PichiLocalization.format("Status: %@", language: self.interfaceLanguage, bundle: .main,
+                                    Text(item.status.map { AppLocalization.format("Status: %@", language: self.interfaceLanguage, bundle: .main,
                                         arguments: [$0.text(language: self.interfaceLanguage)]) }
-                                        ?? PichiLocalization.text("Task status not specified", locale: self.interfaceLocale))
+                                        ?? AppLocalization.text("Task status not specified", locale: self.interfaceLocale))
                                         .font(self.theme.typography.captionStrong)
                                         .foregroundStyle(item.status == .completed ? self.theme.palette.success : self.theme.palette.secondaryText)
                                 }
                                 Text(item.urgency.flatMap { urgency in urgency == .unspecified ? nil
-                                    : PichiLocalization.format("Urgency: %@", language: self.interfaceLanguage, bundle: .main,
+                                    : AppLocalization.format("Urgency: %@", language: self.interfaceLanguage, bundle: .main,
                                         arguments: [urgency.text(language: self.interfaceLanguage)]) }
                                     ?? PichiMeetingSummaryActionUrgency.unspecified.text(language: self.interfaceLanguage))
                                     .font(self.theme.typography.caption)
                                     .foregroundStyle(item.urgency == .urgent ? self.theme.palette.warning : self.theme.palette.secondaryText)
                             }
                             if let owner = item.owner {
-                                Text(PichiLocalization.text("Owner: ") + owner)
+                                Text(AppLocalization.text("Owner: ") + owner)
                                     .font(self.theme.typography.captionStrong)
                             }
                             if let deadline = item.deadline {
-                                Text(PichiLocalization.text("Due: ") + deadline)
+                                Text(AppLocalization.text("Due: ") + deadline)
                                     .font(self.theme.typography.caption)
                             }
                             DisclosureGroup("Sources") {
@@ -306,7 +306,7 @@ struct PichiMeetingSummaryView: View {
         let turn = (self.controller.documentSourceSession ?? self.session).flatMap { PichiMeetingSummaryInput.turns(for: $0).first { $0.id == evidence.segmentID } }
         let seconds = Int(max(0, turn?.seconds ?? 0))
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Text("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn?.speaker ?? PichiLocalization.text("Speaker"))")
+            Text("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn?.speaker ?? AppLocalization.text("Speaker"))")
                 .font(self.theme.typography.captionStrong)
             Text(evidence.quote).textSelection(.enabled)
         }

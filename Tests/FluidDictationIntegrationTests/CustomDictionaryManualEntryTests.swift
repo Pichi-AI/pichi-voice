@@ -1135,7 +1135,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
             session.addOnlyCorrection()
             XCTAssertEqual(session.screen, .choice, "Training cannot interrupt an accepted audio save")
             XCTAssertEqual(session.capturePhase, .processing)
-            XCTAssertEqual(session.statusMessage, PichiLocalization.text("Saving audio locally..."))
+            XCTAssertEqual(session.statusMessage, AppLocalization.text("Saving audio locally..."))
             XCTAssertEqual(SettingsStore.shared.customDictionaryEntries, savedEntries)
         }
         await fulfillment(of: [finished], timeout: 2)

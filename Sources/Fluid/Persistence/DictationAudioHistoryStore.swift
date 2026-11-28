@@ -30,13 +30,13 @@ enum DictationAudioHistoryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .applicationSupportUnavailable:
-            return PichiLocalization.text("Could not access Application Support.")
+            return AppLocalization.text("Could not access Application Support.")
         case .audioMissing:
-            return PichiLocalization.text("Saved audio is missing.")
+            return AppLocalization.text("Saved audio is missing.")
         case .noAudioEntries:
-            return PichiLocalization.text("No saved dictation audio is available to export.")
+            return AppLocalization.text("No saved dictation audio is available to export.")
         case let .zipFailed(message):
-            return PichiLocalization.format("Could not create export zip. %@", String(describing: message))
+            return AppLocalization.format("Could not create export zip. %@", String(describing: message))
         }
     }
 }

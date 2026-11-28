@@ -4,6 +4,14 @@ import XCTest
 
 @MainActor
 final class ParakeetSpeechModelCatalogTests: XCTestCase {
+    func testWeightUpdatesAreAvailableOnlyForRegisteredCompactModels() {
+        let eligible = SettingsStore.SpeechModel.allCases.filter { $0.parakeetDescriptor?.supportsWeightUpdates == true }
+        XCTAssertEqual(Set(eligible), [.fluidParakeetMini, .fluidParakeetPico])
+        for model in SettingsStore.SpeechModel.allCases {
+            XCTAssertEqual(CompactSpeechModelReleaseCatalog.shared.descriptor(for: model) != nil, eligible.contains(model), model.rawValue)
+        }
+    }
+
     func testPublishedQwenGGUFHasIndependentAdmissionAndTypedProviderMark() throws {
         let model = SettingsStore.SpeechModel.qwen3Asr17B
         XCTAssertEqual(model.whisperModelFile, "Qwen3-ASR-1.7B-Q8_0.gguf")

@@ -14,10 +14,10 @@ nonisolated enum CompactSpeechModelArchiveTransport {
 
         var errorDescription: String? {
             switch self {
-            case .invalidDescriptor: PichiLocalization.text("This compact voice model has no valid pinned download.")
-            case let .unsafePartial(url): PichiLocalization.format("Voice model download files are unsafe at %@. Remove that file or folder and try again.", String(describing: url.path))
-            case .invalidRange: PichiLocalization.text("The model server returned an invalid download range. Please try again.")
-            case .alreadyDownloading: PichiLocalization.text("This voice model is already downloading in another app process. Please try again when it finishes.")
+            case .invalidDescriptor: AppLocalization.text("This compact voice model has no valid pinned download.")
+            case let .unsafePartial(url): AppLocalization.format("Voice model download files are unsafe at %@. Remove that file or folder and try again.", String(describing: url.path))
+            case .invalidRange: AppLocalization.text("The model server returned an invalid download range. Please try again.")
+            case .alreadyDownloading: AppLocalization.text("This voice model is already downloading in another app process. Please try again when it finishes.")
             }
         }
     }

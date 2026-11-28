@@ -23,25 +23,25 @@ enum SidebarItem: Hashable {
     case rewriteMode
 
     var title: String {
-        self.title(profile: AppBrand.profile, language: PichiLocalization.language)
+        self.title(profile: AppBrand.profile, language: AppLocalization.language)
     }
 
     /// Resolve UI keys before branding. Consumers display this result verbatim.
     func title(profile: BrandProfile, language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         switch self {
-        case .welcome: PichiLocalization.text("Dashboard", language: language, bundle: bundle)
-        case .voiceEngine: PichiLocalization.text("Voice Engine", language: language, bundle: bundle)
-        case .aiEnhancements: PichiLocalization.text("AI Settings", language: language, bundle: bundle)
-        case .cleanupStyles: PichiLocalization.text("Cleanup Styles", language: language, bundle: bundle)
-        case .fileTranscription: PichiLocalization.text("File Transcription", language: language, bundle: bundle)
+        case .welcome: AppLocalization.text("Dashboard", language: language, bundle: bundle)
+        case .voiceEngine: AppLocalization.text("Voice Engine", language: language, bundle: bundle)
+        case .aiEnhancements: AppLocalization.text("AI Settings", language: language, bundle: bundle)
+        case .cleanupStyles: AppLocalization.text("Cleanup Styles", language: language, bundle: bundle)
+        case .fileTranscription: AppLocalization.text("File Transcription", language: language, bundle: bundle)
         case .meetingTranscription: AppBrand.text("FluidMeet", profile: profile, language: language, bundle: bundle)
-        case .customDictionary: PichiLocalization.text("Custom Dictionary", language: language, bundle: bundle)
-        case .stats: PichiLocalization.text("Stats", language: language, bundle: bundle)
-        case .history: PichiLocalization.text("History", language: language, bundle: bundle)
-        case .changelog: PichiLocalization.text("Change logs", language: language, bundle: bundle)
-        case .feedback: PichiLocalization.text("Feedback", language: language, bundle: bundle)
-        case .commandMode: PichiLocalization.text("Command Mode", language: language, bundle: bundle)
-        case .rewriteMode: PichiLocalization.text("Edit Mode", language: language, bundle: bundle)
+        case .customDictionary: AppLocalization.text("Custom Dictionary", language: language, bundle: bundle)
+        case .stats: AppLocalization.text("Stats", language: language, bundle: bundle)
+        case .history: AppLocalization.text("History", language: language, bundle: bundle)
+        case .changelog: AppLocalization.text("Change logs", language: language, bundle: bundle)
+        case .feedback: AppLocalization.text("Feedback", language: language, bundle: bundle)
+        case .commandMode: AppLocalization.text("Command Mode", language: language, bundle: bundle)
+        case .rewriteMode: AppLocalization.text("Edit Mode", language: language, bundle: bundle)
         }
     }
 }
@@ -76,15 +76,15 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .fluidMeet: return AppBrand.text("FluidMeet Settings")
-        case .general: return PichiLocalization.text("General")
-        case .dictation: return PichiLocalization.text("Dictation")
-        case .dictationFormatting: return PichiLocalization.text("Dictation Formatting")
-        case .shortcuts: return PichiLocalization.text("Shortcuts")
-        case .notifications: return PichiLocalization.text("Notifications")
-        case .audio: return PichiLocalization.text("Audio")
-        case .overlay: return PichiLocalization.text("Overlay")
-        case .dataAndDiagnostics: return PichiLocalization.text("Data & Diagnostics")
-        case .experimental: return PichiLocalization.text("Experimental")
+        case .general: return AppLocalization.text("General")
+        case .dictation: return AppLocalization.text("Dictation")
+        case .dictationFormatting: return AppLocalization.text("Dictation Formatting")
+        case .shortcuts: return AppLocalization.text("Shortcuts")
+        case .notifications: return AppLocalization.text("Notifications")
+        case .audio: return AppLocalization.text("Audio")
+        case .overlay: return AppLocalization.text("Overlay")
+        case .dataAndDiagnostics: return AppLocalization.text("Data & Diagnostics")
+        case .experimental: return AppLocalization.text("Experimental")
         }
     }
 

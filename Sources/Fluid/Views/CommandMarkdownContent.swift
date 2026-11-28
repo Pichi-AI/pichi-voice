@@ -372,7 +372,7 @@ struct CommandCopyButton: View {
     @State private var copied = false
 
     var body: some View {
-        let localizedLabel = PichiLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)
+        let localizedLabel = AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)
         Button {
             self.copied = ClipboardService.copyToClipboard(self.text)
         } label: {

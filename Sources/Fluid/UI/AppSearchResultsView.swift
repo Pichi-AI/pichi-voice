@@ -60,7 +60,7 @@ struct AppSearchResultsView: View {
                                 self.toggle(group)
                                 if wasExpanded { proxy.scrollTo(group.kind, anchor: .top) }
                             } label: {
-                                Text(self.expanded.contains(group.kind) ? PichiLocalization.text("Show less") : PichiLocalization.format("Show more (%lld)", group.hits.count - Self.rowsPerGroup))
+                                Text(self.expanded.contains(group.kind) ? AppLocalization.text("Show less") : AppLocalization.format("Show more (%lld)", group.hits.count - Self.rowsPerGroup))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                     .padding(.vertical, self.theme.metrics.spacing.xs / 2)
@@ -69,7 +69,7 @@ struct AppSearchResultsView: View {
                             .font(self.theme.typography.sidebarItem)
                             .foregroundStyle(self.theme.palette.accentText)
                             .sidebarOptionHover(isSelected: false, reduceMotion: self.reduceMotion)
-                            .accessibilityLabel(PichiLocalization.format(self.expanded.contains(group.kind) ? "Show fewer %@ results" : "Show all %@ results", PichiLocalization.text(group.kind.title)))
+                            .accessibilityLabel(AppLocalization.format(self.expanded.contains(group.kind) ? "Show fewer %@ results" : "Show all %@ results", AppLocalization.text(group.kind.title)))
                         }
                     } header: {
                         self.groupHeader(group)
@@ -90,7 +90,7 @@ struct AppSearchResultsView: View {
         if group.hits.count > Self.rowsPerGroup {
             Button { self.toggle(group) } label: {
                 HStack(spacing: self.theme.metrics.spacing.xs) {
-                    Text(PichiLocalization.text(group.kind.title))
+                    Text(AppLocalization.text(group.kind.title))
                     Image(systemName: self.expanded.contains(group.kind) ? "chevron.down" : "chevron.right")
                         .imageScale(.small)
                     Spacer(minLength: 0)
@@ -102,11 +102,11 @@ struct AppSearchResultsView: View {
             }
             .buttonStyle(.plain)
             .sidebarOptionHover(isSelected: false, reduceMotion: self.reduceMotion)
-            .accessibilityLabel(PichiLocalization.format("%@ results", PichiLocalization.text(group.kind.title)))
-            .accessibilityValue(self.expanded.contains(group.kind) ? PichiLocalization.format("Expanded, %lld results", group.hits.count) : PichiLocalization.format("Showing %lld of %lld results", Self.rowsPerGroup, group.hits.count))
-            .accessibilityHint(PichiLocalization.text(self.expanded.contains(group.kind) ? "Show fewer results" : "Show all results"))
+            .accessibilityLabel(AppLocalization.format("%@ results", AppLocalization.text(group.kind.title)))
+            .accessibilityValue(self.expanded.contains(group.kind) ? AppLocalization.format("Expanded, %lld results", group.hits.count) : AppLocalization.format("Showing %lld of %lld results", Self.rowsPerGroup, group.hits.count))
+            .accessibilityHint(AppLocalization.text(self.expanded.contains(group.kind) ? "Show fewer results" : "Show all results"))
         } else {
-            Text(PichiLocalization.text(group.kind.title))
+            Text(AppLocalization.text(group.kind.title))
                 .font(self.theme.typography.sidebarSection)
                 .foregroundStyle(self.theme.palette.secondaryText)
         }

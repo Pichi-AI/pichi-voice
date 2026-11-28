@@ -2392,7 +2392,7 @@ final class MeetingRecoveryTests: XCTestCase {
         let cases: [(PichiInterfaceLanguage, ColorScheme)] = [(.english, .light), (.russian, .dark)]
         for (language, scheme) in cases {
             setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
-            XCTAssertEqual(PichiLocalization.language, language)
+            XCTAssertEqual(AppLocalization.language, language)
             let view = MeetingFailureCanvas(session: session,
                 message: "The saved processing checkpoint is damaged. Keep the recording and restart processing.",
                 isRetrying: false, onRetrySession: { _ in actions += 1 }, onRestartSession: { _ in actions += 1 },
@@ -3264,7 +3264,7 @@ final class MeetingRecoveryTests: XCTestCase {
                 XCTFail("An unreadable catalog must not look like empty history")
             } catch {
                 if case MeetingSessionStoreError.historyUnavailable = error {
-                    XCTAssertEqual(error.localizedDescription, PichiLocalization.text("Meeting history could not be loaded."))
+                    XCTAssertEqual(error.localizedDescription, AppLocalization.text("Meeting history could not be loaded."))
                 } else {
                     XCTFail("An unreadable catalog must report the generic history-unavailable error")
                 }
@@ -3291,7 +3291,7 @@ final class MeetingRecoveryTests: XCTestCase {
         try corruptData.write(to: manifest)
         await snapshot.refresh()
         XCTAssertEqual(snapshot.sessions, retainedSnapshot, "A failed read must retain the entire last good snapshot")
-        XCTAssertEqual(snapshot.errorMessage, PichiLocalization.text("Meeting history could not be loaded."))
+        XCTAssertEqual(snapshot.errorMessage, AppLocalization.text("Meeting history could not be loaded."))
         XCTAssertTrue(snapshot.hasLoaded)
         XCTAssertEqual(try Data(contentsOf: manifest), corruptData)
 
@@ -3843,12 +3843,12 @@ final class MeetingRecoveryTests: XCTestCase {
         try await Task.sleep(nanoseconds: 400_000_000)
         let allowed: [MeetingLiveAvailability] = [
             MeetingLiveTranscriptSnapshot.empty.availability,
-            .unavailable(reason: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")),
+            .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")),
         ]
         XCTAssertTrue(availabilities.allSatisfy(allowed.contains),
             "A live recognizer started for deferred speech would publish its own availability: \(availabilities)")
         XCTAssertEqual(coordinator.liveTranscript.availability,
-            .unavailable(reason: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+            .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
     /// A PCM configuration restriction is a measured limit of live PCM inference. It refuses the strict
@@ -6169,7 +6169,7 @@ final class MeetingRecoveryTests: XCTestCase {
         let replaced = try await coordinator.setLocalUserSpeaker(sessionID: session.id, speakerID: speakerB)
         expectedSpeakers[0].isLocalUser = false
         expectedSpeakers[0].generatedParticipantNumber = 1
-        expectedSpeakers[0].displayName = String(format: PichiLocalization.text("Speaker %lld"), Int64(1))
+        expectedSpeakers[0].displayName = String(format: AppLocalization.text("Speaker %lld"), Int64(1))
         expectedSpeakers[1].isLocalUser = true
         expectedSpeakers[1].usesCustomDisplayName = false
         expectedSpeakers[1].generatedParticipantNumber = 0
@@ -6187,7 +6187,7 @@ final class MeetingRecoveryTests: XCTestCase {
         let cleared = try await coordinator.setLocalUserSpeaker(sessionID: session.id, speakerID: nil)
         expectedSpeakers[1].isLocalUser = false
         expectedSpeakers[1].generatedParticipantNumber = 2
-        expectedSpeakers[1].displayName = String(format: PichiLocalization.text("Speaker %lld"), Int64(2))
+        expectedSpeakers[1].displayName = String(format: AppLocalization.text("Speaker %lld"), Int64(2))
         XCTAssertEqual(cleared.speakers, expectedSpeakers)
         for changed in [first, replaced, cleared] {
             XCTAssertEqual(changed.transcriptSegments, session.transcriptSegments)
@@ -6314,7 +6314,7 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(corrected.activeSpeakers.filter(\.isLocalUser).map(\.id), [speakerB])
         XCTAssertFalse(corrected.speakers.first(where: { $0.id == speakerA })?.isLocalUser == true)
         XCTAssertEqual(corrected.speakers[0].displayName,
-                       String(format: PichiLocalization.text("Speaker %lld"), Int64(2)))
+                       String(format: AppLocalization.text("Speaker %lld"), Int64(2)))
         XCTAssertEqual(corrected.speakers[0].generatedParticipantNumber, 2)
         XCTAssertEqual(corrected.speakers[0].usesCustomDisplayName, false)
         XCTAssertEqual(MeetingTranscriptExporter.speakerDisplayName(corrected.speakers[1]), "You")

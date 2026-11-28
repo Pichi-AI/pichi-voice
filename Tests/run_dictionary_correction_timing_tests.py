@@ -133,7 +133,7 @@ struct Recording { let id = UUID() }
 '''
 swift = swift.replace('DETECTOR', (repo / 'Sources/Fluid/Services/AutomaticDictionaryCorrectionDetector.swift').read_text() + (repo / 'Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift').read_text()).replace('DELAY', delay).replace('VALUE', value).replace('SELECTION', selection)
 swift = swift.replace('PENDING', block(tracker, '    private struct PendingCorrection').replace('private struct', 'struct', 1))
-swift += '\n' + (repo / 'Sources/Fluid/Localization/PichiLocalization.swift').read_text()
+swift += '\n' + (repo / 'Sources/Fluid/Localization/AppLocalization.swift').read_text()
 selected = os.environ.get('DEVELOPER_DIR', subprocess.check_output(['xcode-select', '-p'], text=True).strip())
 if '.app/Contents/Developer' not in selected:
     raise SystemExit('Select a full Xcode toolchain before running this test')

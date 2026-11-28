@@ -30,9 +30,9 @@ struct StatsHeatmapView: View {
         let fullDate = Date.FormatStyle(date: .complete, time: .omitted, locale: locale,
                                        calendar: calendar, timeZone: calendar.timeZone)
         return DayLabels(shortDate: day.date.formatted(shortDate),
-            accessible: PichiLocalization.format("%@, %lld words", locale: locale, bundle: bundle,
+            accessible: AppLocalization.format("%@, %lld words", locale: locale, bundle: bundle,
                                                 arguments: [day.date.formatted(fullDate), day.words]),
-            words: PichiLocalization.format("%lld words", locale: locale, bundle: bundle, arguments: [day.words]))
+            words: AppLocalization.format("%lld words", locale: locale, bundle: bundle, arguments: [day.words]))
     }
 
     @Environment(\.theme) private var theme

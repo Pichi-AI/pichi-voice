@@ -206,7 +206,7 @@ struct CustomDictionaryView: View {
     }
 
     private var trainingFinalOutputText: String {
-        guard !self.lastTrainingOutput.isEmpty else { return PichiLocalization.text("Record to check") }
+        guard !self.lastTrainingOutput.isEmpty else { return AppLocalization.text("Record to check") }
         return self.trainingOutputIsCovered ? self.normalizedTrainingReplacement : self.lastTrainingOutput
     }
 
@@ -534,8 +534,8 @@ struct CustomDictionaryView: View {
                 .foregroundStyle(self.isWordDrawerPresented ? self.theme.palette.accentText : self.theme.palette.primaryText)
         }
 
-        .accessibilityLabel(PichiLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
-        .help(PichiLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
+        .accessibilityLabel(AppLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
+        .help(AppLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
     }
 
     private var drawerEntries: [SettingsStore.CustomDictionaryEntry] {
@@ -560,7 +560,7 @@ struct CustomDictionaryView: View {
                         .fluidGlassAction(circular: true, quiet: true)
                         .disabled(self.isManualEntryBlocked)
                         .accessibilityLabel("Add word")
-                        .help(PichiLocalization.text(self.isManualEntryBlocked ? "Finish the current word recording or save first" : "Add a word manually"))
+                        .help(AppLocalization.text(self.isManualEntryBlocked ? "Finish the current word recording or save first" : "Add a word manually"))
                         Button { self.isDrawerActionsPresented.toggle() } label: {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 12, weight: .semibold))
@@ -592,7 +592,7 @@ struct CustomDictionaryView: View {
                 }
             }
             Text("Saved replacements apply to dictation and finished meeting transcripts.")
-            Text(PichiLocalization.text("Phrases already hidden by live privacy filtering cannot be matched by saved replacements."))
+            Text(AppLocalization.text("Phrases already hidden by live privacy filtering cannot be matched by saved replacements."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -638,14 +638,14 @@ struct CustomDictionaryView: View {
                         Divider().opacity(0.3)
                     }
                     if self.drawerEntries.isEmpty {
-                        Text(PichiLocalization.text(self.wordSearch.isEmpty ? "Add a word to see it here." : "No matching words."))
+                        Text(AppLocalization.text(self.wordSearch.isEmpty ? "Add a word to see it here." : "No matching words."))
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .padding(.vertical, self.theme.metrics.spacing.lg)
                     }
                 }
             }
-            Text(self.wordSearch.isEmpty ? PichiLocalization.format("%lld saved words", self.entries.count) : PichiLocalization.format("%lld of %lld words", self.drawerEntries.count, self.entries.count))
+            Text(self.wordSearch.isEmpty ? AppLocalization.format("%lld saved words", self.entries.count) : AppLocalization.format("%lld of %lld words", self.drawerEntries.count, self.entries.count))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -716,7 +716,7 @@ struct CustomDictionaryView: View {
                 }
             } else {
                 if let notice = self.trainingSourceNotice {
-                    Text(PichiLocalization.text(notice))
+                    Text(AppLocalization.text(notice))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -798,7 +798,7 @@ struct CustomDictionaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             self.dictionaryComposerModeSegmented
 
-            Text(PichiLocalization.text(self.composerModeDetail))
+            Text(AppLocalization.text(self.composerModeDetail))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -855,7 +855,7 @@ struct CustomDictionaryView: View {
                 Task { await self.addTrainedReplacement() }
             } label: {
                 Label(
-                    PichiLocalization.text(self.trainedReplacementButtonTitle),
+                    AppLocalization.text(self.trainedReplacementButtonTitle),
                     systemImage: self.shouldEmphasizeTrainedReplacementButton
                         ? "sparkles"
                         : (self.trainingAlreadyCorrectWithoutReplacement ? "checkmark" : "plus")
@@ -983,20 +983,20 @@ struct CustomDictionaryView: View {
 
     private var voiceMatchingSettingsRow: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text(self.pronunciationEnabled
+            Text(AppLocalization.text(self.pronunciationEnabled
                 ? "Pronunciation matching is on for dictation. Dictation and finished meetings use saved spelling corrections."
                 : "Voice training is off. Enable “Learn from your pronunciation” in Settings → Experimental."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Toggle(PichiLocalization.text("Save complete dictation audio with accepted corrections"), isOn: Binding(
+            Toggle(AppLocalization.text("Save complete dictation audio with accepted corrections"), isOn: Binding(
                 get: { self.settings.dictionaryCorrectionArchiveEnabled },
                 set: { enabled in
                     guard self.isProfileVisible else { return }
                     self.settings.dictionaryCorrectionArchiveEnabled = enabled
                 }))
                 .font(self.theme.typography.caption)
-            Text(PichiLocalization.text("Off by default. Applies only to new recordings. Stores the full dictated phrase and correction locally, separately from pronunciation clips and history. Nothing is uploaded."))
+            Text(AppLocalization.text("Off by default. Applies only to new recordings. Stores the full dictated phrase and correction locally, separately from pronunciation clips and history. Nothing is uploaded."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1019,8 +1019,8 @@ struct CustomDictionaryView: View {
             } else if self.trainingFinalOutputIsReady {
                 Label(
                     self.activePronunciationMatching
-                        ? PichiLocalization.format("Voice profile for %@ captured 3 times.", self.trainingTargetReference)
-                        : PichiLocalization.text("The last 3 recordings are covered by this correction."),
+                        ? AppLocalization.format("Voice profile for %@ captured 3 times.", self.trainingTargetReference)
+                        : AppLocalization.text("The last 3 recordings are covered by this correction."),
                     systemImage: "checkmark.circle.fill"
                 )
                 .font(self.theme.typography.captionStrong)
@@ -1071,7 +1071,7 @@ struct CustomDictionaryView: View {
                     Task { await self.toggleAutomaticTraining() }
                 } label: {
                     Label(
-                        PichiLocalization.text(self.trainingRecorderButtonTitle),
+                        AppLocalization.text(self.trainingRecorderButtonTitle),
                         systemImage: self.trainingRecorderIsStop ? "stop.fill" : "mic.fill"
                     )
                 }
@@ -1147,7 +1147,7 @@ struct CustomDictionaryView: View {
     private var trainingFinalOutputPanel: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(PichiLocalization.text(self.activePronunciationMatching ? "Spelling to save" : "Final output"))
+                Text(AppLocalization.text(self.activePronunciationMatching ? "Spelling to save" : "Final output"))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
 
@@ -1186,7 +1186,7 @@ struct CustomDictionaryView: View {
         if self.trainingHasError || self.isTrainingActive || !self.trainingVariants.isEmpty {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 if self.trainingHasError {
-                    Label(PichiLocalization.text(self.trainingStatusMessage), systemImage: "exclamationmark.triangle.fill")
+                    Label(AppLocalization.text(self.trainingStatusMessage), systemImage: "exclamationmark.triangle.fill")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.warning)
                 }
@@ -1452,7 +1452,7 @@ struct CustomDictionaryView: View {
             }
             .fluidGlassAction()
             .disabled(!self.vocabBoostingEnabled)
-            .help(PichiLocalization.text(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words."))
+            .help(AppLocalization.text(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words."))
             .popover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
                 self.customWordsPopover
             }
@@ -1558,7 +1558,7 @@ struct CustomDictionaryView: View {
             }
 
             if self.boostHasError {
-                Label(PichiLocalization.text(self.boostStatusMessage), systemImage: "exclamationmark.triangle.fill")
+                Label(AppLocalization.text(self.boostStatusMessage), systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.warning)
             }
@@ -1574,7 +1574,7 @@ struct CustomDictionaryView: View {
 
     private var boostWordEditor: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            Text(PichiLocalization.text(self.boostEditorTitle))
+            Text(AppLocalization.text(self.boostEditorTitle))
                 .font(self.theme.typography.captionStrong)
 
             VStack(alignment: .leading, spacing: 6) {
@@ -1590,9 +1590,9 @@ struct CustomDictionaryView: View {
                 Text("Word Priority")
                     .font(self.theme.typography.captionStrong)
                 AppSegmentedPicker(title: "Word Priority", options: BoostStrengthPreset.allCases.map {
-                    (value: $0, title: PichiLocalization.text($0.rawValue))
+                    (value: $0, title: AppLocalization.text($0.rawValue))
                 }, selection: self.$boostTermStrength)
-                Text(PichiLocalization.text(self.boostTermStrength.hint))
+                Text(AppLocalization.text(self.boostTermStrength.hint))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -1756,9 +1756,9 @@ struct CustomDictionaryView: View {
                 )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(PichiLocalization.text(self.punctuationAutoConvertEnabled ? "Spoken Formatting is On" : "Spoken Formatting is Off"))
+                Text(AppLocalization.text(self.punctuationAutoConvertEnabled ? "Spoken Formatting is On" : "Spoken Formatting is Off"))
                     .font(self.theme.typography.bodySmallStrong)
-                Text(PichiLocalization.text(
+                Text(AppLocalization.text(
                     self.punctuationAutoConvertEnabled
                         ? "Formatting actions and punctuation will run after the start word."
                         : "Your rules stay saved, but they will not change dictated text."
@@ -1870,9 +1870,9 @@ struct CustomDictionaryView: View {
                 )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(PichiLocalization.text(action.title))
+                Text(AppLocalization.text(action.title))
                     .font(self.theme.typography.bodySmallStrong)
-                Text(rule.aliases.isEmpty ? PichiLocalization.text("No spoken phrases set") : rule.aliases.joined(separator: ", "))
+                Text(rule.aliases.isEmpty ? AppLocalization.text("No spoken phrases set") : rule.aliases.joined(separator: ", "))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
@@ -1880,7 +1880,7 @@ struct CustomDictionaryView: View {
 
             Spacer(minLength: self.theme.metrics.spacing.md)
 
-            Button(PichiLocalization.text("action.edit", defaultValue: "Edit")) {
+            Button(AppLocalization.text("action.edit", defaultValue: "Edit")) {
                 self.startEditingFormattingAction(action)
             }
             .fluidButton(.compact, size: .compact)
@@ -1890,7 +1890,7 @@ struct CustomDictionaryView: View {
                 .toggleStyle(.switch)
                 .tint(self.theme.palette.accent)
                 .disabled(rule.aliases.isEmpty)
-                .help(rule.aliases.isEmpty ? PichiLocalization.text("Add a spoken phrase before enabling this action.") : PichiLocalization.format("Enable %@", PichiLocalization.text(action.title)))
+                .help(rule.aliases.isEmpty ? AppLocalization.text("Add a spoken phrase before enabling this action.") : AppLocalization.format("Enable %@", AppLocalization.text(action.title)))
         }
         .padding(.horizontal, self.theme.metrics.spacing.md)
         .padding(.vertical, 8)
@@ -1906,7 +1906,7 @@ struct CustomDictionaryView: View {
 
     private func formattingActionEditor(_ action: SettingsStore.SpokenFormattingAction) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.format("Edit %@ Phrases", PichiLocalization.text(action.title)))
+            Text(AppLocalization.format("Edit %@ Phrases", AppLocalization.text(action.title)))
                 .font(self.theme.typography.captionStrong)
             Text("Enter one phrase per line. Clearing every phrase disables this action.")
                 .font(self.theme.typography.caption)
@@ -1917,7 +1917,7 @@ struct CustomDictionaryView: View {
                 .frame(minHeight: 68, maxHeight: 92)
                 .scrollContentBackground(.hidden)
                 .dictionaryInputChrome(minHeight: 68)
-                .accessibilityLabel(PichiLocalization.format("Spoken phrases for %@", PichiLocalization.text(action.title)))
+                .accessibilityLabel(AppLocalization.format("Spoken phrases for %@", AppLocalization.text(action.title)))
 
             HStack {
                 Spacer()
@@ -1973,7 +1973,7 @@ struct CustomDictionaryView: View {
             )
             self.punctuationExampleText(
                 spoken: "\(self.punctuationPreviewPrefix) next line",
-                typed: PichiLocalization.text("New Line")
+                typed: AppLocalization.text("New Line")
             )
         }
         .font(self.theme.typography.caption)
@@ -2004,7 +2004,7 @@ struct CustomDictionaryView: View {
 
     private var punctuationRuleEditor: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            Text(PichiLocalization.text(self.punctuationEditorTitle))
+            Text(AppLocalization.text(self.punctuationEditorTitle))
                 .font(self.theme.typography.captionStrong)
 
             ViewThatFits(in: .horizontal) {
@@ -2093,9 +2093,9 @@ struct CustomDictionaryView: View {
                 .foregroundStyle(self.theme.palette.tertiaryText)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(self.theme.typography.bodySmallStrong)
-                Text(PichiLocalization.text(detail))
+                Text(AppLocalization.text(detail))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -2606,7 +2606,7 @@ struct CustomDictionaryView: View {
         guard !CustomDictionaryTrainingMerge.isOversizedResponse(transcript, intendedReplacement: self.normalizedTrainingReplacement) else {
             self.isAutomaticTrainingEnabled = false
             self.trainingHasError = true
-            self.trainingStatusMessage = PichiLocalization.format("That was longer than expected. Say only “%@”, then pause. This try wasn’t saved.", self.normalizedTrainingReplacement)
+            self.trainingStatusMessage = AppLocalization.format("That was longer than expected. Say only “%@”, then pause. This try wasn’t saved.", self.normalizedTrainingReplacement)
             return
         }
         if self.activePronunciationMatching,
@@ -2739,7 +2739,7 @@ struct CustomDictionaryView: View {
               self.canAddTrainedReplacement || self.trainingAlreadyCorrectWithoutReplacement else { return }
         if self.trainingAlreadyCorrectWithoutReplacement {
             self.trainingHasError = true
-            self.trainingStatusMessage = PichiLocalization.format("%@ already recognises this word. Nothing new was saved.", AppBrand.appName)
+            self.trainingStatusMessage = AppLocalization.format("%@ already recognises this word. Nothing new was saved.", AppBrand.appName)
             return
         }
         self.isTrainingProcessing = true
@@ -2874,7 +2874,7 @@ struct CustomDictionaryView: View {
     private func addManualTrainingSpelling(_ spelling: String) -> String? {
         guard !self.isManualEntryBlocked else { return "Pause learning before editing spellings." }
         guard self.trainingVariants.count < CustomDictionaryTrainingMerge.maxSamples else { return "Remove a spelling before adding another." }
-        guard let normalized = CustomDictionaryTrainingMerge.normalizedTrigger(spelling) else { return PichiLocalization.format("Enter the spelling %@ gets wrong.", AppBrand.appName) }
+        guard let normalized = CustomDictionaryTrainingMerge.normalizedTrigger(spelling) else { return AppLocalization.format("Enter the spelling %@ gets wrong.", AppBrand.appName) }
         guard normalized.count <= 160 else { return "Use 160 characters or fewer." }
         guard normalized.caseInsensitiveCompare(self.normalizedTrainingReplacement) != .orderedSame else { return "That is already the correct spelling." }
         if let existing = self.trainingVariants.first(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }) {
@@ -3001,7 +3001,7 @@ struct CustomDictionaryView: View {
         } else if self.trainingVariants.isEmpty {
             self.trainingStatusMessage = ""
         } else {
-            self.trainingStatusMessage = PichiLocalization.format(self.trainingVariants.count == 1 ? "Loaded %lld saved capture." : "Loaded %lld saved captures.", self.trainingVariants.count)
+            self.trainingStatusMessage = AppLocalization.format(self.trainingVariants.count == 1 ? "Loaded %lld saved capture." : "Loaded %lld saved captures.", self.trainingVariants.count)
         }
         self.trainingHasError = false
     }
@@ -3057,11 +3057,11 @@ struct CustomDictionaryView: View {
         guard self.isProfileVisible else { return }
         do {
             self.boostTerms = try ParakeetVocabularyStore.shared.loadUserBoostTerms()
-            self.boostStatusMessage = PichiLocalization.format("Loaded %lld custom words.", self.boostTerms.count)
+            self.boostStatusMessage = AppLocalization.format("Loaded %lld custom words.", self.boostTerms.count)
             self.boostHasError = false
         } catch {
             self.boostTerms = []
-            self.boostStatusMessage = PichiLocalization.format("Couldn't load custom words: %@", error.localizedDescription)
+            self.boostStatusMessage = AppLocalization.format("Couldn't load custom words: %@", error.localizedDescription)
             self.boostHasError = true
         }
     }
@@ -3070,10 +3070,10 @@ struct CustomDictionaryView: View {
         guard self.isProfileVisible else { return }
         do {
             try ParakeetVocabularyStore.shared.saveUserBoostTerms(self.boostTerms)
-            self.boostStatusMessage = PichiLocalization.format("Saved %lld custom words.", self.boostTerms.count)
+            self.boostStatusMessage = AppLocalization.format("Saved %lld custom words.", self.boostTerms.count)
             self.boostHasError = false
         } catch {
-            self.boostStatusMessage = PichiLocalization.format("Couldn't save custom words: %@", error.localizedDescription)
+            self.boostStatusMessage = AppLocalization.format("Couldn't save custom words: %@", error.localizedDescription)
             self.boostHasError = true
         }
     }
@@ -3094,7 +3094,7 @@ struct CustomDictionaryView: View {
 
             self.presentInfoAlert(
                 title: "Dictionary Exported",
-                message: PichiLocalization.format("Saved %lld replacement rules and %lld custom words.", document.replacements.count, document.customWords.count)
+                message: AppLocalization.format("Saved %lld replacement rules and %lld custom words.", document.replacements.count, document.customWords.count)
             )
         } catch {
             self.presentErrorAlert(title: "Dictionary Export Failed", message: error.localizedDescription)
@@ -3122,7 +3122,7 @@ struct CustomDictionaryView: View {
 
             self.presentInfoAlert(
                 title: "Dictionary Imported",
-                message: PichiLocalization.format("Now using %lld replacement rules and %lld custom words.", summary.replacementCount, summary.customWordCount)
+                message: AppLocalization.format("Now using %lld replacement rules and %lld custom words.", summary.replacementCount, summary.customWordCount)
             )
         } catch {
             self.presentErrorAlert(title: "Dictionary Import Failed", message: error.localizedDescription)
@@ -3131,12 +3131,12 @@ struct CustomDictionaryView: View {
 
     private func confirmDictionaryImport(_ document: DictionaryTransferDocument) -> DictionaryTransferImportMode? {
         let confirm = NSAlert()
-        confirm.messageText = PichiLocalization.text("Import this dictionary?")
-        confirm.informativeText = PichiLocalization.format("Found %lld replacement rules and %lld custom words.\n\nMerge adds them to your current dictionary. Replace clears the current dictionary first.", document.replacements.count, document.customWords.count)
+        confirm.messageText = AppLocalization.text("Import this dictionary?")
+        confirm.informativeText = AppLocalization.format("Found %lld replacement rules and %lld custom words.\n\nMerge adds them to your current dictionary. Replace clears the current dictionary first.", document.replacements.count, document.customWords.count)
         confirm.alertStyle = .warning
-        confirm.addButton(withTitle: PichiLocalization.text("Merge"))
-        confirm.addButton(withTitle: PichiLocalization.text("Replace"))
-        confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+        confirm.addButton(withTitle: AppLocalization.text("Merge"))
+        confirm.addButton(withTitle: AppLocalization.text("Replace"))
+        confirm.addButton(withTitle: AppLocalization.text("Cancel"))
 
         switch confirm.runModal() {
         case .alertFirstButtonReturn:
@@ -3150,16 +3150,16 @@ struct CustomDictionaryView: View {
 
     private func presentInfoAlert(title: String, message: String) {
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text(title)
-        alert.informativeText = PichiLocalization.text(message)
+        alert.messageText = AppLocalization.text(title)
+        alert.informativeText = AppLocalization.text(message)
         alert.alertStyle = .informational
         alert.runModal()
     }
 
     private func presentErrorAlert(title: String, message: String) {
         let alert = NSAlert()
-        alert.messageText = PichiLocalization.text(title)
-        alert.informativeText = PichiLocalization.text(message)
+        alert.messageText = AppLocalization.text(title)
+        alert.informativeText = AppLocalization.text(message)
         alert.alertStyle = .critical
         alert.runModal()
     }
@@ -3225,7 +3225,7 @@ private extension CustomDictionaryView {
                 .foregroundStyle(self.theme.palette.accentText)
                 .frame(width: 16, alignment: .center)
 
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -3308,7 +3308,7 @@ private struct VoiceMatchingSettingsRow: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: systemImage)
-                Text(enabledValue ? PichiLocalization.text("dictionary.matching.advanced", defaultValue: title) : PichiLocalization.text(title))
+                Text(enabledValue ? AppLocalization.text("dictionary.matching.advanced", defaultValue: title) : AppLocalization.text(title))
                 if isResearchPreview {
                     Text("Research Preview")
                         .font(self.theme.typography.captionSmall)
@@ -3466,11 +3466,11 @@ private struct DictionaryFocusDismissMonitor: NSViewRepresentable {
 
 private enum DictionaryTrainingCopy {
     static func target(for normalizedTarget: String) -> String {
-        normalizedTarget.isEmpty ? PichiLocalization.text("the word") : "“\(normalizedTarget)”"
+        normalizedTarget.isEmpty ? AppLocalization.text("the word") : "“\(normalizedTarget)”"
     }
 
     static func composerDetail(mode: DictionaryComposerMode, target: String) -> String {
-        mode == .train && target != PichiLocalization.text("the word") ? PichiLocalization.format("Teach %@ by speaking it.", target) : PichiLocalization.text(mode.detail)
+        mode == .train && target != AppLocalization.text("the word") ? AppLocalization.format("Teach %@ by speaking it.", target) : AppLocalization.text(mode.detail)
     }
 
     static func readinessCaption(
@@ -3480,16 +3480,16 @@ private enum DictionaryTrainingCopy {
         usesVoiceMatching: Bool
     ) -> String {
         if isAlreadyCorrect {
-            return PichiLocalization.format("No replacement is needed for %@.", target)
+            return AppLocalization.format("No replacement is needed for %@.", target)
         }
         if isReady {
             return usesVoiceMatching
-                ? PichiLocalization.format("3 samples captured for %@. Save, then try it in a sentence.", target)
-                : PichiLocalization.text("Ready. The last 3 recordings are covered by this correction.")
+                ? AppLocalization.format("3 samples captured for %@. Save, then try it in a sentence.", target)
+                : AppLocalization.text("Ready. The last 3 recordings are covered by this correction.")
         }
         return usesVoiceMatching
-            ? PichiLocalization.format("Say %@ 3 times to capture pronunciation samples.", target)
-            : PichiLocalization.text("Repeat until 3 recordings in a row need no new corrections.")
+            ? AppLocalization.format("Say %@ 3 times to capture pronunciation samples.", target)
+            : AppLocalization.text("Repeat until 3 recordings in a row need no new corrections.")
     }
 }
 
@@ -3542,7 +3542,7 @@ private struct DictionaryComposerModeTab: View {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 Image(systemName: self.mode.systemImage)
                     .font(.fluidSystem(size: 12, weight: .semibold))
-                Text(PichiLocalization.text(self.mode.title))
+                Text(AppLocalization.text(self.mode.title))
                     .font(self.theme.typography.bodySmallStrong)
             }
             .foregroundStyle(self.foreground)
@@ -3663,8 +3663,8 @@ nonisolated enum DictionaryPronunciationRevisionPolicy {
         let labels = Array(Set(outdated.map(\.label))).sorted()
         guard !labels.isEmpty else { return nil }
         let words = labels.prefix(3).joined(separator: ", ")
-        let additional = labels.count > 3 ? PichiLocalization.format(" and %lld more", labels.count - 3) : ""
-        return PichiLocalization.format("Pronunciation recordings for %@%@ need retraining for the updated %@. Your custom words and text corrections remain saved.", words, additional, descriptor.displayName)
+        let additional = labels.count > 3 ? AppLocalization.format(" and %lld more", labels.count - 3) : ""
+        return AppLocalization.format("Pronunciation recordings for %@%@ need retraining for the updated %@. Your custom words and text corrections remain saved.", words, additional, descriptor.displayName)
     }
 }
 
@@ -3695,11 +3695,11 @@ struct DictionaryTrainingProgress {
         let count = min(self.pronunciationCount, CustomDictionaryTrainingMerge.readyCoveredCount)
         if self.spellingReady, !self.pronunciationReady {
             if self.spellingCount >= CustomDictionaryTrainingMerge.maxSamples {
-                return PichiLocalization.text("Spelling examples are ready. Pronunciation needs more voice examples. Save spelling corrections only, or redo recordings to try voice learning again.")
+                return AppLocalization.text("Spelling examples are ready. Pronunciation needs more voice examples. Save spelling corrections only, or redo recordings to try voice learning again.")
             }
-            return PichiLocalization.format("Spelling examples are ready. Pronunciation has %lld of 3 voice examples. Record more to finish voice learning, or save spelling corrections only.", count)
+            return AppLocalization.format("Spelling examples are ready. Pronunciation has %lld of 3 voice examples. Record more to finish voice learning, or save spelling corrections only.", count)
         }
-        return PichiLocalization.format("Pronunciation: %lld of 3 voice examples", count)
+        return AppLocalization.format("Pronunciation: %lld of 3 voice examples", count)
     }
 }
 
@@ -3865,10 +3865,10 @@ private struct ReplacementConfirmationToast: View {
             }
 
             VStack(spacing: 3) {
-                Text(PichiLocalization.text(self.confirmation.title))
+                Text(AppLocalization.text(self.confirmation.title))
                     .font(self.theme.typography.sectionTitle)
                     .foregroundStyle(self.theme.palette.primaryText)
-                Text(PichiLocalization.text(self.confirmation.detail))
+                Text(AppLocalization.text(self.confirmation.detail))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .multilineTextAlignment(.center)
@@ -3933,7 +3933,7 @@ private struct DictionaryTrainingReadinessRing: View {
                     .foregroundStyle(self.isReady ? self.theme.palette.accentText : self.theme.palette.primaryText)
                     .monospacedDigit()
 
-                Text(PichiLocalization.text(self.usesVoiceMatching ? "samples" : "covered"))
+                Text(AppLocalization.text(self.usesVoiceMatching ? "samples" : "covered"))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -3943,7 +3943,7 @@ private struct DictionaryTrainingReadinessRing: View {
         .animation(.easeOut(duration: 0.24), value: self.progress)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Training progress")
-        .accessibilityValue(PichiLocalization.format("%lld of %lld %@", self.progress, self.total, PichiLocalization.text(self.usesVoiceMatching ? "samples captured" : "recordings covered")))
+        .accessibilityValue(AppLocalization.format("%lld of %lld %@", self.progress, self.total, AppLocalization.text(self.usesVoiceMatching ? "samples captured" : "recordings covered")))
     }
 }
 
@@ -4065,7 +4065,7 @@ struct BoostTermRow: View {
 
             if let weight = self.term.weight {
                 let strength = BoostStrengthPreset.nearest(for: weight)
-                Text(PichiLocalization.text(strength.rawValue))
+                Text(AppLocalization.text(strength.rawValue))
                     .font(self.theme.typography.bodySmallStrong)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
@@ -4524,12 +4524,12 @@ struct EditDictionaryEntrySheet: View {
             Divider()
             // Save button
             HStack {
-                Button(PichiLocalization.text(self.isTestingWord ? "Hide test" : "Test word")) {
+                Button(AppLocalization.text(self.isTestingWord ? "Hide test" : "Test word")) {
                     self.isTestingWord.toggle()
                 }
                 .fluidGlassAction(quiet: true)
                 .disabled(self.hasUnsavedChanges || self.isCaptureBusy || self.isTestBusy)
-                .help(PichiLocalization.text(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut."))
+                .help(AppLocalization.text(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut."))
                 Spacer()
                 Button("Save Changes") { self.saveIfValid() }
                     .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)

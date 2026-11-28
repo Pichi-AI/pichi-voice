@@ -590,8 +590,8 @@ nonisolated final class UserDefaults: @unchecked Sendable {
         ] {
             UserDefaults.standard.set(language,forKey:PichiInterfaceLanguage.defaultsKey)
             let card=DeliveryFailureOverlayController.Kind(failure:.partialInsertion)
-            check(card != nil && PichiLocalization.text(card!.title)==title,"The actual transient-card partial kind resolves through compiled RU/EN catalog")
-            check(PichiLocalization.text(TextDeliveryFailure.userFacingDetail(forMessage:TextDeliveryFailure.partialInsertion.userFacingMessage!)!)==detail,"Partial recovery copy warns before reinserting the complete transcript")
+            check(card != nil && AppLocalization.text(card!.title)==title,"The actual transient-card partial kind resolves through compiled RU/EN catalog")
+            check(AppLocalization.text(TextDeliveryFailure.userFacingDetail(forMessage:TextDeliveryFailure.partialInsertion.userFacingMessage!)!)==detail,"Partial recovery copy warns before reinserting the complete transcript")
         }
     }
     static func axCandidateBoundaries() async {

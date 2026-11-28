@@ -70,7 +70,7 @@ final class MeetingOwnerVoiceEnrollmentCapture {
 nonisolated enum MeetingOwnerVoiceCaptureError: LocalizedError {
     case interrupted
     var errorDescription: String? {
-        PichiLocalization.text("Voice enrollment was interrupted. Please record a new sample.")
+        AppLocalization.text("Voice enrollment was interrupted. Please record a new sample.")
     }
 }
 

@@ -72,7 +72,7 @@ private struct EditableTitleModifier: ViewModifier {
         }
         .help(self.renameHelp)
         .contextMenu {
-            Button(PichiLocalization.text("Rename…"), systemImage: "pencil", action: self.begin)
+            Button(AppLocalization.text("Rename…"), systemImage: "pencil", action: self.begin)
                 .disabled(!self.enabled)
         }
         .onChange(of: self.focused) { _, focused in
@@ -90,7 +90,7 @@ private struct EditableTitleModifier: ViewModifier {
         let key = self.singleClickEnabled ? "Click to rename. Enter saves; Escape cancels."
             : self.doubleClickEnabled ? "Double-click to rename. Enter saves; Escape cancels."
             : "Right-click for Rename. Enter saves; Escape cancels."
-        return PichiLocalization.text(key, locale: self.interfaceLocale)
+        return AppLocalization.text(key, locale: self.interfaceLocale)
     }
 
     private func begin() {

@@ -237,7 +237,7 @@ private struct DeliveryFailureOverlayView: View {
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(Color.orange.opacity(0.14)))
 
-                Text(PichiLocalization.text(self.kind.title))
+                Text(AppLocalization.text(self.kind.title))
                     .font(.fluidSystem(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
 
@@ -253,8 +253,8 @@ private struct DeliveryFailureOverlayView: View {
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .onHover { self.isCloseHovered = $0 }
-                .help(PichiLocalization.text("Dismiss"))
-                .accessibilityLabel(PichiLocalization.text("Dismiss"))
+                .help(AppLocalization.text("Dismiss"))
+                .accessibilityLabel(AppLocalization.text("Dismiss"))
             }
 
             Text(self.transcriptPreview)
@@ -282,19 +282,19 @@ private struct DeliveryFailureOverlayView: View {
                     }
                     .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isSettingsHovered))
                     .onHover { self.isSettingsHovered = $0 }
-                    .help(PichiLocalization.text("Open Accessibility settings"))
+                    .help(AppLocalization.text("Open Accessibility settings"))
                 }
 
                 Button(action: self.copy) {
                     HStack(spacing: 5) {
                         Image(systemName: self.didCopy ? "checkmark" : "doc.on.doc")
                             .font(.fluidSystem(size: 10, weight: .semibold))
-                        Text(PichiLocalization.text(self.didCopy ? "Copied" : "Copy transcript"))
+                        Text(AppLocalization.text(self.didCopy ? "Copied" : "Copy transcript"))
                     }
                 }
                 .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isCopyHovered))
                 .onHover { self.isCopyHovered = $0 }
-                .help(PichiLocalization.text("Copy transcript"))
+                .help(AppLocalization.text("Copy transcript"))
             }
         }
         .padding(.horizontal, 14)
@@ -314,12 +314,12 @@ private struct DeliveryFailureOverlayView: View {
             withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { self.appeared = true }
         }
         .preferredColorScheme(.dark)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
     }
 
     private var transcriptPreview: String {
         let trimmed = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? PichiLocalization.text("Nothing was captured") : "\u{201C}\(trimmed)\u{201D}"
+        return trimmed.isEmpty ? AppLocalization.text("Nothing was captured") : "\u{201C}\(trimmed)\u{201D}"
     }
 
     private func openAccessibilitySettings() {

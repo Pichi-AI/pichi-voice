@@ -532,7 +532,7 @@ enum SettingsSearchIndex {
         ] + entry.terms.map { WeightedField(text: $0, weight: 55) }
         // Keep English aliases while matching the labels shown in the selected UI language.
         let localizedFields = sourceFields.compactMap { field -> WeightedField? in
-            let localized = PichiLocalization.text(field.text)
+            let localized = AppLocalization.text(field.text)
             return localized == field.text ? nil : WeightedField(text: localized, weight: field.weight)
         }
         let fields = sourceFields + localizedFields
@@ -696,7 +696,7 @@ struct SidebarSearchField: View {
                 .accessibilityHidden(true)
             SidebarSearchInput(
                 text: self.$text,
-                placeholder: PichiLocalization.text(self.placeholder, locale: self.interfaceLocale),
+                placeholder: AppLocalization.text(self.placeholder, locale: self.interfaceLocale),
                 isActive: self.isActive,
                 font: self.theme.typography.nativeBodyFont,
                 textColor: NSColor(self.theme.palette.primaryText),

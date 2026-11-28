@@ -296,15 +296,15 @@ final class MeetingDiarizationModelStore: ObservableObject {
         // retry reuses it. Show the coordinator's existing retriable message.
         if let busy = error as? MeetingModelResidencyError, case .busy = busy { return busy.localizedDescription }
         if error is MeetingModelInstaller.InstallError {
-            return PichiLocalization.text("The downloaded speaker model was damaged. Try again.")
+            return AppLocalization.text("The downloaded speaker model was damaged. Try again.")
         }
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
-            return PichiLocalization.text("Couldn't download the speaker model. Check your internet connection and try again.")
+            return AppLocalization.text("Couldn't download the speaker model. Check your internet connection and try again.")
         }
         if nsError.domain == "HF", [401, 403, 404].contains(nsError.code) {
-            return PichiLocalization.text("The speaker model isn't available for download right now. Try again later.")
+            return AppLocalization.text("The speaker model isn't available for download right now. Try again later.")
         }
-        return PichiLocalization.format("Couldn't download the speaker model (%@). Try again.", String(describing: error.localizedDescription))
+        return AppLocalization.format("Couldn't download the speaker model (%@). Try again.", String(describing: error.localizedDescription))
     }
 }

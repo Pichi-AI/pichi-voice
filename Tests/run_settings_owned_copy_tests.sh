@@ -76,7 +76,7 @@ PY
 xcrun xcstringstool compile "$task_dir/Localizable.xcstrings" \
     --output-directory "$task_bundle/Contents/Resources" --language en --language ru
 xcrun swiftc -parse-as-library -module-cache-path "$task_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
+    Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandDistribution.swift "$task_dir/BrandPackageTypes.swift" \
     "$task_dir/SettingsCopyFixture.swift" "$task_dir/OverlayMetadata.swift" \
     Tests/SettingsOwnedCopyTests.swift -o "$task_bundle/Contents/MacOS/tests"

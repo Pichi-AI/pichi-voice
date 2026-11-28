@@ -307,8 +307,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         field.bezelStyle = .roundedBezel
         field.focusRingType = .exterior
         field.delegate = self
-        field.setAccessibilityLabel(PichiLocalization.text("Edit selected word"))
-        field.toolTip = PichiLocalization.text("Press Return to save or Escape to cancel.")
+        field.setAccessibilityLabel(AppLocalization.text("Edit selected word"))
+        field.toolTip = AppLocalization.text("Press Return to save or Escape to cancel.")
         field.identifier = NSUserInterfaceItemIdentifier("history.dictionary.inlineWord")
         field.cell?.isScrollable = true
         field.usesSingleLineMode = true
@@ -346,8 +346,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         button.bezelStyle = .inline
         button.isBordered = false
         button.contentTintColor = self.accentColor
-        button.setAccessibilityLabel(PichiLocalization.text(label))
-        button.toolTip = PichiLocalization.text(label)
+        button.setAccessibilityLabel(AppLocalization.text(label))
+        button.toolTip = AppLocalization.text(label)
         return button
     }
 
@@ -483,14 +483,14 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         let range = DictionaryInlineTextEdit.phraseRange(for: self.selectedRange(), in: self.wordRanges) ?? self.selectedRange()
         if self.inlineEditingEnabled, DictionaryInlineTextEdit(sourceText: self.string, range: range) != nil {
             menu.addItem(.separator())
-            let item = NSMenuItem(title: PichiLocalization.text("Edit selected word"), action: #selector(self.editSelectedWord), keyEquivalent: "")
+            let item = NSMenuItem(title: AppLocalization.text("Edit selected word"), action: #selector(self.editSelectedWord), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
         }
         if range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= (self.string as NSString).length,
            DictionaryCorrectionEditPolicy.isTerm((self.string as NSString).substring(with: range)) {
             menu.addItem(.separator())
-            let item = NSMenuItem(title: PichiLocalization.text("Correct word in dictionary…"), action: #selector(self.correctSelectedWord), keyEquivalent: "")
+            let item = NSMenuItem(title: AppLocalization.text("Correct word in dictionary…"), action: #selector(self.correctSelectedWord), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
         }

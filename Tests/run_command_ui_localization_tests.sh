@@ -66,12 +66,12 @@ end = unique(source, '/// One write commits the entire validated package, so a f
 # NSHostingView does not expose an AX tree on every macOS release. The probe
 # returns the exact value unchanged and never substitutes localization behavior.
 source = Path('Sources/Fluid/Views/CommandMarkdownContent.swift').read_text()
-label = 'let localizedLabel = PichiLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)'
+label = 'let localizedLabel = AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)'
 unique(source, label)
 unique(source, '.help(localizedLabel)')
 unique(source, '.accessibilityLabel(localizedLabel)')
 source = source.replace(label, 'let localizedLabel = CommandCopyLabelProbe.record(\n'
-                       '            PichiLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale),\n'
+                       '            AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale),\n'
                        '            key: self.label, copied: self.copied, locale: self.interfaceLocale)')
 # Hold the transient copied state until the probe releases it. The button still
 # asks for its production duration, which the probe checks; only the wake-up moves
@@ -96,7 +96,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Tests/Support/StandaloneGuestProfileDefaults.swift \
     "$task_test_dir/CommandMessageModel.swift" "$task_test_dir/ChatModels.swift" \
     "$task_test_dir/CommandSessionProjection.swift" "$task_test_dir/ThemeEnvironment.swift" \
-    Sources/Fluid/Localization/PichiLocalization.swift Tests/Support/FixedScaleSnapshot.swift \
+    Sources/Fluid/Localization/AppLocalization.swift Tests/Support/FixedScaleSnapshot.swift \
     Sources/Fluid/Branding/AppBrand.swift "$task_test_dir/BrandPackage.swift" \
     Sources/Fluid/Branding/BrandDistribution.swift Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \

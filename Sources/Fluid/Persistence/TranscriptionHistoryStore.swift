@@ -1342,7 +1342,7 @@ final class TranscriptionHistoryStore: ObservableObject {
     func archiveLegacyHistoryAndResumeAudioCleanup() async throws -> URL {
         guard self.canAccess else { throw CancellationError() }
         guard self.recordingWrites.isEmpty else {
-            throw NSError(domain: "HistoryRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: PichiLocalization.text("Finish pending recordings before saving a recovery copy.")])
+            throw NSError(domain: "HistoryRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: AppLocalization.text("Finish pending recordings before saving a recovery copy.")])
         }
         let directory = try await self.writer.archiveUnreadableLegacyHistory()
         guard self.canAccess else { throw CancellationError() }
@@ -1453,7 +1453,7 @@ final class TranscriptionHistoryStore: ObservableObject {
                 self.pendingDeletes.removeAll()
                 self.pendingReplacement = false
             } catch {
-                self.persistenceError = PichiLocalization.format("History could not be loaded. New dictations are kept in memory until you retry. %@", error.localizedDescription)
+                self.persistenceError = AppLocalization.format("History could not be loaded. New dictations are kept in memory until you retry. %@", error.localizedDescription)
             }
             self.isLoading = false
         }
@@ -1505,7 +1505,7 @@ final class TranscriptionHistoryStore: ObservableObject {
         }
         self.writer.write(upserts: self.entries, replacing: true) { error in
             Task { @MainActor in
-                self.persistenceError = error.map { PichiLocalization.format("History could not be saved. %@", $0.localizedDescription) }
+                self.persistenceError = error.map { AppLocalization.format("History could not be saved. %@", $0.localizedDescription) }
             }
         }
     }
@@ -1646,7 +1646,7 @@ extension TranscriptionHistoryStore {
         }
 
         func formattedTimeSaved(typingWPM: Int = 40) -> String {
-            PichiLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
+            AppLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
         }
     }
 
@@ -1705,7 +1705,7 @@ extension TranscriptionHistoryStore {
 
     /// Time saved in the selected interface language.
     func formattedTimeSaved(typingWPM: Int = 40) -> String {
-        PichiLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
+        AppLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
     }
 
     // MARK: - Today Time Saved

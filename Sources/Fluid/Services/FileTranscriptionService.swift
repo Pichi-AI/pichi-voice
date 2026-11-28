@@ -343,23 +343,23 @@ nonisolated enum FileTranscriptionStatus: Equatable, Sendable {
     case transcribing(percent: Int)
     case transcribingSpeakerSegments(index: Int, total: Int)
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         switch self {
         case .idle: return ""
-        case .preparingModels: return PichiLocalization.text("Preparing ASR models...", language: language, bundle: bundle)
-        case .modelsReady: return PichiLocalization.text("Models ready", language: language, bundle: bundle)
-        case .analyzingAudio: return PichiLocalization.text("Analyzing audio file...", language: language, bundle: bundle)
-        case .identifyingSpeakers: return PichiLocalization.text("Identifying speakers...", language: language, bundle: bundle)
-        case .complete: return PichiLocalization.text("Complete!", language: language, bundle: bundle)
+        case .preparingModels: return AppLocalization.text("Preparing ASR models...", language: language, bundle: bundle)
+        case .modelsReady: return AppLocalization.text("Models ready", language: language, bundle: bundle)
+        case .analyzingAudio: return AppLocalization.text("Analyzing audio file...", language: language, bundle: bundle)
+        case .identifyingSpeakers: return AppLocalization.text("Identifying speakers...", language: language, bundle: bundle)
+        case .complete: return AppLocalization.text("Complete!", language: language, bundle: bundle)
         case let .transcribingAudio(durationSeconds):
             if let durationSeconds {
-                return PichiLocalization.format("Transcribing audio (%llds)...", language: language, bundle: bundle, arguments: [durationSeconds])
+                return AppLocalization.format("Transcribing audio (%llds)...", language: language, bundle: bundle, arguments: [durationSeconds])
             }
-            return PichiLocalization.text("Transcribing audio...", language: language, bundle: bundle)
+            return AppLocalization.text("Transcribing audio...", language: language, bundle: bundle)
         case let .transcribing(percent):
-            return PichiLocalization.format("Transcribing... %lld%%", language: language, bundle: bundle, arguments: [percent])
+            return AppLocalization.format("Transcribing... %lld%%", language: language, bundle: bundle, arguments: [percent])
         case let .transcribingSpeakerSegments(index, total):
-            return PichiLocalization.format("Transcribing speaker segments (%lld/%lld)...", language: language, bundle: bundle, arguments: [index, total])
+            return AppLocalization.format("Transcribing speaker segments (%lld/%lld)...", language: language, bundle: bundle, arguments: [index, total])
         }
     }
 }
@@ -469,13 +469,13 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             case let .activityInProgress(msg):
                 return msg
             case let .modelLoadFailed(msg):
-                return PichiLocalization.format("Failed to load ASR models: %@", msg)
+                return AppLocalization.format("Failed to load ASR models: %@", msg)
             case let .audioConversionFailed(msg):
-                return PichiLocalization.format("Failed to convert audio: %@", msg)
+                return AppLocalization.format("Failed to convert audio: %@", msg)
             case let .transcriptionFailed(msg):
-                return PichiLocalization.format("Transcription failed: %@", msg)
+                return AppLocalization.format("Transcription failed: %@", msg)
             case let .fileNotSupported(msg):
-                return PichiLocalization.format("File format not supported: %@", msg)
+                return AppLocalization.format("File format not supported: %@", msg)
             }
         }
     }
@@ -545,7 +545,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     private func transcribeFileBound(_ fileURL: URL, callerCancellation: CallerCancellation) async throws -> TranscriptionResult {
         try self.requireCurrentOperation()
         guard !self.isTranscribing else {
-            throw TranscriptionError.activityInProgress(PichiLocalization.text("This file is already being transcribed."))
+            throw TranscriptionError.activityInProgress(AppLocalization.text("This file is already being transcribed."))
         }
 
         let activityLease: ASRActivityLease
@@ -593,7 +593,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 // Get the current transcription provider (works for both Parakeet and Whisper)
                 try self.requireCurrentOperation()
                 guard provider.isReady else {
-                    throw TranscriptionError.modelLoadFailed(PichiLocalization.text("Transcription provider not ready"))
+                    throw TranscriptionError.modelLoadFailed(AppLocalization.text("Transcription provider not ready"))
                 }
 
                 // Check file extension
@@ -601,8 +601,8 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
                 guard Self.supportedFileExtensions.contains(fileExtension) else {
                     throw TranscriptionError
-                        .fileNotSupported(PichiLocalization.format("Format .%@ not supported. %@", fileExtension,
-                                                                   PichiLocalization.text(Self.supportedFormatsDescription)))
+                        .fileNotSupported(AppLocalization.format("Format .%@ not supported. %@", fileExtension,
+                                                                   AppLocalization.text(Self.supportedFormatsDescription)))
                 }
 
                 analytics.recordUsage(mode: .meeting, transcriptionModel: analyticsModel)
@@ -704,14 +704,14 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 do {
                     audioFile = try AVAudioFile(forReading: fileURL)
                 } catch {
-                    throw TranscriptionError.audioConversionFailed(PichiLocalization.format("Could not open audio file: %@", error.localizedDescription))
+                    throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not open audio file: %@", error.localizedDescription))
                 }
 
                 let fileFormat = audioFile.processingFormat
                 let totalFrames = AVAudioFrameCount(audioFile.length)
                 let fileSampleRate = fileFormat.sampleRate
                 guard fileSampleRate > 0 else {
-                    throw TranscriptionError.audioConversionFailed(PichiLocalization.text("Invalid audio file: sample rate is 0"))
+                    throw TranscriptionError.audioConversionFailed(AppLocalization.text("Invalid audio file: sample rate is 0"))
                 }
                 let resampleRatio = sampleRate / fileSampleRate
 
@@ -728,14 +728,14 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
                     // Read chunk from file
                     guard let buffer = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: framesToRead) else {
-                        throw TranscriptionError.audioConversionFailed(PichiLocalization.text("Could not create audio buffer"))
+                        throw TranscriptionError.audioConversionFailed(AppLocalization.text("Could not create audio buffer"))
                     }
 
                     audioFile.framePosition = currentFrame
                     do {
                         try audioFile.read(into: buffer, frameCount: framesToRead)
                     } catch {
-                        throw TranscriptionError.audioConversionFailed(PichiLocalization.format("Could not read audio chunk: %@", error.localizedDescription))
+                        throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not read audio chunk: %@", error.localizedDescription))
                     }
 
                     // Convert buffer to 16kHz mono Float32 samples
@@ -746,7 +746,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                             targetSampleRate: sampleRate
                         )
                     } catch {
-                        throw TranscriptionError.audioConversionFailed(PichiLocalization.format("Could not resample audio: %@", error.localizedDescription))
+                        throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not resample audio: %@", error.localizedDescription))
                     }
 
                     // Keep short files and final tails. The existing ASR minimum is met with
@@ -1025,7 +1025,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     ) throws -> [Float] {
         let sourceSampleRate = audioFile.processingFormat.sampleRate
         guard sourceSampleRate > 0 else {
-            throw TranscriptionError.audioConversionFailed(PichiLocalization.text("Invalid audio file: sample rate is 0"))
+            throw TranscriptionError.audioConversionFailed(AppLocalization.text("Invalid audio file: sample rate is 0"))
         }
         let fileDurationSeconds = Double(audioFile.length) / sourceSampleRate
 
@@ -1041,7 +1041,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             pcmFormat: audioFile.processingFormat,
             frameCapacity: frameCount
         ) else {
-            throw TranscriptionError.audioConversionFailed(PichiLocalization.text("Could not create audio buffer"))
+            throw TranscriptionError.audioConversionFailed(AppLocalization.text("Could not create audio buffer"))
         }
 
         audioFile.framePosition = startFrame

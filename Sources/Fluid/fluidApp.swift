@@ -15,7 +15,7 @@ struct FluidApp: App {
     @ObservedObject private var settings = SettingsStore.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
-    init() { PichiLocalization.configureApplicationLanguage() }
+    init() { AppLocalization.configureApplicationLanguage() }
 
     var body: some Scene {
         WindowGroup(AppBrand.appName, id: "main") {
@@ -40,38 +40,38 @@ struct FluidApp: App {
         .commands {
             // Own these labels in SwiftUI, so native role validation cannot restore bundle names.
             CommandGroup(replacing: .appInfo) {
-                Button(PichiLocalization.format("application.about", AppBrand.appName)) {
+                Button(AppLocalization.format("application.about", AppBrand.appName)) {
                     NSApplication.shared.orderFrontStandardAboutPanel(options:
-                        BrandAppearanceController.aboutPanelOptions(appName: AppBrand.appName, icon: PichiBrandMark.appIcon))
+                        BrandAppearanceController.aboutPanelOptions(appName: AppBrand.appName, icon: BrandMarkView.appIcon))
                 }
             }
             CommandGroup(replacing: .appVisibility) {
-                Button(PichiLocalization.format("Hide %@", AppBrand.appName)) {
+                Button(AppLocalization.format("Hide %@", AppBrand.appName)) {
                     NSApplication.shared.hide(nil)
                 }
                 .keyboardShortcut("h", modifiers: .command)
-                Button(PichiLocalization.text("Hide Others")) {
+                Button(AppLocalization.text("Hide Others")) {
                     NSApplication.shared.hideOtherApplications(nil)
                 }
                 .keyboardShortcut("h", modifiers: [.command, .option])
-                Button(PichiLocalization.text("Show All")) {
+                Button(AppLocalization.text("Show All")) {
                     NSApplication.shared.unhideAllApplications(nil)
                 }
             }
             CommandGroup(replacing: .appTermination) {
-                Button(PichiLocalization.format("Quit %@", AppBrand.appName)) {
+                Button(AppLocalization.format("Quit %@", AppBrand.appName)) {
                     NSApplication.shared.terminate(nil)
                 }
                 .keyboardShortcut("q", modifiers: .command)
             }
             CommandGroup(replacing: .appSettings) {
-                Button(PichiLocalization.text("Settings...")) {
+                Button(AppLocalization.text("Settings...")) {
                     self.menuBarManager.openPreferencesFromUI()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .textEditing) {
-                Button(PichiLocalization.text("Find")) {
+                Button(AppLocalization.text("Find")) {
                     NotificationCenter.default.post(name: .sidebarSearchFocusRequested, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)
@@ -87,7 +87,7 @@ struct FluidApp: App {
                 // Resolve the singleton only when the normal application content branch is built.
                 // The DEBUG C2 autorun branch returns Color.clear before this view is evaluated.
                 .environmentObject(AppServices.shared)
-                .environment(\.locale, PichiLocalization.locale)
+                .environment(\.locale, AppLocalization.locale)
             }
         }
     }

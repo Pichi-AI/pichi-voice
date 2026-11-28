@@ -102,7 +102,7 @@ struct OverlayAppearanceEditor: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity, alignment: .center)
 
-            Text(PichiLocalization.text(self.settings.overlayMaterial.detail))
+            Text(AppLocalization.text(self.settings.overlayMaterial.detail))
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
 
@@ -141,7 +141,7 @@ struct OverlayAppearanceEditor: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(PichiLocalization.text(tint.rawValue.capitalized))
+                        .accessibilityLabel(AppLocalization.text(tint.rawValue.capitalized))
                         .accessibilityAddTraits(self.settings.overlayTint == tint ? .isSelected : [])
                     }
                 }
@@ -207,7 +207,7 @@ struct OverlayAppearanceEditor: View {
                 Image(systemName: symbol)
                     .font(.fluidSystem(size: 12, weight: .semibold))
                     .foregroundStyle(selected ? self.theme.palette.readableText(value == 1 ? Color.orange : Color.indigo) : self.theme.palette.secondaryText)
-                Text(PichiLocalization.text(value == 1 ? "backdrop.light" : "backdrop.dark", defaultValue: title))
+                Text(AppLocalization.text(value == 1 ? "backdrop.light" : "backdrop.dark", defaultValue: title))
                     .font(.fluidSystem(size: 12, weight: .semibold))
             }
             .foregroundStyle(selected ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
@@ -223,25 +223,25 @@ struct OverlayAppearanceEditor: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PichiLocalization.format("%@ sample backdrop", PichiLocalization.text(value == 1 ? "backdrop.light" : "backdrop.dark", defaultValue: title)))
+        .accessibilityLabel(AppLocalization.format("%@ sample backdrop", AppLocalization.text(value == 1 ? "backdrop.light" : "backdrop.dark", defaultValue: title)))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func knob(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, low: String, high: String) -> some View {
         VStack(spacing: 6) {
             HStack {
-                Text(PichiLocalization.text(title)).font(self.theme.typography.bodySmall)
+                Text(AppLocalization.text(title)).font(self.theme.typography.bodySmall)
                 Spacer()
                 Text("\(Int((value.wrappedValue * 100).rounded()))%")
                     .font(self.theme.typography.caption.monospacedDigit()).foregroundStyle(self.theme.palette.secondaryText)
             }
             HStack {
-                Text(PichiLocalization.text(low))
+                Text(AppLocalization.text(low))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1).fixedSize()
                     .frame(minWidth: 48, alignment: .leading)
-                Slider(value: value, in: range, step: 0.05).accessibilityLabel(PichiLocalization.text(title))
-                Text(PichiLocalization.text(high))
+                Slider(value: value, in: range, step: 0.05).accessibilityLabel(AppLocalization.text(title))
+                Text(AppLocalization.text(high))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1).fixedSize()
                     .frame(minWidth: 48, alignment: .trailing)
@@ -251,7 +251,7 @@ struct OverlayAppearanceEditor: View {
 }
 
 private struct OverlayAppearanceSample: View {
-    private static let appIcon = PichiBrandMark.appIcon
+    private static let appIcon = BrandMarkView.appIcon
     let size: SettingsStore.OverlaySize
     let appearance: BottomOverlayAppearance
 
@@ -260,7 +260,7 @@ private struct OverlayAppearanceSample: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.layout.vPadding / 2) {
             if self.layout.showsPreview {
-                Text(PichiLocalization.text(self.size == .large ? "A little space for your next big idea.\nMake every word feel like you." : "Make every word feel like you."))
+                Text(AppLocalization.text(self.size == .large ? "A little space for your next big idea.\nMake every word feel like you." : "Make every word feel like you."))
                     .font(.fluidSystem(size: self.layout.transFontSize, weight: .medium))
                     .foregroundStyle(.white.opacity(0.96))
                     .lineLimit(self.size == .small ? 1 : 3)

@@ -55,7 +55,7 @@ final class PichiFluidServeReaderTimeoutTests: XCTestCase {
                 discarded.append("\(deadline) s without the ready marker")
                 continue
             }
-            XCTAssertEqual(attempt.outcome, .failed(PichiLocalization.text("The meeting reader did not answer in time.")))
+            XCTAssertEqual(attempt.outcome, .failed(AppLocalization.text("The meeting reader did not answer in time.")))
             XCTAssertGreaterThanOrEqual(
                 attempt.elapsed,
                 deadline + Self.terminationGrace - 0.1,

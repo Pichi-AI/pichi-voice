@@ -63,10 +63,10 @@ nonisolated final class BrandPackageStore: @unchecked Sendable {
             }
             let keys = ["Output device", "Overlay size", "Overlay position"]
             let expectedKeys = language == "ru" ? ["Устройство вывода", "Размер индикатора", "Положение индикатора"] : keys
-            self.check(keys.map(PichiLocalization.text) == expectedKeys, "Dropdown accessibility titles must have owned localized keys")
-            self.check(PichiLocalization.text(SettingsStore.OverlaySize.medium.displayName) == (language == "ru" ? "Средний" : "Medium"),
+            self.check(keys.map(AppLocalization.text) == expectedKeys, "Dropdown accessibility titles must have owned localized keys")
+            self.check(AppLocalization.text(SettingsStore.OverlaySize.medium.displayName) == (language == "ru" ? "Средний" : "Medium"),
                        "Current overlay size must use the existing metadata display contract")
-            self.check(PichiLocalization.text(SettingsStore.OverlayPosition.bottom.displayName) == (language == "ru" ? "Внизу экрана" : "Bottom of Screen"),
+            self.check(AppLocalization.text(SettingsStore.OverlayPosition.bottom.displayName) == (language == "ru" ? "Внизу экрана" : "Bottom of Screen"),
                        "Current overlay position must use the existing metadata display contract")
             self.check(SettingsStore.OverlaySize.medium.rawValue == "medium" && SettingsStore.OverlayPosition.bottom.rawValue == "bottom",
                        "Localization must not alter stored overlay identifiers")

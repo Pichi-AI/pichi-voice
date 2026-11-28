@@ -45,7 +45,7 @@ struct FluidHoverIconButtonStyle: ButtonStyle {
 /// macOS plain TextField drops a prompt Text's foreground attributes when it
 /// bridges to AppKit. Keep the native editor and draw its empty-state hint with
 /// the same explicit palette and inherited font as the surrounding search UI.
-struct FluidSearchField: View {
+struct ThemeSearchField: View {
     let title: LocalizedStringKey
     @Binding var text: String
     @Environment(\.theme) private var theme

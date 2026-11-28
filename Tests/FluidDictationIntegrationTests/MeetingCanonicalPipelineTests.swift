@@ -561,7 +561,7 @@ final class MeetingCanonicalPipelineTests: XCTestCase {
                 coverageReceipts: standard.coverageReceipts
             )
             if let onRawAssembly {
-                onRawAssembly(try MeetingTranscriptAssembler(speakerNameFormat: PichiLocalization.text("Speaker %lld")).assemble(
+                onRawAssembly(try MeetingTranscriptAssembler(speakerNameFormat: AppLocalization.text("Speaker %lld")).assemble(
                     MeetingAssemblyInput(plan: plan, manifest: manifest, evidence: bundle.evidence,
                         coverageReceipts: bundle.coverageReceipts,
                         confirmedLocalUserTokens: bundle.confirmedLocalUserTokens,

@@ -91,8 +91,8 @@ struct TranscriptionHistoryView: View {
                 HStack(spacing: 8) {
                     self.searchBar
                     FluidDropdownPicker(
-                        PichiLocalization.text("History filter"),
-                        selectedTitle: PichiLocalization.text(self.projection.pinnedOnly ? "Pinned" : "All"),
+                        AppLocalization.text("History filter"),
+                        selectedTitle: AppLocalization.text(self.projection.pinnedOnly ? "Pinned" : "All"),
                         selection: self.$projection.pinnedOnly
                     ) {
                         Text("All").tag(false)
@@ -207,7 +207,7 @@ struct TranscriptionHistoryView: View {
                 .font(.fluidSystem(size: 13, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
 
-            FluidSearchField(title: "Search transcriptions...", text: self.$projection.searchQuery)
+            ThemeSearchField(title: "Search transcriptions...", text: self.$projection.searchQuery)
                 .font(.fluidSystem(size: 13))
 
             if !self.projection.searchQuery.isEmpty {
@@ -317,12 +317,12 @@ struct TranscriptionHistoryView: View {
                             if let model = self.recordedModel(entry) {
                                 Label(model, systemImage: "sparkles")
                                     .lineLimit(1).truncationMode(.middle)
-                                    .help(PichiLocalization.format("Recorded AI model: %@", model))
+                                    .help(AppLocalization.format("Recorded AI model: %@", model))
                             } else if entry.wasAIProcessed {
                                 Label("AI enhanced", systemImage: "sparkles")
                             }
                             if self.hasAudio(entry) {
-                                Image(systemName: "waveform").accessibilityLabel(PichiLocalization.text("Saved audio"))
+                                Image(systemName: "waveform").accessibilityLabel(AppLocalization.text("Saved audio"))
                             }
                             if entry.aiProcessingError != nil {
                                 Image(systemName: "exclamationmark.triangle")
@@ -335,7 +335,7 @@ struct TranscriptionHistoryView: View {
                                     .foregroundStyle(self.theme.palette.accentText)
                                     .monospacedDigit()
                                     .fixedSize()
-                                    .help(PichiLocalization.text("AI generation speed, in tokens per second—not total processing time"))
+                                    .help(AppLocalization.text("AI generation speed, in tokens per second—not total processing time"))
                             }
                         }
                         .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
@@ -351,11 +351,11 @@ struct TranscriptionHistoryView: View {
                     self.listFocused = true
                     self.copyFinalText(entry)
                 })
-                .help(PichiLocalization.text("Double-click to copy final text"))
+                .help(AppLocalization.text("Double-click to copy final text"))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityAction(named: Text("Copy final text")) { self.copyFinalText(entry) }
                 .accessibilityAction(named: Text("Report issue")) { self.openFeedbackReport(for: entry) }
-                .accessibilityAction(named: Text(PichiLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))) {
+                .accessibilityAction(named: Text(AppLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))) {
                     self.togglePin(entry)
                 }
                 HStack(spacing: 8) {
@@ -367,8 +367,8 @@ struct TranscriptionHistoryView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Copy final text"))
-                    .accessibilityLabel(PichiLocalization.text(self.projection.copiedEntryID == entry.id ? "Copied" : "Copy final text"))
+                    .help(AppLocalization.text("Copy final text"))
+                    .accessibilityLabel(AppLocalization.text(self.projection.copiedEntryID == entry.id ? "Copied" : "Copy final text"))
                     Button {
                         self.openFeedbackReport(for: entry)
                     } label: {
@@ -377,8 +377,8 @@ struct TranscriptionHistoryView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Report an issue with this dictation"))
-                    .accessibilityLabel(PichiLocalization.text("Report issue"))
+                    .help(AppLocalization.text("Report an issue with this dictation"))
+                    .accessibilityLabel(AppLocalization.text("Report issue"))
                 }
                 .font(self.theme.typography.body)
                 .labelStyle(.iconOnly)
@@ -399,8 +399,8 @@ struct TranscriptionHistoryView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(entry.isStarred ? self.theme.palette.accentText : self.theme.palette.secondaryText)
-                .help(PichiLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))
-                .accessibilityLabel(PichiLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))
+                .help(AppLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))
+                .accessibilityLabel(AppLocalization.text(entry.isStarred ? "Unpin transcription" : "Pin transcription"))
                 .accessibilityIdentifier("History.Pin.\(entry.id.uuidString)")
             }
         }
@@ -416,7 +416,7 @@ struct TranscriptionHistoryView: View {
         Button {
             self.togglePin(entry)
         } label: {
-            Label(PichiLocalization.text(entry.isStarred ? "Unpin" : "Pin"), systemImage: entry.isStarred ? "pin.slash" : "pin")
+            Label(AppLocalization.text(entry.isStarred ? "Unpin" : "Pin"), systemImage: entry.isStarred ? "pin.slash" : "pin")
         }
 
         Divider()
@@ -424,7 +424,7 @@ struct TranscriptionHistoryView: View {
         Button {
             self.copyFinalText(entry)
         } label: {
-            Label(PichiLocalization.text(entry.wasAIProcessed ? "Copy AI Text" : "Copy Text"), systemImage: "doc.on.doc")
+            Label(AppLocalization.text(entry.wasAIProcessed ? "Copy AI Text" : "Copy Text"), systemImage: "doc.on.doc")
         }
 
         if entry.wasAIProcessed {
@@ -515,11 +515,11 @@ struct TranscriptionHistoryView: View {
                 .foregroundStyle(self.theme.palette.tertiaryText)
 
             VStack(spacing: 4) {
-                Text(PichiLocalization.text(self.emptyStateTitle))
+                Text(AppLocalization.text(self.emptyStateTitle))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                     .foregroundStyle(self.theme.palette.secondaryText)
 
-                Text(PichiLocalization.text(self.emptyStateMessage))
+                Text(AppLocalization.text(self.emptyStateMessage))
                     .font(.fluidSystem(size: 12))
                     .foregroundStyle(self.theme.palette.tertiaryText)
                     .multilineTextAlignment(.center)
@@ -540,7 +540,7 @@ struct TranscriptionHistoryView: View {
 
             HStack {
                 // Stats
-                Text(self.filteredEntries.count == 1 ? PichiLocalization.text("1 entry") : PichiLocalization.format("%lld entries", self.filteredEntries.count))
+                Text(self.filteredEntries.count == 1 ? AppLocalization.text("1 entry") : AppLocalization.format("%lld entries", self.filteredEntries.count))
                     .font(.fluidSystem(size: 11, weight: .medium))
                     .foregroundStyle(self.theme.palette.tertiaryText)
 
@@ -629,13 +629,13 @@ struct TranscriptionHistoryView: View {
                         self.metadataItem(
                             icon: "sparkles",
                             label: entry.aiProcessingError == nil ? "AI model" : "AI model (failed)",
-                            value: self.recordedModel(entry) ?? PichiLocalization.text(entry.wasAIProcessed ? "Not recorded" : "No AI cleanup")
+                            value: self.recordedModel(entry) ?? AppLocalization.text(entry.wasAIProcessed ? "Not recorded" : "No AI cleanup")
                         )
                     }
                 }
                 FluidManagementGroup(title: "Details") {
                     LazyVGrid(columns: self.detailColumns, alignment: .leading, spacing: 16) {
-                        self.metadataItem(icon: "app", label: "Application", value: entry.appName.isEmpty ? PichiLocalization.text("Unknown") : entry.appName)
+                        self.metadataItem(icon: "app", label: "Application", value: entry.appName.isEmpty ? AppLocalization.text("Unknown") : entry.appName)
                         self.metadataItem(icon: "waveform", label: "Recording", value: self.recordingDurationText(for: entry))
                         self.metadataItem(icon: "internaldrive", label: "Audio size", value: self.audioSizeText(for: entry))
                     }
@@ -688,7 +688,7 @@ struct TranscriptionHistoryView: View {
         .fluidGlassAction()
         Button { self.copyFinalText(entry) } label: {
             Label(
-                PichiLocalization.text(self.projection.copiedEntryID == entry.id ? "Copied" : "Copy text"),
+                AppLocalization.text(self.projection.copiedEntryID == entry.id ? "Copied" : "Copy text"),
                 systemImage: self.projection.copiedEntryID == entry.id ? "checkmark" : "doc.on.doc"
             )
             .fixedSize(horizontal: false, vertical: true)
@@ -700,14 +700,14 @@ struct TranscriptionHistoryView: View {
                 guard self.projection.isVisible else { return }
                 self.projection.audioEntryID = self.projection.audioEntryID == entry.id ? nil : entry.id
             } label: {
-                Label(PichiLocalization.text(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio"), systemImage: "waveform")
+                Label(AppLocalization.text(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio"), systemImage: "waveform")
             }
             .fluidGlassAction()
         }
         Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
             .menuIndicator(.hidden)
             .fluidGlassAction(circular: true)
-            .accessibilityLabel(PichiLocalization.text("Dictation actions"))
+            .accessibilityLabel(AppLocalization.text("Dictation actions"))
     }
 
     private func relativeDate(_ date: Date) -> String {
@@ -722,7 +722,7 @@ struct TranscriptionHistoryView: View {
             Image(systemName: icon).font(.fluidSystem(size: 18)).foregroundStyle(self.theme.palette.accentText)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 5) {
-                Text(PichiLocalization.text(label)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                Text(AppLocalization.text(label)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(value).font(self.theme.typography.bodyStrong).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
@@ -782,13 +782,13 @@ struct TranscriptionHistoryView: View {
     }
 
     private func recordingDurationText(for entry: TranscriptionHistoryEntry) -> String {
-        guard let audio = entry.audio else { return PichiLocalization.text("Not saved") }
+        guard let audio = entry.audio else { return AppLocalization.text("Not saved") }
         return String(format: "%.1fs", Double(audio.durationMilliseconds) / 1000.0)
     }
 
     private func audioSizeText(for entry: TranscriptionHistoryEntry) -> String {
-        guard let audio = entry.audio else { return PichiLocalization.text("Not saved") }
-        guard self.hasAudio(entry) else { return PichiLocalization.text("Unavailable") }
+        guard let audio = entry.audio else { return AppLocalization.text("Not saved") }
+        guard self.hasAudio(entry) else { return AppLocalization.text("Unavailable") }
         return ByteCountFormatter.string(fromByteCount: Int64(audio.byteCount), countStyle: .file)
     }
 
@@ -1077,7 +1077,7 @@ private struct TranscriptionFeedbackReportSheet: View {
                                 .controlSize(.small)
                                 .fixedSize()
                         }
-                        Text(PichiLocalization.text(self.projection.isSending ? "Sending..." : "Send Example"))
+                        Text(AppLocalization.text(self.projection.isSending ? "Sending..." : "Send Example"))
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1100,7 +1100,7 @@ private struct TranscriptionFeedbackReportSheet: View {
 
     private func feedbackField(title: String, text: Binding<String>, height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
                 .font(.fluidSystem(size: 11, weight: .semibold))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .textCase(.uppercase)

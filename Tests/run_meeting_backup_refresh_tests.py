@@ -581,7 +581,7 @@ struct StartReadiness {
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-default-isolation", "MainActor",
                         "-module-cache-path", str(directory / "ModuleCache"),
                         str(profile_types), str(ROOT / "Sources/Fluid/Account/PrivateProfileStorage.swift"),
-                        str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+                        str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
                         str(ROOT / "Sources/Fluid/Services/ParakeetSpeechModelCatalog.swift"), str(downloader),
                         str(swift_file), "-o", str(executable)],
                        env=env, check=True, timeout=60)

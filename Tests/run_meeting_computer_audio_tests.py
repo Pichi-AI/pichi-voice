@@ -83,7 +83,7 @@ struct MeetingAudioTrack {
     for marker in ["nonisolated enum MeetingLanguageCode", "nonisolated enum MeetingAudioStorageMode:", "nonisolated enum MeetingSpeakerProcessingMode:", "nonisolated enum MeetingApplicationAudioScope:", "nonisolated enum MeetingApplicationAudioSource:", "nonisolated enum MeetingCaptureMode:", "nonisolated enum MeetingMicrophoneRole:", "nonisolated struct MeetingMicrophoneIdentity:", "nonisolated struct MeetingApplicationIdentity:", "nonisolated struct MeetingRecordingDefaults:", "nonisolated struct MeetingPlatformProfile:", "nonisolated struct MeetingCaptureConfiguration:", "nonisolated enum MeetingModelValidationError:", "nonisolated enum MeetingCaptureScope:", "nonisolated enum MeetingAudioTrackKind:"]:
         swift += declaration(models, marker) + "\n"
     swift += declaration((ROOT / "Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift").read_text(), "nonisolated extension MeetingCaptureConfiguration {") + "\n"
-    swift += (ROOT / "Sources/Fluid/Localization/PichiLocalization.swift").read_text() + "\n"
+    swift += (ROOT / "Sources/Fluid/Localization/AppLocalization.swift").read_text() + "\n"
     recovery = (ROOT / "Sources/Fluid/Services/Meeting/MeetingScreenCaptureRecoveryPolicy.swift").read_text()
     swift += "enum MeetingScreenCaptureRecoveryPolicy {\n" + declaration(recovery, "static func isPermissionFailure(") + "\n}\n"
     preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift").read_text()

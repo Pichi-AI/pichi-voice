@@ -1433,7 +1433,7 @@ final class MeetingTranscriptAssemblerTests: XCTestCase {
         XCTAssertNotNil(result.segments.first { $0.text.hasPrefix("one") }?.speakerID)
         // A track where every slot is brief keeps its speakers.
         XCTAssertEqual(try assemble([cough], "Speaker %lld").speakers.count, 1)
-        let russian = try assemble([talker, cough], PichiLocalization.text("Speaker %lld", language: .russian, bundle: .main))
+        let russian = try assemble([talker, cough], AppLocalization.text("Speaker %lld", language: .russian, bundle: .main))
         XCTAssertEqual(russian.speakers.map(\.displayName), ["Участник 1", "Участник 2"])
         XCTAssertEqual(russian.speakers.map(\.id), result.speakers.map(\.id))
         XCTAssertEqual(russian.speakers.map(\.diarizationClusterID), result.speakers.map(\.diarizationClusterID))

@@ -29,9 +29,9 @@ final class MeetingAgentLocalizationTests: XCTestCase {
     func testBrowserMeetingLabelsTranslateOnlyTheSurroundingCopy() {
         let service = "Meeting"
         let browser = "Settings"
-        XCTAssertEqual(PichiLocalization.format("%@ · in %@", language: .english, bundle: .main,
+        XCTAssertEqual(AppLocalization.format("%@ · in %@", language: .english, bundle: .main,
                                                 arguments: [service, browser]), "Meeting · in Settings")
-        XCTAssertEqual(PichiLocalization.format("%@ · in %@", language: .russian, bundle: .main,
+        XCTAssertEqual(AppLocalization.format("%@ · in %@", language: .russian, bundle: .main,
                                                 arguments: [service, browser]), "Meeting · в Settings")
         XCTAssertEqual(service, "Meeting")
         XCTAssertEqual(browser, "Settings")
@@ -58,7 +58,7 @@ final class MeetingAgentLocalizationTests: XCTestCase {
             keys += [feature.eyebrow, feature.detail, feature.action]
             if modelAttributionTitles[feature.id] == feature.title {
                 for language in [PichiInterfaceLanguage.english, .russian] {
-                    XCTAssertEqual(PichiLocalization.text(feature.title, language: language, bundle: .main),
+                    XCTAssertEqual(AppLocalization.text(feature.title, language: language, bundle: .main),
                                    feature.title, "Genuine model attribution must remain verbatim")
                 }
             } else {
@@ -66,8 +66,8 @@ final class MeetingAgentLocalizationTests: XCTestCase {
             }
         }
         for key in keys {
-            let english = PichiLocalization.text(key, language: .english, bundle: .main)
-            let russian = PichiLocalization.text(key, language: .russian, bundle: .main)
+            let english = AppLocalization.text(key, language: .english, bundle: .main)
+            let russian = AppLocalization.text(key, language: .russian, bundle: .main)
             XCTAssertEqual(english, key)
             XCTAssertNotEqual(russian, english, "Missing Russian release copy: \(key)")
             XCTAssertFalse(russian.isEmpty)

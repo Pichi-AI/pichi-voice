@@ -77,11 +77,11 @@ nonisolated enum PronunciationDictionaryStoreError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .staleEvidence:
-            PichiLocalization.text("The dictionary entry changed before audio learning finished.")
+            AppLocalization.text("The dictionary entry changed before audio learning finished.")
         case .inconsistentEnrollment:
-            PichiLocalization.text("Pronunciation samples must use the same model and embedding size.")
+            AppLocalization.text("Pronunciation samples must use the same model and embedding size.")
         case .outdatedModelRevision:
-            PichiLocalization.text("These pronunciation recordings use an older voice model. Retrain this word by voice. Your custom words and text corrections remain saved.")
+            AppLocalization.text("These pronunciation recordings use an older voice model. Retrain this word by voice. Your custom words and text corrections remain saved.")
         }
     }
 }

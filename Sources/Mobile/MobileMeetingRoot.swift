@@ -182,7 +182,7 @@ struct MobileMeetingRoot: View {
                     ForEach(Destination.allCases) { item in
                         navigation(for: item)
                             .tag(item)
-                            .tabItem { Label(PichiLocalization.text(item.title), systemImage: item.symbol) }
+                            .tabItem { Label(AppLocalization.text(item.title), systemImage: item.symbol) }
                     }
                 }
             }
@@ -194,14 +194,14 @@ struct MobileMeetingRoot: View {
         }
         .foregroundStyle(theme.palette.primaryText)
         .background(theme.palette.windowBackground)
-        .alert(PichiLocalization.text("Error"), isPresented: $privatePresentation.showError) {
+        .alert(AppLocalization.text("Error"), isPresented: $privatePresentation.showError) {
             if showMicrophoneSettings {
-                Button(PichiLocalization.text("Open Settings")) {
+                Button(AppLocalization.text("Open Settings")) {
                     guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                     UIApplication.shared.open(url)
                 }
             }
-            Button(PichiLocalization.text("OK"), role: .cancel) { error = nil }
+            Button(AppLocalization.text("OK"), role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
         .sheet(item: $privatePresentation.edit) { draft in
             MeetingEditSheet(draft: draft, cancel: { edit = nil }) { kind, updated in
@@ -242,10 +242,10 @@ struct MobileMeetingRoot: View {
             }
             .disabled(!coordinator.isQuiescent || isBusy)
         }
-        .confirmationDialog(PichiLocalization.text(deletion?.title ?? ""), isPresented: Binding(
+        .confirmationDialog(AppLocalization.text(deletion?.title ?? ""), isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
         ), titleVisibility: .visible, presenting: deletion) { item in
-            Button(PichiLocalization.text(item.action), role: .destructive) {
+            Button(AppLocalization.text(item.action), role: .destructive) {
                 deletion = nil
                 run {
                     playback.stop()
@@ -258,7 +258,7 @@ struct MobileMeetingRoot: View {
                     }
                 }
             }
-        } message: { item in Text(PichiLocalization.text(item.message)) }
+        } message: { item in Text(AppLocalization.text(item.message)) }
         .onAppear {
             // Only the scene's storage is captured, never this view and its own state object.
             let route = $accountRouteRecordedAt
@@ -346,12 +346,12 @@ struct MobileMeetingRoot: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacing.xxl) {
             HStack {
-                PichiBrandMark(size: 34, color: theme.palette.accent)
+                BrandMarkView(size: 34, color: theme.palette.accent)
                 Text(AppBrand.appName).font(theme.typography.sectionTitle)
             }.padding(.vertical, 16)
             ForEach(Destination.allCases) { item in
                 Button { selectSection(item) } label: {
-                    Label(PichiLocalization.text(item.title), systemImage: item.symbol)
+                    Label(AppLocalization.text(item.title), systemImage: item.symbol)
                         .font(theme.typography.sidebarItem)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .padding(.horizontal, 12)
@@ -407,12 +407,12 @@ struct MobileMeetingRoot: View {
                     reportError: report)
             }
         }
-        .navigationTitle(PichiLocalization.text(item.title))
+        .navigationTitle(AppLocalization.text(item.title))
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private var concealedPrivateData: some View {
-        Text(PichiLocalization.text("account.profile.unavailable"))
+        Text(AppLocalization.text("account.profile.unavailable"))
             .font(theme.typography.body).fixedSize(horizontal: false, vertical: true)
             .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .accessibilityIdentifier("meeting.profile.hidden")
@@ -452,7 +452,7 @@ struct MobileMeetingRoot: View {
                 Text(session.mobileTitle).font(theme.typography.sectionTitle).lineLimit(2)
             }
             if canPresent(session) {
-                if let place = session.savedLocationLabel(language: PichiLocalization.language) {
+                if let place = session.savedLocationLabel(language: AppLocalization.language) {
                     Text(verbatim: place)
                         .accessibilityLabel(place)
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -475,7 +475,7 @@ struct MobileMeetingRoot: View {
                     .layoutPriority(1)
                     .accessibilityIdentifier("meeting.liveTranscript")
                 if !compactHeight, session.speakerLabelsEnabled != false {
-                    Text(PichiLocalization.text(session.effectiveSpeakerProcessingMode == .streaming
+                    Text(AppLocalization.text(session.effectiveSpeakerProcessingMode == .streaming
                         ? "Speaker labels appear after enough speech has been collected."
                         : "Speaker labels are added after recording."))
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -496,7 +496,7 @@ struct MobileMeetingRoot: View {
         .accessibilityIdentifier("meeting.recording")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button { run(requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
-                Label(PichiLocalization.text("Stop Recording"), systemImage: "stop.fill")
+                Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
                     .foregroundStyle(theme.palette.foreground(on: .red))
                     .frame(maxWidth: .infinity, minHeight: 48)
             }.buttonStyle(.borderedProminent).tint(.red)
@@ -517,7 +517,7 @@ struct MobileMeetingRoot: View {
                 .font(theme.typography.sectionTitle)
                 .symbolEffect(.pulse, options: .repeating, isActive: coordinator.isRecording && !reduceMotion)
                 .accessibilityHidden(true)
-            Text(PichiLocalization.text(isStopping ? "Stopping..." : "Recording"))
+            Text(AppLocalization.text(isStopping ? "Stopping..." : "Recording"))
                 .font(theme.typography.bodyStrong)
             AudioWaveformBars(color: red, barCount: 7, barWidth: 3, barSpacing: 3, minHeight: 3, maxHeight: 24,
                 level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) }, noiseThreshold: 0.02,
@@ -540,11 +540,11 @@ struct MobileMeetingRoot: View {
 
     private func processing(_ session: MeetingSession, stage: MeetingProcessingStage) -> some View {
         VStack(alignment: .leading, spacing: 24) {
-            Label(PichiLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
+            Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
                 .font(theme.typography.sectionTitle)
             if canPresent(session) {
                 Text(session.mobileTitle).font(theme.typography.title)
-                if let place = session.savedLocationLabel(language: PichiLocalization.language) {
+                if let place = session.savedLocationLabel(language: AppLocalization.language) {
                     Text(verbatim: place)
                         .accessibilityLabel(place)
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -552,7 +552,7 @@ struct MobileMeetingRoot: View {
                         .accessibilityIdentifier("meeting.processing.location")
                 }
             }
-            ProgressView(PichiLocalization.text(stageTitle(stage)))
+            ProgressView(AppLocalization.text(stageTitle(stage)))
                 .accessibilityIdentifier("meeting.processing")
             Spacer()
         }.padding(24).frame(maxWidth: 840, alignment: .leading).frame(maxWidth: .infinity)
@@ -585,19 +585,19 @@ struct MobileMeetingRoot: View {
                     if session.transcriptSegments.isEmpty {
                         Text(session.mobileTitle).font(theme.typography.title)
                     }
-                    Text(PichiLocalization.text(session.state == .interrupted
+                    Text(AppLocalization.text(session.state == .interrupted
                         ? "Transcription was interrupted" : "Transcription failed"))
                         .font(theme.typography.sectionTitle)
                     if let failure = session.failures.last {
-                        Text(PichiLocalization.text(failure.message)).foregroundStyle(theme.palette.warning)
+                        Text(AppLocalization.text(failure.message)).foregroundStyle(theme.palette.warning)
                     }
                     if session.transcriptSegments.isEmpty {
-                        Text(PichiLocalization.text(session.hasRetryableAudio ? "Your captured audio is preserved"
+                        Text(AppLocalization.text(session.hasRetryableAudio ? "Your captured audio is preserved"
                             : "There is no transcript text or saved audio available for this recording."))
                             .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                     }
                     if session.hasRetryableAudio {
-                        Button(PichiLocalization.text("Retry transcription")) {
+                        Button(AppLocalization.text("Retry transcription")) {
                             playback.stop()
                             run(session: session) {
                                 _ = try await coordinator.retryProcessing(sessionID: session.id)
@@ -605,14 +605,14 @@ struct MobileMeetingRoot: View {
                             }
                         }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.retry")
                         if session.audioStorageMode == .retainedFiles {
-                            Button(PichiLocalization.text("Start processing again")) {
+                            Button(AppLocalization.text("Start processing again")) {
                                 playback.stop()
                                 run(session: session) {
                                     _ = try await coordinator.restartProcessing(sessionID: session.id)
                                     if canPresent(session) { destination = .meetings }
                                 }
                             }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.restartProcessing")
-                            Text(PichiLocalization.text("Retry continues from the last saved step. Starting again discards processing progress and keeps your audio."))
+                            Text(AppLocalization.text("Retry continues from the last saved step. Starting again discards processing progress and keeps your audio."))
                                 .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                         }
                     }
@@ -636,7 +636,7 @@ struct MobileMeetingRoot: View {
             Button { historyPath = [session.id] } label: {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
                     if session.isLocalContentConcealed {
-                        Label(PichiLocalization.text("recording.protection.concealed.title"), systemImage: "lock.fill")
+                        Label(AppLocalization.text("recording.protection.concealed.title"), systemImage: "lock.fill")
                             .font(theme.typography.bodyStrong)
                         Text(concealedSummary(session)).font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     } else {
@@ -644,7 +644,7 @@ struct MobileMeetingRoot: View {
                             .accessibilityIdentifier("history.title.\(session.id)")
                         Text(historySummary(session)).font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                             .accessibilityIdentifier("history.metadata.\(session.id)")
-                        if let place = session.savedLocationLabel(language: PichiLocalization.language) {
+                        if let place = session.savedLocationLabel(language: AppLocalization.language) {
                             Text(verbatim: place)
                                 .accessibilityLabel(place)
                                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -662,7 +662,7 @@ struct MobileMeetingRoot: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     // Deletion needs a presentable meeting, so an encrypted one offers no Delete here.
                     if !session.isLocalContentConcealed {
-                        Button(PichiLocalization.text("Delete"), role: .destructive) {
+                        Button(AppLocalization.text("Delete"), role: .destructive) {
                             run(session: session) { try await deleteMeeting(session) }
                         }
                         .buttonStyle(.automatic)
@@ -678,7 +678,7 @@ struct MobileMeetingRoot: View {
                     ProgressView()
                         .controlSize(.large)
                         .tint(theme.palette.accent)
-                    Text(PichiLocalization.text("Loading recordings…"))
+                    Text(AppLocalization.text("Loading recordings…"))
                         .font(theme.typography.bodySmall)
                         .foregroundStyle(theme.palette.secondaryText)
                 }
@@ -689,12 +689,12 @@ struct MobileMeetingRoot: View {
             } else if matches.isEmpty, historySnapshot.errorMessage == nil {
                 if search.isEmpty {
                     // The first meeting's hint is the empty list itself.
-                    ContentUnavailableView(PichiLocalization.text("Make your first recording"), systemImage: "waveform",
-                        description: Text(PichiLocalization.text("Record anything and come back to its transcript.")))
+                    ContentUnavailableView(AppLocalization.text("Make your first recording"), systemImage: "waveform",
+                        description: Text(AppLocalization.text("Record anything and come back to its transcript.")))
                         .accessibilityIdentifier("meetings.empty")
                 } else {
-                    ContentUnavailableView(PichiLocalization.text("No matching recordings"), systemImage: "magnifyingglass",
-                        description: Text(PichiLocalization.text("Try a different title, app, or speaker.")))
+                    ContentUnavailableView(AppLocalization.text("No matching recordings"), systemImage: "magnifyingglass",
+                        description: Text(AppLocalization.text("Try a different title, app, or speaker.")))
                 }
             }
         }
@@ -745,25 +745,25 @@ struct MobileMeetingRoot: View {
 
     /// The title leaves the start out and this secondary line always shows it.
     private func historySummary(_ session: MeetingSession) -> String {
-        var parts = [session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(PichiLocalization.locale))]
+        var parts = [session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale))]
         parts.append(MeetingTranscriptExporter.timestampText(session.duration))
         if !session.readableSpeakers.isEmpty {
-            parts.append(PichiLocalization.format("%lld speakers", Int64(session.readableSpeakers.count)))
+            parts.append(AppLocalization.format("%lld speakers", Int64(session.readableSpeakers.count)))
         }
-        if session.state != .completed { parts.append(PichiLocalization.text(sessionStatus(session.state))) }
+        if session.state != .completed { parts.append(AppLocalization.text(sessionStatus(session.state))) }
         return parts.joined(separator: " · ")
     }
 
     /// An encrypted meeting shows only when it started and how long it ran; its title stays hidden.
     private func concealedSummary(_ session: MeetingSession) -> String {
-        [session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(PichiLocalization.locale)),
+        [session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)),
          MeetingTranscriptExporter.timestampText(session.duration)].joined(separator: " · ")
     }
 
     private func transcript(_ session: MeetingSession) -> some View {
         let speakerIndices = MeetingSpeakerPalette.tintIndices(for: session.speakers)
         let names = Dictionary(uniqueKeysWithValues: session.readableSpeakers.map {
-            ($0.id, MeetingTranscriptExporter.speakerDisplayName($0, language: PichiLocalization.language))
+            ($0.id, MeetingTranscriptExporter.speakerDisplayName($0, language: AppLocalization.language))
         })
         let readingInput = MeetingTranscriptExporter.ReadingInput(session)
         let paragraphs = transcriptReadingSource == readingInput ? transcriptReading : []
@@ -775,13 +775,13 @@ struct MobileMeetingRoot: View {
                             .accessibilityIdentifier("transcript.title")
                         VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
                             HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
-                                Text(session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(PichiLocalization.locale)))
+                                Text(session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))
                                     .accessibilityIdentifier("transcript.metadata.start")
                                 Text("·").accessibilityHidden(true)
                                 Text(MeetingTranscriptExporter.timestampText(session.duration))
                                     .accessibilityIdentifier("transcript.metadata.duration")
                             }
-                            if let place = session.savedLocationLabel(language: PichiLocalization.language) {
+                            if let place = session.savedLocationLabel(language: AppLocalization.language) {
                                 Text(verbatim: place)
                                     .accessibilityLabel(place)
                                     .lineLimit(2)
@@ -799,29 +799,29 @@ struct MobileMeetingRoot: View {
                         // The desktop transcript's copy confirmation.
                         let copied = copiedSessionID == session.id
                         Button { copyTranscript(session) } label: {
-                            Label(PichiLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(AppLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                                 .frame(minHeight: 44)
                         }.accessibilityIdentifier("transcript.copy")
-                            .accessibilityLabel(PichiLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
+                            .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
                         Menu {
-                            Button(PichiLocalization.text("Export as Text")) { exportTranscript(session, json: false) }
-                            Button(PichiLocalization.text("Export as JSON")) { exportTranscript(session, json: true) }
-                            Button(PichiLocalization.text("Export Protected Transcript")) { exportProtectedTranscript(session) }
+                            Button(AppLocalization.text("Export as Text")) { exportTranscript(session, json: false) }
+                            Button(AppLocalization.text("Export as JSON")) { exportTranscript(session, json: true) }
+                            Button(AppLocalization.text("Export Protected Transcript")) { exportProtectedTranscript(session) }
                                 .disabled(!MeetingTranscriptExporter.canExportProtectedTranscript(session))
                                 .accessibilityIdentifier("transcript.exportProtected")
                             if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
                                 if session.hasRetryableAudio {
-                                    Button(PichiLocalization.text("Retry transcription")) {
+                                    Button(AppLocalization.text("Retry transcription")) {
                                         playback.stop()
                                         run(session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
                                     }.disabled(!coordinator.isQuiescent)
                                 }
-                                Button(PichiLocalization.text("Export Audio")) { exportAudio(session) }
-                                Button(PichiLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
+                                Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
+                                Button(AppLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
                             }
-                            Button(PichiLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
+                            Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
                             if coordinator.canUndoCorrection(sessionID: session.id) {
-                                Button(PichiLocalization.text("Undo correction")) {
+                                Button(AppLocalization.text("Undo correction")) {
                                     run(session: session) {
                                         let updated = try await coordinator.undoTranscriptCorrection(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest)
                                         acceptCommittedSession(updated)
@@ -829,17 +829,17 @@ struct MobileMeetingRoot: View {
                                 }.disabled(!coordinator.isQuiescent || isBusy)
                                     .accessibilityIdentifier("transcript.undo")
                             }
-                            Button(PichiLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
-                        } label: { Label(PichiLocalization.text("More"), systemImage: "ellipsis").frame(minHeight: 44) }
+                            Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
+                        } label: { Label(AppLocalization.text("More"), systemImage: "ellipsis").frame(minHeight: 44) }
                             .accessibilityIdentifier("transcript.more")
                         Spacer()
                     }
-                    Text(PichiLocalization.text("Transcript")).font(theme.typography.sectionTitle)
+                    Text(AppLocalization.text("Transcript")).font(theme.typography.sectionTitle)
                     Divider()
                     if !session.readableSpeakers.isEmpty {
-                        Text(PichiLocalization.text("Speaker labels are automatic and may not be exact. Click a name to fix it."))
+                        Text(AppLocalization.text("Speaker labels are automatic and may not be exact. Click a name to fix it."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        Text(PichiLocalization.text("The You label applies only to this recording."))
+                        Text(AppLocalization.text("The You label applies only to this recording."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                         if UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact {
                             ScrollView(.horizontal) {
@@ -865,7 +865,7 @@ struct MobileMeetingRoot: View {
                         }
                     }
                     if let message = playback.errorMessage {
-                        Text(PichiLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
+                        Text(AppLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
                     }
                     LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.xl) {
                         ForEach(paragraphs) { paragraph in
@@ -877,9 +877,9 @@ struct MobileMeetingRoot: View {
                         Text(AppBrand.text("Exported transcripts are outside FluidVoice's retention controls and may be indexed or synced by other apps."))
                         if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
                             if session.maskSavedVoices == true {
-                                Text(PichiLocalization.text("Voices in this recording were changed. Shared audio may still contain sensitive information and is outside app retention controls."))
+                                Text(AppLocalization.text("Voices in this recording were changed. Shared audio may still contain sensitive information and is outside app retention controls."))
                             } else {
-                                Text(PichiLocalization.text("Exported audio includes the original voices and sensitive information. It is outside app retention controls."))
+                                Text(AppLocalization.text("Exported audio includes the original voices and sensitive information. It is outside app retention controls."))
                             }
                         }
                     }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -918,7 +918,7 @@ struct MobileMeetingRoot: View {
         Button {
             participantEdit = MeetingParticipantEditDraft(sessionID: session.id, speaker: speaker)
         } label: {
-            Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: PichiLocalization.language))
+            Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: AppLocalization.language))
                 .font(theme.typography.captionStrong)
                 .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: colorIndex,
                     theme: theme, colorScheme: colorScheme))
@@ -926,7 +926,7 @@ struct MobileMeetingRoot: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: expands ? .infinity : nil, minHeight: 44, alignment: .leading)
         }.accessibilityIdentifier("transcript.speaker.\(speaker.id)")
-            .accessibilityHint(PichiLocalization.text("Speaker name"))
+            .accessibilityHint(AppLocalization.text("Speaker name"))
             .disabled(!coordinator.isQuiescent || isBusy)
     }
 
@@ -975,7 +975,7 @@ struct MobileMeetingRoot: View {
                     .font(theme.typography.codeCaption).foregroundStyle(theme.palette.secondaryText)
                     .padding(.top, theme.metrics.spacing.sm)
                 if let label = MeetingTranscriptExporter.captionLabel(for: paragraph, in: session,
-                    speakerNames: names, language: PichiLocalization.language) {
+                    speakerNames: names, language: AppLocalization.language) {
                     Button {
                         if let participant {
                             participantEdit = MeetingParticipantEditDraft(sessionID: session.id,
@@ -992,7 +992,7 @@ struct MobileMeetingRoot: View {
                     }.disabled(!coordinator.isQuiescent || isBusy)
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 } else if !names.isEmpty {
-                    Button(PichiLocalization.text("Change speaker")) {
+                    Button(AppLocalization.text("Change speaker")) {
                         speakerAssignment = MeetingSpeakerAssignmentDraft(session: session, segments: paragraph.segments)
                     }.font(theme.typography.captionStrong)
                         .frame(minHeight: 44)
@@ -1007,7 +1007,7 @@ struct MobileMeetingRoot: View {
                     } label: {
                         Image(systemName: isAudioExpanded ? "xmark" : "play.fill")
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.disabled(!coordinator.isQuiescent).accessibilityLabel(PichiLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
+                    }.disabled(!coordinator.isQuiescent).accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
                         .accessibilityIdentifier("transcript.audio.\(segment.id)")
                 }
                 Button {
@@ -1016,7 +1016,7 @@ struct MobileMeetingRoot: View {
                         text: paragraph.text)
                 } label: {
                     Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(!coordinator.isQuiescent).accessibilityLabel(PichiLocalization.text("Edit"))
+                }.disabled(!coordinator.isQuiescent).accessibilityLabel(AppLocalization.text("Edit"))
                     .accessibilityIdentifier("transcript.edit.\(segment.id)")
             }.buttonStyle(.borderless)
             if let participant, let draft = participantEdit, draft.sessionID == session.id,
@@ -1106,8 +1106,8 @@ struct MobileMeetingRoot: View {
             showMicrophoneSettings = true
         }
         error = coordinator.currentSession?.isLocalContentConcealed == true
-            ? PichiLocalization.text("recording.protection.operationFailed")
-            : PichiLocalization.text(failure.localizedDescription)
+            ? AppLocalization.text("recording.protection.operationFailed")
+            : AppLocalization.text(failure.localizedDescription)
         showError = true
     }
     private func acceptCommittedSession(_ session: MeetingSession) {
@@ -1324,7 +1324,7 @@ private struct MeetingSearch: ViewModifier {
     @Binding var text: String
 
     func body(content: Content) -> some View {
-        if isAvailable { content.searchable(text: $text, prompt: PichiLocalization.text("Search recordings")) }
+        if isAvailable { content.searchable(text: $text, prompt: AppLocalization.text("Search recordings")) }
         else { content }
     }
 }
@@ -1364,7 +1364,7 @@ private struct MeetingParticipantInlineEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
-            TextField(PichiLocalization.text("Speaker name"), text: $name)
+            TextField(AppLocalization.text("Speaker name"), text: $name)
                 .font(theme.typography.body)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
@@ -1375,20 +1375,20 @@ private struct MeetingParticipantInlineEditor: View {
                 .accessibilityIdentifier("transcript.participant.name")
             HStack(spacing: theme.metrics.spacing.md) {
                 Button { save(name) } label: {
-                    Text(PichiLocalization.text("Save")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    Text(AppLocalization.text("Save")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.disabled(!canSave)
                     .accessibilityIdentifier("transcript.participant.save")
                 Button(action: cancel) {
-                    Text(PichiLocalization.text("Cancel")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    Text(AppLocalization.text("Cancel")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("transcript.participant.cancel")
             }.frame(minHeight: 44)
             Button(action: designate) {
-                Text(PichiLocalization.text(isLocalUser ? "Remove You designation" : "This is me"))
+                Text(AppLocalization.text(isLocalUser ? "Remove You designation" : "This is me"))
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.accessibilityIdentifier("transcript.participant.\(isLocalUser ? "removeYou" : "markYou")")
             if let reassign {
                 Button(action: reassign) {
-                    Text(PichiLocalization.text("Change speaker")).frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    Text(AppLocalization.text("Change speaker")).frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }.accessibilityIdentifier("transcript.participant.changeSpeaker")
             }
@@ -1418,9 +1418,9 @@ private struct MeetingEditSheet: View {
                     MeetingTranscriptMemberLinks(segments: segments, identifierPrefix: "transcript.edit.fragment") { segment in
                         MeetingEditTextForm(kind: .segment(segment), text: segment.text, cancel: cancel, save: save)
                     }
-                }.navigationTitle(PichiLocalization.text("Transcript text"))
+                }.navigationTitle(AppLocalization.text("Transcript text"))
                     .accessibilityIdentifier("transcript.edit.fragments")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(PichiLocalization.text("Cancel"), action: cancel) } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(AppLocalization.text("Cancel"), action: cancel) } }
             } else {
                 MeetingEditTextForm(kind: draft.kind, text: draft.text, cancel: cancel, save: save)
             }
@@ -1472,21 +1472,21 @@ private struct MeetingSpeakerAssignmentSheet: View {
                             NavigationLink {
                                 participantList(for: draft.segments)
                             } label: {
-                                Label(PichiLocalization.text("Whole fragment"), systemImage: "text.alignleft")
+                                Label(AppLocalization.text("Whole fragment"), systemImage: "text.alignleft")
                                     .font(theme.typography.body)
                                     .frame(minHeight: 44)
                             }.accessibilityIdentifier("transcript.reassign.whole")
                         } footer: {
-                            Text(PichiLocalization.text("Change the speaker for this visible fragment only."))
+                            Text(AppLocalization.text("Change the speaker for this visible fragment only."))
                                 .font(theme.typography.caption)
                         }
-                        Section(PichiLocalization.text("Individual words or parts")) {
+                        Section(AppLocalization.text("Individual words or parts")) {
                             MeetingTranscriptMemberLinks(segments: draft.segments, identifierPrefix: "transcript.reassign.fragment") { segment in
                                 participantList(for: [segment])
                             }
                         }
                     }
-                    .navigationTitle(PichiLocalization.text("Change speaker"))
+                    .navigationTitle(AppLocalization.text("Change speaker"))
                     .accessibilityIdentifier("transcript.reassign.scope")
                 } else {
                     participantList(for: draft.segments)
@@ -1503,7 +1503,7 @@ private struct MeetingSpeakerAssignmentSheet: View {
                     Button {
                         assign(segments.map(\.id), speaker.id)
                     } label: {
-                        Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: PichiLocalization.language))
+                        Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: AppLocalization.language))
                             .font(theme.typography.body)
                             .foregroundStyle(theme.palette.primaryText)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -1511,17 +1511,17 @@ private struct MeetingSpeakerAssignmentSheet: View {
                         .accessibilityIdentifier("transcript.reassign.target.\(speaker.id)")
                 }
             } footer: {
-                Text(PichiLocalization.text("Only the selected text changes speaker. Other fragments keep their speakers."))
+                Text(AppLocalization.text("Only the selected text changes speaker. Other fragments keep their speakers."))
                     .font(theme.typography.caption)
             }
         }
-        .navigationTitle(PichiLocalization.text("Select a speaker"))
+        .navigationTitle(AppLocalization.text("Select a speaker"))
         .accessibilityIdentifier("transcript.reassign.targets")
     }
 
     @ToolbarContentBuilder private var cancellation: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(PichiLocalization.text("Cancel"), action: cancel)
+            Button(AppLocalization.text("Cancel"), action: cancel)
         }
     }
 }
@@ -1545,11 +1545,11 @@ private struct MeetingEditTextForm: View {
     }
     var body: some View {
         TextEditor(text: $text).font(theme.typography.body).padding().accessibilityIdentifier("transcript.edit.text")
-            .navigationTitle(PichiLocalization.text("Edit"))
+            .navigationTitle(AppLocalization.text("Edit"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(PichiLocalization.text("Cancel"), action: cancel) }
+                ToolbarItem(placement: .cancellationAction) { Button(AppLocalization.text("Cancel"), action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(PichiLocalization.text("Save")) { save(kind, text) }
+                    Button(AppLocalization.text("Save")) { save(kind, text) }
                         .disabled(!canSave)
                 }
             }

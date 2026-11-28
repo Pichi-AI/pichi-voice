@@ -13,7 +13,7 @@ struct StatsTodayHero: View {
     private var nextTarget: Int? { self.milestone.nextTarget }
     private var progress: Double { self.milestone.progress }
     private var savedTime: String {
-        PichiLocalization.formattedTimeSaved(minutes: self.savedMinutes)
+        AppLocalization.formattedTimeSaved(minutes: self.savedMinutes)
     }
 
     var body: some View {
@@ -45,10 +45,10 @@ struct StatsTodayHero: View {
                 Text("back in your day.")
                     .font(self.theme.typography.title)
             } else {
-                Text(PichiLocalization.text(self.words == 0 ? "Great ideas\nstart with a word." : "Look at you go."))
+                Text(AppLocalization.text(self.words == 0 ? "Great ideas\nstart with a word." : "Look at you go."))
                     .font(self.theme.typography.displayTitle)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(self.words == 0 ? PichiLocalization.text("Make a little space for your next big thought.") : PichiLocalization.format("%@ words captured, without the typing.", self.words.formatted()))
+                Text(self.words == 0 ? AppLocalization.text("Make a little space for your next big thought.") : AppLocalization.format("%@ words captured, without the typing.", self.words.formatted()))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -64,11 +64,11 @@ struct StatsTodayHero: View {
                 Text("\(self.streak)")
                     .font(self.theme.typography.displayTitle)
                     .monospacedDigit()
-                Text(PichiLocalization.formattedStreakUnit(days: self.streak))
+                Text(AppLocalization.formattedStreakUnit(days: self.streak))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
-            Text(PichiLocalization.text(self.streak == 0 ? "Your next streak starts with today." : "One day at a time. Look how far you've come."))
+            Text(AppLocalization.text(self.streak == 0 ? "Your next streak starts with today." : "One day at a time. Look how far you've come."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -86,11 +86,11 @@ struct StatsTodayHero: View {
 
     private var nextStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(self.nextTarget.map { PichiLocalization.format("You're %@ words from your next win.", ($0 - self.words).formatted()) } ?? PichiLocalization.text("Look how far your voice has taken you today."))
+            Text(self.nextTarget.map { AppLocalization.format("You're %@ words from your next win.", ($0 - self.words).formatted()) } ?? AppLocalization.text("Look how far your voice has taken you today."))
                 .font(.fluidSystem(size: 30, weight: .semibold, design: .rounded))
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline) {
-                Text(self.nextTarget.map { PichiLocalization.format("%@ spoken. Let's make it %@.", self.words.formatted(), $0.formatted()) } ?? PichiLocalization.format("%@ words spoken. Keep your ideas coming.", self.words.formatted()))
+                Text(self.nextTarget.map { AppLocalization.format("%@ spoken. Let's make it %@.", self.words.formatted(), $0.formatted()) } ?? AppLocalization.format("%@ words spoken. Keep your ideas coming.", self.words.formatted()))
                     .font(self.theme.typography.statement)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer(minLength: 12)
@@ -108,8 +108,8 @@ struct StatsTodayHero: View {
                 }
             }
             .frame(height: 14)
-            .accessibilityLabel(PichiLocalization.text("Today's word milestone"))
-            .accessibilityValue(PichiLocalization.format("%lld percent", Int(self.progress * 100)))
+            .accessibilityLabel(AppLocalization.text("Today's word milestone"))
+            .accessibilityValue(AppLocalization.format("%lld percent", Int(self.progress * 100)))
             Label("\(self.sessions.formatted()) dictations", systemImage: "waveform")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
@@ -160,6 +160,6 @@ private struct StatsStreakDay: View {
         .zIndex(self.isHovered ? 1 : 0)
         .onHover { self.isHovered = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.format("%@, %lld words", self.date.formatted(Date.FormatStyle(date: .complete, time: .omitted).locale(self.interfaceLocale)), self.words))
+        .accessibilityLabel(AppLocalization.format("%@, %lld words", self.date.formatted(Date.FormatStyle(date: .complete, time: .omitted).locale(self.interfaceLocale)), self.words))
     }
 }

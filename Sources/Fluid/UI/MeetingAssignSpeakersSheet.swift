@@ -131,7 +131,7 @@ struct MeetingAssignSpeakersSheet: View {
                         .keyboardShortcut(.cancelAction)
                         .disabled(self.isSaving)
                     Spacer()
-                    Button(self.isSaving ? PichiLocalization.text("Saving…") : PichiLocalization.text("Save changes")) { Task { await self.save() } }
+                    Button(self.isSaving ? AppLocalization.text("Saving…") : AppLocalization.text("Save changes")) { Task { await self.save() } }
                         .meetingGlassAction(prominent: true)
                         .keyboardShortcut(.defaultAction)
                         .disabled(self.isSaving)
@@ -158,7 +158,7 @@ struct MeetingAssignSpeakersSheet: View {
                 self.pendingMerge = nil
             }
         } message: { request in
-            Text(PichiLocalization.format("All of %@’s transcript will belong to %@ when you save changes.", self.speakerName(request.source), self.speakerName(request.target)))
+            Text(AppLocalization.format("All of %@’s transcript will belong to %@ when you save changes.", self.speakerName(request.source), self.speakerName(request.target)))
         }
     }
 
@@ -268,13 +268,13 @@ struct MeetingAssignSpeakersSheet: View {
                     .meetingGlassAction()
                     .fixedSize()
                     .disabled(self.isSaving)
-                    .accessibilityLabel(PichiLocalization.format("Merge %@ with another speaker", self.speakerName(speaker.id)))
+                    .accessibilityLabel(AppLocalization.format("Merge %@ with another speaker", self.speakerName(speaker.id)))
                 }
             }
 
             if let target = self.edits.merges[speaker.id] {
                 HStack(spacing: self.theme.metrics.spacing.md) {
-                    Text(PichiLocalization.format("Will merge into %@", self.speakerName(target)))
+                    Text(AppLocalization.format("Will merge into %@", self.speakerName(target)))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -284,7 +284,7 @@ struct MeetingAssignSpeakersSheet: View {
                         .disabled(self.isSaving)
                 }
             } else if speaker.isLocalUser || targets.isEmpty {
-                Text(PichiLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :
+                Text(AppLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :
                     (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.tertiaryText)
@@ -301,7 +301,7 @@ struct MeetingAssignSpeakersSheet: View {
 
     private func speakerName(_ id: SessionSpeakerID) -> String {
         let name = self.edits.names[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? (self.speakers.first { $0.id == id }?.displayName ?? PichiLocalization.text("Speaker")) : name
+        return name.isEmpty ? (self.speakers.first { $0.id == id }?.displayName ?? AppLocalization.text("Speaker")) : name
     }
 
     private func save() async {
@@ -311,7 +311,7 @@ struct MeetingAssignSpeakersSheet: View {
             current: self.speakers.filter { self.edits.merges[$0.id] == nil }.map { (id: $0.id, displayName: $0.displayName) },
             drafts: self.edits.names
         ) {
-            self.errorMessage = PichiLocalization.format("Two speakers are both named \"%@\". Give them different names, or merge them here.", duplicate)
+            self.errorMessage = AppLocalization.format("Two speakers are both named \"%@\". Give them different names, or merge them here.", duplicate)
             return
         }
 

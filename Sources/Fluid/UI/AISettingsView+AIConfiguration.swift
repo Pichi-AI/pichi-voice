@@ -29,7 +29,7 @@ extension AIEnhancementSettingsView {
     // MARK: - Helper Functions
 
     func formLabel(_ title: String) -> some View {
-        Text(PichiLocalization.text(title))
+        Text(AppLocalization.text(title))
             .fontWeight(.medium)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -281,7 +281,7 @@ extension AIEnhancementSettingsView {
                 .foregroundStyle(self.theme.palette.accentText)
                 .frame(width: 14)
 
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(size: 12, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .lineLimit(1)
@@ -350,7 +350,7 @@ extension AIEnhancementSettingsView {
                 .font(.fluidSystem(size: 11))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(width: 16)
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(size: 12))
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -545,7 +545,7 @@ extension AIEnhancementSettingsView {
                 .frame(width: AISettingsLayout.providerRowControlHeight, height: AISettingsLayout.providerRowControlHeight)
         }
         .buttonStyle(SquareIconButtonStyle())
-        .help(PichiLocalization.text(help))
+        .help(AppLocalization.text(help))
     }
 
     /// Shared companion button with loading state — for refresh buttons.
@@ -573,7 +573,7 @@ extension AIEnhancementSettingsView {
         .buttonStyle(SquareIconButtonStyle())
         .disabled(disabled)
         .opacity(opacity)
-        .help(PichiLocalization.text(help))
+        .help(AppLocalization.text(help))
     }
 
     private func providerCard(_ item: ProviderItem) -> some View {
@@ -588,7 +588,7 @@ extension AIEnhancementSettingsView {
                 Image(systemName: status.icon)
                     .font(.fluidSystem(size: 10))
             }
-            Text(PichiLocalization.text(status.text))
+            Text(AppLocalization.text(status.text))
         }
         .font(.fluidSystem(.caption2))
         .foregroundStyle(status.color)
@@ -764,7 +764,7 @@ extension AIEnhancementSettingsView {
                             Text(
                                 isDownloading
                                     ? Self.downloadButtonText(progress: downloadProgress)
-                                    : PichiLocalization.format("Download %@ & Verify", self.privateAIBackendShortName)
+                                    : AppLocalization.format("Download %@ & Verify", self.privateAIBackendShortName)
                             )
                             .font(.fluidSystem(size: 11, weight: .semibold))
                         }
@@ -791,7 +791,7 @@ extension AIEnhancementSettingsView {
                         Text(
                             isDownloading
                                 ? Self.downloadButtonText(progress: downloadProgress)
-                                : PichiLocalization.text("Update & Verify")
+                                : AppLocalization.text("Update & Verify")
                         )
                         .font(.fluidSystem(size: 11, weight: .semibold))
                     }
@@ -806,7 +806,7 @@ extension AIEnhancementSettingsView {
                                 .controlSize(.mini)
                                 .fixedSize()
                         }
-                        Text(PichiLocalization.text(isTesting ? "Loading..." : "Verify"))
+                        Text(AppLocalization.text(isTesting ? "Loading..." : "Verify"))
                             .font(.fluidSystem(size: 11, weight: .semibold))
                     }
                 }
@@ -843,7 +843,7 @@ extension AIEnhancementSettingsView {
             self.privateAIBackendPicker(isBusy: isBusy)
                 .frame(width: 190)
 
-            Text(PichiLocalization.text(self.settings.privateAIBackendPreference.detail))
+            Text(AppLocalization.text(self.settings.privateAIBackendPreference.detail))
                 .font(.fluidSystem(.caption2))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .lineLimit(2)
@@ -853,9 +853,9 @@ extension AIEnhancementSettingsView {
     }
 
     private func privateAIBackendPicker(isBusy: Bool) -> some View {
-        FluidDropdownPicker("Backend", selectedTitle: PichiLocalization.text(self.privateAIBackendBinding.wrappedValue.displayName), selection: self.privateAIBackendBinding) {
+        FluidDropdownPicker("Backend", selectedTitle: AppLocalization.text(self.privateAIBackendBinding.wrappedValue.displayName), selection: self.privateAIBackendBinding) {
             ForEach(self.privateAISelectableBackendPreferences) { preference in
-                Text(PichiLocalization.text(preference.displayName)).tag(preference)
+                Text(AppLocalization.text(preference.displayName)).tag(preference)
             }
         }
         .fluidDropdownStyle()
@@ -916,7 +916,7 @@ extension AIEnhancementSettingsView {
                         .fixedSize()
                 }
 
-                Text(PichiLocalization.text(status.detail))
+                Text(AppLocalization.text(status.detail))
                     .font(.fluidSystem(.caption))
                     .lineLimit(2)
             }
@@ -1082,7 +1082,7 @@ extension AIEnhancementSettingsView {
                 " (\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)))"
             } ?? ""
             return PrivateAIProviderModelStatus(
-                detail: PichiLocalization.format("%@ model not downloaded%@.", self.privateAIBackendShortName, size),
+                detail: AppLocalization.format("%@ model not downloaded%@.", self.privateAIBackendShortName, size),
                 color: self.theme.palette.accent
             )
         }
@@ -1165,7 +1165,7 @@ extension AIEnhancementSettingsView {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(PichiLocalization.text(CloudTextProvider.descriptor(for: item.id)?.credentialTitle ?? "API Key"))
+                    Text(AppLocalization.text(CloudTextProvider.descriptor(for: item.id)?.credentialTitle ?? "API Key"))
                         .font(.fluidSystem(size: 12, weight: .medium))
                         .foregroundStyle(self.theme.palette.secondaryText)
                     if let message = self.viewModel.providerCredentialStatusMessage {
@@ -1187,7 +1187,7 @@ extension AIEnhancementSettingsView {
                            let url = URL(string: websiteInfo.url)
                         {
                             if managementLayout {
-                                Button(PichiLocalization.text(websiteInfo.label), systemImage: "key") { NSWorkspace.shared.open(url) }
+                                Button(AppLocalization.text(websiteInfo.label), systemImage: "key") { NSWorkspace.shared.open(url) }
                                     .buttonStyle(.plain)
                                     .font(self.theme.typography.bodyStrong)
                                     .foregroundStyle(self.theme.palette.accentText)
@@ -1197,7 +1197,7 @@ extension AIEnhancementSettingsView {
                                     HStack(spacing: 4) {
                                         Image(systemName: websiteInfo.label.contains("Guide") ? "book.fill" : "key.fill")
                                             .font(.fluidSystem(size: 10))
-                                        Text(PichiLocalization.text(websiteInfo.label))
+                                        Text(AppLocalization.text(websiteInfo.label))
                                             .font(.fluidSystem(size: 11, weight: .medium))
                                     }
                                     .padding(.horizontal, 10)
@@ -1271,7 +1271,7 @@ extension AIEnhancementSettingsView {
                             .font(self.theme.typography.captionStrong)
                             .foregroundStyle(self.theme.palette.secondaryText)
                         HStack(spacing: 8) {
-                            Text(PichiLocalization.text(self.viewModel.isReasoningEnabled(for: item.id) ? "Enabled" : "Not enabled"))
+                            Text(AppLocalization.text(self.viewModel.isReasoningEnabled(for: item.id) ? "Enabled" : "Not enabled"))
                                 .font(self.theme.typography.body)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                             Spacer()
@@ -1338,7 +1338,7 @@ extension AIEnhancementSettingsView {
                                     Image(systemName: "checkmark.shield")
                                         .font(.fluidSystem(size: 12))
                                 }
-                                Text(PichiLocalization.text(self.viewModel.isTestingConnection ? "Verifying…" : "Verify model"))
+                                Text(AppLocalization.text(self.viewModel.isTestingConnection ? "Verifying…" : "Verify model"))
                                     .font(self.theme.typography.bodyStrong)
                             }
                         }
@@ -1351,7 +1351,7 @@ extension AIEnhancementSettingsView {
                     HStack(spacing: 6) {
                         Image(systemName: "info.circle")
                             .font(.fluidSystem(.caption))
-                        Text(PichiLocalization.text(hasModels ? "Select a model to enable verification" : "Refresh models to enable verification"))
+                        Text(AppLocalization.text(hasModels ? "Select a model to enable verification" : "Refresh models to enable verification"))
                             .font(.fluidSystem(.caption))
                     }
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -1585,7 +1585,7 @@ extension AIEnhancementSettingsView {
                                 self.viewModel.startEditingProvider()
                             }
                         }) {
-                            Text(PichiLocalization.text("action.edit", defaultValue: "Edit"))
+                            Text(AppLocalization.text("action.edit", defaultValue: "Edit"))
                                 .font(.fluidSystem(size: 12, weight: .semibold))
                                 .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
                         }
@@ -1625,7 +1625,7 @@ extension AIEnhancementSettingsView {
                                 self.viewModel.setEditingAPIKey(true, for: item.id)
                             }
                         }) {
-                            Text(PichiLocalization.text("action.edit", defaultValue: "Edit"))
+                            Text(AppLocalization.text("action.edit", defaultValue: "Edit"))
                                 .font(.fluidSystem(size: 12, weight: .semibold))
                                 .frame(width: actionColumnWidth, height: AISettingsLayout.providerRowControlHeight)
                         }
@@ -1909,7 +1909,7 @@ extension AIEnhancementSettingsView {
                             self.privateAIBackendPicker(isBusy: isBusy).frame(width: 200)
                         }
                         Divider()
-                        FluidManagementRow(title: "Dictation window", detail: PichiLocalization.format("%@. Longer windows use more memory.", self.privateAIContextCueText)) {
+                        FluidManagementRow(title: "Dictation window", detail: AppLocalization.format("%@. Longer windows use more memory.", self.privateAIContextCueText)) {
                             self.privateAIContextControl(isBusy: isBusy)
                         }
                         if PrivateAIProviderFeature.shared.supportsPrefixCache {
@@ -1923,7 +1923,7 @@ extension AIEnhancementSettingsView {
                         FluidManagementRow(title: "Free memory when idle", detail: "Experimental. Unloads the model after a quiet period and reloads it as you start speaking.") {
                             Picker("Free memory when idle", selection: self.privateAIIdleUnloadBinding) {
                                 ForEach(SettingsStore.PrivateAIIdleUnload.allCases) { option in
-                                    Text(PichiLocalization.text(option.title)).tag(option)
+                                    Text(AppLocalization.text(option.title)).tag(option)
                                 }
                             }
                             .labelsHidden().frame(width: 200)
@@ -1958,7 +1958,7 @@ extension AIEnhancementSettingsView {
                 Image(systemName: "pencil.circle.fill")
                     .font(.fluidSystem(size: 14))
                     .foregroundStyle(self.theme.palette.accentText)
-                Text(PichiLocalization.text(onDone == nil ? "Edit Provider" : "Advanced settings"))
+                Text(AppLocalization.text(onDone == nil ? "Edit Provider" : "Advanced settings"))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                 Spacer()
             }
@@ -1985,7 +1985,7 @@ extension AIEnhancementSettingsView {
                     self.privateAIBackendPicker(isBusy: isBusy)
                         .frame(width: 210)
 
-                    Text(PichiLocalization.text(self.settings.privateAIBackendPreference.detail))
+                    Text(AppLocalization.text(self.settings.privateAIBackendPreference.detail))
                         .font(.fluidSystem(.caption2))
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(2)
@@ -2071,7 +2071,7 @@ extension AIEnhancementSettingsView {
                 .font(.fluidSystem(size: 12, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(width: 16)
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
                 .font(.fluidSystem(size: 12, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -2135,7 +2135,7 @@ extension AIEnhancementSettingsView {
     private var privateAIContextCueText: String {
         let estimatedWords = SettingsStore.estimatedPrivateAIDictationWords(for: self.settings.privateAIContextTokenLimit)
         let estimatedMinutes = max(1, Int((Double(estimatedWords) / 150.0).rounded()))
-        return PichiLocalization.format("Good for about %@ words or %lld minutes of dictation", estimatedWords.formatted(), estimatedMinutes)
+        return AppLocalization.format("Good for about %@ words or %lld minutes of dictation", estimatedWords.formatted(), estimatedMinutes)
     }
 
     var editProviderSection: some View {
@@ -2217,7 +2217,7 @@ extension AIEnhancementSettingsView {
                                 HStack(spacing: 4) {
                                     Image(systemName: websiteInfo.label.contains("Guide") ? "book.fill" : "key.fill")
                                         .font(.fluidSystem(size: 10))
-                                    Text(PichiLocalization.text(websiteInfo.label))
+                                    Text(AppLocalization.text(websiteInfo.label))
                                         .font(.fluidSystem(size: 11, weight: .medium))
                                 }
                                 .padding(.horizontal, 10)
@@ -2430,7 +2430,7 @@ extension AIEnhancementSettingsView {
                 Toggle("", isOn: self.$viewModel.editingReasoningEnabled)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                Text(PichiLocalization.text(self.viewModel.editingReasoningEnabled ? "Enabled" : "Disabled"))
+                Text(AppLocalization.text(self.viewModel.editingReasoningEnabled ? "Enabled" : "Disabled"))
                     .font(.fluidSystem(.caption))
                     .foregroundStyle(self.viewModel.editingReasoningEnabled ? self.theme.palette.accentText : self.theme.palette.secondaryText)
             }
@@ -2583,7 +2583,7 @@ extension AIEnhancementSettingsView {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Button(action: { Task { await self.viewModel.testAPIConnection() } }) {
-                    Text(PichiLocalization.text(self.viewModel.isTestingConnection ? "Verifying…" : (self.viewModel.isModelVerified(for: self.viewModel.selectedProviderID) ? "Model verified" : "Verify model")))
+                    Text(AppLocalization.text(self.viewModel.isTestingConnection ? "Verifying…" : (self.viewModel.isModelVerified(for: self.viewModel.selectedProviderID) ? "Model verified" : "Verify model")))
                         .font(.fluidSystem(.caption))
                         .fontWeight(.semibold)
                 }
@@ -2641,7 +2641,7 @@ extension AIEnhancementSettingsView {
                let url = URL(string: websiteInfo.url)
             {
                 Button(action: { NSWorkspace.shared.open(url) }) {
-                    Label(PichiLocalization.text(websiteInfo.label), systemImage: websiteInfo.label.contains("Download") ? "arrow.down.circle.fill" : (websiteInfo.label.contains("Guide") ? "book.fill" : "link"))
+                    Label(AppLocalization.text(websiteInfo.label), systemImage: websiteInfo.label.contains("Download") ? "arrow.down.circle.fill" : (websiteInfo.label.contains("Guide") ? "book.fill" : "link"))
                         .labelStyle(.titleAndIcon).font(.fluidSystem(.caption))
                 }
                 .fluidButton(.compact, size: .compact)

@@ -2648,7 +2648,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
     func testOutputLimitHasDistinctActionableDiagnosisFromInvalidStructuredOutput() {
         XCTAssertNotEqual(PichiMeetingSummaryError.outputLimit.localizedDescription, PichiMeetingSummaryError.invalidOutput.localizedDescription)
         XCTAssertEqual(PichiMeetingSummaryError.outputLimit.localizedDescription,
-            PichiLocalization.text("The model reached the output limit before completing the structured summary. Try turning off thinking or choosing the extended processing budget. The transcript and previous summary are safe."))
+            AppLocalization.text("The model reached the output limit before completing the structured summary. Try turning off thinking or choosing the extended processing budget. The transcript and previous summary are safe."))
     }
 
     private func ledgerRepairFixture() -> (session: MeetingSession, document: PichiMeetingSummaryDocument) {
@@ -3419,7 +3419,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
             XCTFail("Release failure must be surfaced")
         } catch let error as PichiMeetingSummaryCleanupError {
             XCTAssertEqual((error.underlying as? URLError)?.code, .cannotConnectToHost)
-            XCTAssertEqual(error.localizedDescription, PichiLocalization.format("Could not release temporary summary resources: %@", URLError(.cannotConnectToHost).localizedDescription))
+            XCTAssertEqual(error.localizedDescription, AppLocalization.format("Could not release temporary summary resources: %@", URLError(.cannotConnectToHost).localizedDescription))
         } catch { XCTFail("Cleanup diagnosis must survive the original copy failure: \(error)") }
         let deletes = await server.deletes
         XCTAssertEqual(deletes.count, 1)

@@ -43,8 +43,8 @@ nonisolated enum MeetingTranscriptExporter {
             case .applicationAudio: key = "Meeting audio"
             case nil: key = "Audio"
             }
-            return PichiLocalization.format("%@: %.1f s. Audio intervals: %lld.", language: language,
-                bundle: bundle, arguments: [PichiLocalization.text(key, language: language, bundle: bundle),
+            return AppLocalization.format("%@: %.1f s. Audio intervals: %lld.", language: language,
+                bundle: bundle, arguments: [AppLocalization.text(key, language: language, bundle: bundle),
                                              value.omittedSeconds, Int64(value.intervalCount)])
         }
         return descriptions.isEmpty ? nil : descriptions.joined(separator: "\n")
@@ -55,7 +55,7 @@ nonisolated enum MeetingTranscriptExporter {
                                    language: PichiInterfaceLanguage = .english,
                                    bundle: Bundle = .main) -> String {
         speaker.isLocalUser && speaker.usesCustomDisplayName != true
-            ? PichiLocalization.text("You", language: language, bundle: bundle) : speaker.displayName
+            ? AppLocalization.text("You", language: language, bundle: bundle) : speaker.displayName
     }
 
     static func text(for session: MeetingSession, includeEchoes: Bool = false,
@@ -174,7 +174,7 @@ nonisolated enum MeetingTranscriptExporter {
     /// untouched; every consumer uses the same projected owner without a per-word full scan.
     static func speakerPresentations(in session: MeetingSession,
                                      segments: [MeetingTranscriptSegment]? = nil,
-                                     language: PichiInterfaceLanguage = PichiLocalization.language)
+                                     language: PichiInterfaceLanguage = AppLocalization.language)
         -> [MeetingTranscriptSegmentID: MeetingSpeakerPresentation] {
         var context = session
         if let segments { context.transcriptSegments = segments }
@@ -223,17 +223,17 @@ nonisolated enum MeetingTranscriptExporter {
     ) -> String {
         func name(_ value: MeetingSpeakerPresentation.Name) -> String {
             value.isLocalUser && value.usesCustomDisplayName != true
-                ? PichiLocalization.text("You", language: language, bundle: bundle) : value.displayName
+                ? AppLocalization.text("You", language: language, bundle: bundle) : value.displayName
         }
         switch label {
         case .unknown:
-            return PichiLocalization.text("Unknown speaker", language: language, bundle: bundle)
+            return AppLocalization.text("Unknown speaker", language: language, bundle: bundle)
         case let .identified(value), let .estimated(value):
             // Legacy uncertainty remains in the presentation/evidence value. Product
             // captions and readable exports use the participant's unqualified name.
             return name(value)
         case let .interrupting(value, _): return name(value)
-        case .candidates: return PichiLocalization.text("Unknown speaker", language: language, bundle: bundle)
+        case .candidates: return AppLocalization.text("Unknown speaker", language: language, bundle: bundle)
         }
     }
 
@@ -920,7 +920,7 @@ nonisolated enum MeetingTranscriptExporter {
     /// elapsed time, pauses and line breaks are not evidence of a new speaker turn. Explicit line
     /// breaks remain in the text inside a turn without creating a second speaker header.
     static func displayParagraphs(for segments: [MeetingTranscriptSegment], in session: MeetingSession,
-                                  language: PichiInterfaceLanguage = PichiLocalization.language) -> [DisplayParagraph] {
+                                  language: PichiInterfaceLanguage = AppLocalization.language) -> [DisplayParagraph] {
         let names = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
         let legacyBridges = self.legacyReadingBridges(for: segments, in: session)
         let canonicalMappings = self.unmappedCanonicalReadingOwners(for: segments, in: session)
@@ -943,7 +943,7 @@ nonisolated enum MeetingTranscriptExporter {
             for gap in session.transcriptCoverageGaps ?? [] where gap.start.isFinite && gap.end.isFinite && gap.end > gap.start {
                 barriers[gap.trackID, default: []].append(.init(start: gap.start, end: gap.end))
             }
-            let format = PichiLocalization.text("Speaker %lld", language: language, bundle: .main)
+            let format = AppLocalization.text("Speaker %lld", language: language, bundle: .main)
             let scopes = MeetingReadingSpeakerResolver.readingScopes(for: source)
             if let reading = try? MeetingReadingSpeakerResolver.resolve(segments: projected, speakers: session.speakers,
                 barriersByTrack: barriers, scopeForSegment: { scopes[$0.id] },
@@ -1175,11 +1175,11 @@ nonisolated enum MeetingTranscriptExporter {
         var errorDescription: String? {
             switch self {
             case .protectedTranscriptRequired:
-                return PichiLocalization.text("A protected transcript export requires a completed meeting captured with sensitive data redaction enabled.")
+                return AppLocalization.text("A protected transcript export requires a completed meeting captured with sensitive data redaction enabled.")
             case .invalidTranscript:
-                return PichiLocalization.text("This meeting cannot be exported in the portable transcript format.")
+                return AppLocalization.text("This meeting cannot be exported in the portable transcript format.")
             case .limitExceeded:
-                return PichiLocalization.text("This transcript exceeds the portable export limits.")
+                return AppLocalization.text("This transcript exceeds the portable export limits.")
             }
         }
     }

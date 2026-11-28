@@ -295,7 +295,7 @@ nonisolated struct MobileCloudAssessmentSelection {
 /// These are presentation-safe service codes, never raw provider errors or user data.
 /// The shared catalog owns the wording for both native platforms.
 nonisolated enum MobileAccountCopy {
-    static func error(_ error: AccountError, language: PichiInterfaceLanguage = PichiLocalization.language,
+    static func error(_ error: AccountError, language: PichiInterfaceLanguage = AppLocalization.language,
                       bundle: Bundle = .main) -> String {
         let fallback: String
         switch error {
@@ -319,7 +319,7 @@ nonisolated enum MobileAccountCopy {
         case .browserLoginRequired: fallback = "This account requires browser sign-in. Password sign-in is unavailable for this account."
         case .rateLimited: fallback = "Too many sign-in attempts. Wait before trying again."
         }
-        return PichiLocalization.text("account.error.\(error.rawValue)", language: language, bundle: bundle, defaultValue: fallback)
+        return AppLocalization.text("account.error.\(error.rawValue)", language: language, bundle: bundle, defaultValue: fallback)
     }
 }
 
@@ -340,7 +340,7 @@ struct MobileAccountSettings: View {
                 }
             }
         }
-            .navigationTitle(PichiLocalization.text("account.title", defaultValue: "Account"))
+            .navigationTitle(AppLocalization.text("account.title", defaultValue: "Account"))
             // Explicit like the section roots: after a profile switch the rebuilt stack starts on
             // this page, where an inherited title would resolve large and cover the first row.
             .navigationBarTitleDisplayMode(.inline)
@@ -358,7 +358,7 @@ struct MobileAccountOnboarding: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
-            Text(PichiLocalization.text("account.onboarding.title", defaultValue: "Optional account"))
+            Text(AppLocalization.text("account.onboarding.title", defaultValue: "Optional account"))
                 .font(theme.typography.sectionTitle)
             MobileAccountPanel(session: session, continueAsGuest: continueAsGuest, actionChanged: actionChanged)
             if let cloudPublication {
@@ -400,26 +400,26 @@ private struct MobileAccountPanel: View {
     var body: some View {
         Group {
             if session.isAwaitingProtectedData {
-                Text(PichiLocalization.text("account.legacy.protectedData", defaultValue: "Unlock this device to restore your account and protected recordings."))
+                Text(AppLocalization.text("account.legacy.protectedData", defaultValue: "Unlock this device to restore your account and protected recordings."))
                     .font(theme.typography.bodySmall).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("account.protectedDataUnavailable")
             } else if !privateProfile.isPrivateDataVisible {
                 if privateProfile.isTransitioning {
-                    ProgressView(PichiLocalization.text("account.state.updating", defaultValue: "Updating account"))
+                    ProgressView(AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
                         .accessibilityIdentifier("account.updating")
                 } else {
-                    Text(PichiLocalization.text("account.profile.unavailable", defaultValue: "Account data is temporarily hidden. Finish the current recording or operation, then retry sign-out."))
+                    Text(AppLocalization.text("account.profile.unavailable", defaultValue: "Account data is temporarily hidden. Finish the current recording or operation, then retry sign-out."))
                         .font(theme.typography.bodySmall).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("account.profile.hidden")
                 }
-                Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out")) { requestLogout() }
+                Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) { requestLogout() }
                     .disabled(interaction.action != nil).accessibilityIdentifier("account.signOut")
             } else if session.state == .signedIn {
                 if let account = session.account, let context = session.context,
                    account.stableIdentity == context.identity, session.generation == context.generation {
                     signedIn(account, context: context)
                 } else {
-                    ProgressView(PichiLocalization.text("account.state.updating", defaultValue: "Updating account"))
+                    ProgressView(AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
                         .accessibilityIdentifier("account.updating")
                 }
             } else {
@@ -427,7 +427,7 @@ private struct MobileAccountPanel: View {
             }
             if let error = session.presentationError ?? interaction.error {
                 Text(session.isLegacySession && error == .revocationUnavailable
-                    ? PichiLocalization.text("account.legacy.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm sign-out on all devices.")
+                    ? AppLocalization.text("account.legacy.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm sign-out on all devices.")
                     : MobileAccountCopy.error(error)).font(theme.typography.bodySmall)
                     .foregroundStyle(theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
@@ -451,15 +451,15 @@ private struct MobileAccountPanel: View {
         .onChange(of: session.generation) { _, _ in
             legacyFocus = nil; legacyEmail = ""; legacyPassword = ""; confirmingLegacyLogout = false; legacyLogoutContext = nil
         }
-        .confirmationDialog(PichiLocalization.text("account.legacy.logoutTitle", defaultValue: "Sign out on all devices?"),
+        .confirmationDialog(AppLocalization.text("account.legacy.logoutTitle", defaultValue: "Sign out on all devices?"),
                             isPresented: $confirmingLegacyLogout, titleVisibility: .visible) {
-            Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out"), role: .destructive) {
+            Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out"), role: .destructive) {
                 guard let expected = legacyLogoutContext, session.context == expected,
                       session.generation == expected.generation else { return }
                 legacyLogoutContext = nil; interaction.logout()
             }
         } message: {
-            Text(PichiLocalization.text("account.legacy.logoutWarning", defaultValue: "Signing out ends your account sessions on every device, including the web app."))
+            Text(AppLocalization.text("account.legacy.logoutWarning", defaultValue: "Signing out ends your account sessions on every device, including the web app."))
         }
         .onDisappear {
             legacyFocus = nil; legacyEmail = ""; legacyPassword = ""
@@ -477,12 +477,12 @@ private struct MobileAccountPanel: View {
     }
 
     @ViewBuilder private var signedOut: some View {
-        Text(PichiLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account."))
+        Text(AppLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account."))
             .font(theme.typography.bodySmall).fixedSize(horizontal: false, vertical: true)
         if session.state == .signingIn {
-            ProgressView(PichiLocalization.text("account.state.signingIn", defaultValue: "Signing in"))
+            ProgressView(AppLocalization.text("account.state.signingIn", defaultValue: "Signing in"))
                 .accessibilityIdentifier("account.signingIn")
-            Button(PichiLocalization.text("account.action.cancelSignIn", defaultValue: "Cancel sign-in")) { interaction.cancelSignIn() }
+            Button(AppLocalization.text("account.action.cancelSignIn", defaultValue: "Cancel sign-in")) { interaction.cancelSignIn() }
                 .disabled(interaction.action == .cancel || interaction.action == .guest)
                 .accessibilityIdentifier("account.cancelSignIn")
         } else if session.isConfigured {
@@ -491,26 +491,26 @@ private struct MobileAccountPanel: View {
                     Text(verbatim: destination).font(theme.typography.captionStrong)
                         .accessibilityIdentifier("account.legacy.destination")
                 }
-                TextField(PichiLocalization.text("account.legacy.email", defaultValue: "Email"), text: $legacyEmail,
-                          prompt: Text(PichiLocalization.text("account.legacy.email", defaultValue: "Email"))
+                TextField(AppLocalization.text("account.legacy.email", defaultValue: "Email"), text: $legacyEmail,
+                          prompt: Text(AppLocalization.text("account.legacy.email", defaultValue: "Email"))
                             .foregroundStyle(theme.palette.secondaryText))
                     .textContentType(.username).keyboardType(.emailAddress)
                     .focused($legacyFocus, equals: .email)
                     .submitLabel(.next).onSubmit { legacyFocus = .password }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(!interaction.canSignIn).accessibilityIdentifier("account.legacy.email")
-                SecureField(PichiLocalization.text("account.legacy.password", defaultValue: "Password"), text: $legacyPassword,
-                            prompt: Text(PichiLocalization.text("account.legacy.password", defaultValue: "Password"))
+                SecureField(AppLocalization.text("account.legacy.password", defaultValue: "Password"), text: $legacyPassword,
+                            prompt: Text(AppLocalization.text("account.legacy.password", defaultValue: "Password"))
                                 .foregroundStyle(theme.palette.secondaryText))
                     .textContentType(.password).focused($legacyFocus, equals: .password)
                     .submitLabel(.done).onSubmit { legacyFocus = nil }
                     .disabled(!interaction.canSignIn)
                     .accessibilityIdentifier("account.legacy.password")
-                Text(PichiLocalization.text("account.legacy.sessionOnly", defaultValue: "Your password is used only to sign in. This device stores your session securely."))
+                Text(AppLocalization.text("account.legacy.sessionOnly", defaultValue: "Your password is used only to sign in. This device stores your session securely."))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(PichiLocalization.text(session.state == .reauthenticationRequired ? "account.action.reauthenticate" : "account.action.signIn",
+            Button(AppLocalization.text(session.state == .reauthenticationRequired ? "account.action.reauthenticate" : "account.action.signIn",
                 defaultValue: session.state == .reauthenticationRequired ? "Sign in again" : "Sign in")) {
                     if session.isLegacySession {
                         let email = legacyEmail.trimmingCharacters(in: .whitespacesAndNewlines), password = legacyPassword
@@ -521,17 +521,17 @@ private struct MobileAccountPanel: View {
                 .disabled(!interaction.canSignIn || (session.isLegacySession && (legacyEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || legacyPassword.isEmpty)))
                 .accessibilityIdentifier("account.signIn")
             if !session.isSignInAvailable {
-                Text(PichiLocalization.text("account.unavailable", defaultValue: "Sign-in is not available yet. You can continue using this device."))
+                Text(AppLocalization.text("account.unavailable", defaultValue: "Sign-in is not available yet. You can continue using this device."))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .accessibilityIdentifier("account.unavailable")
             }
             if session.state == .reauthenticationRequired || (session.presentationError != nil && !session.isSignInAvailable) {
-                Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out")) { requestLogout() }
+                Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) { requestLogout() }
                     .disabled(interaction.action != nil).accessibilityIdentifier("account.signOut")
             }
         }
         if let continueAsGuest {
-            Button(PichiLocalization.text("account.action.guest", defaultValue: "Continue as guest")) { interaction.continueAsGuest(continueAsGuest) }
+            Button(AppLocalization.text("account.action.guest", defaultValue: "Continue as guest")) { interaction.continueAsGuest(continueAsGuest) }
                 .disabled(interaction.action != nil && interaction.action != .signIn && interaction.action != .switchPerson)
                 .accessibilityIdentifier("account.continueAsGuest")
         }
@@ -550,11 +550,11 @@ private struct MobileAccountPanel: View {
             .accessibilityElement(children: .combine).accessibilityIdentifier("account.displayName")
             Spacer(minLength: theme.metrics.spacing.sm)
             Menu {
-                Button(PichiLocalization.text("account.action.switchPerson", defaultValue: "Switch account")) {
+                Button(AppLocalization.text("account.action.switchPerson", defaultValue: "Switch account")) {
                     guard session.isCurrent(context) else { return }
                     interaction.switchPerson()
                 }.accessibilityIdentifier("account.switchPerson")
-                Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out"), role: .destructive) {
+                Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out"), role: .destructive) {
                     guard session.isCurrent(context) else { return }
                     requestLogout()
                 }.accessibilityIdentifier("account.signOut")
@@ -562,13 +562,13 @@ private struct MobileAccountPanel: View {
                 Image(systemName: "ellipsis.circle").font(theme.typography.bodyStrong)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel(PichiLocalization.text("account.actions", defaultValue: "Account actions"))
+            .accessibilityLabel(AppLocalization.text("account.actions", defaultValue: "Account actions"))
             .accessibilityIdentifier("account.actions")
             .disabled(interaction.action != nil || !session.isSignInAvailable || !session.isCurrent(context))
             .id(privateProfile.projectionRevision)
         }
         if session.isAwaitingLegacyServerValidation {
-            Text(PichiLocalization.text("account.legacy.offline", defaultValue: "Offline. Your account will be checked again before anything is sent."))
+            Text(AppLocalization.text("account.legacy.offline", defaultValue: "Offline. Your account will be checked again before anything is sent."))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("account.legacy.offline")
         }
@@ -577,11 +577,11 @@ private struct MobileAccountPanel: View {
             workspacePicker(account, context: context)
         }
         if account.organizations.allSatisfy({ $0.workspaces.isEmpty }) {
-            Text(PichiLocalization.text("account.workspace.empty", defaultValue: "No workspaces are available for this account. You can continue recording on this device."))
+            Text(AppLocalization.text("account.workspace.empty", defaultValue: "No workspaces are available for this account. You can continue recording on this device."))
                 .font(theme.typography.bodySmall).accessibilityIdentifier("account.workspaces.empty")
         }
         if interaction.action != nil {
-            ProgressView(PichiLocalization.text("account.state.updating", defaultValue: "Updating account"))
+            ProgressView(AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
                 .accessibilityIdentifier("account.updating")
         }
     }
@@ -589,13 +589,13 @@ private struct MobileAccountPanel: View {
     private func workspacePicker(_ account: AccountSnapshot, context: AccountContext) -> some View {
         let selectedOrganization = account.organizations.first(where: { $0.id == context.organizationID })
         let selected = selectedOrganization?.workspaces.first(where: { $0.id == context.workspaceID })
-        let name = selected?.name ?? PichiLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace")
+        let name = selected?.name ?? AppLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace")
         return Menu {
             workspaceChoices(account, context: context)
         } label: {
             HStack(spacing: theme.metrics.spacing.sm) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
-                    Text(PichiLocalization.text("account.workspace.title", defaultValue: "Workspace"))
+                    Text(AppLocalization.text("account.workspace.title", defaultValue: "Workspace"))
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     Text(verbatim: name).font(theme.typography.body)
                         .fixedSize(horizontal: false, vertical: true)
@@ -608,7 +608,7 @@ private struct MobileAccountPanel: View {
             .foregroundStyle(theme.palette.primaryText)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
-        .accessibilityLabel(PichiLocalization.text("account.workspace.title", defaultValue: "Workspace"))
+        .accessibilityLabel(AppLocalization.text("account.workspace.title", defaultValue: "Workspace"))
         .accessibilityValue(Text(verbatim: name))
         .accessibilityIdentifier("account.workspace.selector")
         .disabled(interaction.action != nil || !session.isSignInAvailable || !session.isCurrent(context))
@@ -619,7 +619,7 @@ private struct MobileAccountPanel: View {
         ForEach(account.organizations, id: \.id) { organization in
             Section {
                 if session.isLegacySession && account.activeOrganizationID != organization.id {
-                    Button(PichiLocalization.text("account.legacy.chooseOrganization", defaultValue: "Choose this organization")) {
+                    Button(AppLocalization.text("account.legacy.chooseOrganization", defaultValue: "Choose this organization")) {
                         guard session.isCurrent(context) else { return }
                         interaction.selectLegacyOrganization(organization.id)
                     }.disabled(interaction.action != nil || !session.isCurrent(context))
@@ -694,7 +694,7 @@ extension MobileCloudInteraction: PrivateProfileTransitionParticipant {
 
 /// All text is shared catalog copy. Server prose and opaque receipt IDs never reach UI.
 nonisolated enum MobileCloudCopy {
-    static func text(_ suffix: String) -> String { PichiLocalization.text("cloud." + suffix) }
+    static func text(_ suffix: String) -> String { AppLocalization.text("cloud." + suffix) }
     static func availability(_ value: PichiCloudPublicationAvailability) -> String {
         text("availability." + value.rawValue)
     }
@@ -707,8 +707,8 @@ nonisolated enum MobileCloudCopy {
         case .queued: return [text("status.queued")]
         case .sending: return [text("status.sending")]
         case .retryScheduled(let date):
-            return [PichiLocalization.format("cloud.status.retryScheduled",
-                date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(PichiLocalization.locale)))]
+            return [AppLocalization.format("cloud.status.retryScheduled",
+                date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
         case .paused(let reason): return [pause(reason)]
         case .accepted(let receipt): return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
         case .acceptedNeedsReview(let receipt, let reason):
@@ -767,7 +767,7 @@ struct MobileCloudSyncSettings: View {
                 DisclosureGroup(isExpanded: $showsDetails) {
                     syncDetails
                 } label: {
-                    Text(PichiLocalization.text("cloud.details", defaultValue: "Details"))
+                    Text(AppLocalization.text("cloud.details", defaultValue: "Details"))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         .accessibilityIdentifier("cloud.sync.details.toggle")
                 }
@@ -791,7 +791,7 @@ struct MobileCloudSyncSettings: View {
             }
             Text(MobileCloudCopy.text(service.isLegacySession ? "automatic.details" : "consent"))
             if service.isLegacySession {
-                Text(PichiLocalization.text("cloud.protectionSettings", defaultValue: "Recording protection settings are in Privacy."))
+                Text(AppLocalization.text("cloud.protectionSettings", defaultValue: "Recording protection settings are in Privacy."))
                 Text(MobileCloudCopy.text("automatic.runtime"))
             }
             Text(MobileCloudCopy.text("history"))
@@ -810,15 +810,15 @@ struct MobileCloudSyncSettings: View {
         if service.snapshot.availability == .unconfigured, session.isConfigured, let context = session.context {
             if context.organizationID == nil || context.workspaceID == nil {
                 if session.account?.organizations.allSatisfy({ $0.workspaces.isEmpty }) == true {
-                    return PichiLocalization.text("cloud.workspaceUnavailable", defaultValue: "No workspace is available.")
+                    return AppLocalization.text("cloud.workspaceUnavailable", defaultValue: "No workspace is available.")
                 }
-                return PichiLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace")
+                return AppLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace")
             }
-            return PichiLocalization.text("cloud.preparing", defaultValue: "Preparing sync…")
+            return AppLocalization.text("cloud.preparing", defaultValue: "Preparing sync…")
         }
         if !service.snapshot.cloudSyncEnabled,
            service.snapshot.availability == .ready || service.snapshot.availability == .paused {
-            return PichiLocalization.text("cloud.automatic.off", defaultValue: "Automatic sending is off.")
+            return AppLocalization.text("cloud.automatic.off", defaultValue: "Automatic sending is off.")
         }
         return MobileCloudCopy.availability(service.snapshot.availability)
     }
@@ -858,9 +858,9 @@ struct MobileRecordingDataControls: View {
         } else {
             MobileRecordingEncryptionControl(requiresEncryptionForSync: false, isGuest: session.context == nil,
                 settings: settings, profiles: profiles)
-            Toggle(PichiLocalization.text("recording.deletion.title"), isOn: .constant(false))
+            Toggle(AppLocalization.text("recording.deletion.title"), isOn: .constant(false))
                 .disabled(true).accessibilityIdentifier("cloud.automatic.deleteLocal")
-            Text(PichiLocalization.text("recording.deletion.accountRequired"))
+            Text(AppLocalization.text("recording.deletion.accountRequired"))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -885,7 +885,7 @@ private struct MobileRecordingEncryptionControl: View {
     }
 
     var body: some View {
-        Toggle(PichiLocalization.text("recording.protection.title"), isOn: Binding(
+        Toggle(AppLocalization.text("recording.protection.title"), isOn: Binding(
             get: { requiresEncryptionForSync || settings.meetingEncryptLocalRecordings },
             set: { enabled in
                 guard !requiresEncryptionForSync, profiles.isPrivateDataVisible, !profiles.isTransitioning,
@@ -897,17 +897,17 @@ private struct MobileRecordingEncryptionControl: View {
             .disabled(requiresEncryptionForSync || !profiles.isPrivateDataVisible || profiles.isTransitioning
                 || !PrivateProfileStorage.acceptsNewWork)
             .accessibilityIdentifier("privacy.encryptLocalRecordings")
-        Text(PichiLocalization.text("recording.protection.description"))
+        Text(AppLocalization.text("recording.protection.description"))
             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
         if requiresEncryptionForSync {
-            Text(PichiLocalization.text("recording.protection.requiredForSync"))
+            Text(AppLocalization.text("recording.protection.requiredForSync"))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("privacy.encryption.requiredForSync")
         }
         if isGuest {
-            Text(PichiLocalization.text("recording.protection.guest"))
+            Text(AppLocalization.text("recording.protection.guest"))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -933,7 +933,7 @@ private struct MobileCloudRetentionControls: View {
         MobileRecordingEncryptionControl(
             requiresEncryptionForSync: service.isLegacySession && service.snapshot.cloudSyncEnabled,
             isGuest: session.context == nil, settings: settings, profiles: profiles)
-        Toggle(PichiLocalization.text("recording.deletion.title"), isOn: Binding(
+        Toggle(AppLocalization.text("recording.deletion.title"), isOn: Binding(
             get: { service.snapshot.deleteLocalAfterAcceptance },
             set: { enabled in
                 guard !unavailable else { return }
@@ -943,15 +943,15 @@ private struct MobileCloudRetentionControls: View {
             }))
             .disabled(unavailable || interaction.action != nil || service.snapshot.availability == .pausing)
             .accessibilityIdentifier("cloud.automatic.deleteLocal")
-        Text(PichiLocalization.text("recording.deletion.description"))
+        Text(AppLocalization.text("recording.deletion.description"))
             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
         if unavailable {
-            Text(PichiLocalization.text("recording.deletion.accountRequired"))
+            Text(AppLocalization.text("recording.deletion.accountRequired"))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         } else if !service.snapshot.cloudSyncEnabled {
-            Text(PichiLocalization.text("recording.deletion.syncDisabled"))
+            Text(AppLocalization.text("recording.deletion.syncDisabled"))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1259,7 +1259,7 @@ private struct MobileLegacySendSheet: View {
                 if state.working { ProgressView(MobileCloudCopy.text("assessment.loading")) }
                 if state.failed {
                     Text(MobileCloudCopy.text("commandFailed")).foregroundStyle(theme.palette.warning)
-                    Button(PichiLocalization.text("Try again")) { state.load() }.disabled(state.working)
+                    Button(AppLocalization.text("Try again")) { state.load() }.disabled(state.working)
                 }
                 if let options = state.options {
                     Section(MobileCloudCopy.text("legacy.employee")) {
@@ -1287,7 +1287,7 @@ private struct MobileLegacySendSheet: View {
             }.font(theme.typography.body).foregroundStyle(theme.palette.primaryText)
                 .navigationTitle(MobileCloudCopy.text("legacy.title"))
                 .toolbar { ToolbarItem(placement: .cancellationAction) {
-                    Button(PichiLocalization.text("Cancel")) { state.close(); dismiss() }
+                    Button(AppLocalization.text("Cancel")) { state.close(); dismiss() }
                 } }
                 .confirmationDialog(MobileCloudCopy.text("legacy.confirm"), isPresented: $state.confirming, titleVisibility: .visible) {
                     Button(MobileCloudCopy.text("action.send")) { state.submit() }
@@ -1467,12 +1467,12 @@ private struct MobileCloudAssessmentSheet: View {
                 if state.working { ProgressView(MobileCloudCopy.text("assessment.loading")) }
                 if state.failed {
                     Text(MobileCloudCopy.text("assessment.unavailable")).foregroundStyle(theme.palette.warning)
-                    Button(PichiLocalization.text("Try again")) { state.loadFirst() }
+                    Button(AppLocalization.text("Try again")) { state.loadFirst() }
                         .disabled(state.working || interaction.action != nil || !MobileCloudCopy.canUseNetwork(service.snapshot))
                 }
                 if let page = state.page {
                     Section(MobileCloudCopy.text("assessment.current")) {
-                        Text(PichiLocalization.format("cloud.assessment.currentCriteria", Int64(page.currentAssessment.criteriaIDs.count)))
+                        Text(AppLocalization.format("cloud.assessment.currentCriteria", Int64(page.currentAssessment.criteriaIDs.count)))
                             .font(theme.typography.caption)
                         if let id = page.currentAssessment.participantID,
                            let participant = page.participants.first(where: { $0.id == id }) {
@@ -1536,17 +1536,17 @@ private struct MobileCloudAssessmentSheet: View {
             .navigationTitle(MobileCloudCopy.text("assessment.title"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(PichiLocalization.text("Cancel")) { state.close(); dismiss() }
+                    Button(AppLocalization.text("Cancel")) { state.close(); dismiss() }
                 }
             }
             .confirmationDialog(MobileCloudCopy.text("assessment.confirmTitle"), isPresented: $state.confirming,
                                 titleVisibility: .visible) {
                 Button(MobileCloudCopy.text("assessment.submit")) { state.submitConfirmed() }
-                Button(PichiLocalization.text("Cancel"), role: .cancel) { state.cancelConfirmation() }
+                Button(AppLocalization.text("Cancel"), role: .cancel) { state.cancelConfirmation() }
             } message: {
                 if let page = state.page, let id = state.selection.participantID,
                    let participant = page.participants.first(where: { $0.id == id }) {
-                    Text(PichiLocalization.format("cloud.assessment.confirmSummary", participant.displayName,
+                    Text(AppLocalization.format("cloud.assessment.confirmSummary", participant.displayName,
                         Int64(state.selection.criteria.count)))
                 }
             }

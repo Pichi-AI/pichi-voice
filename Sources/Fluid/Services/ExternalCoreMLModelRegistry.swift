@@ -36,23 +36,23 @@ nonisolated enum ExternalCoreMLArtifactsValidationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .missingEntries(entries):
-            return PichiLocalization.format("Missing required files: %@", String(describing: entries.joined(separator: ", ")))
+            return AppLocalization.format("Missing required files: %@", String(describing: entries.joined(separator: ", ")))
         case let .manifestMissing(url):
-            return PichiLocalization.format("Manifest file not found at %@", String(describing: url.path))
+            return AppLocalization.format("Manifest file not found at %@", String(describing: url.path))
         case let .manifestUnreadable(url, error):
-            return PichiLocalization.format("Failed to read manifest at %@: %@", String(describing: url.path), String(describing: error.localizedDescription))
+            return AppLocalization.format("Failed to read manifest at %@: %@", String(describing: url.path), String(describing: error.localizedDescription))
         case let .unexpectedModelID(expected, actual):
-            return PichiLocalization.format("Unexpected model_id '%@'. Expected '%@'.", String(describing: actual), String(describing: expected))
+            return AppLocalization.format("Unexpected model_id '%@'. Expected '%@'.", String(describing: actual), String(describing: expected))
         case let .unexpectedSampleRate(expected, actual):
-            return PichiLocalization.format("Unexpected sample rate %@. Expected %@.", String(describing: actual), String(describing: expected))
+            return AppLocalization.format("Unexpected sample rate %@. Expected %@.", String(describing: actual), String(describing: expected))
         case let .invalidMaxAudioSeconds(seconds):
-            return PichiLocalization.format("Invalid max_audio_seconds %@.", String(describing: seconds))
+            return AppLocalization.format("Invalid max_audio_seconds %@.", String(describing: seconds))
         case let .invalidMaxAudioSamples(samples):
-            return PichiLocalization.format("Invalid max_audio_samples %@.", String(describing: samples))
+            return AppLocalization.format("Invalid max_audio_samples %@.", String(describing: samples))
         case let .inconsistentAudioWindow(samples, seconds, sampleRate):
-            return PichiLocalization.format("Manifest audio window is inconsistent: %@ samples vs %@s at %@ Hz.", String(describing: samples), String(describing: seconds), String(describing: sampleRate))
+            return AppLocalization.format("Manifest audio window is inconsistent: %@ samples vs %@s at %@ Hz.", String(describing: samples), String(describing: seconds), String(describing: sampleRate))
         case let .invalidOverlapSamples(overlapSamples, maxAudioSamples):
-            return PichiLocalization.format("Invalid overlap_samples %@ for max_audio_samples %@.", String(describing: overlapSamples), String(describing: maxAudioSamples))
+            return AppLocalization.format("Invalid overlap_samples %@ for max_audio_samples %@.", String(describing: overlapSamples), String(describing: maxAudioSamples))
         }
     }
 }

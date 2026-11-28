@@ -38,7 +38,7 @@ struct EditModeLocalModelRow: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ProgressView(value: self.controller.fraction)
                     .frame(maxWidth: 220)
-                Text(PichiLocalization.format("Downloading %@%%", String(Int(self.controller.fraction * 100))))
+                Text(AppLocalization.format("Downloading %@%%", String(Int(self.controller.fraction * 100))))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .monospacedDigit()
@@ -84,8 +84,8 @@ struct EditModeLocalModelRow: View {
     }
 
     private func downloadTitle(for model: PrivateAIRegisteredModel) -> String {
-        guard let bytes = model.artifact.byteCount else { return PichiLocalization.text("Download") }
-        return PichiLocalization.format("Download · %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+        guard let bytes = model.artifact.byteCount else { return AppLocalization.text("Download") }
+        return AppLocalization.format("Download · %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
     }
 }
 
@@ -107,7 +107,7 @@ struct EditModeScreenContextSettings: View {
         ) {
             HStack(spacing: 12) {
                 if self.settings.editModeReadsScreen, self.permission.hasChecked, !self.permission.isAllowed {
-                    Button(PichiLocalization.text(self.permission.requiresSettings ? "Open System Settings" : "Allow Screen Capture")) {
+                    Button(AppLocalization.text(self.permission.requiresSettings ? "Open System Settings" : "Allow Screen Capture")) {
                         self.beginScreenPermissionRequest()
                     }
                     .fluidGlassAction()

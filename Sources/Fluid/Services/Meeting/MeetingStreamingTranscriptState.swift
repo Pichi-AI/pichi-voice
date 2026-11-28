@@ -91,7 +91,7 @@ actor MeetingStreamingTranscriptState {
          configuration: MeetingFinalProcessingConfiguration,
          privacyContext: MeetingTranscriptPrivacyContext?,
          priorSpeakers: [MeetingSessionSpeaker] = [], limits: Limits = .init(),
-         speakerNameFormat: String = PichiLocalization.text("Speaker %lld")) throws {
+         speakerNameFormat: String = AppLocalization.text("Speaker %lld")) throws {
         guard configuration.speakerLabelsEnabled,
               configuration.effectiveSpeakerProcessingMode == .streaming,
               (track.kind == .microphone || track.kind == .applicationAudio),
