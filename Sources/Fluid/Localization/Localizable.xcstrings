@@ -18203,6 +18203,40 @@
         }
       }
     },
+    "Dictation guide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation guide"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Справка по диктовке"
+          }
+        }
+      }
+    },
+    "Meeting audio guide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting audio guide"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как выбрать звук встречи"
+          }
+        }
+      }
+    },
     "Documentation": {
       "extractionState": "manual",
       "localizations": {

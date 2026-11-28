@@ -1746,6 +1746,15 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         }
     }
 
+    static func openHelpDocumentation(
+        topic: DocumentationTopic? = nil,
+        package: BrandPackage = AppBrand.package,
+        language: PichiInterfaceLanguage = AppLocalization.language,
+        open: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    ) {
+        if let url = package.documentationURL(for: language.locale, topic: topic) { _ = open(url) }
+    }
+
     /// Public entry-point for non-menu UI surfaces (e.g. overlay controls) to open Preferences.
     func openPreferencesFromUI() {
         self.openPreferences()

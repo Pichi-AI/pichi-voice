@@ -1532,8 +1532,7 @@ struct ContentView: View {
     }
 
     private func openHelpDocumentation() {
-        guard let url = URL(string: AppBrand.websiteURL.absoluteString) else { return }
-        NSWorkspace.shared.open(url)
+        MenuBarManager.openHelpDocumentation()
     }
 
     private var sidebarContent: some View {
