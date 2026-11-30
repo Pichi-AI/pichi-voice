@@ -161,6 +161,8 @@ nonisolated enum MeetingAppRegistry {
         "Reunião do Zoom", "Webinar do Zoom",
         // ja
         "Zoom ミーティング", "Zoom ウェビナー",
+        // ru
+        "Конференция Zoom",
     ]
 
     private static let zoomNonMeetingWindowTitles: Set<String> = [
