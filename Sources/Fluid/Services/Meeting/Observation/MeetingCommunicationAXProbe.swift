@@ -121,7 +121,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     var areaPath: [AXUIElement]?, document: String?
                     if browser {
                         let areas = try self.webAreas(root: window, bundle: application.bundleIdentifier, candidates: candidates, reader: &reader)
-                        guard areas.count == 1, let area = areas.first else { continue }
+                        guard let area = areas.max(by: { $0.0.count < $1.0.count }) else { continue }
                         areaPath = area.0; document = area.1
                     }
                     let root = areaPath?.last ?? window
@@ -192,12 +192,15 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         while let (path, depth) = pending.popLast(), let node = path.last {
             try reader.visit()
             let role = try reader.string(node, kAXRoleAttribute as String) ?? ""
-            if role == "AXWebArea" {
-                if let url = try reader.string(node, "AXURL").flatMap(Self.documentIdentity),
-                   candidates.contains(where: { $0.matches(bundleIdentifier: bundle, documentURL: url) }) { found.append((path, url)) }
-                continue
+            let isWebArea = role == "AXWebArea"
+            if isWebArea, let url = try reader.string(node, "AXURL").flatMap(Self.documentIdentity),
+               candidates.contains(where: { $0.matches(bundleIdentifier: bundle, documentURL: url) }) { found.append((path, url)) }
+            // Same-origin iframes expose a nested AXWebArea inside the page's AXWebArea; the inner
+            // frame is where call controls actually live. Keep descending through AXWebArea so the
+            // innermost match wins at the caller.
+            if !isWebArea {
+                guard depth < 8, !["AXToolbar", "AXTabGroup", "AXStaticText", "AXTextField", "AXTextArea", "AXButton", "AXImage", "AXMenu"].contains(role) else { continue }
             }
-            guard depth < 8, !["AXToolbar", "AXTabGroup", "AXStaticText", "AXTextField", "AXTextArea", "AXButton", "AXImage", "AXMenu"].contains(role) else { continue }
             for child in try reader.elements(node).reversed() { pending.append((path + [child], depth + 1)) }
             guard pending.count <= 128 else { return [] }
         }
