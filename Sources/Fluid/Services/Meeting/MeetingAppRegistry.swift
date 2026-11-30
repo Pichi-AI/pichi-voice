@@ -216,6 +216,7 @@ nonisolated enum MeetingInCallURLMatcher {
     private static func matchesTeamsPath(_ path: String) -> Bool {
         let lowered = path.lowercased()
         return lowered.contains("meetup-join") || lowered.contains("prejoin") || lowered.contains("pre-join")
+            || lowered.hasPrefix("/meet/") || lowered.hasPrefix("/v2/meet/")
     }
 
     private static let wherebyReservedPaths: Set<String> = ["", "login", "signup", "pricing", "help", "download", "about"]
