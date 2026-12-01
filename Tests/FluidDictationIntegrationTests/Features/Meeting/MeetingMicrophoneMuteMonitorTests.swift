@@ -988,13 +988,13 @@ final class MeetingRecordedCommunicationSurfaceTests: XCTestCase {
         XCTAssertEqual(value?.microphoneState, .indeterminate)
     }
 
-    func testObservedTelemostConnectingToolbarIsNotEnoughToConfirmCall() {
+    func testObservedTelemostInCallToolbarConfirmsConnected() {
         let value = self.evidence(url: "https://telemost.yandex.ru/j/anonymized-room", controls: [
             .init(role: "AXButton", labels: ["Выключить микрофон"]),
             .init(role: "AXButton", labels: ["Открыть экран звонка"]),
             .init(role: "AXButton", labels: ["Завершить звонок"])])
-        XCTAssertEqual(value?.callState, .indeterminate)
-        XCTAssertEqual(value?.microphoneState, .indeterminate)
+        XCTAssertEqual(value?.callState, .inCall)
+        XCTAssertEqual(value?.microphoneState, .unmuted)
     }
 
     func testRecordedNativeTeamsViewportPathCanReachControlsWithoutReadingListsOrEditors() {
