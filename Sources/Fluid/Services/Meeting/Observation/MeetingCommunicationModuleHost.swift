@@ -101,6 +101,12 @@ nonisolated enum MeetingCommunicationProfiles {
     static func button(_ labels: [String], id: String? = nil) -> CommunicationControlSelector {
         .init(identifier: id, labels: labels, allowsShortcutSuffix: true)
     }
+    static func popUpButton(_ labels: [String], id: String? = nil) -> CommunicationControlSelector {
+        .init(role: "AXPopUpButton", identifier: id, labels: labels, allowsShortcutSuffix: true)
+    }
+    static func callButtons(_ labels: [String]) -> [CommunicationControlSelector] {
+        labels.flatMap { [self.button([$0]), self.popUpButton([$0])] }
+    }
     static func registration(_ descriptor: CommunicationModuleDescriptor,
         renderedFactory: MeetingCommunicationModuleRegistration.RenderedFactory? = nil,
         nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil,
@@ -122,9 +128,9 @@ nonisolated enum MeetingCommunicationProfiles {
             browserBundleIdentifiers: hosts.isEmpty ? [] : self.browsers,
             urlRules: hosts.map { .init(host: $0, allowsSubdomains: allowsSubdomains, excludedPathPrefixes: ["/login", "/signin", "/settings"]) },
             validation: validation,
-            callRules: .init(connected: connected.map { self.button([$0]) },
-                ended: ["Rejoin", "Вернуться в звонок", "Присоединиться снова"].map { self.button([$0]) },
-                ringing: ringing.map { self.button([$0]) }, held: held.map { self.button([$0]) }, prejoin: prejoin.map { self.button([$0]) }),
+            callRules: .init(connected: self.callButtons(connected),
+                ended: self.callButtons(["Rejoin", "Вернуться в звонок", "Присоединиться снова"]),
+                ringing: self.callButtons(ringing), held: self.callButtons(held), prejoin: self.callButtons(prejoin)),
             microphoneRules: .init(muted: muted.map { self.button([$0]) }, unmuted: unmuted.map { self.button([$0]) }),
             pushToTalkChords: chords, nativeWindowIdentifiers: nativeWindowIdentifiers)
     }
