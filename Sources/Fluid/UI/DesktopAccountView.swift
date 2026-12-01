@@ -32,7 +32,7 @@ struct DesktopAccountView: View {
         let generation = self.account.generation
         let projectionRevision = self.profiles.projectionRevision
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            Label(PichiLocalization.text("account.title", defaultValue: "Account"), systemImage: "person.crop.circle")
+            Label(AppLocalization.text("account.title", defaultValue: "Account"), systemImage: "person.crop.circle")
                 .font(self.theme.typography.sectionTitle)
                 .foregroundStyle(self.theme.palette.primaryText)
 
@@ -55,7 +55,7 @@ struct DesktopAccountView: View {
                 .buttonStyle(.bordered)
                 .tint(self.theme.palette.accent)
 
-            Text(PichiLocalization.text("account.history.local", defaultValue: "Signing in does not upload existing recordings."))
+            Text(AppLocalization.text("account.history.local", defaultValue: "Signing in does not upload existing recordings."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -98,7 +98,7 @@ struct DesktopAccountView: View {
             }
         } else if !self.profiles.isPrivateDataVisible, !self.profiles.isTransitioning,
                   self.account.state != .signingIn {
-            Text(PichiLocalization.text("account.profile.unavailable", defaultValue: "Account data is temporarily hidden. Finish the current recording or operation, then retry sign-out."))
+            Text(AppLocalization.text("account.profile.unavailable", defaultValue: "Account data is temporarily hidden. Finish the current recording or operation, then retry sign-out."))
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -107,13 +107,13 @@ struct DesktopAccountView: View {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 ProgressView().controlSize(.small)
                 Text(self.account.state == .signingIn
-                     ? PichiLocalization.text("account.state.signingIn", defaultValue: "Signing in")
-                     : PichiLocalization.text("account.state.updating", defaultValue: "Updating account"))
+                     ? AppLocalization.text("account.state.signingIn", defaultValue: "Signing in")
+                     : AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
         } else {
-            Text(PichiLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account."))
+            Text(AppLocalization.text("account.guest.explanation", defaultValue: "Sign-in is optional. You can record and export without an account."))
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -122,11 +122,11 @@ struct DesktopAccountView: View {
 
     private func workspacePicker(snapshot: AccountSnapshot, context: AccountContext, projectionRevision: UUID) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text("account.workspace.title", defaultValue: "Workspace"))
+            Text(AppLocalization.text("account.workspace.title", defaultValue: "Workspace"))
                 .font(self.theme.typography.bodySmallStrong)
                 .foregroundStyle(self.theme.palette.primaryText)
             if snapshot.organizations.allSatisfy({ $0.workspaces.isEmpty }) {
-                Text(PichiLocalization.text("account.workspace.empty", defaultValue: "No workspaces are available for this account. You can continue recording on this device."))
+                Text(AppLocalization.text("account.workspace.empty", defaultValue: "No workspaces are available for this account. You can continue recording on this device."))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -156,7 +156,7 @@ struct DesktopAccountView: View {
                            let workspace = organization.workspaces.first(where: { $0.id == context.workspaceID }) {
                             Text(verbatim: organization.name + " / " + workspace.name)
                         } else {
-                            Text(PichiLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace"))
+                            Text(AppLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace"))
                         }
                     }
                     .font(self.theme.typography.body)
@@ -173,7 +173,7 @@ struct DesktopAccountView: View {
     @ViewBuilder
     private func actions(generation: UUID, projectionRevision: UUID) -> some View {
         if self.account.state == .signingIn {
-            Button(PichiLocalization.text("account.action.cancelSignIn", defaultValue: "Cancel sign-in")) {
+            Button(AppLocalization.text("account.action.cancelSignIn", defaultValue: "Cancel sign-in")) {
                 self.cancelSignIn(generation: generation)
             }
             .disabled(self.isCancelling)
@@ -185,18 +185,18 @@ struct DesktopAccountView: View {
             }
         } else if self.account.configuration != nil {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                Button(PichiLocalization.text("account.action.signIn", defaultValue: "Sign in")) {
+                Button(AppLocalization.text("account.action.signIn", defaultValue: "Sign in")) {
                     self.perform(.signIn, generation: generation, projectionRevision: projectionRevision)
                 }
                 .disabled(self.isWorking || !self.account.isSignInAvailable)
                 .accessibilityIdentifier("account.sign-in")
                 if !self.account.isSignInAvailable && !self.isWorking {
-                    Text(PichiLocalization.text("account.unavailable", defaultValue: "Sign-in is not available yet. You can continue using this device."))
+                    Text(AppLocalization.text("account.unavailable", defaultValue: "Sign-in is not available yet. You can continue using this device."))
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     if self.account.presentationError != nil {
-                        Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
+                        Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
                             self.perform(.signOut, generation: generation, projectionRevision: projectionRevision)
                         }
                         .accessibilityIdentifier("account.retry-sign-out")
@@ -209,17 +209,17 @@ struct DesktopAccountView: View {
     @ViewBuilder
     private func signedInActions(generation: UUID, projectionRevision: UUID) -> some View {
         if self.account.state == .reauthenticationRequired {
-            Button(PichiLocalization.text("account.action.reauthenticate", defaultValue: "Sign in again")) {
+            Button(AppLocalization.text("account.action.reauthenticate", defaultValue: "Sign in again")) {
                 self.perform(.signIn, generation: generation, projectionRevision: projectionRevision)
             }
             .disabled(self.isWorking || !self.account.isSignInAvailable)
         }
-        Button(PichiLocalization.text("account.action.switchPerson", defaultValue: "Switch account")) {
+        Button(AppLocalization.text("account.action.switchPerson", defaultValue: "Switch account")) {
             self.perform(.switchPerson, generation: generation, projectionRevision: projectionRevision)
         }
         .disabled(self.isWorking || !self.account.isSignInAvailable)
         .accessibilityIdentifier("account.switch")
-        Button(PichiLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
+        Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
             self.perform(.signOut, generation: generation, projectionRevision: projectionRevision)
         }
         .disabled(self.isWorking)
@@ -294,43 +294,43 @@ private enum DesktopAccountCopy {
     static func error(_ error: AccountError) -> String {
         switch error {
         case .unconfigured:
-            PichiLocalization.text("account.error.unconfigured", defaultValue: "Sign-in is not configured for this app. You can continue using this device.")
+            AppLocalization.text("account.error.unconfigured", defaultValue: "Sign-in is not configured for this app. You can continue using this device.")
         case .invalidConfiguration:
-            PichiLocalization.text("account.error.invalidConfiguration", defaultValue: "Sign-in is unavailable in this app configuration.")
+            AppLocalization.text("account.error.invalidConfiguration", defaultValue: "Sign-in is unavailable in this app configuration.")
         case .isolationRequired:
-            PichiLocalization.text("account.error.isolationRequired", defaultValue: "Sign-in is not available yet. You can continue using this device.")
+            AppLocalization.text("account.error.isolationRequired", defaultValue: "Sign-in is not available yet. You can continue using this device.")
         case .busy:
-            PichiLocalization.text("account.error.busy", defaultValue: "An account operation is still finishing. Try again shortly.")
+            AppLocalization.text("account.error.busy", defaultValue: "An account operation is still finishing. Try again shortly.")
         case .cancelled:
-            PichiLocalization.text("account.error.cancelled", defaultValue: "Sign-in was cancelled. You can continue as guest.")
+            AppLocalization.text("account.error.cancelled", defaultValue: "Sign-in was cancelled. You can continue as guest.")
         case .invalidCallback:
-            PichiLocalization.text("account.error.invalidCallback", defaultValue: "Sign-in could not be verified. Please try again.")
+            AppLocalization.text("account.error.invalidCallback", defaultValue: "Sign-in could not be verified. Please try again.")
         case .invalidState:
-            PichiLocalization.text("account.error.invalidState", defaultValue: "Sign-in could not be verified. Please try again.")
+            AppLocalization.text("account.error.invalidState", defaultValue: "Sign-in could not be verified. Please try again.")
         case .invalidToken:
-            PichiLocalization.text("account.error.invalidToken", defaultValue: "Your account could not be verified. Please sign in again.")
+            AppLocalization.text("account.error.invalidToken", defaultValue: "Your account could not be verified. Please sign in again.")
         case .invalidAccount:
-            PichiLocalization.text("account.error.invalidAccount", defaultValue: "Your account could not be verified. Please sign in again.")
+            AppLocalization.text("account.error.invalidAccount", defaultValue: "Your account could not be verified. Please sign in again.")
         case .invalidResponse:
-            PichiLocalization.text("account.error.invalidResponse", defaultValue: "The account service returned an invalid response. Please try again.")
+            AppLocalization.text("account.error.invalidResponse", defaultValue: "The account service returned an invalid response. Please try again.")
         case .credentialsUnavailable:
-            PichiLocalization.text("account.error.credentialsUnavailable", defaultValue: "Account cleanup could not finish. Retry sign-out before signing in again.")
+            AppLocalization.text("account.error.credentialsUnavailable", defaultValue: "Account cleanup could not finish. Retry sign-out before signing in again.")
         case .networkUnavailable:
-            PichiLocalization.text("account.error.networkUnavailable", defaultValue: "The account service could not be reached. Check your connection and try again.")
+            AppLocalization.text("account.error.networkUnavailable", defaultValue: "The account service could not be reached. Check your connection and try again.")
         case .reauthenticationRequired:
-            PichiLocalization.text("account.error.reauthenticationRequired", defaultValue: "Please sign in again to reconnect your account.")
+            AppLocalization.text("account.error.reauthenticationRequired", defaultValue: "Please sign in again to reconnect your account.")
         case .permissionDenied:
-            PichiLocalization.text("account.error.permissionDenied", defaultValue: "Your account does not have access to this workspace.")
+            AppLocalization.text("account.error.permissionDenied", defaultValue: "Your account does not have access to this workspace.")
         case .workspaceUnavailable:
-            PichiLocalization.text("account.error.workspaceUnavailable", defaultValue: "This workspace is no longer available. Choose another workspace.")
+            AppLocalization.text("account.error.workspaceUnavailable", defaultValue: "This workspace is no longer available. Choose another workspace.")
         case .staleOperation:
-            PichiLocalization.text("account.error.staleOperation", defaultValue: "Your account changed. Please try again from the current account.")
+            AppLocalization.text("account.error.staleOperation", defaultValue: "Your account changed. Please try again from the current account.")
         case .revocationUnavailable:
-            PichiLocalization.text("account.error.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm revocation of this device's session.")
+            AppLocalization.text("account.error.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm revocation of this device's session.")
         case .previousAccountReturned:
-            PichiLocalization.text("account.error.previousAccountReturned", defaultValue: "The same account was returned. Try switching again and choose a different account.")
+            AppLocalization.text("account.error.previousAccountReturned", defaultValue: "The same account was returned. Try switching again and choose a different account.")
         case .captchaRequired, .browserLoginRequired, .rateLimited:
-            PichiLocalization.text("account.error.\(error.rawValue)")
+            AppLocalization.text("account.error.\(error.rawValue)")
         }
     }
 }

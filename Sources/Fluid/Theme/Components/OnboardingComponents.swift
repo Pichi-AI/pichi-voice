@@ -87,14 +87,14 @@ struct FluidOnboardingLandingHero<Actions: View>: View {
             }
 
             VStack(spacing: 4) {
-                Text(PichiLocalization.text(self.title, locale: self.locale))
+                Text(AppLocalization.text(self.title, locale: self.locale))
                     .font(.fluidSystem(size: 52, weight: .semibold, role: .title))
                     .foregroundStyle(self.theme.palette.primaryText)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.82)
                     .revealed(self.isRevealed, order: 2)
 
-                Text(PichiLocalization.text(self.accentTitle, locale: self.locale))
+                Text(AppLocalization.text(self.accentTitle, locale: self.locale))
                     .font(.fluidSystem(size: 50, weight: .semibold, role: .title))
                     .italic()
                     .foregroundStyle(self.theme.palette.accentText)
@@ -109,7 +109,7 @@ struct FluidOnboardingLandingHero<Actions: View>: View {
 
             VStack(spacing: 8) {
                 Text(self.firstDetail)
-                Text(PichiLocalization.text(self.secondDetail, locale: self.locale))
+                Text(AppLocalization.text(self.secondDetail, locale: self.locale))
             }
             .font(.fluidSystem(size: 22, weight: .medium))
             .foregroundStyle(self.theme.palette.secondaryText)
@@ -336,7 +336,7 @@ struct FluidOnboardingCompactAppIconMark: View {
     }
 
     var body: some View {
-        PichiBrandMark.appIconImage
+        BrandMarkView.appIconImage
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
@@ -446,8 +446,8 @@ struct FluidOnboardingLandingPrimaryButton: NSViewRepresentable {
         button.focusRingType = .none
         button.keyEquivalent = "\r"
         button.keyEquivalentModifierMask = []
-        button.setAccessibilityLabel(PichiLocalization.text(self.title, locale: self.locale))
-        button.update(title: PichiLocalization.text(self.title, locale: self.locale), isHighlighted: false)
+        button.setAccessibilityLabel(AppLocalization.text(self.title, locale: self.locale))
+        button.update(title: AppLocalization.text(self.title, locale: self.locale), isHighlighted: false)
         return button
     }
 
@@ -455,13 +455,13 @@ struct FluidOnboardingLandingPrimaryButton: NSViewRepresentable {
         context.coordinator.action = self.action
 
         guard let button = button as? LandingPrimaryNSButton else {
-            button.title = PichiLocalization.text(self.title, locale: self.locale)
-            button.setAccessibilityLabel(PichiLocalization.text(self.title, locale: self.locale))
+            button.title = AppLocalization.text(self.title, locale: self.locale)
+            button.setAccessibilityLabel(AppLocalization.text(self.title, locale: self.locale))
             return
         }
 
-        button.setAccessibilityLabel(PichiLocalization.text(self.title, locale: self.locale))
-        button.update(title: PichiLocalization.text(self.title, locale: self.locale), isHighlighted: button.isHighlighted)
+        button.setAccessibilityLabel(AppLocalization.text(self.title, locale: self.locale))
+        button.update(title: AppLocalization.text(self.title, locale: self.locale), isHighlighted: button.isHighlighted)
     }
 
     final class Coordinator: NSObject {
@@ -578,7 +578,7 @@ private struct FluidOnboardingAppIconMark: View {
                 .scaleEffect(x: self.isBreathing ? 1.05 : 1, y: 1)
                 .offset(y: 58)
 
-            PichiBrandMark.appIconImage
+            BrandMarkView.appIconImage
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)

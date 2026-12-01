@@ -15,11 +15,11 @@ struct ReleaseHighlightsView: View {
                         .font(self.theme.typography.captionStrong)
                         .tracking(2)
                         .foregroundStyle(self.theme.palette.secondaryText)
-                    Text(PichiLocalization.text(self.content.title))
+                    Text(AppLocalization.text(self.content.title))
                         .font(.fluidSystem(size: 30, weight: .semibold, role: .title))
                         .foregroundStyle(self.theme.palette.primaryText)
                         .accessibilityAddTraits(.isHeader)
-                    Text(PichiLocalization.text(self.content.subtitle))
+                    Text(AppLocalization.text(self.content.subtitle))
                         .font(self.theme.typography.body)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -28,8 +28,8 @@ struct ReleaseHighlightsView: View {
                     Image(systemName: "xmark")
                 }
                 .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel(PichiLocalization.text("Close what’s new"))
-                .help(PichiLocalization.text("Close (Esc)"))
+                .accessibilityLabel(AppLocalization.text("Close what’s new"))
+                .help(AppLocalization.text("Close (Esc)"))
             }
             HStack(alignment: .top, spacing: 18) {
                 ForEach(self.content.features) { feature in
@@ -37,12 +37,12 @@ struct ReleaseHighlightsView: View {
                 }
             }
             if let notice = self.content.officialSiteNotice {
-                Text(.init(PichiLocalization.text(notice)))
+                Text(.init(AppLocalization.text(notice)))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(PichiLocalization.text("Always here in Help → What’s new."))
+            Text(AppLocalization.text("Always here in Help → What’s new."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.tertiaryText)
                 .frame(maxWidth: .infinity)
@@ -61,24 +61,24 @@ struct ReleaseHighlightsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
                 .padding(.bottom, 20)
-            Text(PichiLocalization.text(feature.eyebrow))
+            Text(AppLocalization.text(feature.eyebrow))
                 .font(.fluidSystem(size: 9, weight: .semibold))
                 .tracking(1)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .padding(.bottom, 8)
-            Text(PichiLocalization.text(feature.title))
+            Text(AppLocalization.text(feature.title))
                 .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 10)
-            Text(PichiLocalization.text(feature.detail))
+            Text(AppLocalization.text(feature.detail))
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 68, alignment: .topLeading)
             FluidGlassControlGroup {
-                Button(PichiLocalization.text(feature.action), systemImage: "arrow.up.right") { self.onClose(feature.destination) }
+                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right") { self.onClose(feature.destination) }
                     .fluidGlassAction(prominent: true)
                     .disabled(!self.canExplore)
             }

@@ -35,14 +35,14 @@ struct PrivateProfileRoot<Content: View>: View {
                 VStack(spacing: theme.metrics.spacing.lg) {
                     Image(systemName: "lock.fill").foregroundStyle(theme.palette.secondaryText)
                     if services.hasActivePrivateCapture {
-                        Button(PichiLocalization.text("Stop Recording")) {
+                        Button(AppLocalization.text("Stop Recording")) {
                             stopping = true
                             Task { await services.stopPrivateCaptureAndLogout(); stopping = false }
                         }.buttonStyle(.borderedProminent).disabled(stopping)
                     } else {
                         if !services.hasRestoredAccount || profiles.isTransitioning || stopping { ProgressView() }
                         else {
-                            Button(PichiLocalization.text("Continue")) {
+                            Button(AppLocalization.text("Continue")) {
                                 stopping = true
                                 Task { await services.retryPrivateProfileCleanupAndLogout(); stopping = false }
                             }.buttonStyle(.borderedProminent)

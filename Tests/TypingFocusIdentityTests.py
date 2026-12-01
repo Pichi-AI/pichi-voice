@@ -240,7 +240,7 @@ fixture+=(repo/'Tests/TypingFocusIdentityRegression.swift').read_text()
 # These inert presentation edges are outside this runner's target/cancellation contract.
 fixture+='\n@MainActor extension AutomaticRewriteDouble { var lastErrorMessage: String? { nil } }\n@MainActor extension AutomaticDeliveryCaller { func showEditModeFailure(_ message: String) {} }\n'
 fixture+='\n'+(repo/'Tests/Support/ClipboardTargetBackupFixtureTests.swift').read_text()
-localization=read('Sources/Fluid/Localization/PichiLocalization.swift')
+localization=read('Sources/Fluid/Localization/AppLocalization.swift')
 fixture+='\n'+localization
 fixture+='\n'+read('Sources/Fluid/Services/DictationTargetPolicy.swift')+'\n'+read('Sources/Fluid/Services/OnboardingDictationOutputPolicy.swift')
 assert all(value not in fixture for value in ('import ApplicationServices','import AppKit','import Carbon','CGEventSource.keyState','NSPasteboard.general')), 'Native input surfaces must not be compiled'

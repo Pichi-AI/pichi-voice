@@ -8,7 +8,7 @@ nonisolated struct PichiInterfaceLanguage {
     let locale: Locale
     static let english = Self(locale: Locale(identifier: "en"))
 }
-nonisolated enum PichiLocalization {
+nonisolated enum AppLocalization {
     static let language = PichiInterfaceLanguage.english
     static func text(_ key: String, defaultValue: String) -> String { defaultValue }
     static func text(_ key: String, language: PichiInterfaceLanguage, bundle: Bundle, defaultValue: String? = nil) -> String {

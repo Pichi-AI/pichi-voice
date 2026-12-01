@@ -25,24 +25,24 @@ enum SimpleUpdateError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .activeWork: return PichiLocalization.text("Finish the current recording, transcription, microphone preview, or voice model operation, then try installing again.")
-        case let .stagingCleanupFailed(path): return PichiLocalization.format("The previous update could not be cleaned up. Retained staging: %@.", path)
-        case .invalidURL: return PichiLocalization.text("Invalid URL.")
-        case .distributionNotConfigured: return PichiLocalization.text("Signed app updates are not configured for this distribution. Install a reviewed build manually.")
-        case .invalidResponse: return PichiLocalization.text("Invalid HTTP response from GitHub.")
-        case .jsonDecoding: return PichiLocalization.text("The data couldn’t be read because it isn’t in the correct format.")
-        case .noSuitableRelease: return PichiLocalization.text("No suitable release found.")
-        case .releaseChanged: return PichiLocalization.text("A different update is now available. Please review it before installing.")
-        case .noAsset: return PichiLocalization.text("No matching asset found in the latest release.")
-        case .updateAlreadyInProgress: return PichiLocalization.text("An update is already being installed.")
-        case .downloadFailed: return PichiLocalization.text("Failed to download update.")
-        case .unzipFailed: return PichiLocalization.text("Failed to extract the update archive.")
-        case .notAnAppBundle: return PichiLocalization.text("Extracted content does not contain an app bundle.")
-        case .codesignMismatch: return PichiLocalization.text("Downloaded app’s code signature does not match current app.")
-        case .backupFailed: return PichiLocalization.text("The current app could not be backed up. Nothing was replaced.")
+        case .activeWork: return AppLocalization.text("Finish the current recording, transcription, microphone preview, or voice model operation, then try installing again.")
+        case let .stagingCleanupFailed(path): return AppLocalization.format("The previous update could not be cleaned up. Retained staging: %@.", path)
+        case .invalidURL: return AppLocalization.text("Invalid URL.")
+        case .distributionNotConfigured: return AppLocalization.text("Signed app updates are not configured for this distribution. Install a reviewed build manually.")
+        case .invalidResponse: return AppLocalization.text("Invalid HTTP response from GitHub.")
+        case .jsonDecoding: return AppLocalization.text("The data couldn’t be read because it isn’t in the correct format.")
+        case .noSuitableRelease: return AppLocalization.text("No suitable release found.")
+        case .releaseChanged: return AppLocalization.text("A different update is now available. Please review it before installing.")
+        case .noAsset: return AppLocalization.text("No matching asset found in the latest release.")
+        case .updateAlreadyInProgress: return AppLocalization.text("An update is already being installed.")
+        case .downloadFailed: return AppLocalization.text("Failed to download update.")
+        case .unzipFailed: return AppLocalization.text("Failed to extract the update archive.")
+        case .notAnAppBundle: return AppLocalization.text("Extracted content does not contain an app bundle.")
+        case .codesignMismatch: return AppLocalization.text("Downloaded app’s code signature does not match current app.")
+        case .backupFailed: return AppLocalization.text("The current app could not be backed up. Nothing was replaced.")
         case .installedAppChanged: return AppBrand.text("The installed app changed. Restart FluidVoice before trying the update again.")
-        case .rollbackUnavailable: return PichiLocalization.text("No rollback backup is available.")
-        case .rollbackRestoreFailed: return PichiLocalization.text("Failed to restore a previous version.")
+        case .rollbackUnavailable: return AppLocalization.text("No rollback backup is available.")
+        case .rollbackRestoreFailed: return AppLocalization.text("Failed to restore a previous version.")
         }
     }
 }
@@ -481,7 +481,7 @@ final class SimpleUpdater: ObservableObject {
                 version: self.selection(for: release, repo: repo)?.displayVersion ?? release.tag_name,
                 title: (release.name == release.tag_name ? nil : Self.nonEmpty(release.name))
                     ?? self.selection(for: release, repo: repo)?.displayVersion ?? release.tag_name,
-                notes: Self.nonEmpty(release.body) ?? PichiLocalization.text("No release notes available."),
+                notes: Self.nonEmpty(release.body) ?? AppLocalization.text("No release notes available."),
                 publishedAt: Self.parseGitHubDate(release.published_at),
                 url: release.html_url,
                 isPrerelease: release.prerelease
@@ -535,7 +535,7 @@ final class SimpleUpdater: ObservableObject {
         }
 
         let version = self.selection(for: latest, repo: repo)?.displayVersion ?? latest.tag_name
-        let notes = latest.body ?? PichiLocalization.text("No release notes available.")
+        let notes = latest.body ?? AppLocalization.text("No release notes available.")
 
         return (version, notes)
     }
@@ -667,7 +667,7 @@ final class SimpleUpdater: ObservableObject {
                 self.invalidateDownload()
                 self.updatePrompts.dismissUpdateOffers()
                 if self.checkIsExplicit {
-                    self.showUpdateCheckResult(title: "Update Check Failed", message: PichiLocalization.format("Unable to check for updates. Please try again later.\n\nError: %@", error.localizedDescription))
+                    self.showUpdateCheckResult(title: "Update Check Failed", message: AppLocalization.format("Unable to check for updates. Please try again later.\n\nError: %@", error.localizedDescription))
                 } else {
                     DebugLogger.shared.debug("Automatic update check failed: \(error.localizedDescription)", source: "SimpleUpdater")
                 }
@@ -747,7 +747,7 @@ final class SimpleUpdater: ObservableObject {
                 self.showUpdateCheckResult(
                     title: cancelled ? "No Updates" : "Update Failed",
                     message: cancelled ? AppBrand.text("You're already running the latest available version of FluidVoice.")
-                        : PichiLocalization.format("Unable to install the update. Please try again later.\n\nError: %@", error.localizedDescription)
+                        : AppLocalization.format("Unable to install the update. Please try again later.\n\nError: %@", error.localizedDescription)
                 )
             }
         }
@@ -1459,8 +1459,8 @@ final class SimpleUpdater: ObservableObject {
         self.showUpdateCheckResult(
             title: "Update Failed",
             message: recoveryWarning == nil
-                ? PichiLocalization.text("The new app could not start. Your previous version has been restored. Please try again.")
-                : PichiLocalization.format("The app could not restart. Your previous version is saved at %@.", installation.backupURL.path)
+                ? AppLocalization.text("The new app could not start. Your previous version has been restored. Please try again.")
+                : AppLocalization.format("The app could not restart. Your previous version is saved at %@.", installation.backupURL.path)
         )
         self.updateOperationGate.allowTermination()
     }
@@ -1670,7 +1670,7 @@ extension SimpleUpdater {
 final class UpdateCancelButton: NSButton {
     var cancelUpdate: (@MainActor () -> Void)?
     convenience init(cancel: @escaping @MainActor () -> Void) {
-        self.init(title: PichiLocalization.text("Cancel"), target: nil, action: #selector(cancelClicked))
+        self.init(title: AppLocalization.text("Cancel"), target: nil, action: #selector(cancelClicked))
         self.target = self
         self.cancelUpdate = cancel
         self.setAccessibilityIdentifier("updater.cancel")

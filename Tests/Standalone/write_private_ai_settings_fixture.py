@@ -58,5 +58,5 @@ extension PrivateAIRegisteredModel {
 extension PrivateAIModelUpdateToken { init() { self.init(id: UUID()) } }
 '''
 # Production localization must use Foundation preferences, not the write-counting IO double.
-localization = (ROOT / 'Sources/Fluid/Localization/PichiLocalization.swift').read_text().replace('UserDefaults', 'Foundation.UserDefaults')
+localization = (ROOT / 'Sources/Fluid/Localization/AppLocalization.swift').read_text().replace('UserDefaults', 'Foundation.UserDefaults')
 Path(sys.argv[1]).write_text('import Foundation\n' + metadata + doubles + localization + brand_text())

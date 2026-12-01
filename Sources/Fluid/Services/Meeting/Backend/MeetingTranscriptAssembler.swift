@@ -1129,7 +1129,7 @@ nonisolated struct MeetingTranscriptAssembler {
     /// another participant, edits aliases or reattributes already protected words.
     static func applyingLocalUserTokens(to speakers: [MeetingSessionSpeaker], attemptID: UUID,
                                        tokens: Set<MeetingBackendSpeakerToken>,
-                                       speakerNameFormat: String = PichiLocalization.text("Speaker %lld")) -> [MeetingSessionSpeaker] {
+                                       speakerNameFormat: String = AppLocalization.text("Speaker %lld")) -> [MeetingSessionSpeaker] {
         let IDs = Set(tokens.map { Self.speakerID(attemptID: attemptID, token: $0) })
         let updated = speakers.map { source in
             var speaker = source

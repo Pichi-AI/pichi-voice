@@ -1002,7 +1002,7 @@ func awaitGate(_ gate: Gate) async {
         package_path = Path(directory) / "BrandPackageMetadata.swift"
         package_path.write_text(package_source[:package_source.index("nonisolated final class BrandPackageStore:")])
         compile_prefix = ["xcrun", "swiftc", "-parse-as-library", "-module-cache-path", str(build_root / "ModuleCache"),
-                        str(repo / "Sources/Fluid/Localization/PichiLocalization.swift"),
+                        str(repo / "Sources/Fluid/Localization/AppLocalization.swift"),
                         str(repo / "Sources/Fluid/Branding/AppBrand.swift"),
                         str(repo / "Sources/Fluid/Branding/BrandDistribution.swift"),
                         str(repo / "Tests/Support/StandaloneBrandPackageStore.swift"),

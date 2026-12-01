@@ -62,7 +62,7 @@ struct StatsView: View {
             }
             .accessibilityLabel("Share my stats")
             .disabled(self.statsStore.snapshot == nil)
-            .help(PichiLocalization.text("Make an image of your stats to post or send"))
+            .help(AppLocalization.text("Make an image of your stats to post or send"))
         }
         .sheet(isPresented: self.$showShareSheet) {
             StatsShareSheet(content: self.shareContent) { self.showShareSheet = false }
@@ -203,7 +203,7 @@ struct StatsView: View {
                         .font(.fluidSystem(size: 32, weight: .bold, design: .rounded))
                         .foregroundStyle(self.stats.currentStreak > 0 ? self.theme.palette.warning : self.theme.palette.primaryText)
 
-                    Text(PichiLocalization.text(self.stats.currentStreak == 1 ? "day" : "days"))
+                    Text(AppLocalization.text(self.stats.currentStreak == 1 ? "day" : "days"))
                         .font(.fluidSystem(size: 14, weight: .medium))
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -224,7 +224,7 @@ struct StatsView: View {
                     .font(.fluidSystem(size: 32, weight: .bold, design: .rounded))
                     .foregroundStyle(self.theme.palette.primaryText)
 
-                Text(PichiLocalization.text(self.stats.fluidFixedWords == 0 ? "Words fixed by Smart mode show up here" : "words fixed for you by Smart mode"))
+                Text(AppLocalization.text(self.stats.fluidFixedWords == 0 ? "Words fixed by Smart mode show up here" : "words fixed for you by Smart mode"))
                     .font(.fluidSystem(size: 11))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }

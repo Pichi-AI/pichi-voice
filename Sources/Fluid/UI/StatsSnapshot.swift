@@ -44,7 +44,7 @@ nonisolated struct StatsSnapshot: Sendable {
     }
 
     func formattedTimeSaved(typingWPM: Int) -> String {
-        PichiLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
+        AppLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
     }
 
     func dailyWordCounts(days: Int) -> [(date: Date, words: Int)] {

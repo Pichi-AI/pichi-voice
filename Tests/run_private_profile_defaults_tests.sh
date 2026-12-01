@@ -5,7 +5,7 @@ task_test_dir="${PICHI_PRIVATE_SETTINGS_TEST_OUTPUT_DIR:-$PWD/.build/private-set
 mkdir -p "$task_test_dir"
 cat > "$task_test_dir/Synthetic.swift" <<'SWIFT'
 import Foundation
-nonisolated enum PichiLocalization { static func text(_ key: String) -> String { key }; static func format(_ value: String, _ arguments: CVarArg...) -> String { String(format: value, arguments: arguments) } }
+nonisolated enum AppLocalization { static func text(_ key: String) -> String { key }; static func format(_ value: String, _ arguments: CVarArg...) -> String { String(format: value, arguments: arguments) } }
 nonisolated enum AppBrand {
     static let storageNamespace = "synthetic-private-settings-" + UUID().uuidString
     static let keychainService = "synthetic-unused-service"

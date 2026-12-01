@@ -333,14 +333,14 @@ struct OnboardingAIEnhancementStepView: View {
                                 .fixedSize()
                         }
                     }
-                    Text(PichiLocalization.text(self.downloadProgressTitle))
+                    Text(AppLocalization.text(self.downloadProgressTitle))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .monospacedDigit()
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(PichiLocalization.text(self.preparationStatus))
+                        Text(AppLocalization.text(self.preparationStatus))
                             .font(self.theme.typography.captionStrong)
                             .foregroundStyle(self.theme.palette.primaryText)
                     }
@@ -372,7 +372,7 @@ struct OnboardingAIEnhancementStepView: View {
     private var downloadProgressTitle: String {
         guard let fraction = self.setup.progress?.fraction, fraction.isFinite else { return "Preparing…" }
         let percent = min(max(fraction, 0), 1).formatted(.percent.precision(.fractionLength(0)))
-        return PichiLocalization.format("Preparing %@", percent)
+        return AppLocalization.format("Preparing %@", percent)
     }
 
     private var preparationStatus: String {
@@ -449,14 +449,14 @@ struct OnboardingAIEnhancementStepView: View {
     private func modeSummary(name: String, subtitle: String, detail: String, smart: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Label(PichiLocalization.text(name), systemImage: smart ? "sparkles" : "bolt.fill")
+                Label(AppLocalization.text(name), systemImage: smart ? "sparkles" : "bolt.fill")
                     .font(.fluidSystem(size: 18, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
-                Text(PichiLocalization.text(subtitle))
+                Text(AppLocalization.text(subtitle))
                     .font(.fluidSystem(size: 12, weight: .medium))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
-            Text(PichiLocalization.text(detail))
+            Text(AppLocalization.text(detail))
                 .font(.fluidSystem(size: 15))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -485,7 +485,7 @@ struct OnboardingAIEnhancementStepView: View {
         let actionEnabled = isEnabled && self.canNavigate
         if #available(macOS 26, *), !self.reduceTransparency {
             Button(action: action) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: FluidOnboardingLayout.footerButtonFontSize, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
@@ -555,7 +555,7 @@ struct OnboardingAIEnhancementStepView: View {
                         .font(.fluidSystem(size: 12, weight: .bold))
                 }
 
-                Text(PichiLocalization.text(configuration.title))
+                Text(AppLocalization.text(configuration.title))
                     .font(.fluidSystem(size: configuration.fontSize, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)

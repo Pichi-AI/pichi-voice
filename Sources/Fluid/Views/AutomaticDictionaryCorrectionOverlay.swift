@@ -426,7 +426,7 @@ final class DictionaryCorrectionOverlayController {
         hostingView.wantsLayer = true; hostingView.layer?.backgroundColor = .clear
         panel.contentView = hostingView
         self.panel = panel; self.hostingView = hostingView
-        self.languageCancellable = NotificationCenter.default.publisher(for: PichiLocalization.languageChanged).receive(on: RunLoop.main)
+        self.languageCancellable = NotificationCenter.default.publisher(for: AppLocalization.languageChanged).receive(on: RunLoop.main)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.transientOverlayLayoutDidChange() } }
     }
     private func resizeAndPositionPanel(animated: Bool) {
@@ -622,7 +622,7 @@ final class MicrophoneChangeOverlayController {
         panel.contentView = hostingView
         self.panel = panel
         self.hostingView = hostingView
-        self.languageCancellable = NotificationCenter.default.publisher(for: PichiLocalization.languageChanged)
+        self.languageCancellable = NotificationCenter.default.publisher(for: AppLocalization.languageChanged)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
@@ -694,7 +694,7 @@ private struct MicrophoneChangeOverlayView: View {
                     .foregroundStyle(.white.opacity(0.78))
                     .frame(width: 24, height: 24)
 
-                Text(PichiLocalization.text(self.title, locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.title, locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
 
@@ -722,7 +722,7 @@ private struct MicrophoneChangeOverlayView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Text(PichiLocalization.text(self.explanation, locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.explanation, locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 11))
                     .foregroundStyle(.white.opacity(0.58))
                     .lineLimit(1)
@@ -765,11 +765,11 @@ private struct MicrophoneChangeOverlayView: View {
         case let (previous?, current?):
             return "\(previous)  →  \(current)"
         case let (previous?, nil):
-            return PichiLocalization.format("%@ is no longer available", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [previous])
+            return AppLocalization.format("%@ is no longer available", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [previous])
         case let (nil, current?):
-            return PichiLocalization.format("Now using %@", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [current])
+            return AppLocalization.format("Now using %@", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [current])
         case (nil, nil):
-            return PichiLocalization.text("Connect or restore a microphone in Settings", locale: self.interfaceLocale)
+            return AppLocalization.text("Connect or restore a microphone in Settings", locale: self.interfaceLocale)
         }
     }
 
@@ -1090,7 +1090,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     .fluidButton(.accent, size: .small)
                     .disabled(!self.pronunciationEnabled || self.session.capturePhase != .idle)
             } else {
-                Text(PichiLocalization.text(self.session.candidate.trainingExample?.recording.archiveAdmission != nil
+                Text(AppLocalization.text(self.session.candidate.trainingExample?.recording.archiveAdmission != nil
                     ? "Saves this correction and its complete dictation audio on this Mac."
                     : "Couldn't save this correction automatically."))
                     .font(self.theme.typography.captionSmall)
@@ -1100,7 +1100,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             HStack {
                 Spacer()
                 if self.session.candidate.negativeCorrection == nil {
-                    Button(PichiLocalization.text("Save correction"), action: self.session.addOnlyCorrection)
+                    Button(AppLocalization.text("Save correction"), action: self.session.addOnlyCorrection)
                         .buttonStyle(FluidOutlinedButtonStyle(height: 28))
                         .disabled(self.session.capturePhase != .idle)
                 }
@@ -1108,7 +1108,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     .buttonStyle(FluidOutlinedButtonStyle(height: 28, foreground: self.theme.palette.accentText))
             }
             if self.session.capturePhase == .processing || self.session.hasError {
-                Text(PichiLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1132,9 +1132,9 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                         self.startProgressAnimation()
                     } label: {
                         if self.settings.automaticDictionarySuggestionFrequency == frequency {
-                            Label(PichiLocalization.text(frequency.displayName, locale: self.interfaceLocale), systemImage: "checkmark")
+                            Label(AppLocalization.text(frequency.displayName, locale: self.interfaceLocale), systemImage: "checkmark")
                         } else {
-                            Text(PichiLocalization.text(frequency.displayName, locale: self.interfaceLocale))
+                            Text(AppLocalization.text(frequency.displayName, locale: self.interfaceLocale))
                         }
                     }
                 }
@@ -1218,7 +1218,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
 
             if self.session.capturePhase == .idle, self.session.hasError, !self.session.statusMessage.isEmpty {
                 Label(
-                    PichiLocalization.text(self.session.statusMessage, locale: self.interfaceLocale),
+                    AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale),
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.fluidSystem(size: 10.5, weight: .medium))
@@ -1241,13 +1241,13 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
 
     private var overlayReadinessCaption: String {
         if self.session.isReady {
-            return PichiLocalization.text("Ready. Add Replacement is unlocked.", locale: self.interfaceLocale)
+            return AppLocalization.text("Ready. Add Replacement is unlocked.", locale: self.interfaceLocale)
         }
         let remaining = max(
             0,
             CustomDictionaryTrainingMerge.readyCoveredCount - self.session.readinessProgress
         )
-        return PichiLocalization.format(remaining == 1 ? "%lld correct try to unlock Add Replacement." : "%lld correct tries to unlock Add Replacement.", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [remaining])
+        return AppLocalization.format(remaining == 1 ? "%lld correct try to unlock Add Replacement." : "%lld correct tries to unlock Add Replacement.", language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian, bundle: .main, arguments: [remaining])
     }
 
     private func trainingInstruction(number: Int, text: String) -> some View {
@@ -1257,7 +1257,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                 .foregroundStyle(self.accentText)
                 .frame(width: 14)
 
-            Text(PichiLocalization.text(text, locale: self.interfaceLocale))
+            Text(AppLocalization.text(text, locale: self.interfaceLocale))
                 .font(.fluidSystem(size: 10.5))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1293,7 +1293,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     }
                 }
                 if self.session.hasError {
-                    Text(PichiLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
+                    Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
                         .font(.fluidSystem(size: 11))
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1310,7 +1310,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             self.correctionPair
             HStack(spacing: 10) {
                 Label {
-                    Text(PichiLocalization.text(self.savedStatus, locale: self.interfaceLocale))
+                    Text(AppLocalization.text(self.savedStatus, locale: self.interfaceLocale))
                 } icon: {
                     Image(systemName: self.session.didUndoSavedCorrection ? "arrow.uturn.backward" :
                         self.session.savedCorrection?.audioWasSaved == false ? "text.book.closed" : "waveform")
@@ -1321,12 +1321,12 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                 Spacer(minLength: 0)
                 if !self.session.didUndoSavedCorrection {
                     Button(action: self.session.undoSavedCorrection) {
-                        Text(PichiLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
+                        Text(AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
                     }
                     .buttonStyle(FluidOutlinedButtonStyle(height: 28))
                     .fixedSize()
                     .disabled(self.session.isUndoingSavedCorrection)
-                    .help(PichiLocalization.text(self.session.savedCorrection?.wasAlreadyPresent == true
+                    .help(AppLocalization.text(self.session.savedCorrection?.wasAlreadyPresent == true
                         ? "No new sample was added. Undo only dismisses this confirmation."
                         : "Undo removes this dictionary save. Your text stays as edited.", locale: self.interfaceLocale))
                 }
@@ -1352,7 +1352,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if self.session.hasError {
-                Text(PichiLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                     .fixedSize(horizontal: false, vertical: true)
@@ -1379,7 +1379,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(PichiLocalization.text(self.session.successTitle, locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.session.successTitle, locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
                 Text("“\(self.session.candidate.heardText)” will become “\(self.session.candidate.correctedText)”.")
@@ -1423,7 +1423,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                         .frame(width: 24, height: 24)
                 }
 
-                Text(PichiLocalization.text(title, locale: self.interfaceLocale))
+                Text(AppLocalization.text(title, locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 12, weight: .medium))
                     .foregroundStyle(self.theme.palette.secondaryText)
 
@@ -1480,7 +1480,7 @@ private struct AutomaticDictionaryCorrectionOverlayView: View {
                 Text("Final output")
                     .font(.fluidSystem(size: 10, weight: .medium))
                     .foregroundStyle(self.theme.palette.secondaryText)
-                Text(self.session.lastOutput.isEmpty ? PichiLocalization.text("Record to check", locale: self.interfaceLocale) : self.session.finalOutputText)
+                Text(self.session.lastOutput.isEmpty ? AppLocalization.text("Record to check", locale: self.interfaceLocale) : self.session.finalOutputText)
                     .font(.fluidSystem(size: 12, weight: .semibold))
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
@@ -1571,7 +1571,7 @@ private struct CorrectionOverlayReadinessRing: View {
                     .foregroundStyle(self.isReady ? self.accent : self.theme.palette.secondaryText)
                     .monospacedDigit()
 
-                Text(PichiLocalization.text(self.isReady ? "Ready" : "correct", locale: self.interfaceLocale))
+                Text(AppLocalization.text(self.isReady ? "Ready" : "correct", locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 8.5, weight: .medium))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
@@ -1611,7 +1611,7 @@ private struct CorrectionOverlayActionButton: View {
 
     var body: some View {
         Button(action: self.action) {
-            Label(PichiLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.systemImage)
+            Label(AppLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.systemImage)
                 .font(.fluidSystem(size: 12, weight: .semibold))
                 .foregroundStyle(self.foreground)
                 .frame(maxWidth: .infinity)
@@ -1706,7 +1706,7 @@ private struct CorrectionOverlayRecordButton: View {
 
     var body: some View {
         Button(action: self.action) {
-            Label(PichiLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.isStop ? "stop.fill" : "mic.fill")
+            Label(AppLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.isStop ? "stop.fill" : "mic.fill")
                 .font(.fluidSystem(size: 12, weight: .semibold))
                 .foregroundStyle(self.isEnabled ? AppTheme.Palette.contrastingInk(on: self.buttonColor) : self.theme.palette.secondaryText)
                 .padding(.horizontal, 13)

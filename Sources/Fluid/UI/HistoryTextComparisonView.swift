@@ -64,8 +64,8 @@ struct HistoryTextComparisonView: View {
             if self.hasComparisonSource {
                 HStack {
                     if self.showChanges, let message = self.comparisonMessage {
-                        Text(PichiLocalization.text(message)).foregroundStyle(self.theme.palette.secondaryText)
-                            .lineLimit(1).help(PichiLocalization.text(message))
+                        Text(AppLocalization.text(message)).foregroundStyle(self.theme.palette.secondaryText)
+                            .lineLimit(1).help(AppLocalization.text(message))
                     }
                     Spacer()
                     Toggle("Show changes", isOn: self.$showChanges).toggleStyle(.switch).controlSize(.small)
@@ -142,13 +142,13 @@ struct HistoryTextComparisonView: View {
         let hits = self.entry.currentDictionaryReplacements
         if !hits.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Label(PichiLocalization.text("From dictionary"), systemImage: "text.book.closed")
+                Label(AppLocalization.text("From dictionary"), systemImage: "text.book.closed")
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                 ForEach(hits) { hit in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: hit.label).font(self.theme.typography.bodyStrong)
-                            Text(PichiLocalization.format("Model heard: %@", hit.heard))
+                            Text(AppLocalization.format("Model heard: %@", hit.heard))
                                 .foregroundStyle(self.theme.palette.secondaryText)
                         }
                         Spacer(minLength: 8)
@@ -160,7 +160,7 @@ struct HistoryTextComparisonView: View {
             }.font(self.theme.typography.caption)
         }
         if let status = self.rejectionStatus {
-            Text(PichiLocalization.text(status)).font(self.theme.typography.caption)
+            Text(AppLocalization.text(status)).font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .accessibilityIdentifier("history.dictionary.rejectionStatus")
         }
@@ -224,11 +224,11 @@ struct HistoryTextComparisonView: View {
 
     @ViewBuilder private var inlineStatus: some View {
         if let error = self.inlineError {
-            Text(PichiLocalization.text(error)).font(self.theme.typography.caption)
+            Text(AppLocalization.text(error)).font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
         } else if self.savedInlineCorrection?.entryID == self.entry.id {
             HStack(spacing: 8) {
-                Label(PichiLocalization.text(self.isPreparingPronunciation ? "Preparing pronunciation sample…" : "Correction saved"), systemImage: "checkmark.circle")
+                Label(AppLocalization.text(self.isPreparingPronunciation ? "Preparing pronunciation sample…" : "Correction saved"), systemImage: "checkmark.circle")
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer(minLength: 8)
                 Button("Record pronunciation", action: self.openSavedInlinePronunciation)
@@ -249,7 +249,7 @@ struct HistoryTextComparisonView: View {
            self.entry.correctedRawText != nil, self.entry.audio != nil, !indices.isEmpty {
             HStack(spacing: 8) {
                 if let status = self.savedAudioStatus {
-                    Text(PichiLocalization.text(status)).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(status)).foregroundStyle(self.theme.palette.secondaryText)
                 }
                 Spacer(minLength: 8)
                 if indices.count == 1, let index = indices.first {
@@ -273,14 +273,14 @@ struct HistoryTextComparisonView: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(PichiLocalization.text(title)).font(self.theme.typography.bodyStrong)
+        Text(AppLocalization.text(title)).font(self.theme.typography.bodyStrong)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
     private func enhancementBadge(isOriginal: Bool) -> some View {
         if isOriginal ? self.entry.correctedRawText != nil : (self.entry.wasAIProcessed || self.entry.originalProcessedText != nil) {
-            Text(PichiLocalization.text((isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")).font(self.theme.typography.caption)
+            Text(AppLocalization.text((isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")).font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.accentText)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(self.theme.palette.elevatedCardBackground, in: Capsule())
@@ -292,8 +292,8 @@ struct HistoryTextComparisonView: View {
     private func copyButton(_ content: String, isOriginal: Bool) -> some View {
         Button { self.copy(content) } label: { Image(systemName: "doc.on.doc") }
             .buttonStyle(.plain).foregroundStyle(self.theme.palette.secondaryText)
-            .help(PichiLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
-            .accessibilityLabel(PichiLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
+            .help(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
+            .accessibilityLabel(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
             .fixedSize()
     }
 
@@ -364,7 +364,7 @@ struct HistoryTextComparisonView: View {
                 .foregroundColor: NSColor(self.theme.palette.readableText(self.theme.palette.warning)),
                 .backgroundColor: NSColor(self.theme.palette.warning.opacity(0.12)),
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .toolTip: PichiLocalization.format("Dictionary: %@. Model heard: %@", hit.label, hit.heard),
+                .toolTip: AppLocalization.format("Dictionary: %@. Model heard: %@", hit.label, hit.heard),
             ], range: range)
         }
     }
@@ -541,7 +541,7 @@ private struct HistoryDictionaryCorrectionSheet: View {
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = self.error {
-                Text(PichiLocalization.text(error)).font(self.theme.typography.caption)
+                Text(AppLocalization.text(error)).font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
             }
             HStack {

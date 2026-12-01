@@ -23,27 +23,15 @@ struct ReleaseHighlightsContent {
 
     static func current(hasPrivateAI _: Bool) -> Self {
         Self(
-            release: "1.6.13",
-            title: "More flexible meetings and reliable delivery",
-            subtitle: "Choose your meeting source, redo saved audio in another language, and recover unread dictation.",
+            release: "0.4.0",
+            title: "On-device Russian dictation",
+            subtitle: "GigaAM uses one Core ML package for live dictation and pronunciation matching.",
             features: [
                 Feature(
-                    id: "speech-pro", preview: .speech, eyebrow: "NEW SPEECH MODEL",
-                    title: "Fluid Speech Pro",
-                    detail: "Transcribe in 25 supported languages using your selected compatible speech model.",
+                    id: "gigaam-coreml", preview: .speech, eyebrow: "ON-DEVICE DICTATION",
+                    title: "One speech model package",
+                    detail: "GigaAM uses the same weights for live previews, final word timings and pronunciation examples.",
                     action: "Open Voice Engine", destination: .voiceEngine
-                ),
-                Feature(
-                    id: "qwen", preview: .speech, eyebrow: "MULTILINGUAL SPEECH",
-                    title: "Qwen3 ASR 1.7B",
-                    detail: "Automatic detection of 30 languages with on-device transcription.",
-                    action: "Open Voice Engine", destination: .voiceEngine
-                ),
-                Feature(
-                    id: "meetings", preview: .dashboard, eyebrow: "MEETING WORKFLOW",
-                    title: "Meeting setup and language redo",
-                    detail: "Choose the app and microphone before recording, then redo saved audio in another supported language.",
-                    action: "Open dashboard", destination: .dashboard
                 ),
             ]
         )

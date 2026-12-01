@@ -36,28 +36,28 @@ extension EnvironmentValues {
         let visibleB = store.snapshot()
         precondition(visibleB.revision == missingA.revision + 1 && visibleB.hasOverride)
         precondition(visibleB.package.logos?.primary == white)
-        precondition(PichiBrandMark.image(missingA, role: .primary) == nil)
-        let imageB = PichiBrandMark.image(visibleB, role: .primary)!
-        precondition(PichiBrandMark.image(visibleB, role: .primary) === imageB)
-        precondition(PichiBrandMark.image(missingA, role: .primary) == nil)
-        let freshB = PichiBrandMark.image(visibleB, role: .primary)!
+        precondition(BrandMarkView.image(missingA, role: .primary) == nil)
+        let imageB = BrandMarkView.image(visibleB, role: .primary)!
+        precondition(BrandMarkView.image(visibleB, role: .primary) === imageB)
+        precondition(BrandMarkView.image(missingA, role: .primary) == nil)
+        let freshB = BrandMarkView.image(visibleB, role: .primary)!
         precondition(freshB.tiffRepresentation == imageB.tiffRepresentation)
         // Successful cache entries obey the same snapshot boundary as misses.
         try store.importData(BrandPackage(profile: .neutral, logos: BrandLogos(primary: black)).encoded())
         let visibleC = store.snapshot()
         precondition(visibleC.revision == visibleB.revision + 1)
-        let imageC = PichiBrandMark.image(visibleC, role: .primary)!
-        let staleB = PichiBrandMark.image(visibleB, role: .primary)!
-        let freshC = PichiBrandMark.image(visibleC, role: .primary)!
+        let imageC = BrandMarkView.image(visibleC, role: .primary)!
+        let staleB = BrandMarkView.image(visibleB, role: .primary)!
+        let freshC = BrandMarkView.image(visibleC, role: .primary)!
         precondition(staleB.tiffRepresentation == imageB.tiffRepresentation)
         precondition(freshC.tiffRepresentation == imageC.tiffRepresentation)
         precondition(freshC.tiffRepresentation != staleB.tiffRepresentation)
         try store.reset()
         let reset = store.snapshot()
         precondition(reset.revision == visibleC.revision + 1 && !reset.hasOverride && reset.package.logos == nil)
-        precondition(PichiBrandMark.image(reset, role: .primary) == nil)
-        precondition(PichiBrandMark.image(visibleC, role: .primary) != nil)
-        precondition(PichiBrandMark.image(reset, role: .primary) == nil)
+        precondition(BrandMarkView.image(reset, role: .primary) == nil)
+        precondition(BrandMarkView.image(visibleC, role: .primary) != nil)
+        precondition(BrandMarkView.image(reset, role: .primary) == nil)
         print("Actual brand renderer: immutable store snapshots, stale negative/positive entries, reordered generations and reset passed without windows")
     }
 

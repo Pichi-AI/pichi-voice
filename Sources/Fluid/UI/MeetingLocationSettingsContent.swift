@@ -30,7 +30,7 @@ struct MeetingLocationSettingsContent: View {
     }
 
     private var toggle: some View {
-        Toggle(PichiLocalization.text("Use location for meeting addresses"), isOn: Binding(
+        Toggle(AppLocalization.text("Use location for meeting addresses"), isOn: Binding(
             get: { settings.meetingLocationEnabled },
             set: { location.setEnabled($0) }
         ))
@@ -39,15 +39,15 @@ struct MeetingLocationSettingsContent: View {
 
     @ViewBuilder private var status: some View {
         if settings.meetingLocationEnabled {
-            Text(PichiLocalization.text(statusText))
+            Text(AppLocalization.text(statusText))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .accessibilityIdentifier("meetingLocation.authorization")
             if location.authorizationStatus == .notDetermined {
-                Button(PichiLocalization.text("Allow location access")) { location.requestAuthorization() }
+                Button(AppLocalization.text("Allow location access")) { location.requestAuthorization() }
                     .disabled(location.isRequestingAuthorization)
                     .accessibilityIdentifier("meetingLocation.requestPermission")
             } else if location.authorizationStatus == .denied {
-                Button(PichiLocalization.text("Open system settings")) { openSystemSettings() }
+                Button(AppLocalization.text("Open system settings")) { openSystemSettings() }
                     .accessibilityIdentifier("meetingLocation.openSettings")
             }
         }
@@ -95,8 +95,8 @@ struct MeetingLocationExplanation: View {
     @Environment(\.theme) private var theme
 
     static var paragraphs: [String] {
-        [PichiLocalization.text("Optional. Save the address where a meeting starts. Location is requested once per meeting, without background tracking."),
-         PichiLocalization.text("Apple resolves the address. It is saved with the meeting and shown in your interface language.")]
+        [AppLocalization.text("Optional. Save the address where a meeting starts. Location is requested once per meeting, without background tracking."),
+         AppLocalization.text("Apple resolves the address. It is saved with the meeting and shown in your interface language.")]
     }
 
     var body: some View {

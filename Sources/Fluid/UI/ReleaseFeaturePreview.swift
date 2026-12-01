@@ -67,7 +67,7 @@ struct ReleaseFeaturePreview: View {
             Text("Good morning.").font(.fluidSystem(size: 16, weight: .semibold, role: .title))
             HStack(spacing: 8) {
                 self.stat(1240.formatted(.number.locale(self.locale)), label: "WORDS DICTATED", symbol: "waveform")
-                self.stat(String(format: PichiLocalization.text("%lld min", locale: self.locale), locale: self.locale, arguments: [Int64(24)]), label: "TIME SAVED", symbol: "clock")
+                self.stat(String(format: AppLocalization.text("%lld min", locale: self.locale), locale: self.locale, arguments: [Int64(24)]), label: "TIME SAVED", symbol: "clock")
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -85,14 +85,14 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 5) {
             Image(systemName: symbol).font(.fluidSystem(size: 10)).foregroundStyle(self.theme.palette.accentText)
             Text(value).font(.fluidSystem(size: 16, weight: .semibold, design: .rounded))
-            Text(PichiLocalization.text(label)).font(.fluidSystem(size: 6, weight: .medium)).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(label)).font(.fluidSystem(size: 6, weight: .medium)).foregroundStyle(self.theme.palette.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func cleanupModel(_ name: String, detail: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(PrivateAIProviderFeature.shared.isAvailable ? AppBrand.text("Fluid Intelligence") : PichiLocalization.text("AI Settings"), systemImage: "sparkles")
+            Label(PrivateAIProviderFeature.shared.isAvailable ? AppBrand.text("Fluid Intelligence") : AppLocalization.text("AI Settings"), systemImage: "sparkles")
                 .font(.fluidSystem(size: 11, weight: .semibold))
             self.model(name, detail: detail, symbol: symbol)
             self.model("On-device", detail: "Private", symbol: "lock")
@@ -104,9 +104,7 @@ struct ReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Voice Engine", systemImage: "waveform")
                 .font(.fluidSystem(size: 11, weight: .semibold))
-            self.model("Fluid Speech Pro", detail: "Most accurate", symbol: "star")
-            self.model("Fluid Speech Mini", detail: "Half the size", symbol: "waveform")
-            self.model("Fluid Speech Pico", detail: "Smallest", symbol: "bolt")
+            self.model("GigaAM", detail: "Core ML", symbol: "waveform")
         }
     }
 
@@ -117,9 +115,9 @@ struct ReleaseFeaturePreview: View {
                 .frame(width: 23, height: 23)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(self.theme.palette.accent.opacity(0.1), lineWidth: 1))
-            Text(PichiLocalization.text(name)).font(.fluidSystem(size: 10, weight: .medium))
+            Text(AppLocalization.text(name)).font(.fluidSystem(size: 10, weight: .medium))
             Spacer(minLength: 0)
-            Text(PichiLocalization.text(detail)).font(.fluidSystem(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(detail)).font(.fluidSystem(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 }

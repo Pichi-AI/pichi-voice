@@ -79,7 +79,7 @@ print("Content capture PCM wiring: conceal preservation precedes the empty-resul
 PY_CALLER
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O \
     -module-cache-path "$task_test_dir/module-cache" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \

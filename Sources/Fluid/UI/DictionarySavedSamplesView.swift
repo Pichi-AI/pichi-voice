@@ -49,10 +49,10 @@ struct DictionarySavedSamplesView: View {
                         ForEach(Array(self.samples.enumerated()), id: \.element.id) { index, sample in
                             HStack(spacing: self.theme.metrics.spacing.sm) {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(PichiLocalization.format("Recording %lld", index + 1))
+                                    Text(AppLocalization.format("Recording %lld", index + 1))
                                         .font(self.theme.typography.bodySmallStrong)
                                     if let heard = sample.capture.observedText, !heard.isEmpty {
-                                        Text(PichiLocalization.format("Recognized as: %@", heard))
+                                        Text(AppLocalization.format("Recognized as: %@", heard))
                                             .font(self.theme.typography.caption)
                                             .foregroundStyle(self.theme.palette.secondaryText)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -68,8 +68,8 @@ struct DictionarySavedSamplesView: View {
                                     Image(systemName: self.playback.playing == sample.id ? "stop.fill" : "play.fill")
                                 }
                                 .fluidGlassAction(circular: true)
-                                .help(PichiLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
-                                .accessibilityLabel(PichiLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
+                                .help(AppLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
+                                .accessibilityLabel(AppLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
                                 Button(role: .destructive) { self.deletion = sample } label: {
                                     Image(systemName: "trash")
                                 }
@@ -85,7 +85,7 @@ struct DictionarySavedSamplesView: View {
                 .frame(maxHeight: 360)
             }
             if let message = self.error ?? self.playback.error {
-                Text(PichiLocalization.text(message))
+                Text(AppLocalization.text(message))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.readableText(.red))
             }

@@ -67,11 +67,11 @@ struct StatsActivityView: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(self.days == 180 ? PichiLocalization.text("6 months") : (self.days == 90 ? PichiLocalization.text("3 months") : PichiLocalization.format("%lld days", self.days)))
+                        Text(self.days == 180 ? AppLocalization.text("6 months") : (self.days == 90 ? AppLocalization.text("3 months") : AppLocalization.format("%lld days", self.days)))
                     }
                     .fluidDropdownStyle(fillsWidth: true)
                     .frame(width: 112)
-                    .accessibilityLabel(PichiLocalization.text("Activity period"))
+                    .accessibilityLabel(AppLocalization.text("Activity period"))
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(period.totalWords.formatted())
@@ -110,7 +110,7 @@ struct StatsActivityView: View {
                             .frame(width: 10, height: 10)
                             .accessibilityHidden(true)
                     }
-                    Text(PichiLocalization.text("scale.more", defaultValue: "More")).font(self.theme.typography.captionSmall)
+                    Text(AppLocalization.text("scale.more", defaultValue: "More")).font(self.theme.typography.captionSmall)
                 }
                 .foregroundStyle(self.theme.palette.secondaryText)
                 if period.totalWords == 0 {
@@ -133,11 +133,11 @@ struct StatsActivityView: View {
 
     private func dailyChart(_ period: StatsActivityPeriod) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(self.selectedDay(period).map { PichiLocalization.format("%@ · %@ words", $0.date.formatted(.dateTime.month(.abbreviated).day().locale(self.interfaceLocale)), $0.words.formatted()) } ?? PichiLocalization.text("Day by day · hover to explore"))
+            Text(self.selectedDay(period).map { AppLocalization.format("%@ · %@ words", $0.date.formatted(.dateTime.month(.abbreviated).day().locale(self.interfaceLocale)), $0.words.formatted()) } ?? AppLocalization.text("Day by day · hover to explore"))
                 .font(self.theme.typography.captionStrong)
                 .foregroundStyle(self.theme.palette.secondaryText)
             Chart(period.days) { day in
-                BarMark(x: .value(PichiLocalization.text("Date"), day.date, unit: .day), y: .value(PichiLocalization.text("Words"), day.words))
+                BarMark(x: .value(AppLocalization.text("Date"), day.date, unit: .day), y: .value(AppLocalization.text("Words"), day.words))
                     .foregroundStyle(self.hoveredDate == nil && self.selectedDate == nil || day.date == (self.hoveredDate ?? self.selectedDate) ? self.theme.palette.accentText : self.theme.palette.secondaryText)
                     .cornerRadius(2)
             }
@@ -156,7 +156,7 @@ struct StatsActivityView: View {
 
     private func periodMetric(_ title: String, words: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
             Text(words.formatted())
@@ -192,15 +192,15 @@ struct StatsActivityView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
                 Chart(period.days) { day in
-                    AreaMark(x: .value(PichiLocalization.text("Date"), day.date), y: .value(PichiLocalization.text("Words"), day.cumulativeWords))
+                    AreaMark(x: .value(AppLocalization.text("Date"), day.date), y: .value(AppLocalization.text("Words"), day.cumulativeWords))
                         .foregroundStyle(LinearGradient(colors: [self.theme.palette.accentText.opacity(0.24), self.theme.palette.accentText.opacity(0.01)], startPoint: .top, endPoint: .bottom))
-                    LineMark(x: .value(PichiLocalization.text("Date"), day.date), y: .value(PichiLocalization.text("Words"), day.cumulativeWords))
+                    LineMark(x: .value(AppLocalization.text("Date"), day.date), y: .value(AppLocalization.text("Words"), day.cumulativeWords))
                         .foregroundStyle(self.theme.palette.accentText)
                         .lineStyle(StrokeStyle(lineWidth: 2))
                     if selected?.date == day.date {
-                        RuleMark(x: .value(PichiLocalization.text("Date"), day.date))
+                        RuleMark(x: .value(AppLocalization.text("Date"), day.date))
                             .foregroundStyle(self.theme.palette.secondaryText)
-                        PointMark(x: .value(PichiLocalization.text("Date"), day.date), y: .value(PichiLocalization.text("Words"), day.cumulativeWords))
+                        PointMark(x: .value(AppLocalization.text("Date"), day.date), y: .value(AppLocalization.text("Words"), day.cumulativeWords))
                             .foregroundStyle(self.theme.palette.accentText)
                     }
                 }
@@ -237,16 +237,16 @@ struct StatsActivityView: View {
 
     private func growthCaption(_ period: StatsActivityPeriod) -> String {
         if let day = self.selectedDay(period) {
-            return PichiLocalization.format("%@ · %@ words so far", day.date.formatted(.dateTime.month(.abbreviated).day().locale(self.interfaceLocale)), day.cumulativeWords.formatted())
+            return AppLocalization.format("%@ · %@ words so far", day.date.formatted(.dateTime.month(.abbreviated).day().locale(self.interfaceLocale)), day.cumulativeWords.formatted())
         }
-        return PichiLocalization.text("Hover along the curve · click to pin a day")
+        return AppLocalization.text("Hover along the curve · click to pin a day")
     }
 
     private func weekdayCaption(_ period: StatsActivityPeriod) -> String {
         if let day = period.weekdays.first(where: { $0.label == (self.hoveredWeekday ?? self.pinnedWeekday) }) {
-            return PichiLocalization.format("%@ · %@ words per day on average", day.fullLabel, Int(day.averageWords.rounded()).formatted())
+            return AppLocalization.format("%@ · %@ words per day on average", day.fullLabel, Int(day.averageWords.rounded()).formatted())
         }
-        return PichiLocalization.text("Hover a bar to discover your weekly rhythm")
+        return AppLocalization.text("Hover a bar to discover your weekly rhythm")
     }
 
     private func rhythmCard(_ period: StatsActivityPeriod) -> some View {
@@ -258,11 +258,11 @@ struct StatsActivityView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
                 Chart(period.weekdays) { day in
-                    BarMark(x: .value(PichiLocalization.text("Weekday"), day.label), y: .value(PichiLocalization.text("Average words"), day.averageWords))
+                    BarMark(x: .value(AppLocalization.text("Weekday"), day.label), y: .value(AppLocalization.text("Average words"), day.averageWords))
                         .foregroundStyle(day.averageWords == period.peakWeekdayAverage ? self.theme.palette.accentText : self.theme.palette.secondaryText)
                         .cornerRadius(4)
                         .accessibilityLabel(day.fullLabel)
-                        .accessibilityValue(PichiLocalization.format("%lld words per day on average", Int(day.averageWords.rounded())))
+                        .accessibilityValue(AppLocalization.format("%lld words per day on average", Int(day.averageWords.rounded())))
                 }
                 .statsChartInteraction(onInspect: { x, proxy, pin in
                     guard let label: String = proxy.value(atX: x) else { return }

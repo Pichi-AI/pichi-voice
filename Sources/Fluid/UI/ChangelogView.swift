@@ -16,7 +16,7 @@ struct ChangelogView: View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 if let errorMessage {
-                    Label(PichiLocalization.text(errorMessage), systemImage: "wifi.exclamationmark")
+                    Label(AppLocalization.text(errorMessage), systemImage: "wifi.exclamationmark")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.warning)
                 }
@@ -54,8 +54,8 @@ struct ChangelogView: View {
                 .frame(width: 22, height: 22)
             }
             .disabled(self.isRefreshing)
-            .help(PichiLocalization.text("Refresh changelog"))
-            .accessibilityLabel(PichiLocalization.text("Refresh changelog"))
+            .help(AppLocalization.text("Refresh changelog"))
+            .accessibilityLabel(AppLocalization.text("Refresh changelog"))
         }
         .task {
             self.loadCachedReleases()
@@ -216,7 +216,7 @@ private struct ChangelogReleaseCard: View {
                                 .padding(7)
                         }
                         .buttonStyle(.borderless)
-                        .help(PichiLocalization.text("Open this release on GitHub"))
+                        .help(AppLocalization.text("Open this release on GitHub"))
                     }
                 }
 

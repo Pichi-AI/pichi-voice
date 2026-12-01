@@ -97,7 +97,7 @@ nonisolated enum UpdateDMGStager {
         let underlying: Error
         var mayBeMounted: Bool = true
         var errorDescription: String? {
-            PichiLocalization.format("The update image could not be detached. Retained staging: %@. %@", self.retainedRoot.path, self.underlying.localizedDescription)
+            AppLocalization.format("The update image could not be detached. Retained staging: %@. %@", self.retainedRoot.path, self.underlying.localizedDescription)
         }
     }
 

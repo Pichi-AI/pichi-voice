@@ -691,7 +691,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 let identities = Set(capsules.map(\.trackID))
                 if identities.count == 1, let capsule = capsules.first {
                     recoveredTrack = .init(id: capsule.trackID, kind: kind, sourceIdentifier: "recovered-capture",
-                        sourceDisplayName: kind == .microphone ? PichiLocalization.text("Microphone") : PichiLocalization.text("System audio"),
+                        sourceDisplayName: kind == .microphone ? AppLocalization.text("Microphone") : AppLocalization.text("System audio"),
                         format: nil, timebase: session.timebase, health: .waiting, chunks: [])
                 }
             }
@@ -1019,13 +1019,13 @@ enum MeetingSessionStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sessionAlreadyExists:
-            return PichiLocalization.text("A meeting session with this identifier already exists.")
+            return AppLocalization.text("A meeting session with this identifier already exists.")
         case let .unsupportedSchema(version):
-            return PichiLocalization.format("This meeting was created with unsupported schema version %@.", String(describing: version))
+            return AppLocalization.format("This meeting was created with unsupported schema version %@.", String(describing: version))
         case .sessionDeleted:
-            return PichiLocalization.text("This meeting has been deleted.")
+            return AppLocalization.text("This meeting has been deleted.")
         case .historyUnavailable:
-            return PichiLocalization.text("Meeting history could not be loaded.")
+            return AppLocalization.text("Meeting history could not be loaded.")
         }
     }
 }

@@ -2622,14 +2622,14 @@ final class SettingsStore: ObservableObject {
         var displayName: String {
             switch self {
             case .none: return "None"
-            case .fluidSfx0: return PichiLocalization.text("Original · SFX 0")
-            case .fluidSfx1: return PichiLocalization.text("Ember · SFX 1")
-            case .fluidSfx2: return PichiLocalization.text("Rise · SFX 2")
-            case .fluidSfx3: return PichiLocalization.text("Drift · SFX 3")
-            case .fluidSfx4: return PichiLocalization.text("Echo · SFX 4")
-            case .cream: return PichiLocalization.text("Cream")
-            case .thock: return PichiLocalization.text("Thock")
-            case .petal: return PichiLocalization.text("Petal")
+            case .fluidSfx0: return AppLocalization.text("Original · SFX 0")
+            case .fluidSfx1: return AppLocalization.text("Ember · SFX 1")
+            case .fluidSfx2: return AppLocalization.text("Rise · SFX 2")
+            case .fluidSfx3: return AppLocalization.text("Drift · SFX 3")
+            case .fluidSfx4: return AppLocalization.text("Echo · SFX 4")
+            case .cream: return AppLocalization.text("Cream")
+            case .thock: return AppLocalization.text("Thock")
+            case .petal: return AppLocalization.text("Petal")
             }
         }
 

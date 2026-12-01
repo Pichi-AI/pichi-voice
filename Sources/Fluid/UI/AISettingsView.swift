@@ -77,7 +77,7 @@ enum SpeechProviderFilter: String, CaseIterable, Identifiable {
     case qwen = "Qwen"
 
     var id: String { self.rawValue }
-    var displayName: String { self == .nvidia ? AppBrand.text("FluidVoice / NVIDIA") : PichiLocalization.text(self.rawValue) }
+    var displayName: String { self == .nvidia ? AppBrand.text("FluidVoice / NVIDIA") : AppLocalization.text(self.rawValue) }
 }
 
 enum AISettingsLayout {

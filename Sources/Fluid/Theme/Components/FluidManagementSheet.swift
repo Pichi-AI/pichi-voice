@@ -21,8 +21,8 @@ struct FluidManagementSheet<Content: View>: View {
                     .frame(width: 52, height: 52)
                     .background(FluidBrandColors.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(PichiLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.title)
-                    Text(PichiLocalization.text(self.subtitle, locale: self.locale)).font(self.theme.typography.body).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.title)
+                    Text(AppLocalization.text(self.subtitle, locale: self.locale)).font(self.theme.typography.body).foregroundStyle(self.theme.palette.secondaryText)
                 }
                 Spacer()
                 Button("Done", action: self.close)
@@ -54,7 +54,7 @@ struct FluidManagementGroup<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(PichiLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
             VStack(alignment: .leading, spacing: 16, content: self.content)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -73,9 +73,9 @@ struct FluidManagementRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(PichiLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong)
+                Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong)
                 if !self.detail.isEmpty {
-                    Text(PichiLocalization.text(self.detail, locale: self.locale)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(self.detail, locale: self.locale)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

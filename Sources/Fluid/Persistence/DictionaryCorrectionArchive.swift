@@ -406,9 +406,9 @@ actor DictionaryCorrectionArchive {
             var warning: String?
             do { try await save(pending.example) }
             catch DictionaryCorrectionArchive.ArchiveError.capacityReached {
-                warning = PichiLocalization.text("Audio collection is paused: the local archive is full.")
+                warning = AppLocalization.text("Audio collection is paused: the local archive is full.")
             } catch {
-                warning = PichiLocalization.text("The correction is saved, but its audio example could not be stored.")
+                warning = AppLocalization.text("The correction is saved, but its audio example could not be stored.")
             }
             if let warning { DebugLogger.shared.warning(warning, source: "DictionaryCorrectionArchive") }
             guard owner.isCurrent, !Task.isCancelled else { return }

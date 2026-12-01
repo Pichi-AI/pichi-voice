@@ -15,7 +15,7 @@ enum MobileMeetingRecordingActions {
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         // The shared in-room default title, which the catalog calls Recording on iPhone and iPad.
         let configuration = try await coordinator.defaultConfiguration(mode: .inRoom,
-            title: PichiLocalization.text("In-room meeting"))
+            title: AppLocalization.text("In-room meeting"))
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         // A new meeting over an interrupted or failed one starts as Record Again: the old meeting
         // is resolved once capture runs, so its offer stops reopening, and stays if the start fails.
@@ -93,7 +93,7 @@ struct MobileKioskRoot: View {
                 if checkedEntry && !showVoiceWelcome {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showSettings = true } label: {
-                            Label(PichiLocalization.text("Settings"), systemImage: "gearshape")
+                            Label(AppLocalization.text("Settings"), systemImage: "gearshape")
                         }.accessibilityIdentifier("kiosk.settings.open")
                     }
                 }
@@ -151,21 +151,21 @@ struct MobileKioskRoot: View {
                 Image(systemName: "person.wave.2")
                     .font(theme.typography.titleIcon).foregroundStyle(theme.palette.accentText)
                     .accessibilityHidden(true)
-                Text(PichiLocalization.text("Would you like to set up your voice?"))
+                Text(AppLocalization.text("Would you like to set up your voice?"))
                     .font(theme.typography.title).multilineTextAlignment(.center)
-                Text(PichiLocalization.text("Set up your voice so matching speech is labelled You in future recordings. The voice profile stays on this device."))
+                Text(AppLocalization.text("Set up your voice so matching speech is labelled You in future recordings. The voice profile stays on this device."))
                     .font(theme.typography.body).foregroundStyle(theme.palette.secondaryText)
                     .multilineTextAlignment(.center)
                 VStack(spacing: theme.metrics.spacing.md) {
                     Button {
                         showVoiceWelcome = false; showSettings = true
                     } label: {
-                        Text(PichiLocalization.text("Set up my voice"))
+                        Text(AppLocalization.text("Set up my voice"))
                             .foregroundStyle(theme.palette.accentForeground)
                             .frame(maxWidth: .infinity, minHeight: 48)
                     }.buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("kiosk.voiceWelcome.setup")
-                    Button(PichiLocalization.text("Not now")) { showVoiceWelcome = false }
+                    Button(AppLocalization.text("Not now")) { showVoiceWelcome = false }
                         .buttonStyle(.bordered).accessibilityIdentifier("kiosk.voiceWelcome.skip")
                 }
             }
@@ -180,7 +180,7 @@ struct MobileKioskRoot: View {
             ScrollView {
                 VStack(spacing: theme.metrics.spacing.xxl) {
                     HStack {
-                        Label(PichiLocalization.text(status),
+                        Label(AppLocalization.text(status),
                               systemImage: coordinator.isRecording ? "record.circle.fill" : "mic")
                             .font(theme.typography.bodyStrong)
                             .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.primaryText)
@@ -205,7 +205,7 @@ struct MobileKioskRoot: View {
                         .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.accent)
                         .frame(maxWidth: .infinity, minHeight: compactHeight ? 80 : horizontalSizeClass == .regular ? 248 : 176)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(PichiLocalization.text("Microphone"))
+                        .accessibilityLabel(AppLocalization.text("Microphone"))
                         .accessibilityIdentifier("kiosk.waveform")
                     Spacer(minLength: compactHeight ? 0 : 24)
                 }
@@ -220,14 +220,14 @@ struct MobileKioskRoot: View {
         Group {
             if coordinator.isRecording {
                 Button { stop() } label: {
-                    Label(PichiLocalization.text("Stop Recording"), systemImage: "stop.fill")
+                    Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
                         .foregroundStyle(theme.palette.foreground(on: .red))
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }.buttonStyle(.borderedProminent).tint(.red)
                     .disabled(isBusy).accessibilityIdentifier("kiosk.stop")
             } else if coordinator.isQuiescent && !isBusy {
                 Button { start() } label: {
-                    Label(PichiLocalization.text("Start Recording"), systemImage: "record.circle")
+                    Label(AppLocalization.text("Start Recording"), systemImage: "record.circle")
                         .foregroundStyle(theme.palette.accentForeground)
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }.buttonStyle(.borderedProminent)
@@ -294,24 +294,24 @@ private struct MobileKioskVoiceSettings: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(PichiLocalization.text("My voice")) {
+                Section(AppLocalization.text("My voice")) {
                     MeetingOwnerVoiceSettingsContent(model: voice, microphone: nil)
                         .disabled(!coordinator.isQuiescent)
                     if !coordinator.isQuiescent {
-                        Text(PichiLocalization.text("Finish the current recording or transcription before setting up your voice."))
+                        Text(AppLocalization.text("Finish the current recording or transcription before setting up your voice."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                 }
                 Section {
                     Button(action: openAdministrator) {
-                        Label(PichiLocalization.text("Administrator"), systemImage: "lock.shield")
+                        Label(AppLocalization.text("Administrator"), systemImage: "lock.shield")
                     }.disabled(voice.isBusy).accessibilityIdentifier("kiosk.admin")
                 }
             }
-            .navigationTitle(PichiLocalization.text("Settings"))
+            .navigationTitle(AppLocalization.text("Settings"))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(PichiLocalization.text("Done"), action: close)
+                    Button(AppLocalization.text("Done"), action: close)
                         .disabled(voice.isBusy).accessibilityIdentifier("kiosk.settings.done")
                 }
             }
@@ -334,13 +334,13 @@ struct MobileKioskSettings: View {
         Form {
             // What the mode is comes first; what to check before turning it on is the footer.
             Section {
-                Text(PichiLocalization.text("Only recording stays available: start, stop and your own voice setup. Recordings, transcripts and settings open with the administrator password."))
+                Text(AppLocalization.text("Only recording stays available: start, stop and your own voice setup. Recordings, transcripts and settings open with the administrator password."))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("For a shared device in a meeting room. Recording and storage settings can't be changed in restricted mode, so check them first."))
+                MobileSettingsFooter(AppLocalization.text("For a shared device in a meeting room. Recording and storage settings can't be changed in restricted mode, so check them first."))
             }
             Section {
-                SecureField(PichiLocalization.text(access.hasPassword ? "Current password" : "Password"), text: $password,
-                            prompt: Text(PichiLocalization.text(access.hasPassword ? "Current password" : "Password"))
+                SecureField(AppLocalization.text(access.hasPassword ? "Current password" : "Password"), text: $password,
+                            prompt: Text(AppLocalization.text(access.hasPassword ? "Current password" : "Password"))
                                 .foregroundStyle(theme.palette.secondaryText))
                     .textContentType(access.hasPassword ? .password : .newPassword)
                     .focused($focusedField, equals: .password)
@@ -348,8 +348,8 @@ struct MobileKioskSettings: View {
                     .onSubmit { focusedField = access.hasPassword ? nil : .confirmation }
                     .accessibilityIdentifier("kiosk.password")
                 if !access.hasPassword {
-                    SecureField(PichiLocalization.text("Confirm password"), text: $confirmation,
-                                prompt: Text(PichiLocalization.text("Confirm password"))
+                    SecureField(AppLocalization.text("Confirm password"), text: $confirmation,
+                                prompt: Text(AppLocalization.text("Confirm password"))
                                     .foregroundStyle(theme.palette.secondaryText))
                         .textContentType(.newPassword).accessibilityIdentifier("kiosk.confirmation")
                         .focused($focusedField, equals: .confirmation)
@@ -360,13 +360,13 @@ struct MobileKioskSettings: View {
                         .accessibilityIdentifier("kiosk.passwordError")
                 }
             } header: {
-                Text(PichiLocalization.text("Administrator password"))
+                Text(AppLocalization.text("Administrator password"))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("Use a password with 6 to 128 characters."))
+                MobileSettingsFooter(AppLocalization.text("Use a password with 6 to 128 characters."))
             }
             .disabled(access.isBusy)
             Section {
-                Button(PichiLocalization.text("Enable restricted mode")) {
+                Button(AppLocalization.text("Enable restricted mode")) {
                     guard canEnable else { return }
                     Task { @MainActor in
                         do {
@@ -378,18 +378,18 @@ struct MobileKioskSettings: View {
                 }.disabled(!canEnable || access.isBusy).accessibilityIdentifier("kiosk.enable")
             } footer: {
                 MobileSettingsFooter(
-                    PichiLocalization.text("The password is required to restore full access. Restricted access stays enabled after restarting the app."),
-                    PichiLocalization.text("To keep the device in this app, also enable Guided Access in iPad or iPhone settings."))
+                    AppLocalization.text("The password is required to restore full access. Restricted access stays enabled after restarting the app."),
+                    AppLocalization.text("To keep the device in this app, also enable Guided Access in iPad or iPhone settings."))
             }
             .disabled(access.isBusy)
         }
         .mobileSettingsPage()
-        .navigationTitle(PichiLocalization.text("Restricted mode"))
+        .navigationTitle(AppLocalization.text("Restricted mode"))
         .accessibilityIdentifier("kiosk.settings")
         .toolbar {
             if focusedField != nil {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(PichiLocalization.text("Done")) { focusedField = nil }
+                    Button(AppLocalization.text("Done")) { focusedField = nil }
                         .accessibilityIdentifier("kiosk.keyboardDone")
                 }
             }
@@ -412,8 +412,8 @@ private struct MobileKioskUnlock: View {
     var body: some View {
         NavigationStack {
             Form {
-                SecureField(PichiLocalization.text("Administrator password"), text: $password,
-                            prompt: Text(PichiLocalization.text("Administrator password"))
+                SecureField(AppLocalization.text("Administrator password"), text: $password,
+                            prompt: Text(AppLocalization.text("Administrator password"))
                                 .foregroundStyle(theme.palette.secondaryText))
                     .textContentType(.password).accessibilityIdentifier("kiosk.unlockPassword")
                     .focused($passwordFocused).submitLabel(.done)
@@ -421,7 +421,7 @@ private struct MobileKioskUnlock: View {
                 if let error {
                     Text(error).accessibilityIdentifier("kiosk.passwordError")
                 }
-                Button(PichiLocalization.text("Unlock")) {
+                Button(AppLocalization.text("Unlock")) {
                     Task { @MainActor in
                         do { try await access.unlock(password: password); dismiss() }
                         catch { self.error = error.localizedDescription }
@@ -430,16 +430,16 @@ private struct MobileKioskUnlock: View {
                 }.accessibilityIdentifier("kiosk.unlockConfirm")
             }
             .disabled(access.isBusy)
-            .navigationTitle(PichiLocalization.text("Administrator"))
+            .navigationTitle(AppLocalization.text("Administrator"))
             .toolbar {
                 if passwordFocused {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(PichiLocalization.text("Done")) { passwordFocused = false }
+                        Button(AppLocalization.text("Done")) { passwordFocused = false }
                             .accessibilityIdentifier("kiosk.keyboardDone")
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(PichiLocalization.text("Cancel")) { dismiss() }
+                    Button(AppLocalization.text("Cancel")) { dismiss() }
                         .disabled(access.isBusy).accessibilityIdentifier("kiosk.unlockCancel")
                 }
             }

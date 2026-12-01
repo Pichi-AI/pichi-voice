@@ -310,7 +310,7 @@ final class ModelTemperatureSupportTests: XCTestCase {
             XCTFail("Cloud rejection must remain an HTTP error")
         } catch let LLMError.httpError(status, body) {
             XCTAssertEqual(status, 400)
-            XCTAssertEqual(body, PichiLocalization.text("Cloud provider request failed."))
+            XCTAssertEqual(body, AppLocalization.text("Cloud provider request failed."))
             XCTAssertFalse(body.contains(CloudTemperatureFixture.secretMarker))
             XCTAssertFalse(body.contains(config.apiKey))
         } catch {

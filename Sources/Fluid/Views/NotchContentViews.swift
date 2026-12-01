@@ -85,7 +85,7 @@ struct SpokenSendIndicatorView: View {
         Image(systemName: name)
             .font(.fluidSystem(size: max(6, self.size * 0.46), weight: .semibold))
             .foregroundStyle(color)
-            .accessibilityLabel(PichiLocalization.text(accessibilityLabel))
+            .accessibilityLabel(AppLocalization.text(accessibilityLabel))
     }
 }
 
@@ -592,9 +592,9 @@ struct NotchExpandedView: View {
 
     private var processingLabel: String {
         switch self.contentState.mode {
-        case .dictation: return PichiLocalization.text("Transcribing")
-        case .edit, .rewrite, .write: return PichiLocalization.text("Thinking")
-        case .command: return PichiLocalization.text("Working")
+        case .dictation: return AppLocalization.text("Transcribing")
+        case .edit, .rewrite, .write: return AppLocalization.text("Thinking")
+        case .command: return AppLocalization.text("Working")
         }
     }
 
@@ -614,7 +614,7 @@ struct NotchExpandedView: View {
     private var processingStatusText: String {
         let t = self.contentState.transcriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.transientOverlayStatusTexts.contains(t) else { return self.processingLabel }
-        return PichiLocalization.text(t)
+        return AppLocalization.text(t)
     }
 
     private var hasTranscription: Bool {
@@ -685,7 +685,7 @@ struct NotchExpandedView: View {
     }
 
     private var selectedPromptLabel: String {
-        guard let activePromptMode else { return PichiLocalization.text("N/A") }
+        guard let activePromptMode else { return AppLocalization.text("N/A") }
         if activePromptMode.normalized == .dictate {
             return self.contentState.stopSnapshotLabel ?? self.dictationPresentation.label
         }
@@ -694,9 +694,9 @@ struct NotchExpandedView: View {
             appBundleID: self.promptResolutionBundleID
         ) {
             let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? PichiLocalization.text("Untitled") : name
+            return name.isEmpty ? AppLocalization.text("Untitled") : name
         }
-        return PichiLocalization.text("Default")
+        return AppLocalization.text("Default")
     }
 
     private var compactPromptLabel: String {
@@ -871,7 +871,7 @@ struct NotchExpandedView: View {
 
                     if promptMode.normalized == .dictate {
                         self.promptMenuRow(
-                            PichiLocalization.text("Basic"),
+                            AppLocalization.text("Basic"),
                             rowID: "off",
                             isSelected: {
                                 let selection = self.settings.resolvedDictationPromptSelection(for: activeDictationSlot, appBundleID: self.promptResolutionBundleID)
@@ -921,7 +921,7 @@ struct NotchExpandedView: View {
                                 ? (self.settings.resolvedDictationPromptSelection(for: activeDictationSlot, appBundleID: self.promptResolutionBundleID) == .profile(profile.id))
                                 : (self.settings.selectedPromptID(for: promptMode) == profile.id)
                             self.promptMenuRow(
-                                profile.name.isEmpty ? PichiLocalization.text("Untitled") : profile.name,
+                                profile.name.isEmpty ? AppLocalization.text("Untitled") : profile.name,
                                 rowID: profile.id,
                                 isSelected: isSelected
                             ) {
@@ -1048,7 +1048,7 @@ struct NotchExpandedView: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: self.hasTranscription)
         .animation(.easeInOut(duration: 0.2), value: self.contentState.mode)
         .animation(.easeInOut(duration: 0.25), value: self.contentState.isProcessing)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
     }
 
     private var notchBodyContent: some View {
@@ -1082,7 +1082,7 @@ struct NotchExpandedView: View {
 
             if self.contentState.isTextDeliveryFailureVisible && !self.contentState.isProcessing {
                 HStack(spacing: 6) {
-                    Text(PichiLocalization.text(self.contentState.textDeliveryFailureMessage))
+                    Text(AppLocalization.text(self.contentState.textDeliveryFailureMessage))
                         .font(.fluidSystem(size: 10, weight: .semibold))
                         .foregroundStyle(Color.orange.opacity(0.9))
                         .lineLimit(1)
@@ -1098,7 +1098,7 @@ struct NotchExpandedView: View {
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Copy transcript"))
+                    .help(AppLocalization.text("Copy transcript"))
 
                     Button {
                         let transcript = self.contentState.textDeliveryFailureTranscript
@@ -1110,7 +1110,7 @@ struct NotchExpandedView: View {
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Paste last transcript"))
+                    .help(AppLocalization.text("Paste last transcript"))
 
                     Button {
                         self.contentState.clearTextDeliveryFailure()
@@ -1121,14 +1121,14 @@ struct NotchExpandedView: View {
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Dismiss"))
+                    .help(AppLocalization.text("Dismiss"))
                 }
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(width: self.previewMaxWidth, alignment: .leading)
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
             } else if self.contentState.isAIProcessingFailureVisible && !self.contentState.isProcessing {
                 HStack(spacing: 6) {
-                    Text(PichiLocalization.text(self.contentState.aiProcessingFailureMessage))
+                    Text(AppLocalization.text(self.contentState.aiProcessingFailureMessage))
                         .font(.fluidSystem(size: 10, weight: .semibold))
                         .foregroundStyle(
                             self.contentState.canRetryAIProcessingFailure
@@ -1150,7 +1150,7 @@ struct NotchExpandedView: View {
                                 .frame(width: 16, height: 16)
                         }
                         .buttonStyle(.plain)
-                        .help(PichiLocalization.text("Try again"))
+                        .help(AppLocalization.text("Try again"))
                     }
 
                     if let download = self.contentState.aiProcessingFailureDownloadAction {
@@ -1172,7 +1172,7 @@ struct NotchExpandedView: View {
                             .frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
-                    .help(PichiLocalization.text("Dismiss"))
+                    .help(AppLocalization.text("Dismiss"))
                 }
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(width: self.previewMaxWidth, alignment: .leading)
@@ -1526,7 +1526,7 @@ struct NotchCommandOutputExpandedView: View {
             self.inputArea
         }
         .frame(width: 380, height: self.dynamicHeight)
-        .environment(\.locale, PichiLocalization.locale)
+        .environment(\.locale, AppLocalization.locale)
         .background(Color.black)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: self.contentState.commandConversationHistory.count)
@@ -1562,7 +1562,7 @@ struct NotchCommandOutputExpandedView: View {
                         .font(.fluidSystem(size: 11, weight: .medium))
                         .foregroundStyle(self.commandRed)
                 } else if self.contentState.isCommandProcessing {
-                    ShimmerText(text: PichiLocalization.text("Working..."), color: self.commandRed)
+                    ShimmerText(text: AppLocalization.text("Working..."), color: self.commandRed)
                 } else {
                     Text("Command")
                         .font(.fluidSystem(size: 11, weight: .medium))
@@ -1589,7 +1589,7 @@ struct NotchCommandOutputExpandedView: View {
                 .contentShape(Circle())
                 .onHover { self.isHoveringNewChat = $0 }
                 .disabled(self.contentState.isCommandProcessing)
-                .help(PichiLocalization.text("New chat"))
+                .help(AppLocalization.text("New chat"))
 
                 // Recent Chats Menu
                 Menu {
@@ -1636,7 +1636,7 @@ struct NotchCommandOutputExpandedView: View {
                 .buttonStyle(.plain)
                 .frame(width: 22, height: 22)
                 .onHover { self.isHoveringRecent = $0 }
-                .help(PichiLocalization.text("Recent chats"))
+                .help(AppLocalization.text("Recent chats"))
 
                 // Delete Chat Button - deletes the current chat entirely
                 Button(action: self.onClearChat) {
@@ -1653,7 +1653,7 @@ struct NotchCommandOutputExpandedView: View {
                 .contentShape(Circle())
                 .onHover { self.isHoveringClear = $0 }
                 .disabled(self.contentState.isCommandProcessing)
-                .help(PichiLocalization.text("Delete chat"))
+                .help(AppLocalization.text("Delete chat"))
 
                 // Vertical divider
                 Rectangle()
@@ -1675,7 +1675,7 @@ struct NotchCommandOutputExpandedView: View {
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .onHover { self.isHoveringDismiss = $0 }
-                .help(PichiLocalization.text("Close (Escape)"))
+                .help(AppLocalization.text("Close (Escape)"))
             }
         }
         .padding(.horizontal, 12)

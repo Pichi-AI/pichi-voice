@@ -107,7 +107,7 @@ enum AppSegmentedPickerTests {
                 let originalCell = control.cell
                 precondition(control.trackingMode == .selectOne && control.selectedSegment == 2)
                 precondition(control.label(forSegment: 2) == "Dark")
-                precondition(control.accessibilityLabel() == PichiLocalization.text("Theme", locale: Locale(identifier: "en")))
+                precondition(control.accessibilityLabel() == AppLocalization.text("Theme", locale: Locale(identifier: "en")))
                 let appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)!
                 control.appearance = appearance
                 for (variant, chosenAccent) in [("brand", accent), ("saved-pale", Color(hex: "#A98CFF")!)] {

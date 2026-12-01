@@ -214,8 +214,8 @@ final class MobileFirstUseModelTests: XCTestCase {
             (.russian, "CPU для записи в фоне", "в фоне", "не измеренной точностью")
         ] {
             for metadata in descriptions {
-                XCTAssertEqual(PichiLocalization.text(metadata.processor, language: language, bundle: .main), processor)
-                let explanation = PichiLocalization.text(
+                XCTAssertEqual(AppLocalization.text(metadata.processor, language: language, bundle: .main), processor)
+                let explanation = AppLocalization.text(
                     metadata.performanceExplanation,
                     language: language,
                     bundle: .main
@@ -257,9 +257,9 @@ final class MobileFirstUseModelTests: XCTestCase {
     /// so the Russian interface must not fall back to the English GigaAM message.
     func testGigaAMMemoryErrorResolvesThroughTheInterfaceCatalog() {
         let message = GigaAMError.memoryBudgetExceeded.localizedDescription
-        XCTAssertEqual(PichiLocalization.text(message, language: .russian, bundle: .main),
+        XCTAssertEqual(AppLocalization.text(message, language: .russian, bundle: .main),
             "Для этого экспорта GigaAM недостаточно доступной памяти. Закройте другие приложения и повторите попытку.")
-        XCTAssertEqual(PichiLocalization.text(message, language: .english, bundle: .main), message)
+        XCTAssertEqual(AppLocalization.text(message, language: .english, bundle: .main), message)
     }
 
     func testModelChangeDuringConfigurationLookupDoesNotPrepareEitherModel() async throws {

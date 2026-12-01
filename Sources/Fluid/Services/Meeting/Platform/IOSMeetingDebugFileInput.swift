@@ -15,7 +15,7 @@ nonisolated struct IOSMeetingDebugFileInput: Sendable {
     static var isRequested: Bool { ProcessInfo.processInfo.environment["PICHI_DEBUG_AUDIO_INPUT"] == "1" }
     static var identity: MeetingMicrophoneIdentity {
         .init(captureDeviceID: "debug-file-input", coreAudioUID: "debug-file-input",
-              displayName: PichiLocalization.text("Microphone"))
+              displayName: AppLocalization.text("Microphone"))
     }
 
     static func requested(environment: [String: String] = ProcessInfo.processInfo.environment,

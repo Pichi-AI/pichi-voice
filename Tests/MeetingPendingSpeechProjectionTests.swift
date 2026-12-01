@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-nonisolated enum PichiLocalization {
+nonisolated enum AppLocalization {
     static func text(_ value: String) -> String { value }
     static func format(_ value: String, _ args: CVarArg...) -> String { String(format: value, arguments: args) }
 }

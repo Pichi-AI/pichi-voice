@@ -116,7 +116,7 @@ nonisolated enum MeetingProviderOptions {
 }
 nonisolated enum MeetingModelResidencyError: Error { case unsupportedProvider, staleGrant, busy }
 nonisolated enum MeetingParakeetNemotronRuntimeError: Error { case invalidPCMWindow, concurrentPCMWindow }
-nonisolated enum PichiLocalization { static func text(_ key: String) -> String { key } }
+nonisolated enum AppLocalization { static func text(_ key: String) -> String { key } }
 nonisolated final class DebugLogger: @unchecked Sendable {
     static let shared = DebugLogger()
     private let lock = NSLock()

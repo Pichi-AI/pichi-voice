@@ -43,7 +43,7 @@ private struct PromptAdvancedDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(PichiLocalization.text(configuration.isExpanded ? "Expanded" : "Collapsed"))
+            .accessibilityValue(AppLocalization.text(configuration.isExpanded ? "Expanded" : "Collapsed"))
             if configuration.isExpanded {
                 configuration.content
             }
@@ -91,7 +91,7 @@ extension AIEnhancementSettingsView {
 
             VStack(alignment: .leading, spacing: 8) {
                 self.promptProfilesHelpRow("Built-in is the normal prompt. Assign any prompt as Primary to use it with your main hotkey.")
-                self.promptProfilesHelpRow(PichiLocalization.format("%@ uses its own local prompt.", PrivateAIProviderFeature.displayName))
+                self.promptProfilesHelpRow(AppLocalization.format("%@ uses its own local prompt.", PrivateAIProviderFeature.displayName))
                 self.promptProfilesHelpRow("Custom prompts can be assigned globally, by app, or by shortcut.")
             }
         }
@@ -107,7 +107,7 @@ extension AIEnhancementSettingsView {
                 .frame(width: 4, height: 4)
                 .padding(.top, 6)
 
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(.caption))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -160,7 +160,7 @@ extension AIEnhancementSettingsView {
 
                 HStack(spacing: 8) {
                     if let onManage, let manageTitle {
-                        Button(PichiLocalization.text(manageTitle), action: onManage)
+                        Button(AppLocalization.text(manageTitle), action: onManage)
                             .fluidGlassAction()
                             .disabled(!isEnabled)
                     } else if let onManage {
@@ -246,7 +246,7 @@ extension AIEnhancementSettingsView {
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: 14, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
                     .lineLimit(1)
@@ -281,7 +281,7 @@ extension AIEnhancementSettingsView {
             if !assignments.isReady {
                 self.promptConfigChip(
                     systemImage: "exclamationmark.triangle.fill",
-                    text: PichiLocalization.text(assignments.modelPicker?.providerName.isEmpty == false
+                    text: AppLocalization.text(assignments.modelPicker?.providerName.isEmpty == false
                         ? "Needs setup"
                         : "No valid provider configured"),
                     tone: .orange
@@ -302,7 +302,7 @@ extension AIEnhancementSettingsView {
                 self.promptConfigChip(
                     systemImage: "cpu",
                     text: modelPicker.selectedModel.isEmpty
-                        ? (modelPicker.providerName.isEmpty ? PichiLocalization.text("No model") : modelPicker.summary)
+                        ? (modelPicker.providerName.isEmpty ? AppLocalization.text("No model") : modelPicker.summary)
                         : ModelDisplayName.forID(modelPicker.selectedModel),
                     tone: tone
                 )
@@ -318,7 +318,7 @@ extension AIEnhancementSettingsView {
             } else {
                 self.promptConfigChip(
                     systemImage: "keyboard",
-                    text: PichiLocalization.text("No shortcut"),
+                    text: AppLocalization.text("No shortcut"),
                     tone: self.theme.palette.tertiaryText,
                     isGhost: true
                 )
@@ -360,7 +360,7 @@ extension AIEnhancementSettingsView {
         HStack(spacing: 5) {
             Image(systemName: "lock.fill")
                 .font(.fluidSystem(size: 10, weight: .semibold))
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(.caption2).weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -748,7 +748,7 @@ extension AIEnhancementSettingsView {
                         self.activeShortcutRecordingTarget = .dictationPrompt(configurationKey)
                     }
                 } label: {
-                    Text(PichiLocalization.text(isRecording ? "Cancel" : "Change"))
+                    Text(AppLocalization.text(isRecording ? "Cancel" : "Change"))
                         .font(.fluidSystem(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .frame(width: 70, height: AISettingsLayout.controlHeight)
@@ -885,11 +885,11 @@ extension AIEnhancementSettingsView {
     ) -> some View {
         GridRow(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(.fluidSystem(size: 13, weight: .semibold))
                     .foregroundStyle(self.theme.palette.primaryText)
                 if !description.isEmpty {
-                    Text(PichiLocalization.text(description))
+                    Text(AppLocalization.text(description))
                         .font(.fluidSystem(size: 11))
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(2)
@@ -1043,7 +1043,7 @@ extension AIEnhancementSettingsView {
                             title: "Basic",
                             symbol: "text.alignleft",
                             description: "Transcribes your words without AI cleanup.",
-                            configuration: PichiLocalization.text("No cleanup model needed"),
+                            configuration: AppLocalization.text("No cleanup model needed"),
                             isEnabled: true
                         )
                         if privateAIAvailable {
@@ -1052,7 +1052,7 @@ extension AIEnhancementSettingsView {
                                 title: SettingsStore.DictationModeLabels.smart,
                                 symbol: "sparkles",
                                 description: "Cleans up on this Mac. Nothing leaves your computer.",
-                                configuration: PichiLocalization.format("On-device · %@", assignments.modelPicker.map { ModelDisplayName.forID($0.selectedModel) } ?? PrivateAIProviderFeature.displayName),
+                                configuration: AppLocalization.format("On-device · %@", assignments.modelPicker.map { ModelDisplayName.forID($0.selectedModel) } ?? PrivateAIProviderFeature.displayName),
                                 assignments: assignments,
                                 isEnabled: true,
                                 action: ("Edit shortcut", { self.viewModel.openPrivateAIPromptEditor() })
@@ -1065,7 +1065,7 @@ extension AIEnhancementSettingsView {
                             description: assignments.isReady
                                 ? "Uses your AI provider. You can change its instructions."
                                 : "Needs an AI provider before it can run.",
-                            configuration: assignments.isReady ? self.styleConfigurationSummary(assignments) : PichiLocalization.text("External AI provider"),
+                            configuration: assignments.isReady ? self.styleConfigurationSummary(assignments) : AppLocalization.text("External AI provider"),
                             assignments: assignments,
                             isEnabled: true,
                             action: (assignments.isReady ? "Edit style" : "Set up", { self.viewModel.openDefaultPromptViewer(for: mode) })
@@ -1103,7 +1103,7 @@ extension AIEnhancementSettingsView {
                                 if profile.id != customProfiles.first?.id { Divider() }
                                 let profileSelection = SettingsStore.DictationPromptSelection.profile(profile.id)
                                 self.promptProfileCard(
-                                    title: profile.name.isEmpty ? PichiLocalization.text("Untitled Prompt") : profile.name,
+                                    title: profile.name.isEmpty ? AppLocalization.text("Untitled Prompt") : profile.name,
                                     subtitle: self.styleConfigurationSummary(self.promptAssignments(selection: profileSelection)),
                                     mode: profile.mode,
                                     assignments: profile.mode.normalized == .dictate
@@ -1143,7 +1143,7 @@ extension AIEnhancementSettingsView {
                                 }
                                 let ruleCount = self.viewModel.appBindings(for: mode).count
                                 if ruleCount > 0 {
-                                    Text(PichiLocalization.format("App rules: %lld", ruleCount))
+                                    Text(AppLocalization.format("App rules: %lld", ruleCount))
                                         .font(.fluidSystem(.caption))
                                         .foregroundStyle(self.theme.palette.secondaryText)
                                 }
@@ -1169,10 +1169,10 @@ extension AIEnhancementSettingsView {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(PichiLocalization.text(title))
+                    Text(AppLocalization.text(title))
                         .font(self.theme.typography.sectionTitle)
                         .foregroundStyle(self.theme.palette.primaryText)
-                    Text(PichiLocalization.text(subtitle))
+                    Text(AppLocalization.text(subtitle))
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1192,7 +1192,7 @@ extension AIEnhancementSettingsView {
             .padding(.vertical, 3)
             .frame(minWidth: 24)
             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .accessibilityLabel(PichiLocalization.format("Shortcut %@", shortcut))
+            .accessibilityLabel(AppLocalization.format("Shortcut %@", shortcut))
     }
 
     private func builtInStyleCard(
@@ -1214,7 +1214,7 @@ extension AIEnhancementSettingsView {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
-                            Text(PichiLocalization.text(title))
+                            Text(AppLocalization.text(title))
                                 .font(self.theme.typography.sectionTitle)
                                 .foregroundStyle(self.theme.palette.primaryText)
                             if let shortcut = assignments?.shortcutDisplay {
@@ -1222,7 +1222,7 @@ extension AIEnhancementSettingsView {
                             }
                         }
                         .frame(minHeight: 22)
-                        Text(PichiLocalization.text(description))
+                        Text(AppLocalization.text(description))
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.secondaryText)
                         Text(configuration)
@@ -1234,7 +1234,7 @@ extension AIEnhancementSettingsView {
                 .frame(maxHeight: .infinity, alignment: .top)
                 Spacer(minLength: 0)
                 if let action {
-                    Button(PichiLocalization.text(action.title), action: action.perform)
+                    Button(AppLocalization.text(action.title), action: action.perform)
                         .fluidGlassAction()
                         .fixedSize()
                         .disabled(!isEnabled)
@@ -1246,9 +1246,9 @@ extension AIEnhancementSettingsView {
 
     private func styleConfigurationSummary(_ assignments: PromptCardAssignments) -> String {
         guard let picker = assignments.modelPicker, !picker.providerName.isEmpty else {
-            return PichiLocalization.text("External provider required")
+            return AppLocalization.text("External provider required")
         }
-        guard assignments.isReady else { return PichiLocalization.format("%@ · Setup required", picker.providerName) }
+        guard assignments.isReady else { return AppLocalization.format("%@ · Setup required", picker.providerName) }
         return "\(picker.providerName) · \(ModelDisplayName.forID(picker.selectedModel))"
     }
 
@@ -1300,7 +1300,7 @@ extension AIEnhancementSettingsView {
                 Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                     .font(.fluidSystem(size: 17))
                     .foregroundStyle(isSelected ? tone : self.theme.palette.secondaryText)
-                Text(PichiLocalization.text(title))
+                Text(AppLocalization.text(title))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(isHovering ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
             }
@@ -1321,7 +1321,7 @@ extension AIEnhancementSettingsView {
                 .foregroundStyle(self.theme.palette.accentText)
                 .frame(width: 18, height: 18)
 
-            Text(PichiLocalization.text(
+            Text(AppLocalization.text(
                 mode.normalized == .dictate
                     ? "No default enhancement. Add app overrides to use prompts in selected apps."
                     : "Default edit stays built-in. App overrides can use custom prompts."
@@ -1376,7 +1376,7 @@ extension AIEnhancementSettingsView {
                             Divider()
                             EditModeScreenContextSettings(settings: self.settings)
                         } else {
-                            Text(PichiLocalization.text("Choose an AI provider to use Edit Mode."))
+                            Text(AppLocalization.text("Choose an AI provider to use Edit Mode."))
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.warning)
                         }
@@ -1438,7 +1438,7 @@ extension AIEnhancementSettingsView {
     }
 
     private func editModeRunsOnTitle(providers: [AIEnhancementSettingsViewModel.ProviderItemData]) -> String {
-        providers.first(where: { $0.id == self.editModeSelectedProviderID })?.name ?? PichiLocalization.text("Choose provider")
+        providers.first(where: { $0.id == self.editModeSelectedProviderID })?.name ?? AppLocalization.text("Choose provider")
     }
 
     private var editModeRunsOnBinding: Binding<String> {
@@ -1565,7 +1565,7 @@ extension AIEnhancementSettingsView {
                         if !modeProfiles.isEmpty {
                             Divider()
                             ForEach(modeProfiles) { profile in
-                                Button(profile.name.isEmpty ? PichiLocalization.text("Untitled Prompt") : profile.name) {
+                                Button(profile.name.isEmpty ? AppLocalization.text("Untitled Prompt") : profile.name) {
                                     self.viewModel.setPromptID(profile.id, for: binding)
                                 }
                             }
@@ -1737,9 +1737,9 @@ extension AIEnhancementSettingsView {
     private func friendlyModeName(_ mode: SettingsStore.PromptMode) -> String {
         switch mode.normalized {
         case .dictate:
-            return PichiLocalization.text("Dictate")
+            return AppLocalization.text("Dictate")
         case .edit, .write, .rewrite:
-            return PichiLocalization.text("Edit Text")
+            return AppLocalization.text("Edit Text")
         }
     }
 
@@ -1751,9 +1751,9 @@ extension AIEnhancementSettingsView {
                         VStack(alignment: .leading, spacing: 2) {
                             Text({
                                 switch mode {
-                                case let .defaultPrompt(promptMode): return PichiLocalization.format("Default %@ Prompt", self.friendlyModeName(promptMode))
-                                case let .newPrompt(prefillMode): return PichiLocalization.format("New %@ Prompt", self.friendlyModeName(prefillMode))
-                                case .edit: return PichiLocalization.text("Edit Prompt")
+                                case let .defaultPrompt(promptMode): return AppLocalization.format("Default %@ Prompt", self.friendlyModeName(promptMode))
+                                case let .newPrompt(prefillMode): return AppLocalization.format("New %@ Prompt", self.friendlyModeName(prefillMode))
+                                case .edit: return AppLocalization.text("Edit Prompt")
                                 case .privateAI: return PrivateAIProviderFeature.displayName
                                 }
                             }())

@@ -16,7 +16,7 @@ final class SettingsStore: ObservableObject {
 
 // The appearance observer is real; this icon dependency never touches an app
 // bundle, installed brand state or application icon in nonactivating tests.
-@MainActor enum PichiBrandMark {
+@MainActor enum BrandMarkView {
     static var appIcon: NSImage { NSImage(size: NSSize(width: 16, height: 16)) }
 }
 

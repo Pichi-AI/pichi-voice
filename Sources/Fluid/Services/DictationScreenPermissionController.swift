@@ -92,7 +92,7 @@ final class DictationScreenPermissionController: ObservableObject {
         let sessionID = UUID()
         self.guideSessionID = sessionID
         self.guideRequestID = self.guide.present(
-            instruction: PichiLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName),
+            instruction: AppLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName),
             settingsPaneURL: url,
             isGranted: self.check,
             onGranted: { [weak self] in

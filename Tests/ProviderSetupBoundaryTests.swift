@@ -1,5 +1,5 @@
 import Foundation
-enum PichiLocalization { static func text(_ key: String) -> String { key }; static func format(_ key: String, _ value: Int64) -> String { key } }
+enum AppLocalization { static func text(_ key: String) -> String { key }; static func format(_ key: String, _ value: Int64) -> String { key } }
 enum KeychainService { enum Readiness { case pending, loaded, unavailable } }
 
 // Compile the production draft/save adapter against isolated settings and Keychain doubles.

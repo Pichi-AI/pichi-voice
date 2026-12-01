@@ -24,7 +24,7 @@ nonisolated enum FluidServeSelfCheck {
         do {
             try process.run()
         } catch {
-            return .failed(PichiLocalization.format("The meeting reader could not start: %@", error.localizedDescription))
+            return .failed(AppLocalization.format("The meeting reader could not start: %@", error.localizedDescription))
         }
         guard finished.wait(timeout: .now() + timeout) == .success else {
             process.terminate()
@@ -32,11 +32,11 @@ nonisolated enum FluidServeSelfCheck {
                 kill(process.processIdentifier, SIGKILL)
             }
             process.waitUntilExit()
-            return .failed(PichiLocalization.text("The meeting reader did not answer in time."))
+            return .failed(AppLocalization.text("The meeting reader did not answer in time."))
         }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         guard process.terminationStatus == 0 else {
-            return .failed(PichiLocalization.format("The meeting reader stopped with code %d.", process.terminationStatus))
+            return .failed(AppLocalization.format("The meeting reader stopped with code %d.", process.terminationStatus))
         }
         return self.outcome(fromStatusJSON: data)
     }

@@ -275,7 +275,7 @@ extension EnvironmentValues {
 
 // The source-extracted captions use their actual unmodified shared font call.
 // Compiled String Catalogs and volatile process language drive both localization
-// paths: explicit PichiLocalization lookup and SwiftUI Text's locale lookup.
+// paths: explicit AppLocalization lookup and SwiftUI Text's locale lookup.
 enum OverlaySliderCaptionTests {
     private static func pixels(_ image: CGImage) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
@@ -312,11 +312,11 @@ enum OverlaySliderCaptionTests {
             var domain = previous
             domain[PichiInterfaceLanguage.defaultsKey] = language
             UserDefaults.standard.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
-            precondition(PichiLocalization.language.rawValue == language, "Process language must drive actual explicit catalog calls")
+            precondition(AppLocalization.language.rawValue == language, "Process language must drive actual explicit catalog calls")
             let locale = Locale(identifier: language)
             let strings = ProductionOverlayCaptionMetadata.expected[language]!
-            precondition(PichiLocalization.text("scale.more", defaultValue: "More") == strings[0])
-            precondition(PichiLocalization.text("Less") == strings[1])
+            precondition(AppLocalization.text("scale.more", defaultValue: "More") == strings[0])
+            precondition(AppLocalization.text("Less") == strings[1])
             for scheme: ColorScheme in [.light, .dark] {
                 let theme = AppTheme.adaptive(accent: .purple, colorScheme: scheme, package: package)
                 for index in 0..<4 {

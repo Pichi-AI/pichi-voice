@@ -274,11 +274,11 @@ final class MeetingDetectionPromptController: ObservableObject {
         self.cancelSuppressionRetry()
         self.request = request
         let resolved = NSWorkspace.shared.urlForApplication(withBundleIdentifier: request.bundleIdentifier)
-        self.appIcon = PichiBrandMark.appIcon
+        self.appIcon = BrandMarkView.appIcon
         let appName = resolved.flatMap {
             FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "")
-        } ?? PichiLocalization.text("Meeting")
-        self.appDisplayName = request.serviceName.map { PichiLocalization.format("%@ · in %@", $0, appName) } ?? appName
+        } ?? AppLocalization.text("Meeting")
+        self.appDisplayName = request.serviceName.map { AppLocalization.format("%@ · in %@", $0, appName) } ?? appName
 
         let panel = self.panelOrCreate()
         self.placeAtDefaultPosition(panel)
@@ -294,7 +294,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         }
         DebugLogger.shared.log("prompt-shown bundle=\(request.bundleIdentifier)", source: "MeetingAutoDetector")
         AccessibilityNotification.Announcement(
-            PichiLocalization.format("Record this meeting? %@. Nothing is recording yet.", self.appDisplayName)
+            AppLocalization.format("Record this meeting? %@. Nothing is recording yet.", self.appDisplayName)
         ).post()
 
         self.clearAutoDismiss()
@@ -530,9 +530,9 @@ final class MeetingDetectionPromptController: ObservableObject {
 
     static func startErrorMessage(from error: Error, appDisplayName: String) -> String {
         if case MeetingCaptureError.applicationUnavailable = error {
-            return PichiLocalization.format("%@ is no longer available to record.", appDisplayName)
+            return AppLocalization.format("%@ is no longer available to record.", appDisplayName)
         }
-        return (error as? LocalizedError)?.errorDescription.map(PichiLocalization.text) ?? PichiLocalization.text("Can't start recording right now.")
+        return (error as? LocalizedError)?.errorDescription.map(AppLocalization.text) ?? AppLocalization.text("Can't start recording right now.")
     }
 
     static func suppressionReason(
@@ -629,7 +629,7 @@ private struct MeetingDetectionPromptContent: View {
             .fluidGlassAction(circular: true, quiet: true)
             .disabled(self.controller.isStarting)
             .help("Dismiss")
-            .accessibilityLabel(PichiLocalization.text("Dismiss"))
+            .accessibilityLabel(AppLocalization.text("Dismiss"))
             if let icon = self.controller.appIcon {
                 Image(nsImage: icon)
                     .resizable()
@@ -649,14 +649,14 @@ private struct MeetingDetectionPromptContent: View {
                 if let error = self.controller.startErrorMessage {
                     Text(error).foregroundStyle(self.theme.palette.warning).help(error)
                 } else {
-                    Text(self.controller.isStarting ? PichiLocalization.text("Starting…") : self.controller.appDisplayName)
+                    Text(self.controller.isStarting ? AppLocalization.text("Starting…") : self.controller.appDisplayName)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
             }
             .font(self.theme.typography.caption)
             .lineLimit(1)
             Spacer(minLength: 0)
-            FluidSplitAction(title: self.controller.request?.cta == .setup ? PichiLocalization.text("Set up") : PichiLocalization.text("Record")) {
+            FluidSplitAction(title: self.controller.request?.cta == .setup ? AppLocalization.text("Set up") : AppLocalization.text("Record")) {
                 self.controller.startTapped()
             } options: {
                 Button("Don’t show again") { self.controller.dontShowAgainTapped() }
@@ -689,7 +689,7 @@ private struct MeetingDetectionPromptContent: View {
             if hovering { self.controller.pauseAutoDismiss() } else { self.controller.resumeAutoDismiss() }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(PichiLocalization.format("Record this meeting? %@. Nothing is recording yet. Record, or dismiss.", self.controller.appDisplayName))
+        .accessibilityLabel(AppLocalization.format("Record this meeting? %@. Nothing is recording yet. Record, or dismiss.", self.controller.appDisplayName))
     }
 }
 
@@ -824,7 +824,7 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
         let content = AnyView(
             AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
                 MeetingStillRecordingNudgeContent(controller: self)
-                    .environment(\.locale, PichiLocalization.locale)
+                    .environment(\.locale, AppLocalization.locale)
             }
         )
         let panel = MeetingFloatingPanelFactory.make(size: Self.panelSize, resizable: false, content: content, allowsKeyboardFocus: true)
@@ -856,7 +856,7 @@ private struct MeetingStillRecordingNudgeContent: View {
             Button { self.controller.dismiss(presentationID: presentationID) } label: { Image(systemName: "xmark") }
                 .fluidGlassAction(circular: true, quiet: true)
                 .help("Keep recording")
-                .accessibilityLabel(PichiLocalization.text("Keep recording"))
+                .accessibilityLabel(AppLocalization.text("Keep recording"))
             Image(systemName: "clock.badge.exclamationmark")
                 .foregroundStyle(self.theme.palette.warning)
                 .frame(width: 32, height: 32)
@@ -864,7 +864,7 @@ private struct MeetingStillRecordingNudgeContent: View {
                 Text("Meeting ended")
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(self.theme.palette.primaryText)
-                Text(PichiLocalization.format("Stopping in %llds", Int64(self.controller.secondsRemaining)))
+                Text(AppLocalization.format("Stopping in %llds", Int64(self.controller.secondsRemaining)))
                     .font(self.theme.typography.caption)
                     .monospacedDigit()
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -897,6 +897,6 @@ private struct MeetingStillRecordingNudgeContent: View {
         }
         .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 6)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(PichiLocalization.format("Meeting ended. Stopping and transcribing in %lld seconds.", Int64(self.controller.secondsRemaining)))
+        .accessibilityLabel(AppLocalization.format("Meeting ended. Stopping and transcribing in %lld seconds.", Int64(self.controller.secondsRemaining)))
     }
 }

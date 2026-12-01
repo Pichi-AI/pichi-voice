@@ -12,7 +12,7 @@ import SwiftUI
     var customAccentColorHex: String? = nil
     var accentColor: Color { Color(hex: AppBrand.profile.accentLight)! }
 }
-@MainActor enum PichiBrandMark {
+@MainActor enum BrandMarkView {
     static var appIcon: NSImage { NSImage(size: NSSize(width: 16, height: 16)) }
 }
 

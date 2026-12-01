@@ -10,13 +10,13 @@ nonisolated enum MeetingASRPreparationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidActivityLease:
-            return PichiLocalization.text("The meeting no longer holds the exclusive audio activity lease.")
+            return AppLocalization.text("The meeting no longer holds the exclusive audio activity lease.")
         case .userModelDownloadInProgress:
-            return PichiLocalization.text("Wait for the active voice model download to finish.")
+            return AppLocalization.text("Wait for the active voice model download to finish.")
         case .preparationInProgress:
-            return PichiLocalization.text("Meeting transcription preparation is already in progress.")
+            return AppLocalization.text("Meeting transcription preparation is already in progress.")
         case .invalidPreparedProvider:
-            return PichiLocalization.text("The prepared transcription resource is unavailable or does not match this meeting.")
+            return AppLocalization.text("The prepared transcription resource is unavailable or does not match this meeting.")
         }
     }
 }

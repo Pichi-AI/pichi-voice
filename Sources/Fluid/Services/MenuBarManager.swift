@@ -145,7 +145,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 self.hostedWindow?.title = AppBrand.appName
             }
             .store(in: &self.cancellables)
-        NotificationCenter.default.publisher(for: PichiLocalization.languageChanged)
+        NotificationCenter.default.publisher(for: AppLocalization.languageChanged)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -1025,7 +1025,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         // The template icon is identical in every state. Assigning a fresh
         // NSImage on each recording change forced a status item redraw plus a
         // WindowServer fence (about 200 ms measured) on every start and stop.
-        if let image = PichiBrandMark.menuBarIcon {
+        if let image = BrandMarkView.menuBarIcon {
             switch self.meetingMenuPresentation.activity {
             case .recording, .stopping:
                 statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .recording)
@@ -1044,7 +1044,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             case .interrupted, .failed:
                 statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .interrupted)
                 let status = self.meetingMenuPresentation.attentionStatus ?? "Meeting needs attention"
-                statusItem.button?.setAccessibilityLabel(PichiLocalization.format("%@, %@", AppBrand.appName, PichiLocalization.text(status)))
+                statusItem.button?.setAccessibilityLabel(AppLocalization.format("%@, %@", AppBrand.appName, AppLocalization.text(status)))
             case .inactive:
                 image.isTemplate = true
                 statusItem.button?.image = image
@@ -1108,7 +1108,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         menu.removeAllItems()
 
         let startMeetingItem = NSMenuItem(
-            title: PichiLocalization.text("Start Meeting Recording"),
+            title: AppLocalization.text("Start Meeting Recording"),
             action: #selector(startMeetingRecording),
             keyEquivalent: ""
         )
@@ -1117,7 +1117,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.startMeetingRecordingMenuItem = startMeetingItem
 
         let stopMeetingItem = NSMenuItem(
-            title: PichiLocalization.text("Stop Meeting Recording"),
+            title: AppLocalization.text("Stop Meeting Recording"),
             action: #selector(stopMeetingRecording),
             keyEquivalent: ""
         )
@@ -1151,7 +1151,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         }
 
         let copyLastTranscriptItem = NSMenuItem(
-            title: PichiLocalization.text("Copy Last Transcript"),
+            title: AppLocalization.text("Copy Last Transcript"),
             action: #selector(copyLastTranscript(_:)),
             keyEquivalent: ""
         )
@@ -1167,21 +1167,21 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         menu.addItem(openItem)
 
         // Preferences
-        let preferencesItem = NSMenuItem(title: PichiLocalization.text("Settings..."), action: #selector(openPreferences), keyEquivalent: ",")
+        let preferencesItem = NSMenuItem(title: AppLocalization.text("Settings..."), action: #selector(openPreferences), keyEquivalent: ",")
         preferencesItem.target = self
         preferencesItem.keyEquivalentModifierMask = [.command]
         menu.addItem(preferencesItem)
 
         let customDictionaryItem = NSMenuItem(
-            title: PichiLocalization.text("Custom Dictionary"),
+            title: AppLocalization.text("Custom Dictionary"),
             action: #selector(openCustomDictionary),
             keyEquivalent: ""
         )
         customDictionaryItem.target = self
         menu.addItem(customDictionaryItem)
 
-        let microphoneSubmenu = NSMenu(title: PichiLocalization.text("Microphone"))
-        let microphoneMenuItem = NSMenuItem(title: PichiLocalization.text("Microphone"), action: nil, keyEquivalent: "")
+        let microphoneSubmenu = NSMenu(title: AppLocalization.text("Microphone"))
+        let microphoneMenuItem = NSMenuItem(title: AppLocalization.text("Microphone"), action: nil, keyEquivalent: "")
         microphoneMenuItem.submenu = microphoneSubmenu
         menu.addItem(microphoneMenuItem)
         self.microphoneMenuItem = microphoneMenuItem
@@ -1189,7 +1189,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
         // Check for Updates
         let updateItem = NSMenuItem(
-            title: PichiLocalization.text("Check for Updates..."),
+            title: AppLocalization.text("Check for Updates..."),
             action: #selector(checkForUpdates(_:)),
             keyEquivalent: ""
         )
@@ -1199,7 +1199,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let rollbackMenuItem = NSMenuItem(
-            title: PichiLocalization.text("Rollback to Previous Version..."),
+            title: AppLocalization.text("Rollback to Previous Version..."),
             action: #selector(rollbackToPreviousVersion(_:)),
             keyEquivalent: ""
         )
@@ -1251,9 +1251,9 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .interrupted, .failed:
             self.meetingMenuPresentation.attentionStatus ?? "Meeting Needs Attention"
         case .inactive, .completed:
-            PichiLocalization.text(self.isRecording ? "Recording..." : "Ready to Record") + hotkeyInfo
+            AppLocalization.text(self.isRecording ? "Recording..." : "Ready to Record") + hotkeyInfo
         }
-        self.statusMenuItem?.title = PichiLocalization.text(statusTitle)
+        self.statusMenuItem?.title = AppLocalization.text(statusTitle)
         self.copyLastTranscriptMenuItem?.isEnabled = self.canCopyLastTranscript
         self.microphoneMenuItem?.isEnabled = true
 
@@ -1283,14 +1283,14 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.startMeetingRecordingMenuItem?.isEnabled = self.canStartMeetingRecording &&
             !self.meetingStartRequested && self.meetingCoordinator != nil
         self.startMeetingRecordingMenuItem?.title = self.meetingStartRequested
-            ? PichiLocalization.text("Starting Meeting Recording…") : PichiLocalization.text("Start Meeting Recording")
+            ? AppLocalization.text("Starting Meeting Recording…") : AppLocalization.text("Start Meeting Recording")
         self.stopMeetingRecordingMenuItem?.isHidden = !isRecording && !isStopping
         self.stopMeetingRecordingMenuItem?.isEnabled = isRecording &&
             !self.meetingStopRequested &&
             self.stopMeetingRecordingHandler != nil
         self.stopMeetingRecordingMenuItem?.title = isStopping
-            ? PichiLocalization.text("Stopping Meeting Recording…")
-            : PichiLocalization.text("Stop Meeting Recording")
+            ? AppLocalization.text("Stopping Meeting Recording…")
+            : AppLocalization.text("Stop Meeting Recording")
         self.meetingStatusMenuItem?.isHidden = !hasMeetingStatus || activity == .completed
         self.openMeetingTranscriptionMenuItem?.isHidden = !hasMeetingStatus
         self.meetingMenuSeparator?.isHidden = false
@@ -1299,31 +1299,31 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .inactive:
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .preparing:
-            self.meetingStatusMenuItem?.title = PichiLocalization.text("Starting meeting recording…")
+            self.meetingStatusMenuItem?.title = AppLocalization.text("Starting meeting recording…")
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .recording:
-            let source = self.meetingMenuPresentation.sourceName ?? PichiLocalization.text("Meeting")
+            let source = self.meetingMenuPresentation.sourceName ?? AppLocalization.text("Meeting")
             let elapsed = self.meetingMenuPresentation.startedAt.map { Self.elapsedText(now.timeIntervalSince($0)) } ?? "0:00"
-            self.meetingStatusMenuItem?.title = PichiLocalization.format("Recording %@ · %@", source, elapsed)
+            self.meetingStatusMenuItem?.title = AppLocalization.format("Recording %@ · %@", source, elapsed)
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .stopping:
-            self.meetingStatusMenuItem?.title = PichiLocalization.text("Finalizing meeting audio…")
+            self.meetingStatusMenuItem?.title = AppLocalization.text("Finalizing meeting audio…")
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .processing:
-            self.meetingStatusMenuItem?.title = PichiLocalization.text("Transcribing meeting…")
+            self.meetingStatusMenuItem?.title = AppLocalization.text("Transcribing meeting…")
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .interrupted:
-            self.meetingStatusMenuItem?.title = PichiLocalization.text(self.meetingMenuPresentation.attentionStatus ?? "Recording interrupted")
+            self.meetingStatusMenuItem?.title = AppLocalization.text(self.meetingMenuPresentation.attentionStatus ?? "Recording interrupted")
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .failed:
-            self.meetingStatusMenuItem?.title = PichiLocalization.text(self.meetingMenuPresentation.attentionStatus ?? "Meeting setup failed")
+            self.meetingStatusMenuItem?.title = AppLocalization.text(self.meetingMenuPresentation.attentionStatus ?? "Meeting setup failed")
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .completed:
-            self.openMeetingTranscriptionMenuItem?.title = PichiLocalization.text("Open Latest Meeting Transcript")
+            self.openMeetingTranscriptionMenuItem?.title = AppLocalization.text("Open Latest Meeting Transcript")
         }
         if let error = self.meetingStartError {
             self.meetingStatusMenuItem?.isHidden = false
-            self.meetingStatusMenuItem?.title = PichiLocalization.format("Could not start: %@", error)
+            self.meetingStatusMenuItem?.title = AppLocalization.format("Could not start: %@", error)
             self.meetingStatusMenuItem?.toolTip = error
         } else {
             self.meetingStatusMenuItem?.toolTip = nil
@@ -1353,7 +1353,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         guard let submenu = self.microphoneSubmenu else { return }
 
         submenu.removeAllItems()
-        let loadingItem = NSMenuItem(title: PichiLocalization.text("Loading..."), action: nil, keyEquivalent: "")
+        let loadingItem = NSMenuItem(title: AppLocalization.text("Loading..."), action: nil, keyEquivalent: "")
         loadingItem.isEnabled = false
         submenu.addItem(loadingItem)
 
@@ -1377,7 +1377,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         submenu.removeAllItems()
 
         guard !inputDevices.isEmpty else {
-            let emptyItem = NSMenuItem(title: PichiLocalization.text("No microphones found"), action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: AppLocalization.text("No microphones found"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
             return
@@ -1390,7 +1390,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         )?.uid
 
         guard SettingsStore.shared.microphonePriority.isEmpty == false else {
-            let emptyItem = NSMenuItem(title: PichiLocalization.text("No microphones in priority"), action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: AppLocalization.text("No microphones in priority"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
             return
@@ -1405,7 +1405,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                   microphonePreferenceCoordinator.isInputDeviceAvailable(device)
             else {
                 let item = NSMenuItem(
-                    title: PichiLocalization.format("%lld. %@ (Unavailable)", index + 1, entry.name),
+                    title: AppLocalization.format("%lld. %@ (Unavailable)", index + 1, entry.name),
                     action: nil,
                     keyEquivalent: ""
                 )
@@ -1424,7 +1424,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
         if self.isRecording {
             submenu.addItem(.separator())
-            let recordingItem = NSMenuItem(title: PichiLocalization.text("Unavailable while recording"), action: nil, keyEquivalent: "")
+            let recordingItem = NSMenuItem(title: AppLocalization.text("Unavailable while recording"), action: nil, keyEquivalent: "")
             recordingItem.isEnabled = false
             submenu.addItem(recordingItem)
         }
@@ -1465,11 +1465,11 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let availableVersion = SimpleUpdater.shared.latestRollbackVersion() ?? ""
         guard !availableVersion.isEmpty else {
             let msg = NSAlert()
-            msg.messageText = PichiLocalization.text("No rollback backup found")
-            msg.informativeText = PichiLocalization.text("No previous version backup is available on this device.")
+            msg.messageText = AppLocalization.text("No rollback backup found")
+            msg.informativeText = AppLocalization.text("No previous version backup is available on this device.")
             msg.alertStyle = .informational
-            msg.addButton(withTitle: PichiLocalization.text("Get Previous Builds"))
-            msg.addButton(withTitle: PichiLocalization.text("Cancel"))
+            msg.addButton(withTitle: AppLocalization.text("Get Previous Builds"))
+            msg.addButton(withTitle: AppLocalization.text("Cancel"))
             if msg.runModal() == .alertFirstButtonReturn {
                 self.openPreviousBuildPicker()
             }
@@ -1477,11 +1477,11 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         }
 
         let confirm = NSAlert()
-        confirm.messageText = PichiLocalization.format("Rollback to %@?", availableVersion)
+        confirm.messageText = AppLocalization.format("Rollback to %@?", availableVersion)
         confirm.informativeText = AppBrand.text("This will restore the backup and relaunch FluidVoice.")
         confirm.alertStyle = .warning
-        confirm.addButton(withTitle: PichiLocalization.text("Rollback"))
-        confirm.addButton(withTitle: PichiLocalization.text("Cancel"))
+        confirm.addButton(withTitle: AppLocalization.text("Rollback"))
+        confirm.addButton(withTitle: AppLocalization.text("Cancel"))
 
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
@@ -1489,21 +1489,21 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             do {
                 try await SimpleUpdater.shared.rollbackToLatestBackup()
                 let success = NSAlert()
-                success.messageText = PichiLocalization.text("Rollback Successful")
+                success.messageText = AppLocalization.text("Rollback Successful")
                 success.informativeText = AppBrand.format("Rolled back to %@. FluidVoice will relaunch shortly.", availableVersion)
                 success.alertStyle = .informational
-                success.addButton(withTitle: PichiLocalization.text("Report Bug"))
-                success.addButton(withTitle: PichiLocalization.text("OK"))
+                success.addButton(withTitle: AppLocalization.text("Report Bug"))
+                success.addButton(withTitle: AppLocalization.text("OK"))
                 let response = success.runModal()
                 if response == .alertFirstButtonReturn {
                     self.openIssueReportingPage()
                 }
             } catch {
                 let fail = NSAlert()
-                fail.messageText = PichiLocalization.text("Rollback Failed")
+                fail.messageText = AppLocalization.text("Rollback Failed")
                 fail.informativeText = error.localizedDescription
                 fail.alertStyle = .critical
-                fail.addButton(withTitle: PichiLocalization.text("OK"))
+                fail.addButton(withTitle: AppLocalization.text("OK"))
                 fail.runModal()
             }
         }
@@ -1537,15 +1537,15 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         }
 
         let picker = NSAlert()
-        picker.messageText = PichiLocalization.text("Download Previous Build")
-        picker.informativeText = PichiLocalization.text("Choose one of the latest release builds to install manually.")
+        picker.messageText = AppLocalization.text("Download Previous Build")
+        picker.informativeText = AppLocalization.text("Choose one of the latest release builds to install manually.")
         picker.alertStyle = .informational
 
         for option in options {
             picker.addButton(withTitle: option.version)
         }
-        picker.addButton(withTitle: PichiLocalization.text("All Releases"))
-        picker.addButton(withTitle: PichiLocalization.text("Cancel"))
+        picker.addButton(withTitle: AppLocalization.text("All Releases"))
+        picker.addButton(withTitle: AppLocalization.text("Cancel"))
 
         let response = picker.runModal()
         let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
@@ -1763,7 +1763,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 ContentView()
                     .environmentObject(self)
                     .environmentObject(AppServices.shared)
-                    .environment(\.locale, PichiLocalization.locale)
+                    .environment(\.locale, AppLocalization.locale)
             }
         }
 

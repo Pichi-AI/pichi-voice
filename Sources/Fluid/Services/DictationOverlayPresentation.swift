@@ -8,7 +8,7 @@ nonisolated struct DictationOverlayPresentation: Equatable, Sendable {
     var hasAppOverride: Bool
     var shortLabel: String? = nil
 
-    static var pending: Self { Self(label: PichiLocalization.text("Dictation"), builtInLabel: nil, hasAppOverride: false) }
+    static var pending: Self { Self(label: AppLocalization.text("Dictation"), builtInLabel: nil, hasAppOverride: false) }
 
     func selectorLabel(stoppedLabel: String?) -> String {
         stoppedLabel ?? self.shortLabel ?? self.builtInLabel ?? self.label
@@ -26,9 +26,9 @@ nonisolated struct DictationOverlayPresentationInput: Equatable, Sendable {
         func resolve(verifiedModelID: String?, modelName: (String) -> String) -> DictationOverlayPresentation {
             let modelID = self.usesSelectedPrivateModel ? (verifiedModelID ?? "") : self.modelID
             let model = modelName(modelID)
-            let displayName = self.builtInLabel.map { PichiLocalization.text($0) } ?? self.name
+            let displayName = self.builtInLabel.map { AppLocalization.text($0) } ?? self.name
             return DictationOverlayPresentation(
-                label: model.isEmpty ? PichiLocalization.text("Basic") : "\(displayName) · \(model)",
+                label: model.isEmpty ? AppLocalization.text("Basic") : "\(displayName) · \(model)",
                 builtInLabel: self.builtInLabel,
                 hasAppOverride: self.hasAppOverride,
                 shortLabel: model.isEmpty ? "Basic" : self.name

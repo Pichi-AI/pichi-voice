@@ -29,22 +29,22 @@ struct MeetingOwnerVoiceSettingsContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             if self.layout == .settings {
-                Label(PichiLocalization.text(self.model.hasProfile ? "Your voice is saved" : "Your voice is not set up"),
+                Label(AppLocalization.text(self.model.hasProfile ? "Your voice is saved" : "Your voice is not set up"),
                       systemImage: self.model.hasProfile ? "person.crop.circle.badge.checkmark" : "person.wave.2")
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(self.model.hasProfile ? self.theme.palette.success : self.theme.palette.primaryText)
                     .accessibilityIdentifier("ownerVoice.status")
-                Text(PichiLocalization.text("Set up your voice so matching speech is labelled You in future meetings. The voice profile stays on this device."))
+                Text(AppLocalization.text("Set up your voice so matching speech is labelled You in future meetings. The voice profile stays on this device."))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             if self.layout == .setup || self.model.phase == .recording || self.model.phase == .ready || !self.model.hasProfile {
                 if self.model.phase == .idle && !self.model.hasProfile {
-                    Text(PichiLocalization.text("Read aloud at a natural pace for 15 to 20 seconds. The audio stays in memory; after checking, only your voice profile is saved on this device."))
+                    Text(AppLocalization.text("Read aloud at a natural pace for 15 to 20 seconds. The audio stays in memory; after checking, only your voice profile is saved on this device."))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
-                Text(PichiLocalization.text("Today I am setting up my voice for meeting transcripts. I speak at a natural pace and keep the microphone at a comfortable distance. This sample helps the app distinguish my voice from other people. I can remove my voice profile in Settings at any time."))
+                Text(AppLocalization.text("Today I am setting up my voice for meeting transcripts. I speak at a natural pace and keep the microphone at a comfortable distance. This sample helps the app distinguish my voice from other people. I can remove my voice profile in Settings at any time."))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -60,18 +60,18 @@ struct MeetingOwnerVoiceSettingsContent: View {
                         isAnimating: true, isIdleWaveEnabled: false)
                         .frame(width: 45, height: 26).accessibilityHidden(true)
                     ProgressView(value: self.model.seconds, total: MeetingOwnerVoiceEnrollmentCapture.maximumSeconds)
-                        .accessibilityLabel(PichiLocalization.text("Voice sample duration"))
+                        .accessibilityLabel(AppLocalization.text("Voice sample duration"))
                 }
                 Text(Duration.seconds(self.model.seconds).formatted(.time(pattern: .minuteSecond)))
                     .font(self.theme.typography.caption).monospacedDigit()
                     .accessibilityIdentifier("ownerVoice.duration")
             } else if self.model.phase == .preparing || self.model.phase == .checking || self.model.phase == .saving {
-                ProgressView(PichiLocalization.text(self.model.phase == .checking ? "Checking voice sample…" : self.model.phase == .saving ? "Saving…" : "Preparing microphone…"))
+                ProgressView(AppLocalization.text(self.model.phase == .checking ? "Checking voice sample…" : self.model.phase == .saving ? "Saving…" : "Preparing microphone…"))
             } else if self.model.phase == .ready {
-                Label(PichiLocalization.text("Voice sample is ready. Save to use it in future meetings."), systemImage: "checkmark.circle")
+                Label(AppLocalization.text("Voice sample is ready. Save to use it in future meetings."), systemImage: "checkmark.circle")
                     .font(self.theme.typography.bodySmall)
             } else if self.layout == .setup && self.model.hasProfile {
-                Label(PichiLocalization.text("Your voice is saved"), systemImage: "checkmark.circle.fill")
+                Label(AppLocalization.text("Your voice is saved"), systemImage: "checkmark.circle.fill")
                     .font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.success)
                     .accessibilityIdentifier("ownerVoice.status")
             }
@@ -115,36 +115,36 @@ struct MeetingOwnerVoiceSettingsContent: View {
             // Once the sample is long enough, finishing becomes the clear next step.
             if self.model.seconds >= MeetingOwnerVoiceEnrollmentCapture.recommendedSeconds {
                 Button { self.model.finishRecording() } label: {
-                    self.prominent(Text(PichiLocalization.text("Done")))
+                    self.prominent(Text(AppLocalization.text("Done")))
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("ownerVoice.stop")
             } else {
-                Button(PichiLocalization.text("Stop")) { self.model.finishRecording() }
+                Button(AppLocalization.text("Stop")) { self.model.finishRecording() }
                     .accessibilityIdentifier("ownerVoice.stop")
             }
-            Button(PichiLocalization.text("Cancel")) { self.model.cancel() }
+            Button(AppLocalization.text("Cancel")) { self.model.cancel() }
                 .accessibilityIdentifier("ownerVoice.cancel")
         } else if self.model.isBusy {
-            Button(PichiLocalization.text("Cancel")) { self.model.cancel() }
+            Button(AppLocalization.text("Cancel")) { self.model.cancel() }
                 .accessibilityIdentifier("ownerVoice.cancel")
         } else {
-            Button(PichiLocalization.text(self.model.phase == .ready || self.model.hasProfile ? "Record again" : "Set up my voice")) {
+            Button(AppLocalization.text(self.model.phase == .ready || self.model.hasProfile ? "Record again" : "Set up my voice")) {
                 self.model.start(microphone: self.microphone)
             }.accessibilityIdentifier("ownerVoice.start")
             if self.model.phase == .ready {
                 Button { self.model.save() } label: {
-                    self.prominent(Text(PichiLocalization.text("Save")))
+                    self.prominent(Text(AppLocalization.text("Save")))
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("ownerVoice.save")
-                Button(PichiLocalization.text("Cancel")) { self.model.discardDraft() }
+                Button(AppLocalization.text("Cancel")) { self.model.discardDraft() }
                     .accessibilityIdentifier("ownerVoice.cancel")
             }
             if self.model.hasProfile {
-                Button(PichiLocalization.text("Delete voice profile"), role: .destructive) { self.model.showDeleteConfirmation = true }
+                Button(AppLocalization.text("Delete voice profile"), role: .destructive) { self.model.showDeleteConfirmation = true }
                     .accessibilityIdentifier("ownerVoice.delete")
-                    .confirmationDialog(PichiLocalization.text("Delete your voice profile?"), isPresented: self.$model.showDeleteConfirmation, titleVisibility: .visible) {
-                        Button(PichiLocalization.text("Delete"), role: .destructive) { self.model.delete() }
-                        Button(PichiLocalization.text("Cancel"), role: .cancel) {}
+                    .confirmationDialog(AppLocalization.text("Delete your voice profile?"), isPresented: self.$model.showDeleteConfirmation, titleVisibility: .visible) {
+                        Button(AppLocalization.text("Delete"), role: .destructive) { self.model.delete() }
+                        Button(AppLocalization.text("Cancel"), role: .cancel) {}
                     } message: {
-                        Text(PichiLocalization.text("Future meetings will use participant labels until you set up your voice again. Existing transcripts are unchanged."))
+                        Text(AppLocalization.text("Future meetings will use participant labels until you set up your voice again. Existing transcripts are unchanged."))
                     }
             }
         }
@@ -331,31 +331,31 @@ final class MeetingOwnerVoiceEnrollmentModel: ObservableObject, PrivateProfileTr
         if let error = error as? MeetingOwnerVoiceProfileError {
             switch error {
             case .invalidAudio:
-                return PichiLocalization.text("The voice sample could not be read. Please record it again.")
+                return AppLocalization.text("The voice sample could not be read. Please record it again.")
             case .insufficientSpeech:
-                return PichiLocalization.text("Not enough clear speech. Read the text aloud for 15 to 20 seconds, then try again.")
+                return AppLocalization.text("Not enough clear speech. Read the text aloud for 15 to 20 seconds, then try again.")
             case .inconsistentVoice:
-                return PichiLocalization.text("The sample contains different voices or too much noise. Record your voice alone in a quiet room.")
+                return AppLocalization.text("The sample contains different voices or too much noise. Record your voice alone in a quiet room.")
             case .invalidProfile:
-                return PichiLocalization.text("The saved voice profile could not be read. Please set up your voice again.")
+                return AppLocalization.text("The saved voice profile could not be read. Please set up your voice again.")
             case .staleDraft:
-                return PichiLocalization.text("The voice profile changed while this sample was being checked. Please record it again.")
+                return AppLocalization.text("The voice profile changed while this sample was being checked. Please record it again.")
             case .busy:
-                return PichiLocalization.text("Voice setup is already in progress. Wait for it to finish.")
+                return AppLocalization.text("Voice setup is already in progress. Wait for it to finish.")
             }
         }
         if error is ASRActivityError || error is MeetingCoordinatorError {
-            return PichiLocalization.text("Finish the current recording or transcription before setting up your voice.")
+            return AppLocalization.text("Finish the current recording or transcription before setting up your voice.")
         }
         if let error = error as? MeetingCaptureError {
             switch error {
             case .microphonePermissionDenied:
-                return PichiLocalization.text("Allow microphone access in system Settings, then try again.")
+                return AppLocalization.text("Allow microphone access in system Settings, then try again.")
             case .microphoneUnavailable:
-                return PichiLocalization.text("The selected microphone is unavailable. Choose an available microphone, then try again.")
+                return AppLocalization.text("The selected microphone is unavailable. Choose an available microphone, then try again.")
             default: break
             }
         }
-        return PichiLocalization.text("Voice setup could not finish. Check your microphone and connection, then try again.")
+        return AppLocalization.text("Voice setup could not finish. Check your microphone and connection, then try again.")
     }
 }
