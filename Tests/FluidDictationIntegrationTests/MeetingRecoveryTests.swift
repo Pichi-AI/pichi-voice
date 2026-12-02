@@ -6994,15 +6994,18 @@ final class MeetingRecoveryTests: XCTestCase {
         // only blocks the correction's save, not ensureRestored's own.
         await coordinator.ensureRestored()
         await gatedStore.closeGate()
+        // ensureRestored() already recorded a save start, so only a start after this point shows the correction parked.
+        let saveStartsBeforeCorrection = await recorder.events.filter { $0 == "store.save.start" }.count
 
         let correctionTask = Task { try await coordinator.renameSpeaker(sessionID: session.id, speakerID: speakerA, to: "Held") }
 
-        for _ in 0..<40 {
-            if await recorder.events.contains("store.save.start") { break }
+        var saveStartsAfterParking = saveStartsBeforeCorrection
+        for _ in 0..<400 {
+            saveStartsAfterParking = await recorder.events.filter { $0 == "store.save.start" }.count
+            if saveStartsAfterParking > saveStartsBeforeCorrection { break }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        let eventsAfterParking = await recorder.events
-        XCTAssertTrue(eventsAfterParking.contains("store.save.start"))
+        XCTAssertGreaterThan(saveStartsAfterParking, saveStartsBeforeCorrection)
 
         do {
             _ = try await coordinator.retryProcessing(sessionID: session.id)
