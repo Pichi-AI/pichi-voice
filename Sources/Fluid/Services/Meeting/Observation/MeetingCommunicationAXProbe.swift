@@ -9,6 +9,7 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
     let snapshot: CommunicationObservationSnapshot
     let evidence: CommunicationModuleEvidence
     let acquiredAtHostTime: UInt64
+    var documentVersion: Int? = nil
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
@@ -16,6 +17,14 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
                  modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool
+}
+
+extension MeetingCommunicationObservationReading {
+    nonisolated func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
+        guard documentVersion == nil else { return false }
+        return self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument)
+    }
 }
 
 /// Native Teams and Slack wrap their entire web content in a scroll area. Prune history/list
@@ -150,7 +159,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     windowIdentifier: try reader.string(window, kAXIdentifierAttribute as String), windowTitle: descriptor.title, controls: controls)
                 guard try current.surface.stillOwnsFrames(reader: &reader) else { self.cache[key] = nil; continue }
                 if let evidence = modules.resolve(snapshot) {
-                    results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began))
+                    results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
             return results
@@ -173,6 +182,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
 
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool {
+        self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument, documentVersion: nil)
+    }
+
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
         guard let pid = application.processID, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return false }
         do {
@@ -185,7 +198,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             // A tab switch can keep the same focused window. Validate the pinned web area
             // before retaining a temporary grant or attributing another key-down to this call.
             if let boundDocument {
-                guard owned.surface.document == boundDocument, let path = owned.areaPath,
+                guard owned.surface.document == boundDocument, documentVersion == nil || owned.surface.documentVersion == documentVersion,
+                      let path = owned.areaPath,
                       try reader.validate(path), try owned.surface.stillOwnsFrames(reader: &reader),
                       try owned.surface.controls.allSatisfy({ try reader.validate($0.path) }) else { return false }
             }

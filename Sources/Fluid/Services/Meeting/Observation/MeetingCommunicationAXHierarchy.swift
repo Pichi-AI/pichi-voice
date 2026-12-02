@@ -30,12 +30,16 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
 
     struct Surface {
         let document: String?
+        // An in-process discriminator also distinguishes SPA navigation in query/fragment.
+        // The raw URL can contain credentials for the room and is never cached or published.
+        let documentVersion: Int?
         let frames: [Element]
         let controls: [Control]
 
         func stillOwnsFrames<R: MeetingCommunicationAXHierarchyReading>(reader: inout R) throws -> Bool where R.Element == Element {
             guard let top = self.frames.first else { return self.document == nil }
-            guard let url = try reader.documentURL(top), MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
+            guard let url = try reader.documentURL(top), url.hashValue == self.documentVersion,
+                  MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
             return try self.frames.dropFirst().allSatisfy { try reader.documentURL($0) == url }
         }
     }
@@ -91,7 +95,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }
         }
-        return .init(document: document, frames: owner ?? outerFrame, controls: controls)
+        return .init(document: document, documentVersion: browserURL?.hashValue, frames: owner ?? outerFrame, controls: controls)
     }
 }
 #endif

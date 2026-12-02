@@ -41,6 +41,8 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertTrue(try surface.stillOwnsFrames(reader: &tree))
         tree.urls["frameCall"] = self.room + "#another-call"
         XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree))
+        tree.urls["frameTop"] = tree.urls["frameCall"]
+        XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree), "Both frames navigated while the AX objects stayed alive")
     }
 
     func testOuterDocumentAmbiguityAndControlsSplitAcrossFramesAreRejected() throws {
