@@ -1,0 +1,11 @@
+# Model files and conversion outputs never go into Git.
+work/
+*.mlpackage/
+*.mlmodelc/
+*.onnx
+*.safetensors
+*.bin
+*.npz
+*.pt
+.venv/
+__pycache__/
