@@ -5,6 +5,7 @@ The receipt of a probes part lists probeSeconds, the seconds of every probe the 
 the receipt in the job log. Download the logs of the probes jobs of recent successful runs of pichi-ci.yml,
 named <run id>-<job id>.log, and pass them here; the table takes the median of every probe over the logs:
 
+  dir=.build/probe-timings-logs
   mkdir -p "$dir"
   gh run list --repo Pichi-AI/pichi-voice --workflow pichi-ci.yml --status success --limit 12 --json databaseId --jq '.[].databaseId' |
   while read -r run; do
