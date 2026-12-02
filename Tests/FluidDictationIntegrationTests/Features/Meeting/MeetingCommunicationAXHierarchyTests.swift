@@ -1,0 +1,68 @@
+import XCTest
+@testable import FluidVoice_Debug
+
+final class MeetingCommunicationAXHierarchyTests: XCTestCase {
+    private typealias Hierarchy = MeetingCommunicationAXHierarchy<String>
+    private let room = "https://telemost.yandex.ru/j/fixture"
+
+    private struct Tree: MeetingCommunicationAXHierarchyReading {
+        var links: [String: [String]]
+        var urls: [String: String]
+        var containersRead: [String] = []
+
+        func role(_ node: String) -> String {
+            if node.hasPrefix("frame") { return "AXWebArea" }
+            if node.hasPrefix("button") { return "AXButton" }
+            return node == "window" ? "AXWindow" : "AXGroup"
+        }
+        func documentURL(_ node: String) -> String? { self.urls[node] }
+        mutating func children(_ node: String) -> [String] {
+            self.containersRead.append(node)
+            return self.links[node] ?? []
+        }
+        func identifier(_ node: String) -> String? { node }
+    }
+
+    private func surface(_ tree: inout Tree) throws -> Hierarchy.Surface? {
+        guard let path = try Hierarchy.outerDocument(in: "window", reader: &tree),
+              let top = path.last, let url = tree.documentURL(top) else { return nil }
+        return try Hierarchy.surface(prefix: path, browserURL: url, reader: &tree) { control, _ in
+            control.path.last != "buttonOther"
+        }
+    }
+
+    func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
+        var tree = Tree(links: ["window": ["frameTop"], "frameTop": ["buttonOther", "group"], "group": ["frameCall"],
+                                "frameCall": ["buttonLeave", "buttonMic"]], urls: ["frameTop": self.room, "frameCall": self.room])
+        let surface = try XCTUnwrap(self.surface(&tree))
+        XCTAssertEqual(surface.document, self.room)
+        XCTAssertEqual(surface.frames, ["frameTop", "frameCall"])
+        XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+        XCTAssertTrue(try surface.stillOwnsFrames(reader: &tree))
+        tree.urls["frameCall"] = self.room + "#another-call"
+        XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree))
+    }
+
+    func testOuterDocumentAmbiguityAndControlsSplitAcrossFramesAreRejected() throws {
+        var tree = Tree(links: ["window": ["frameTop", "frameOther"]], urls: ["frameTop": self.room, "frameOther": self.room])
+        XCTAssertNil(try self.surface(&tree))
+        tree.links = ["window": ["frameTop"], "frameTop": ["buttonLeave", "frameMic"], "frameMic": ["buttonMic"]]
+        tree.urls["frameMic"] = self.room
+        XCTAssertNil(try self.surface(&tree))
+        tree.links["frameTop"] = ["frameOther", "frameMic"]
+        tree.links["frameOther"] = ["buttonLeave"]
+        XCTAssertNil(try self.surface(&tree))
+    }
+
+    func testOtherRoomsAndOriginsCannotSupplyControlsOrHideTheOuterToolbar() throws {
+        for other in ["https://other.example/j/fixture", self.room + "2", self.room + "?room=2", self.room + "#room2", "about:blank"] {
+            var tree = Tree(links: ["window": ["frameTop"], "frameTop": ["buttonLeave", "buttonMic", "frameOther"],
+                                    "frameOther": ["frameMirror"], "frameMirror": ["buttonMute"]],
+                            urls: ["frameTop": self.room, "frameOther": other, "frameMirror": self.room])
+            let surface = try XCTUnwrap(self.surface(&tree))
+            XCTAssertEqual(surface.frames, ["frameTop"])
+            XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+            XCTAssertFalse(tree.containersRead.contains("frameOther"))
+        }
+    }
+}
