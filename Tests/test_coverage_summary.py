@@ -144,7 +144,7 @@ class OutputTests(unittest.TestCase):
         self.assertIn("| Sources (all) | 4 of 9 | 44.4% | 19 of 29 | 65.5% |", text)
         self.assertIn("| Sources/Fluid/Account | 1 of 2 | 50.0% | 3 of 4 | 75.0% |", text)
         self.assertIn("Definition: Only files under Sources/ count.", text)
-        self.assertNotIn("—", text)
+        self.assertNotIn("\u2014", text)
 
     def test_the_markdown_cuts_long_service_lists_and_says_where_the_rest_is(self):
         files = [source(f"Sources/Fluid/Services/S{index:02d}/F.swift", 1, 1, function("f()", 1, 1)) for index in range(20)]
