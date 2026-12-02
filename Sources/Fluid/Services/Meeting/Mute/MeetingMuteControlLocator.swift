@@ -1,6 +1,7 @@
 #if os(macOS)
 import ApplicationServices
 import Foundation
+import PichiCallObservation
 
 /// Finds a control, never its mute state. Only the captured icon is a classifier input.
 /// Call on one utility queue: AX calls have a short timeout and the entire search has a budget.
@@ -54,7 +55,7 @@ final nonisolated class MeetingMuteControlLocator {
         let window: AXUIElement
         let path: [AXUIElement]
         let callControlPath: [AXUIElement]?
-        let webArea: AXUIElement?
+        let surface: MeetingCommunicationAXHierarchy<AXUIElement>.Surface?
         let webAreaURL: String?
         let inventory: Set<UInt32>
         var button: AXUIElement { self.path[self.path.count - 1] }
@@ -198,12 +199,13 @@ final nonisolated class MeetingMuteControlLocator {
               (try reader.value(cache.window, kAXMinimizedAttribute as String) as? Bool) != true,
               let buttonFrame = try reader.frame(cache.button),
               Self.contains(windowFrame, buttonFrame) else { return nil }
-        if let area = cache.webArea {
-            guard let expected = cache.webAreaURL,
+        if let surface = cache.surface, let area = surface.frames.first {
+            guard try surface.stillOwnsFrames(reader: &reader), let expected = cache.webAreaURL,
                   try reader.string(area, "AXURL").flatMap(Self.meetDocumentIdentity) == expected,
                   Self.isMeetCallURL(expected),
                   let callPath = cache.callControlPath, try reader.validate(callPath),
-                  let leaveFrame = try reader.frame(callPath[callPath.count - 1]),
+                  let leave = callPath.last, GoogleMeetCommunicationModule.leave.matches(try Self.buttonSnapshot(leave, reader: &reader)),
+                  let leaveFrame = try reader.frame(leave),
                   Self.contains(windowFrame, leaveFrame) else { return nil }
         }
         var disclosure: CGRect?
@@ -262,34 +264,26 @@ final nonisolated class MeetingMuteControlLocator {
                     }, reader: &reader)
                     for path in buttons {
                         found.append(Cache(platform: platform, descriptor: descriptor, window: window, path: path,
-                            callControlPath: nil, webArea: nil, webAreaURL: nil, inventory: inventory))
+                            callControlPath: nil, surface: nil, webAreaURL: nil, inventory: inventory))
                     }
                 } else {
-                    let areas = try self.paths(root: window, stopAtWebAreas: true, find: { element, role, reader in
-                        guard role == "AXWebArea", let url = try reader.string(element, "AXURL") else { return false }
-                        return Self.isMeetCallURL(url)
-                    }, reader: &reader)
-                    for areaPath in areas {
-                        guard let area = areaPath.last,
-                              let rawURL = try reader.string(area, "AXURL"),
-                              let url = Self.meetDocumentIdentity(rawURL) else { continue }
-                        var leavePaths: [[AXUIElement]] = []
-                        var buttons: [[AXUIElement]] = []
-                        _ = try self.paths(root: area, find: { _, _, _ in false }, observe: { path, role, reader in
-                            guard role == "AXButton", let element = path.last else { return }
-                            let names = try [reader.string(element, kAXTitleAttribute as String), reader.string(element, kAXDescriptionAttribute as String)].compactMap { $0 }
-                            // External application's tested English control selectors. They locate
-                            // a button only and never determine the recording or mute state.
-                            if names.contains(where: Self.isMeetMicrophoneControlLabel) { buttons.append(path) }
-                            if names.contains("Leave call") { leavePaths.append(path) }
-                        }, reader: &reader)
-                        guard leavePaths.count == 1 else { continue }
-                        for path in buttons {
-                            found.append(Cache(platform: platform, descriptor: descriptor, window: window,
-                                path: areaPath + path.dropFirst(), callControlPath: areaPath + leavePaths[0].dropFirst(),
-                                webArea: area, webAreaURL: url, inventory: inventory))
+                    typealias Hierarchy = MeetingCommunicationAXHierarchy<AXUIElement>
+                    guard let prefix = try Hierarchy.outerDocument(in: window, reader: &reader), let top = prefix.last,
+                          let rawURL = try reader.documentURL(top), let url = Self.meetDocumentIdentity(rawURL) else { continue }
+                    var leavePaths: [[AXUIElement]] = [], microphones: [[AXUIElement]] = []
+                    let surface = try Hierarchy.surface(prefix: prefix, browserURL: rawURL, reader: &reader) { item, reader in
+                        guard let element = item.path.last else { return false }
+                        let button = try Self.buttonSnapshot(element, reader: &reader)
+                        if GoogleMeetCommunicationModule.leave.matches(button) { leavePaths.append(item.path); return true }
+                        if GoogleMeetCommunicationModule.turnOn.matches(button) || GoogleMeetCommunicationModule.turnOff.matches(button) {
+                            microphones.append(item.path); return true
                         }
+                        return false
                     }
+                    guard let surface, leavePaths.count == 1, let leave = leavePaths.first,
+                          microphones.count == 1, let mic = microphones.first else { continue }
+                    found.append(Cache(platform: platform, descriptor: descriptor, window: window, path: mic,
+                        callControlPath: leave, surface: surface, webAreaURL: url, inventory: inventory))
                 }
                 if found.count > 1 { throw ReadFailure.ambiguous }
             }
@@ -297,9 +291,8 @@ final nonisolated class MeetingMuteControlLocator {
         return found
     }
 
-    private func paths(root: AXUIElement, stopAtWebAreas: Bool = false,
+    private func paths(root: AXUIElement,
         find: (AXUIElement, String, inout Reader) throws -> Bool,
-        observe: (([AXUIElement], String, inout Reader) throws -> Void)? = nil,
         reader: inout Reader) throws -> [[AXUIElement]] {
         let leaves: Set<String> = ["AXStaticText", "AXTextField", "AXTextArea", "AXImage", "AXLink", "AXHeading", "AXMenuBar", "AXMenu", "AXTabGroup", "AXToolbar"]
         var pending: [[AXUIElement]] = [[root]]
@@ -313,8 +306,7 @@ final nonisolated class MeetingMuteControlLocator {
             guard let element = path.last,
                   let role = try reader.string(element, kAXRoleAttribute as String) else { throw ReadFailure.transport }
             if try find(element, role, &reader) { result.append(path) }
-            try observe?(path, role, &reader)
-            if leaves.contains(role) || role == "AXButton" || (stopAtWebAreas && role == "AXWebArea") { continue }
+            if leaves.contains(role) || role == "AXButton" { continue }
             let children = try reader.elements(element)
             guard pending.count + children.count <= 480 else { throw ReadFailure.budget }
             pending.append(contentsOf: children.map { path + [$0] })
@@ -322,8 +314,10 @@ final nonisolated class MeetingMuteControlLocator {
         return result
     }
 
-    static func isMeetMicrophoneControlLabel(_ value: String) -> Bool {
-        MeetingMuteUISemantics.isMeetMicrophoneLabel(value)
+    private static func buttonSnapshot(_ element: AXUIElement, reader: inout Reader) throws -> CommunicationControlSnapshot {
+        let role = try reader.string(element, kAXRoleAttribute as String) ?? ""
+        let labels = try [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { try reader.string(element, $0 as String) }
+        return .init(role: role, labels: labels)
     }
 
     /// Geometry is sufficient when unique. Home and call windows can have identical maximized
