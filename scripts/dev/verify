@@ -12,8 +12,9 @@ not fail the gate, one that fails again stays red. A probe run that did not comp
 
 --part runs one part of the gate on a machine of its own, as CI does: xctest (with the repository checks,
 the vendored packages and the policy check of its results), probes, or ios. Every part must pass. The probes can
-also run as two halves, probes-1 and probes-2, on machines of their own: each takes every other probe of the
-registry sorted by name, after the quarantine, so the halves are disjoint and together equal the probes part.
+also run as two halves, probes-1 and probes-2, on machines of their own: the probes left after the quarantine
+are split by the measured duration of each probe (scripts/dev/probe-timings.json), so the halves take about
+the same time, are disjoint and together equal the probes part.
 """
 
 import argparse
@@ -25,9 +26,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import math
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -132,7 +135,7 @@ REAL_MODEL_TESTS = (
 HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendor")
 # CI runs the parts of one gate side by side on separate machines; "all" runs every step on this one.
 PARTS = ("all", "xctest", "probes", "probes-1", "probes-2", "ios")
-# "probes" runs every probe; a shard runs every other one of the sorted registry, the first (1) or the second (2) half.
+# "probes" runs every probe; a shard runs the first (1) or the second (2) half of the probes split by measured duration.
 PROBE_PARTS = ("probes", "probes-1", "probes-2")
 PART_OF = {"check": "xctest", "lint": "xctest", "xctest": "xctest", "xctest-models": "xctest", "vendor": "xctest", "probes": "probes",
            "ios": "ios"}
@@ -386,12 +389,38 @@ def plain(test):
     return test[:-2] if test.endswith("()") else test
 
 
-def probe_selection(quarantine, part="probes"):
+PROBE_TIMINGS = ROOT / "scripts/dev/probe-timings.json"
+
+
+def read_probe_timings(path=PROBE_TIMINGS):
+    """Name to estimated seconds of every probe with a measurement, from the checked-in table."""
+    timings = dict(json.loads(path.read_text())["probes"])
+    for name, seconds in timings.items():
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError(f"{path.name}: {name} needs a positive number of seconds, not {seconds!r}")
+    return timings
+
+
+def split_probes(names, timings):
+    """Two halves of the probe names with nearly equal total time: the slowest probe first, each into the lighter
+    half (the first on a tie, ties of duration by name). A probe with no measurement counts as the median of the
+    table. The result depends only on the set of names and the table, and each half comes back sorted by name."""
+    typical = statistics.median(timings.values()) if timings else 1.0
+    weight = {name: timings.get(name, typical) for name in names}
+    halves, loads = ([], []), [0.0, 0.0]
+    for name in sorted(weight, key=lambda name: (-weight[name], name)):
+        side = 0 if loads[0] <= loads[1] else 1
+        halves[side].append(name)
+        loads[side] += weight[name]
+    return sorted(halves[0]), sorted(halves[1])
+
+
+def probe_selection(quarantine, part="probes", timings=None):
     """Names of the probes this part runs: the registry by name, without the quarantined ones and the opt-in
-    UI probe. The first shard keeps the even positions of that list and the second the odd ones."""
+    UI probe. The two shards split what is left by measured duration, see split_probes."""
     names = sorted(probe.name for probe in RUNNER.PROBES if probe.name not in quarantine.probes and not probe.requires_ui)
     if part in ("probes-1", "probes-2"):
-        return names[int(part[-1]) - 1::2]
+        return split_probes(names, read_probe_timings() if timings is None else timings)[int(part[-1]) - 1]
     return names
 
 
@@ -401,6 +430,21 @@ def probe_command(quarantine, jobs, part="probes"):
     if quarantine.probes or part in ("probes-1", "probes-2"):
         selection = [argument for name in probe_selection(quarantine, part) for argument in ("--only", name)]
     return ["bash", "scripts/dev/standalone-regression.sh", "--jobs", str(jobs), *selection]
+
+
+def record_probe_seconds(receipt, row):
+    """Seconds of every probe the run finished, in the receipt: CI prints it, so scripts/dev/probe-timings.py can
+    rebuild the table of measured durations from the job logs."""
+    try:
+        directory = artifact_directory(row, "Standalone artifacts")
+        results = json.loads((directory / "summary.json").read_text())["results"]
+        seconds = {item["name"]: round(item["durationSeconds"], 1) for item in results
+                   if item["status"] in ("PASS", "FAIL") and not item.get("reason") and item.get("durationSeconds")}
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return
+    if seconds:
+        receipt.value["probeSeconds"] = dict(sorted(seconds.items()))
+        receipt.save()
 
 
 def name_failed_probes(receipt, row):
@@ -506,6 +550,7 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all"):
     xctest_row = rows[0] if xctest is not None else None
     probes_row = rows[-1] if probes is not None else None
     if probes_row is not None:
+        record_probe_seconds(receipt, probes_row)
         name_failed_probes(receipt, probes_row)
         retry_failed_probes(receipt, probes_row)
     found = xctest_results(xctest_row) if xctest_row is not None else {}
@@ -774,7 +819,7 @@ def main():
     parser.add_argument("--part", choices=PARTS, default="all",
                         help="Run one part of the gate, for CI jobs on separate machines: xctest (with the repository "
                              "checks, Vendor packages and the policy check of its results), probes (all of them), "
-                             "probes-1 and probes-2 (every other probe of the sorted registry each), or ios")
+                             "probes-1 and probes-2 (half of the probes each, split by measured duration), or ios")
     arguments = parser.parse_args()
     try:
         merge_base, paths = changed_paths(arguments.base)
