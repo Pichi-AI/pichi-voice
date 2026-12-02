@@ -89,6 +89,10 @@ def convert_variant(traced, out_name: str, target: str, quantize, shape_mode: st
 
     if shape_mode == "range":
         shape = (1, ct.RangeDim(1, 256, default=64))
+    elif shape_mode.startswith("enum:"):
+        # Enumerated shapes are what the Neural Engine can use; the caller pads a window up to its bucket.
+        sizes = [int(x) for x in shape_mode.split(":")[1].split(",")]
+        shape = ct.EnumeratedShapes(shapes=[(1, n) for n in sizes], default=(1, sizes[0]))
     else:
         shape = (1, int(shape_mode.split(":")[1]))
     inputs = [ct.TensorType(name=n, shape=shape, dtype=np.int32) for n in ("input_ids", "attention_mask", "token_type_ids")]
@@ -117,7 +121,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=["tiny", "a1"], required=True)
     ap.add_argument("--target", default="iOS17", choices=list(TARGETS))
-    ap.add_argument("--shape", default="range", help="range (1...256) or fixed:N")
+    ap.add_argument("--shape", default="range", help="range (1...256), enum:32,64,128,256 or fixed:N (fixed does not convert with coremltools 9.0)")
     ap.add_argument("--also-sym", action="store_true", help="also write the symmetric int8 variant (GPU-unsafe, kept for evidence)")
     ap.add_argument("--probe-targets", action="store_true", help="try every deployment target and record success")
     args = ap.parse_args()
@@ -128,13 +132,15 @@ def main():
     torch.set_num_threads(4)
     torch.manual_seed(0)
     model, out_name = load_torch(key)
-    example = torch.randint(5, 1000, (1, 64))
+    # For a fixed-shape export the trace must use that length, otherwise shape constants disagree.
+    example = torch.randint(5, 1000, (1, int(args.shape.split(":")[1]) if args.shape.startswith("fixed:") else 64))
     inputs = (example, torch.ones_like(example), torch.zeros_like(example))
     with torch.no_grad():
         traced = torch.jit.trace(model, inputs, strict=False)
     report = {"model": key, "coremltools": ct.__version__, "torch": torch.__version__, "shape": args.shape,
               "target": args.target, "variants": {}}
-    suffix = "" if args.shape == "range" else "-" + args.shape.replace(":", "")
+    suffix = "" if args.shape == "range" else ("-enum" if args.shape.startswith("enum:") else "-" + args.shape.replace(":", ""))
+    check_lengths = [int(x) for x in args.shape.split(":")[1].split(",")] if args.shape.startswith("enum:") else (8, 64, 200, 256)
     variants = [("fp16", None), ("int8", "asym")] + ([("int8sym", "sym")] if args.also_sym else [])
     for variant, quantize in variants:
         ml, seconds = convert_variant(traced, out_name, args.target, quantize, args.shape)
@@ -144,7 +150,7 @@ def main():
         # Sanity: Core ML (CPU) against fp32 PyTorch on random windows of several lengths.
         loaded = ct.models.MLModel(str(path), compute_units=ct.ComputeUnit.CPU_ONLY)
         diffs = []
-        for n in (8, 64, 200, 256):
+        for n in check_lengths:
             ids = torch.randint(5, 1000, (1, n))
             with torch.no_grad():
                 ref = model(ids, torch.ones_like(ids), torch.zeros_like(ids)).numpy()

@@ -23,6 +23,7 @@ def pct(x):
 def main():
     for key in ("tiny", "a1"):
         conv, par, lat, src = (load(f"{n}-{key}.json") for n in ("convert", "parity", "latency", "check-source"))
+        enum_lat, ane = load(f"latency-{key}-enum.json"), load(f"ane-check-{key}.json")
         print(f"\n## {key}\n")
         if conv:
             print("| variant | size | min OS (spec) | max abs diff vs torch fp32 (random windows) |\n|---|---|---|---|")
@@ -51,7 +52,19 @@ def main():
                 if "load_or_predict_failed" in v:
                     print(f"| Core ML {k} | FAILED | | | | |")
                     continue
-                print(f"| Core ML {k} | " + " | ".join(str(v[f"len{n}"]["median_ms"]) for n in lengths) + f" | {v['cold_load_plus_first_predict_s']} s | {v['plan']} |")
+                print(f"| Core ML {k} | " + " | ".join(str(v[f"len{n}"]["median_ms"]) for n in lengths) + f" | {v['cold_load_plus_first_predict_s']} s | {' '.join(str(v['plan']).split())[:90]} |")
+        if enum_lat:
+            print(f"\nEnumerated-shape export (iOS18 spec, buckets 32/64/128/256), median ms, load average before/after "
+                  f"{enum_lat['load_average_before'][0]:.1f}/{enum_lat['load_average_after'][0]:.1f}\n")
+            print("| engine | " + " | ".join(f"len {n}" for n in enum_lat["lengths"]) + " |\n|---|" + "---|" * len(enum_lat["lengths"]))
+            for k, v in enum_lat["coreml"].items():
+                if "load_or_predict_failed" not in v:
+                    print(f"| Core ML {k} (enum) | " + " | ".join(str(v[f"len{n}"]["median_ms"]) for n in enum_lat["lengths"]) + " |")
+        if ane:
+            print("\nNeural Engine check on the enumerated export (padded windows):\n")
+            for k, v in ane.items():
+                if isinstance(v, dict):
+                    print(f"- {k}: token agreement {pct(v['token']['agreement'])}, max |dlogit| {v['logits']['max_abs']:.3f}, p99 {v['logits']['p99_abs']:.3f}")
 
 
 if __name__ == "__main__":
