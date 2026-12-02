@@ -448,6 +448,22 @@ struct MeetingRecordingSettingsSheet: View {
                             .accessibilityLabel("Detect meetings automatically")
                     }
 
+                    Divider()
+                    MeetingAdaptiveSetupRow(
+                        title: AppLocalization.text("Sync microphone with call"),
+                        detail: AppLocalization.text("In supported calls, muting or unmuting your microphone also pauses or resumes recording your voice. Applies to new recordings."),
+                        trailingSwitch: true
+                    ) {
+                        Toggle(isOn: self.$draft.followCallMicrophone) {
+                            Text(AppLocalization.text("Sync microphone with call"))
+                        }
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .meetingHoverFeedback()
+                        .accessibilityLabel(AppLocalization.text("Sync microphone with call"))
+                        .accessibilityIdentifier("meeting.settings.follow-call-microphone")
+                    }
+
                     if self.draft.autoDetectEnabled {
                         Divider()
                         MeetingAdaptiveSetupRow(

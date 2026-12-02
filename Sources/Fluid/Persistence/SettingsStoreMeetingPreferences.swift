@@ -312,6 +312,15 @@ extension SettingsStore {
         }
     }
 
+    /// Applies to the next recording. Existing installations keep following the call microphone.
+    var meetingFollowCallMicrophone: Bool {
+        get { self.defaults.object(forKey: Keys.meetingFollowCallMicrophone) as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingFollowCallMicrophone)
+        }
+    }
+
     /// Tier 1 native (Zoom/Teams/Webex) meeting auto-detection (default: ON).
     var meetingAutoDetectEnabled: Bool {
         get {
