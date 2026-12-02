@@ -258,7 +258,10 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
     }
 
     static func waitFor(_ predicate: () -> Bool) async {
-        for _ in 0..<10_000 {
+        // A count of yields is no time bound: next to XCTest on a three-core CI runner 10_000 yields could pass before
+        // the fake dependency ran. Keep yielding between checks, but give the dependency up to 5 s of wall time.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
             if predicate() { return }
             await Task.yield()
         }
