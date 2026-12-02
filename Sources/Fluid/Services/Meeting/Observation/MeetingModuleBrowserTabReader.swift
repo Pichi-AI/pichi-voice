@@ -2,20 +2,6 @@
 import Foundation
 import PichiCallObservation
 
-extension BrowserTabURL {
-    /// Call controls can prove connection on a single-page app's home URL (Teams Live /v2/).
-    /// A bare URL still has to match the existing meeting-path rules.
-    nonisolated func hasLiveMeetingEvidence(bundleIdentifier: String) -> Bool {
-        guard self.callState != .ended else { return false }
-        if self.communicationCallState == .inCall, let moduleID = self.communicationModuleID,
-           let registration = MeetingCommunicationModuleHost.snapshot.registration(id: moduleID),
-           registration.module.matches(bundleIdentifier: bundleIdentifier, documentURL: "https://" + self.host + self.path) {
-            return true
-        }
-        return MeetingInCallURLMatcher.isInCallURL(host: self.host, path: self.path)
-    }
-}
-
 /// Uses the existing focused-document reader and the same module probe as microphone
 /// admission. A new service's landing/pre-join page is never enough to confirm a call.
 @MainActor
