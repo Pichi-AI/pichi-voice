@@ -394,7 +394,7 @@ final class MobileSetupTransactionTests: XCTestCase {
             window.rootViewController = UIHostingController(rootView:
                 NavigationStack {
                     Form { MobilePrivacyActivationControls(activation: activation, asFormRows: true) }
-                        .navigationTitle(PichiLocalization.text("Privacy"))
+                        .navigationTitle(AppLocalization.text("Privacy"))
                 }.preferredColorScheme(scheme))
             window.makeKeyAndVisible()
             window.layoutIfNeeded()

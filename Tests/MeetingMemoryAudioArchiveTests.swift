@@ -6,7 +6,7 @@ nonisolated protocol MeetingPCMReplaySource: Sendable {
     var totalSampleCount: Int { get }
     func readSamples(in range: Range<Int>) async throws -> [Float]
 }
-nonisolated enum PichiLocalization { static func text(_ key: String) -> String { key } }
+nonisolated enum AppLocalization { static func text(_ key: String) -> String { key } }
 
 private func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
     if !condition() { throw NSError(domain: "MeetingMemoryAudioArchiveTests", code: 1, userInfo: [NSLocalizedDescriptionKey: reason]) }

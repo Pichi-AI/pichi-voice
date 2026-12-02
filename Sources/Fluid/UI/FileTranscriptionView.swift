@@ -331,16 +331,16 @@ struct FileTranscriptionProfileView: View {
         }
         .onChange(of: self.transcriptionService.isTranscribing) { _, isTranscribing in
             guard self.privateProjection.isCurrent, isTranscribing else { return }
-            AccessibilityNotification.Announcement(PichiLocalization.text("File transcription started")).post()
+            AccessibilityNotification.Announcement(AppLocalization.text("File transcription started")).post()
         }
         .onChange(of: self.transcriptionService.result?.id) { _, resultID in
             guard self.privateProjection.isCurrent, resultID != nil else { return }
             self.privateProjection.searchQuery = ""
-            AccessibilityNotification.Announcement(PichiLocalization.text("File transcription complete")).post()
+            AccessibilityNotification.Announcement(AppLocalization.text("File transcription complete")).post()
         }
         .onChange(of: self.transcriptionService.error) { _, error in
             guard self.privateProjection.isCurrent, let error, !error.isEmpty else { return }
-            AccessibilityNotification.Announcement(PichiLocalization.format("File transcription failed. %@", error)).post()
+            AccessibilityNotification.Announcement(AppLocalization.format("File transcription failed. %@", error)).post()
         }
         .alert("Delete transcript?", isPresented: Binding(
             get: { self.privateProjection.pendingDeleteEntry != nil },
@@ -375,7 +375,7 @@ struct FileTranscriptionProfileView: View {
 
     private func activityConflictCard(activity: ASRExclusiveActivity) -> some View {
         Label(
-            PichiLocalization.format("File transcription is paused while %@ is active.", PichiLocalization.text(activity.displayName)),
+            AppLocalization.format("File transcription is paused while %@ is active.", AppLocalization.text(activity.displayName)),
             systemImage: activity == .meeting ? "person.2.wave.2.fill" : "waveform.badge.mic"
         )
         .font(self.theme.typography.bodySmall)
@@ -391,7 +391,7 @@ struct FileTranscriptionProfileView: View {
                 )
         )
         .accessibilityLabel(
-            PichiLocalization.format("File transcription unavailable. Wait for the active %@ to finish.", PichiLocalization.text(activity.displayName))
+            AppLocalization.format("File transcription unavailable. Wait for the active %@ to finish.", AppLocalization.text(activity.displayName))
         )
     }
 
@@ -412,7 +412,7 @@ struct FileTranscriptionProfileView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
 
-                        Text(PichiLocalization.text(self.selectedFileIsVideo ? "Video file" : "Audio file"))
+                        Text(AppLocalization.text(self.selectedFileIsVideo ? "Video file" : "Audio file"))
                             .font(self.theme.typography.caption)
                             .foregroundColor(self.theme.palette.secondaryText)
                     }
@@ -430,7 +430,7 @@ struct FileTranscriptionProfileView: View {
                             }
                             .fluidGlassAction()
                             .disabled(self.transcriptionService.isTranscribing)
-                            .help(PichiLocalization.text(self.transcriptionService.isTranscribing ? "Wait for transcription to finish" : "Remove file"))
+                            .help(AppLocalization.text(self.transcriptionService.isTranscribing ? "Wait for transcription to finish" : "Remove file"))
                             Button(action: {
                                 self.privateProjection.performTranscription {
                                     await self.transcribeFile()
@@ -438,7 +438,7 @@ struct FileTranscriptionProfileView: View {
                             }) {
                                 HStack {
                                     Image(systemName: "waveform")
-                                    Text(PichiLocalization.text(self.transcriptionService.isTranscribing ? "Transcribing…" : "Transcribe file"))
+                                    Text(AppLocalization.text(self.transcriptionService.isTranscribing ? "Transcribing…" : "Transcribe file"))
                                 }
                             }
                             .fluidGlassAction(prominent: true)
@@ -446,7 +446,7 @@ struct FileTranscriptionProfileView: View {
                                 self.transcriptionService.isTranscribing ||
                                     self.conflictingActivity != nil
                             )
-                            .help(PichiLocalization.text(
+                            .help(AppLocalization.text(
                                 self.conflictingActivity != nil
                                     ? "Wait for the active transcription to finish"
                                     : "Transcribe the selected file"
@@ -472,7 +472,7 @@ struct FileTranscriptionProfileView: View {
                                 Text("Label speakers")
                                     .font(self.theme.typography.bodySmall)
 
-                                Text(PichiLocalization.text(self.selectedFileIsVideo
+                                Text(AppLocalization.text(self.selectedFileIsVideo
                                     ? "Available for audio files only"
                                     : "Identify who said what (downloads speaker models on first use)"))
                                     .font(self.theme.typography.caption)
@@ -481,7 +481,7 @@ struct FileTranscriptionProfileView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .toggleStyle(.switch)
-                        .accessibilityLabel(PichiLocalization.text("Label speakers"))
+                        .accessibilityLabel(AppLocalization.text("Label speakers"))
                         .disabled(self.selectedFileIsVideo || self.transcriptionService.isTranscribing)
 
                         if self.settings.fileTranscriptionSpeakerLabelsEnabled, !self.selectedFileIsVideo {
@@ -493,7 +493,7 @@ struct FileTranscriptionProfileView: View {
 
                                 FluidDropdownPicker(
                                     "Number of speakers",
-                                    selectedTitle: self.settings.fileTranscriptionExpectedSpeakerCount == 0 ? PichiLocalization.text("Auto") : String(self.settings.fileTranscriptionExpectedSpeakerCount),
+                                    selectedTitle: self.settings.fileTranscriptionExpectedSpeakerCount == 0 ? AppLocalization.text("Auto") : String(self.settings.fileTranscriptionExpectedSpeakerCount),
                                     selection: self.$settings.fileTranscriptionExpectedSpeakerCount
                                 ) {
                                     Text("Auto").tag(0)
@@ -525,7 +525,7 @@ struct FileTranscriptionProfileView: View {
                         .font(self.theme.typography.titleIcon)
                         .foregroundStyle(self.theme.palette.accentText)
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                        Text(PichiLocalization.text(self.privateProjection.isDropTargeted ? "Drop to select file" : "Transcribe a file"))
+                        Text(AppLocalization.text(self.privateProjection.isDropTargeted ? "Drop to select file" : "Transcribe a file"))
                             .font(self.theme.typography.sectionTitle)
                         Text("Drop audio or video here, or choose a file.")
                             .font(self.theme.typography.bodySmall)
@@ -540,7 +540,7 @@ struct FileTranscriptionProfileView: View {
                 .frame(maxWidth: .infinity)
                 .padding(self.theme.metrics.spacing.lg)
                 .contentShape(Rectangle())
-                .help(PichiLocalization.text(FileTranscriptionService.supportedFormatsDescription))
+                .help(AppLocalization.text(FileTranscriptionService.supportedFormatsDescription))
                 .background(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
                         .fill(self.theme.palette.cardBackground)
@@ -655,10 +655,10 @@ struct FileTranscriptionProfileView: View {
                 .onEnded { _ in self.splitterDragStart = nil }
         )
         .simultaneousGesture(TapGesture(count: 2).onEnded { self.transcriptListWidth = 320 })
-        .help(PichiLocalization.text("Drag to resize panes. Double-click to reset."))
+        .help(AppLocalization.text("Drag to resize panes. Double-click to reset."))
         .accessibilityElement()
-        .accessibilityLabel(PichiLocalization.text("Resize transcript panes"))
-        .accessibilityValue(PichiLocalization.format("File list width %lld points", Int(width)))
+        .accessibilityLabel(AppLocalization.text("Resize transcript panes"))
+        .accessibilityValue(AppLocalization.format("File list width %lld points", Int(width)))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: self.transcriptListWidth = min(width + 40, maximum)
@@ -689,14 +689,14 @@ struct FileTranscriptionProfileView: View {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(self.theme.palette.secondaryText)
-                FluidSearchField(title: "Search transcripts…", text: self.$privateProjection.searchQuery)
-                    .accessibilityLabel(PichiLocalization.text("Search filenames and transcript text"))
+                ThemeSearchField(title: "Search transcripts…", text: self.$privateProjection.searchQuery)
+                    .accessibilityLabel(AppLocalization.text("Search filenames and transcript text"))
                 if !self.privateProjection.searchQuery.isEmpty {
                     Button { self.privateProjection.searchQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(PichiLocalization.text("Clear search"))
+                    .accessibilityLabel(AppLocalization.text("Clear search"))
                 }
             }
             .font(self.theme.typography.bodySmall)
@@ -708,9 +708,9 @@ struct FileTranscriptionProfileView: View {
 
             if self.privateProjection.filteredEntries.isEmpty {
                 VStack(spacing: self.theme.metrics.spacing.sm) {
-                    Text(PichiLocalization.text(self.privateProjection.searchQuery.isEmpty ? "No transcripts yet" : "No matching transcripts"))
+                    Text(AppLocalization.text(self.privateProjection.searchQuery.isEmpty ? "No transcripts yet" : "No matching transcripts"))
                         .font(self.theme.typography.bodySmallStrong)
-                    Text(PichiLocalization.text(self.privateProjection.searchQuery.isEmpty ? "Transcribe a file to start your library." : "Try a filename or words from the transcript."))
+                    Text(AppLocalization.text(self.privateProjection.searchQuery.isEmpty ? "Transcribe a file to start your library." : "Try a filename or words from the transcript."))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -794,8 +794,8 @@ struct FileTranscriptionProfileView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(PichiLocalization.text("Copy transcript"))
-            .accessibilityLabel(PichiLocalization.format("Copy %@", entry.displayTitle))
+            .help(AppLocalization.text("Copy transcript"))
+            .accessibilityLabel(AppLocalization.format("Copy %@", entry.displayTitle))
             .padding(.trailing, self.theme.metrics.spacing.sm)
         }
         .background(
@@ -814,7 +814,7 @@ struct FileTranscriptionProfileView: View {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(self.theme.typography.titleIcon)
                 .foregroundStyle(self.theme.palette.secondaryText)
-            Text(PichiLocalization.text(self.privateProjection.searchQuery.isEmpty ? "Your transcript appears here" : "No matching transcript"))
+            Text(AppLocalization.text(self.privateProjection.searchQuery.isEmpty ? "Your transcript appears here" : "No matching transcript"))
                 .font(self.theme.typography.sectionTitle)
             Text("Select a file on the left to read, copy, or export its transcript.")
                 .font(self.theme.typography.bodySmall)
@@ -855,7 +855,7 @@ struct FileTranscriptionProfileView: View {
                         .fluidGlassAction(prominent: true)
                         Menu {
                             ForEach(ExportFormat.allCases, id: \.self) { format in
-                                Button(PichiLocalization.text(format.rawValue)) {
+                                Button(AppLocalization.text(format.rawValue)) {
                                     guard self.privateProjection.isCurrent else { return }
                                     do {
                                         self.privateProjection.exportDocument = try TranscriptionDocument(entry: entry, format: format)
@@ -876,8 +876,8 @@ struct FileTranscriptionProfileView: View {
                             Label("Delete", systemImage: "trash")
                         }
                         .buttonStyle(FluidOutlinedButtonStyle(height: FluidButtonSize.large.controlHeight, foreground: self.theme.palette.primaryText))
-                        .help(PichiLocalization.text("Delete transcript"))
-                        .accessibilityLabel(PichiLocalization.text("Delete transcript"))
+                        .help(AppLocalization.text("Delete transcript"))
+                        .accessibilityLabel(AppLocalization.text("Delete transcript"))
                         Spacer(minLength: 0)
                     }
                 }
@@ -1003,7 +1003,7 @@ struct FileTranscriptionProfileView: View {
             let url = await request.load(provider)
             guard !Task.isCancelled, self.privateProjection.isCurrent, let url else { return }
             guard Self.supportedFileExtensions.contains(url.pathExtension.lowercased()) else {
-                self.privateProjection.dropErrorMessage = PichiLocalization.text(Self.dropErrorCopy)
+                self.privateProjection.dropErrorMessage = AppLocalization.text(Self.dropErrorCopy)
                 try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled, self.privateProjection.isCurrent else { return }
                 self.privateProjection.dropErrorMessage = nil

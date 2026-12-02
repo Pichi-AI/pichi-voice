@@ -38,10 +38,10 @@ enum BrandAppearanceController {
     }
 
     static func apply() {
-        self.refreshApplicationMenu(NSApplication.shared.mainMenu, appName: AppBrand.appName, language: PichiLocalization.language)
+        self.refreshApplicationMenu(NSApplication.shared.mainMenu, appName: AppBrand.appName, language: AppLocalization.language)
         // SwiftUI owns its WindowGroup title; MenuBarManager refreshes its own hosted window
         // through appearanceChanged. Never infer window ownership from a user-visible title.
-        NSApplication.shared.applicationIconImage = PichiBrandMark.appIcon
+        NSApplication.shared.applicationIconImage = BrandMarkView.appIcon
         SettingsStore.shared.objectWillChange.send()
         NotificationCenter.default.post(name: AppBrand.appearanceChanged, object: nil)
     }
@@ -80,7 +80,7 @@ enum BrandAppearanceController {
             default:
                 continue
             }
-            item.title = PichiLocalization.format(template, language: language, bundle: bundle, arguments: [appName])
+            item.title = AppLocalization.format(template, language: language, bundle: bundle, arguments: [appName])
         }
     }
 }

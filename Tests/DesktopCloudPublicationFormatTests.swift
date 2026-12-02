@@ -11,7 +11,7 @@ import Foundation
         for language in [PichiInterfaceLanguage.english, .russian] {
             let pattern = language == .russian ? "Повторная попытка: %@" : "Retry at %@"
             let readiness = language == .russian ? "Синхронизация с облаком готова." : "Cloud sync is ready."
-            check(PichiLocalization.text("cloud.status.retryScheduled", language: language, bundle: bundle) == pattern,
+            check(AppLocalization.text("cloud.status.retryScheduled", language: language, bundle: bundle) == pattern,
                   "The fixture must carry the canonical N3 placeholder")
             for zone in [TimeZone(secondsFromGMT: 0)!, TimeZone(identifier: "America/Los_Angeles")!] {
                 var style = Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale)

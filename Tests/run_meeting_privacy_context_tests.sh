@@ -73,7 +73,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     -Xcc "-fmodule-map-file=$task_morphology_module" \
     -Xcc "-I$PWD/Vendor/RussianMorphology/Sources/CRussianMorphology/include" \
     -module-cache-path "$task_test_dir/module-cache" "${task_link_args[@]}" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \

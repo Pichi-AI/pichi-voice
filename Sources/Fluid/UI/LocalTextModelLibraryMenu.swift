@@ -15,7 +15,7 @@ struct LocalTextModelLibraryMenu: View {
             ForEach(self.models) { model in
                 Menu(model.title) {
                     if let installedID = model.installedID(in: self.installedModels) {
-                        Button(PichiLocalization.format("Select installed model: %@", installedID)) {
+                        Button(AppLocalization.format("Select installed model: %@", installedID)) {
                             self.selectedModel = installedID
                         }
                     } else {

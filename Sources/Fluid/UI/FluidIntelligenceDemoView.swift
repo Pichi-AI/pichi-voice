@@ -61,10 +61,10 @@ struct FluidIntelligenceDemoView: View {
                 Button { self.dismiss() } label: {
                     Image(systemName: "xmark").frame(width: 32, height: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(self.busy).accessibilityLabel(PichiLocalization.text("Close demo"))
+                .buttonStyle(.plain).disabled(self.busy).accessibilityLabel(AppLocalization.text("Close demo"))
             }
             AppSegmentedPicker(title: "Example", options: Self.examples.indices.map {
-                (value: $0, title: PichiLocalization.text(Self.examples[$0].title))
+                (value: $0, title: AppLocalization.text(Self.examples[$0].title))
             }, selection: self.$selected)
             .disabled(self.busy)
             ScrollView {
@@ -73,12 +73,12 @@ struct FluidIntelligenceDemoView: View {
                     self.textPanel(self.result.isEmpty ? "Example result" : "Your result", text: self.result.isEmpty ? Self.examples[self.selected].expected : self.result, accented: true)
                     Text("Illustrative examples. Run one to see your model’s actual output.")
                         .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                    if !self.error.isEmpty { Text(PichiLocalization.text(self.error)).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.readableText(.red)) }
+                    if !self.error.isEmpty { Text(AppLocalization.text(self.error)).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.readableText(.red)) }
                 }
                 .id(self.selected)
             }
             if self.busy {
-                Label(PichiLocalization.text(self.asr.isRunning ? "Listening — stop when you’re finished" : "Preparing your result…"), systemImage: self.asr.isRunning ? "waveform" : "sparkles")
+                Label(AppLocalization.text(self.asr.isRunning ? "Listening — stop when you’re finished" : "Preparing your result…"), systemImage: self.asr.isRunning ? "waveform" : "sparkles")
                     .font(self.theme.typography.bodySmall)
             }
             FluidGlassControlGroup {
@@ -89,7 +89,7 @@ struct FluidIntelligenceDemoView: View {
                         ProgressView("Checking model…").controlSize(.small)
                     } else if let modelID {
                         Button("Try example") { self.tryExample(modelID: modelID) }.fluidGlassAction().disabled(self.busy)
-                        Button(PichiLocalization.text(self.asr.isRunning ? "Stop and polish" : "Try with your voice"), systemImage: self.asr.isRunning ? "stop.fill" : "mic") {
+                        Button(AppLocalization.text(self.asr.isRunning ? "Stop and polish" : "Try with your voice"), systemImage: self.asr.isRunning ? "stop.fill" : "mic") {
                             if self.asr.isRunning {
                                 self.stoppingVoice = true
                                 Task {
@@ -109,7 +109,7 @@ struct FluidIntelligenceDemoView: View {
                     }
                 }
             }
-            Text(self.modelID == nil ? AppBrand.text("A local Fluid Intelligence model is needed to try these examples.") : PichiLocalization.text("Practice stays here. Nothing is typed into another app or saved to history."))
+            Text(self.modelID == nil ? AppBrand.text("A local Fluid Intelligence model is needed to try these examples.") : AppLocalization.text("Practice stays here. Nothing is typed into another app or saved to history."))
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
             if self.modelID != nil, !self.asr.isAsrReady || self.asr.micStatus != .authorized {
                 Text("Voice practice needs a ready Voice Engine model and microphone access. You can still try the written examples.")
@@ -147,7 +147,7 @@ struct FluidIntelligenceDemoView: View {
 
     private func textPanel(_ title: String, text: String, accented: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(PichiLocalization.text(title)).font(self.theme.typography.captionStrong).foregroundStyle(accented ? self.theme.palette.accentText : self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).font(self.theme.typography.captionStrong).foregroundStyle(accented ? self.theme.palette.accentText : self.theme.palette.secondaryText)
             Text(text).font(self.theme.typography.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)

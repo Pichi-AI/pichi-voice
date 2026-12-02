@@ -17,13 +17,13 @@ enum TranscriptionFeedbackReporter {
         var errorDescription: String? {
             switch self {
             case .notConfigured:
-                return PichiLocalization.text("Transcription feedback uploads are not configured for this distribution.")
+                return AppLocalization.text("Transcription feedback uploads are not configured for this distribution.")
             case .invalidURL:
-                return PichiLocalization.text("Invalid report endpoint.")
+                return AppLocalization.text("Invalid report endpoint.")
             case .invalidResponse:
-                return PichiLocalization.text("Invalid report response.")
+                return AppLocalization.text("Invalid report response.")
             case let .httpError(statusCode):
-                return PichiLocalization.format("Report failed with HTTP %@.", String(describing: statusCode))
+                return AppLocalization.format("Report failed with HTTP %@.", String(describing: statusCode))
             }
         }
     }

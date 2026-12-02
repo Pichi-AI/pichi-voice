@@ -249,7 +249,7 @@ struct MeetingFloatingCaptionsContent: View {
     @Environment(\.theme) private var theme
     @State private var isStopping = false
 
-    private static var fluidVoiceIcon: NSImage { PichiBrandMark.appIcon }
+    private static var fluidVoiceIcon: NSImage { BrandMarkView.appIcon }
 
     private var isRecordingActive: Bool {
         MeetingOverlayVisibility.isVisible(for: self.coordinator.state)

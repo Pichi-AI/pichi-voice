@@ -18,10 +18,10 @@ struct DictationScreenContextSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             FluidManagementRow(
-                title: PichiLocalization.text("Use my active screen to improve dictation accuracy"),
+                title: AppLocalization.text("Use my active screen to improve dictation accuracy"),
                 detail: self.supportedModelsDescription
             ) {
-                Toggle(PichiLocalization.text("Use my active screen to improve dictation accuracy"), isOn: self.enabledBinding)
+                Toggle(AppLocalization.text("Use my active screen to improve dictation accuracy"), isOn: self.enabledBinding)
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .disabled(self.isBusy)
@@ -51,17 +51,17 @@ struct DictationScreenContextSettings: View {
 
     @ViewBuilder private var permissionStatus: some View {
         if !self.permission.hasChecked {
-            Text(PichiLocalization.text("Checking screen access…"))
+            Text(AppLocalization.text("Checking screen access…"))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
         } else if self.permission.isAllowed {
-            Label(PichiLocalization.text("Screen access allowed"), systemImage: "checkmark.circle.fill")
+            Label(AppLocalization.text("Screen access allowed"), systemImage: "checkmark.circle.fill")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.success)
         } else {
             HStack(spacing: 12) {
                 FluidGlassControlGroup {
-                    Button(PichiLocalization.text(self.permission.requiresSettings ? "Open System Settings" : "Allow screen access")) {
+                    Button(AppLocalization.text(self.permission.requiresSettings ? "Open System Settings" : "Allow screen access")) {
                         self.beginScreenPermissionRequest()
                     }
                     .fluidGlassAction()
@@ -69,8 +69,8 @@ struct DictationScreenContextSettings: View {
                 }
 
                 Text(self.permission.requiresSettings
-                    ? PichiLocalization.format("Allow %@ under Screen & System Audio Recording.", self.permissionApplicationName)
-                    : PichiLocalization.text("macOS calls this Screen Recording access."))
+                    ? AppLocalization.format("Allow %@ under Screen & System Audio Recording.", self.permissionApplicationName)
+                    : AppLocalization.text("macOS calls this Screen Recording access."))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -88,7 +88,7 @@ struct DictationScreenContextSettings: View {
     private var supportedModelsDescription: String {
         let feature = PrivateAIProviderFeature.shared
         let names = PrivateAIIntegrationService.dictationContextModelIDs.compactMap { feature.model(id: $0)?.displayName }
-        return PichiLocalization.format("Off by default. Supported models: %@. Everything is processed on your device. Research preview: review your text before sending; context may cause inaccurate changes.", names.joined(separator: ", "))
+        return AppLocalization.format("Off by default. Supported models: %@. Everything is processed on your device. Research preview: review your text before sending; context may cause inaccurate changes.", names.joined(separator: ", "))
     }
 
     private func beginScreenPermissionRequest() {

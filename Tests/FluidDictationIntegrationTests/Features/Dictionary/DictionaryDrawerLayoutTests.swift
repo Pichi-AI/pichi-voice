@@ -90,7 +90,7 @@ final class DictionaryDrawerLayoutTests: XCTestCase {
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(referenceID)) } action: {
                                         referenceFrames[.replacement] = $0
                                     }
-                                Text(verbatim: PichiLocalization.format("Auto-replace: %@", entry.triggers.joined(separator: ", ")))
+                                Text(verbatim: AppLocalization.format("Auto-replace: %@", entry.triggers.joined(separator: ", ")))
                                     .font(theme.typography.caption)
                                     .lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)

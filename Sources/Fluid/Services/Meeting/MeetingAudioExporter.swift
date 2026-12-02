@@ -170,7 +170,7 @@ nonisolated enum MeetingAudioExporter {
         // A path component must never become '.', '..' or a hidden file. The
         // allowlist above replaces slash, backslash, controls and bidi controls.
         sanitized = sanitized.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-        return sanitized.isEmpty ? PichiLocalization.text("Meeting") : sanitized
+        return sanitized.isEmpty ? AppLocalization.text("Meeting") : sanitized
     }
 
     private static func uniqueExportName(_ baseName: String, in folder: URL, fileManager: FileManager) -> String {

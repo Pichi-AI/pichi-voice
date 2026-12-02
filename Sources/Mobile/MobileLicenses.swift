@@ -24,21 +24,21 @@ struct MobileLicensesSettings: View {
                             .accessibilityIdentifier("licenses.component.\(component.id)")
                         }
                     } header: {
-                        Text(PichiLocalization.text(group.titleKey))
+                        Text(AppLocalization.text(group.titleKey))
                     } footer: {
                         if let footerKey = group.footerKey {
-                            MobileSettingsFooter(PichiLocalization.text(footerKey))
+                            MobileSettingsFooter(AppLocalization.text(footerKey))
                         }
                     }
                 }
             } else {
-                Text(PichiLocalization.text("Licenses could not be loaded."))
+                Text(AppLocalization.text("Licenses could not be loaded."))
                     .foregroundStyle(theme.palette.secondaryText)
             }
         }
         .listStyle(.insetGrouped)
         .mobileSettingsPage()
-        .navigationTitle(PichiLocalization.text("Licenses"))
+        .navigationTitle(AppLocalization.text("Licenses"))
         .accessibilityIdentifier("settings.licenses.detail")
     }
 }
@@ -61,7 +61,7 @@ private struct MobileLicenseDetail: View {
                 if let documents {
                     ForEach(documents, id: \.document.id) { item in
                         VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
-                            Text(PichiLocalization.text(item.document.titleKey)).font(theme.typography.bodyStrong)
+                            Text(AppLocalization.text(item.document.titleKey)).font(theme.typography.bodyStrong)
                             Text(verbatim: item.text).font(theme.typography.bodySmall)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,7 +69,7 @@ private struct MobileLicenseDetail: View {
                         }
                     }
                 } else {
-                    Text(PichiLocalization.text("Licenses could not be loaded."))
+                    Text(AppLocalization.text("Licenses could not be loaded."))
                         .foregroundStyle(theme.palette.secondaryText)
                 }
             }

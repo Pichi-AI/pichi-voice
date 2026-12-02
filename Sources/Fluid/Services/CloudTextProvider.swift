@@ -126,11 +126,11 @@ nonisolated enum CloudTextProviderError: LocalizedError {
     case invalidConfiguration, invalidModelURI, invalidToken, invalidResponse, http(Int)
     var errorDescription: String? {
         switch self {
-        case .invalidConfiguration: PichiLocalization.text("Check the provider's connection parameters and credentials.")
-        case .invalidModelURI: PichiLocalization.text("Use the full model URI returned by the provider, with the same folder ID.")
-        case .invalidResponse: PichiLocalization.text("The cloud provider returned an invalid response.")
-        case .invalidToken: PichiLocalization.text("The provider returned an invalid or expired access token.")
-        case let .http(status): PichiLocalization.format("Cloud provider request failed (HTTP %lld). Check your credentials and connection settings.", Int64(status))
+        case .invalidConfiguration: AppLocalization.text("Check the provider's connection parameters and credentials.")
+        case .invalidModelURI: AppLocalization.text("Use the full model URI returned by the provider, with the same folder ID.")
+        case .invalidResponse: AppLocalization.text("The cloud provider returned an invalid response.")
+        case .invalidToken: AppLocalization.text("The provider returned an invalid or expired access token.")
+        case let .http(status): AppLocalization.format("Cloud provider request failed (HTTP %lld). Check your credentials and connection settings.", Int64(status))
         }
     }
 }

@@ -530,7 +530,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         throw MeetingParakeetNemotronRuntimeError.unsupportedArchitecture
         #endif
     }
-    private let pcmSpeakerNameFormat = PichiLocalization.text("Speaker %lld")
+    private let pcmSpeakerNameFormat = AppLocalization.text("Speaker %lld")
 
     init(
         asrServiceProvider: @escaping @MainActor () -> any MeetingASRServicing,

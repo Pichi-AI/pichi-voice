@@ -50,7 +50,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.applicationIconImage = PichiBrandMark.appIcon
+        NSApplication.shared.applicationIconImage = BrandMarkView.appIcon
         NSApplication.shared.appearance = BrandAppearanceController.nativeAppearance(for: SettingsStore.shared.themePreference.preferredColorScheme)
         AccessibilityMessagingTimeout.configure()
         #if DEBUG
@@ -144,10 +144,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await TranscriptionHistoryStore.shared.finishPendingWrites()
             if let error = TranscriptionHistoryStore.shared.persistenceError {
                 let alert = NSAlert()
-                alert.messageText = PichiLocalization.text("History could not be saved")
+                alert.messageText = AppLocalization.text("History could not be saved")
                 alert.informativeText = error
-                alert.addButton(withTitle: PichiLocalization.text("Keep Open"))
-                alert.addButton(withTitle: PichiLocalization.text("Quit Anyway"))
+                alert.addButton(withTitle: AppLocalization.text("Keep Open"))
+                alert.addButton(withTitle: AppLocalization.text("Quit Anyway"))
                 sender.reply(toApplicationShouldTerminate: alert.runModal() == .alertSecondButtonReturn)
                 return
             }
@@ -559,7 +559,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             Task { try? await SimpleUpdater.shared.checkAndUpdate(owner: AppBrand.repositoryOwner, repo: AppBrand.repositoryName) }
         case "failure":
             SimpleUpdater.shared.finishSimulatedUpdate()
-            self.showUpdateAlert(title: "Update Check Failed", message: PichiLocalization.text("Simulated download failure. No update was downloaded or installed."))
+            self.showUpdateAlert(title: "Update Check Failed", message: AppLocalization.text("Simulated download failure. No update was downloaded or installed."))
         case "dismiss":
             SimpleUpdater.shared.finishSimulatedUpdate()
             self.updatePromptPresenter.dismissAll()

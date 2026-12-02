@@ -68,18 +68,18 @@ private struct DesktopCloudPublicationPanel: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Toggle(isOn: Binding(get: { self.publication.snapshot.cloudSyncEnabled },
                                  set: { self.state.start(.setEnabled($0)) })) {
-                Text(PichiLocalization.text("cloud.title", defaultValue: "Cloud sync"))
+                Text(AppLocalization.text("cloud.title", defaultValue: "Cloud sync"))
                     .font(self.theme.typography.bodyStrong)
             }
             .toggleStyle(.switch)
             .disabled(!self.state.isCurrent || self.state.isWorking ||
                       !DesktopCloudPublicationPolicy.canToggle(self.publication.snapshot, accountState: self.account.state))
             .accessibilityIdentifier("cloud.toggle")
-            Text(PichiLocalization.text("cloud.consent.futureOnly", defaultValue: "Enable uploads for future eligible recordings in this workspace. Existing local history is not added."))
+            Text(AppLocalization.text("cloud.consent.futureOnly", defaultValue: "Enable uploads for future eligible recordings in this workspace. Existing local history is not added."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(PichiLocalization.text("cloud.consent.payload", defaultValue: "Protected transcripts and their metadata can be uploaded. Audio stays on this device."))
+            Text(AppLocalization.text("cloud.consent.payload", defaultValue: "Protected transcripts and their metadata can be uploaded. Audio stays on this device."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -94,10 +94,10 @@ private struct DesktopCloudPublicationPanel: View {
             }
             if DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state) {
                 if self.publication.snapshot.availability == .paused {
-                    Button(PichiLocalization.text("cloud.action.resume", defaultValue: "Resume uploads")) { self.state.start(.resume) }
+                    Button(AppLocalization.text("cloud.action.resume", defaultValue: "Resume uploads")) { self.state.start(.resume) }
                         .accessibilityIdentifier("cloud.resume")
                 } else {
-                    Button(PichiLocalization.text("cloud.action.pause", defaultValue: "Pause uploads")) { self.state.start(.pause) }
+                    Button(AppLocalization.text("cloud.action.pause", defaultValue: "Pause uploads")) { self.state.start(.pause) }
                         .accessibilityIdentifier("cloud.pause")
                 }
             }
@@ -163,7 +163,7 @@ private struct DesktopCloudRecordingPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Label(PichiLocalization.text("cloud.title", defaultValue: "Cloud sync"), systemImage: "icloud")
+            Label(AppLocalization.text("cloud.title", defaultValue: "Cloud sync"), systemImage: "icloud")
                 .font(self.theme.typography.bodySmallStrong)
             if let status {
                 Text(DesktopCloudPublicationCopy.status(status))
@@ -187,7 +187,7 @@ private struct DesktopCloudRecordingPanel: View {
                 }
                 if showsActions, let receipt = DesktopCloudPublicationCopy.receipt(status),
                    DesktopCloudPublicationPolicy.needsAssessment(receipt) {
-                    Button(PichiLocalization.text("cloud.assessment.open", defaultValue: "Choose participant and criteria")) {
+                    Button(AppLocalization.text("cloud.assessment.open", defaultValue: "Choose participant and criteria")) {
                         self.state.beginAssessment(for: self.sessionID, status: status)
                     }
                     .buttonStyle(.bordered)
@@ -197,7 +197,7 @@ private struct DesktopCloudRecordingPanel: View {
                 }
             } else {
                 Text(self.state.failure.map(DesktopCloudPublicationCopy.failure)
-                     ?? PichiLocalization.text("cloud.status.loading", defaultValue: "Checking cloud status"))
+                     ?? AppLocalization.text("cloud.status.loading", defaultValue: "Checking cloud status"))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 if showsActions, self.state.failure != nil {
@@ -250,26 +250,26 @@ private struct DesktopCloudAssessmentSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text("cloud.assessment.title", defaultValue: "Assessment selection"))
+            Text(AppLocalization.text("cloud.assessment.title", defaultValue: "Assessment selection"))
                 .font(self.theme.typography.bodyStrong)
             if self.state.isCurrent, self.state.assessmentSession?.id == self.session.id {
                 ScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                        Text(PichiLocalization.text("cloud.assessment.explicitChoice", defaultValue: "Choose a represented participant and at least one criterion. Nothing is selected automatically."))
+                        Text(AppLocalization.text("cloud.assessment.explicitChoice", defaultValue: "Choose a represented participant and at least one criterion. Nothing is selected automatically."))
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.secondaryText)
                         self.currentBinding
                         if let page = self.state.assessmentPage {
                             self.choices(page)
                         } else if self.state.isWorking {
-                            ProgressView(PichiLocalization.text("cloud.assessment.loading", defaultValue: "Loading assessment options"))
+                            ProgressView(AppLocalization.text("cloud.assessment.loading", defaultValue: "Loading assessment options"))
                         }
                         if let failure = self.state.failure {
                             Text(DesktopCloudPublicationCopy.failure(failure))
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                         }
-                        Button(PichiLocalization.text("cloud.assessment.reload", defaultValue: "Reload options")) {
+                        Button(AppLocalization.text("cloud.assessment.reload", defaultValue: "Reload options")) {
                             self.state.reloadAssessment(epoch: self.session.id)
                         }
                         .disabled(!self.state.canLoadAssessmentOptions)
@@ -278,12 +278,12 @@ private struct DesktopCloudAssessmentSheet: View {
                 }
                 Divider()
                 HStack {
-                    Button(PichiLocalization.text("cloud.assessment.cancel", defaultValue: "Cancel")) {
+                    Button(AppLocalization.text("cloud.assessment.cancel", defaultValue: "Cancel")) {
                         self.state.dismissAssessment(epoch: self.session.id)
                     }
                     .keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(PichiLocalization.text("cloud.assessment.confirm", defaultValue: "Confirm selection")) {
+                    Button(AppLocalization.text("cloud.assessment.confirm", defaultValue: "Confirm selection")) {
                         self.state.confirmAssessment(epoch: self.session.id)
                     }
                     .disabled(!self.state.canConfirmAssessment)
@@ -303,9 +303,9 @@ private struct DesktopCloudAssessmentSheet: View {
     @ViewBuilder private var currentBinding: some View {
         if let current = self.state.currentAssessment {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text(PichiLocalization.text("cloud.assessment.current", defaultValue: "Current selection"))
+                Text(AppLocalization.text("cloud.assessment.current", defaultValue: "Current selection"))
                     .font(self.theme.typography.bodySmallStrong)
-                Text(PichiLocalization.text("cloud.assessment.unchanged", defaultValue: "The current selection stays unchanged until you confirm a replacement."))
+                Text(AppLocalization.text("cloud.assessment.unchanged", defaultValue: "The current selection stays unchanged until you confirm a replacement."))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 if let participantID = current.participantID {
@@ -318,7 +318,7 @@ private struct DesktopCloudAssessmentSheet: View {
                         .textSelection(.enabled)
                 }
                 if current.participantID == nil && current.criteriaIDs.isEmpty {
-                    Text(PichiLocalization.text("cloud.assessment.currentEmpty", defaultValue: "No current selection"))
+                    Text(AppLocalization.text("cloud.assessment.currentEmpty", defaultValue: "No current selection"))
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
             }
@@ -328,16 +328,16 @@ private struct DesktopCloudAssessmentSheet: View {
     private func choices(_ page: PichiPublicationAssessmentOptions) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             if !page.canResolvePending {
-                Text(PichiLocalization.text("cloud.assessment.unavailable", defaultValue: "Assessment selection is unavailable for this upload."))
+                Text(AppLocalization.text("cloud.assessment.unavailable", defaultValue: "Assessment selection is unavailable for this upload."))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             if page.participants.isEmpty {
-                Text(PichiLocalization.text("cloud.assessment.noParticipants", defaultValue: "No represented participants"))
+                Text(AppLocalization.text("cloud.assessment.noParticipants", defaultValue: "No represented participants"))
             } else {
-                Picker(PichiLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant"),
+                Picker(AppLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant"),
                        selection: Binding(get: { self.state.selectedParticipantID },
                                           set: { self.state.selectParticipant($0, epoch: self.session.id) })) {
-                    Text(PichiLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant"))
+                    Text(AppLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant"))
                         .tag(Optional<UUID>.none)
                     ForEach(page.participants, id: \.id) { participant in
                         Text(verbatim: participant.displayName).tag(Optional(participant.id))
@@ -346,10 +346,10 @@ private struct DesktopCloudAssessmentSheet: View {
                 .pickerStyle(.menu)
                 .disabled(!page.canResolvePending || self.state.isWorking)
             }
-            Text(PichiLocalization.text("cloud.assessment.criteria", defaultValue: "Assessment criteria"))
+            Text(AppLocalization.text("cloud.assessment.criteria", defaultValue: "Assessment criteria"))
                 .font(self.theme.typography.bodySmallStrong)
             if page.criteria.data.isEmpty {
-                Text(PichiLocalization.text("cloud.assessment.noCriteria", defaultValue: "No assessment criteria available"))
+                Text(AppLocalization.text("cloud.assessment.noCriteria", defaultValue: "No assessment criteria available"))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             ForEach(page.criteria.data, id: \.id) { criterion in
@@ -361,17 +361,17 @@ private struct DesktopCloudAssessmentSheet: View {
                 .disabled(!page.canResolvePending || self.state.isWorking ||
                           (self.state.selectedCriteria[criterion.id] == nil && self.state.selectedCriteria.count >= 100))
             }
-            Text(PichiLocalization.text("cloud.assessment.limit", defaultValue: "Select up to 100 criteria."))
+            Text(AppLocalization.text("cloud.assessment.limit", defaultValue: "Select up to 100 criteria."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
             if !self.state.selectedCriteria.isEmpty {
-                Text(PichiLocalization.text("cloud.assessment.selected", defaultValue: "Selected criteria"))
+                Text(AppLocalization.text("cloud.assessment.selected", defaultValue: "Selected criteria"))
                     .font(self.theme.typography.bodySmallStrong)
                 ForEach(self.state.selectedCriteria.keys.sorted(), id: \.self) { id in
                     HStack {
                         Text(verbatim: self.state.selectedCriteria[id]?.name ?? id).lineLimit(3)
                         Spacer()
-                        Button(PichiLocalization.text("cloud.assessment.remove", defaultValue: "Remove")) {
+                        Button(AppLocalization.text("cloud.assessment.remove", defaultValue: "Remove")) {
                             self.state.selectCriterion(id, selected: false, epoch: self.session.id)
                         }
                         .disabled(self.state.isWorking || !page.canResolvePending)
@@ -379,7 +379,7 @@ private struct DesktopCloudAssessmentSheet: View {
                 }
             }
             if page.criteria.pagination.hasMore, page.canResolvePending {
-                Button(PichiLocalization.text("cloud.assessment.nextPage", defaultValue: "Next criteria page")) {
+                Button(AppLocalization.text("cloud.assessment.nextPage", defaultValue: "Next criteria page")) {
                     self.state.loadNextCriteria(epoch: self.session.id)
                 }
                 .disabled(!self.state.canLoadAssessmentOptions)

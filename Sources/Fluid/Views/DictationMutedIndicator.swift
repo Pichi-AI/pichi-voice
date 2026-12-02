@@ -25,7 +25,7 @@ struct DictationMutedIndicator: View {
         .foregroundStyle(overlayTheme.palette.warning)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.text("Dictation muted. Release Space to resume."))
-        .help(PichiLocalization.text("Release Space to resume dictation"))
+        .accessibilityLabel(AppLocalization.text("Dictation muted. Release Space to resume."))
+        .help(AppLocalization.text("Release Space to resume dictation"))
     }
 }

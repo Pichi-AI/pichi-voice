@@ -259,7 +259,7 @@ final class SettingsNavigationStateTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
 
         let control = try XCTUnwrap(self.descendants(of: NSSegmentedControl.self, in: host).first)
-        XCTAssertEqual(control.accessibilityLabel(), PichiLocalization.text("Theme", locale: locale))
+        XCTAssertEqual(control.accessibilityLabel(), AppLocalization.text("Theme", locale: locale))
         let cell = try XCTUnwrap(control.cell as? NSSegmentedCell)
         let segments = try XCTUnwrap(cell.accessibilityChildren()).compactMap { $0 as? NSAccessibilityProtocol }
 
@@ -270,14 +270,14 @@ final class SettingsNavigationStateTests: XCTestCase {
             XCTAssertEqual(NSApp.appearance?.name, appearance, line: line)
             let selectedLabel = (0..<control.segmentCount).contains(control.selectedSegment)
                 ? control.label(forSegment: control.selectedSegment) : nil
-            XCTAssertEqual(selectedLabel, PichiLocalization.text(expected.displayName, locale: locale), line: line)
+            XCTAssertEqual(selectedLabel, AppLocalization.text(expected.displayName, locale: locale), line: line)
         }
 
         let choices: [(SettingsStore.ThemePreference, NSAppearance.Name?)] = [
             (.light, .aqua), (.dark, .darkAqua), (.system, nil),
         ]
         for (preference, appearance) in choices {
-            let label = PichiLocalization.text(preference.displayName, locale: locale)
+            let label = AppLocalization.text(preference.displayName, locale: locale)
             let segment = try XCTUnwrap(segments.first { $0.accessibilityLabel() == label })
             _ = segment.accessibilityPerformPress()
             checkSelection(preference, appearance: appearance)
@@ -292,7 +292,7 @@ final class SettingsNavigationStateTests: XCTestCase {
         }
         for language in [PichiInterfaceLanguage.english, .russian] {
             setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
-            XCTAssertEqual(PichiLocalization.language, language)
+            XCTAssertEqual(AppLocalization.language, language)
             for scheme in [ColorScheme.light, .dark] {
                 let theme = AppTheme.adaptive(accent: .purple, colorScheme: scheme)
                 func measuredSize(width: CGFloat) -> NSSize {

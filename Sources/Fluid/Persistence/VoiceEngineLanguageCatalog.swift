@@ -16,7 +16,7 @@ struct VoiceEngineLanguage: Identifiable, Equatable {
     /// Only the visible language name is localized; engine/API IDs remain unchanged.
     func localizedDisplayName(locale: Locale) -> String {
         locale.localizedString(forIdentifier: self.id)?.capitalized(with: locale)
-            ?? PichiLocalization.text(self.displayName, locale: locale)
+            ?? AppLocalization.text(self.displayName, locale: locale)
     }
 }
 
@@ -168,7 +168,7 @@ enum VoiceEngineLanguageCatalog {
     static func searchableLanguages(
         query: String,
         availableModels: [SettingsStore.SpeechModel] = SettingsStore.SpeechModel.availableModels,
-        locale: Locale = PichiLocalization.locale
+        locale: Locale = AppLocalization.locale
     ) -> [VoiceEngineLanguage] {
         let languages = Self.allLanguages(availableModels: availableModels)
         let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

@@ -61,12 +61,12 @@ extension VoiceEngineSettingsView {
                             .fluidDropdownStyle()
                             Menu {
                                 ForEach(ModelSortOption.allCases) { option in
-                                    Button(PichiLocalization.text(option.rawValue)) {
+                                    Button(AppLocalization.text(option.rawValue)) {
                                         self.viewModel.modelSortOption = option
                                     }
                                 }
                             } label: {
-                                Text("Sort by: \(PichiLocalization.text(self.viewModel.modelSortOption.rawValue))")
+                                Text("Sort by: \(AppLocalization.text(self.viewModel.modelSortOption.rawValue))")
                             }
                             .fluidDropdownStyle()
                         }
@@ -86,7 +86,7 @@ extension VoiceEngineSettingsView {
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
-                                        PichiLocalization.text(self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                        AppLocalization.text(self.viewModel.installations.isChecking ? "Checking downloaded models…"
                                             : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
@@ -102,7 +102,7 @@ extension VoiceEngineSettingsView {
                             Divider().padding(.vertical, 2)
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(PichiLocalization.text(hasActiveModel ? "Other Models" : "Available Models"))
+                                Text(AppLocalization.text(hasActiveModel ? "Other Models" : "Available Models"))
                                     .font(self.theme.typography.sectionTitle)
                                     .foregroundStyle(self.voiceEngineTitleText)
                                 VStack(spacing: 8) {
@@ -150,7 +150,7 @@ extension VoiceEngineSettingsView {
                                 .foregroundStyle(self.theme.palette.primaryText)
 
                             if let badge = model.badgeText {
-                                Text(PichiLocalization.text(badge))
+                                Text(AppLocalization.text(badge))
                                     .font(.fluidSystem(.caption2))
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 6)
@@ -167,8 +167,8 @@ extension VoiceEngineSettingsView {
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(self.voiceEngineSecondaryText)
-                            .help(PichiLocalization.text("Model details"))
-                            .accessibilityLabel(PichiLocalization.text("Model details"))
+                            .help(AppLocalization.text("Model details"))
+                            .accessibilityLabel(AppLocalization.text("Model details"))
                             .popover(isPresented: self.$isShowingSpeechModelDetails) {
                                 self.speechModelDetails(for: model)
                             }
@@ -176,25 +176,25 @@ extension VoiceEngineSettingsView {
                             Spacer()
                         }
 
-                        Text(PichiLocalization.text(metadata?.cardDescription ?? model.cardDescription))
+                        Text(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.voiceEngineSecondaryText)
                             .lineLimit(2)
                     }
 
                     HStack(spacing: 8) {
-                        Label(PichiLocalization.text(self.viewModel.speechModelDownloadSize(model)), systemImage: "internaldrive")
+                        Label(AppLocalization.text(self.viewModel.speechModelDownloadSize(model)), systemImage: "internaldrive")
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.voiceEngineSecondaryText)
 
                         if let hardware = metadata?.hardwareLabel ?? (model.requiresAppleSilicon ? "Apple Silicon" : nil) {
-                            Text(PichiLocalization.text(hardware))
+                            Text(AppLocalization.text(hardware))
                                 .font(self.theme.typography.bodySmallStrong)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(self.theme.palette.elevatedCardBackground))
                                 .foregroundStyle(self.theme.palette.accentText)
-                                .help(PichiLocalization.text(metadata?.cardDescription ?? model.cardDescription))
+                                .help(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
                         }
 
                         Text(LocalizedStringKey(model.languageSupport))
@@ -203,13 +203,13 @@ extension VoiceEngineSettingsView {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(.quaternary))
                             .foregroundStyle(self.voiceEngineSecondaryText)
-                            .help(model.supportedLanguageNames ?? model.supportedLanguageCodes ?? PichiLocalization.text(model.languageSupport))
+                            .help(model.supportedLanguageNames ?? model.supportedLanguageCodes ?? AppLocalization.text(model.languageSupport))
 
                         Spacer()
                     }
 
                     if let reason = self.viewModel.speechModelExecutionStatus(model)?.fallbackReason {
-                        Label(PichiLocalization.text(reason), systemImage: "exclamationmark.triangle.fill")
+                        Label(AppLocalization.text(reason), systemImage: "exclamationmark.triangle.fill")
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                             .fixedSize(horizontal: false, vertical: true)
@@ -221,7 +221,7 @@ extension VoiceEngineSettingsView {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                            Text(PichiLocalization.text(memoryWarning))
+                            Text(AppLocalization.text(memoryWarning))
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                         }
@@ -258,7 +258,7 @@ extension VoiceEngineSettingsView {
                         )
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .help(metadata.map { PichiLocalization.text($0.performanceExplanation) } ?? PichiLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
+                    .help(metadata.map { AppLocalization.text($0.performanceExplanation) } ?? AppLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
                     .animation(.spring(response: 0.5, dampingFraction: 0.7), value: model.id)
                 } else {
                     self.unratedModelLabel.frame(width: 140, alignment: .center)
@@ -275,23 +275,23 @@ extension VoiceEngineSettingsView {
             Text(model.displayName)
                 .font(self.theme.typography.sectionTitle)
 
-            Text(PichiLocalization.text(metadata?.cardDescription ?? model.cardDescription))
+            Text(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
 
             if let creditLine = model.creditLine {
-                Text(PichiLocalization.text(creditLine))
+                Text(AppLocalization.text(creditLine))
                     .font(self.theme.typography.caption)
             }
 
             if let metadata {
-                Text(PichiLocalization.text(metadata.features))
-                Label(PichiLocalization.text(metadata.processor), systemImage: "cpu")
-                Label(PichiLocalization.text(metadata.recommendedMemory), systemImage: "memorychip")
+                Text(AppLocalization.text(metadata.features))
+                Label(AppLocalization.text(metadata.processor), systemImage: "cpu")
+                Label(AppLocalization.text(metadata.recommendedMemory), systemImage: "memorychip")
                     .help("Recommended system RAM, not measured model memory usage. The size above is disk space.")
             }
 
             if let execution = self.viewModel.speechModelExecutionStatus(model) {
                 Label(
-                    PichiLocalization.format("Configured execution: %@", PichiLocalization.text(execution.backend.label)),
+                    AppLocalization.format("Configured execution: %@", AppLocalization.text(execution.backend.label)),
                     systemImage: "cpu"
                 )
                 .help("The configured execution device is not a live utilization measurement.")
@@ -304,7 +304,7 @@ extension VoiceEngineSettingsView {
             }
 
             if let source = model.modelFolderSourceLabel {
-                Label(PichiLocalization.format("Model source: %@", PichiLocalization.text(source)), systemImage: "internaldrive")
+                Label(AppLocalization.format("Model source: %@", AppLocalization.text(source)), systemImage: "internaldrive")
             }
         }
         .font(self.theme.typography.bodySmall)
@@ -368,7 +368,7 @@ extension VoiceEngineSettingsView {
                             .foregroundStyle(self.voiceEngineSecondaryText)
                     }
                 }
-                .help(self.viewModel.speechModelLibraryMetadata(model).map { PichiLocalization.text($0.performanceExplanation) } ?? PichiLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
+                .help(self.viewModel.speechModelLibraryMetadata(model).map { AppLocalization.text($0.performanceExplanation) } ?? AppLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -384,10 +384,10 @@ extension VoiceEngineSettingsView {
             } else if self.viewModel.importingModel == model {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    Text(PichiLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : (self.viewModel.isRestoringDefaultModelSource ? "Changing model source..." : "Importing...")))
+                    Text(AppLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : (self.viewModel.isRestoringDefaultModelSource ? "Changing model source..." : "Importing...")))
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.voiceEngineSecondaryText)
-                    Button(PichiLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : "Cancel")) {
+                    Button(AppLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : "Cancel")) {
                         self.viewModel.cancelModelImport()
                     }
                     .fluidOutlinedButton()
@@ -416,13 +416,13 @@ extension VoiceEngineSettingsView {
                         } else {
                             ProgressView()
                                 .controlSize(.mini)
-                            Text(PichiLocalization.text(self.viewModel.asr.modelPreparationStatusText))
+                            Text(AppLocalization.text(self.viewModel.asr.modelPreparationStatusText))
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                         }
                     }
 
-                    Button(PichiLocalization.text(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Cancel")) {
+                    Button(AppLocalization.text(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Cancel")) {
                         self.viewModel.cancelSpeechModelDownload()
                     }
                     .fluidOutlinedButton()
@@ -457,13 +457,13 @@ extension VoiceEngineSettingsView {
                         } else {
                             ProgressView()
                                 .controlSize(.mini)
-                            Text(PichiLocalization.text(self.viewModel.asr.modelPreparationStatusText))
+                            Text(AppLocalization.text(self.viewModel.asr.modelPreparationStatusText))
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                         }
                     }
 
-                    Button(PichiLocalization.text(self.viewModel.asr.isCancellingModelPreparation ? "Cancelling…" : "Cancel")) {
+                    Button(AppLocalization.text(self.viewModel.asr.isCancellingModelPreparation ? "Cancelling…" : "Cancel")) {
                         self.viewModel.cancelActiveModelPreparation()
                     }
                     .fluidOutlinedButton()
@@ -589,19 +589,19 @@ extension VoiceEngineSettingsView {
             if model.supportsFolderImport && model.supportsAutomaticDownload {
                 Menu {
                     if let source = model.defaultDownloadSourceName {
-                        Button(PichiLocalization.format("Use %@ model (default)", source)) {
+                        Button(AppLocalization.format("Use %@ model (default)", source)) {
                             self.viewModel.useDefaultSpeechModelSource(model)
                         }
                     }
-                    Button(PichiLocalization.text("Import model folder...")) {
+                    Button(AppLocalization.text("Import model folder...")) {
                         self.viewModel.importSpeechModel(model)
                     }
                 } label: {
-                    Text(PichiLocalization.text("Other options"))
+                    Text(AppLocalization.text("Other options"))
                         .font(self.theme.typography.bodySmall)
                 }
-                .help(PichiLocalization.text("Download the default model or import a supported local model folder."))
-                .accessibilityLabel(PichiLocalization.text("Other model options"))
+                .help(AppLocalization.text("Download the default model or import a supported local model folder."))
+                .accessibilityLabel(AppLocalization.text("Other model options"))
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
             }
         }
@@ -670,7 +670,7 @@ extension VoiceEngineSettingsView {
 
     private var selectedAppleSpeechLocaleName: String {
         let localeIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
-        return PichiLocalization.locale.localizedString(forIdentifier: localeIdentifier) ?? localeIdentifier
+        return AppLocalization.locale.localizedString(forIdentifier: localeIdentifier) ?? localeIdentifier
     }
 
     private var filteredAppleSpeechLocaleOptions: [AppleSpeechLocaleOption] {
@@ -716,7 +716,7 @@ extension VoiceEngineSettingsView {
         .task {
             guard #available(macOS 26, *) else { return }
             let identifiers = await AppleSpeechAnalyzerProvider.supportedLocaleIdentifiers()
-            self.appleSpeechLocaleOptions = VoiceEngineLanguageCatalog.appleSpeechLocaleOptions(identifiers: identifiers, displayLocale: PichiLocalization.locale)
+            self.appleSpeechLocaleOptions = VoiceEngineLanguageCatalog.appleSpeechLocaleOptions(identifiers: identifiers, displayLocale: AppLocalization.locale)
         }
     }
 
@@ -813,7 +813,7 @@ extension VoiceEngineSettingsView {
 
     private func whisperLanguagePickerRow(title: String, isSelected: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.primaryText)
             Spacer(minLength: 12)
@@ -831,7 +831,7 @@ extension VoiceEngineSettingsView {
     private func languageChipLabel(_ title: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "globe").foregroundStyle(self.theme.palette.accentText)
-            Text(PichiLocalization.text(title)).lineLimit(1)
+            Text(AppLocalization.text(title)).lineLimit(1)
             FluidDropdownChevron()
         }
         .font(self.theme.typography.bodySmall)
@@ -981,7 +981,7 @@ extension VoiceEngineSettingsView {
     }
 
     private var unratedModelLabel: some View {
-        Label(PichiLocalization.text("Ratings unavailable"), systemImage: "chart.bar")
+        Label(AppLocalization.text("Ratings unavailable"), systemImage: "chart.bar")
             .font(self.theme.typography.caption)
             .foregroundStyle(self.voiceEngineSecondaryText)
     }

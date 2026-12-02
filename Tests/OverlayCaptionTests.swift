@@ -58,7 +58,7 @@ struct OverlayCaptionTests {
                 precondition(view.fittingHeight(width: 304, maxHeight: 54, maxLines: 3) == expected)
             }
         }
-        precondition(view.accessibilityLabel() == PichiLocalization.text("Live transcript"))
+        precondition(view.accessibilityLabel() == AppLocalization.text("Live transcript"))
         view.stopScrolling()
     }
 

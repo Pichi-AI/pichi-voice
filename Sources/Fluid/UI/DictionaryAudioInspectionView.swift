@@ -206,14 +206,14 @@ struct DictionaryAudioInspectionView: View {
                     .font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.accentText)
             }
             if let audio = self.references[index] {
-                Text(PichiLocalization.format("Full %.2f s · trained section %.2f–%.2f s", audio.duration, audio.selectedStart, audio.selectedEnd))
+                Text(AppLocalization.format("Full %.2f s · trained section %.2f–%.2f s", audio.duration, audio.selectedStart, audio.selectedEnd))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 FluidGlassControlGroup {
                     HStack(spacing: self.theme.metrics.spacing.sm) {
-                        Button(PichiLocalization.text(self.playback.playing == "original-\(index)" ? "Stop" : "Play original")) {
+                        Button(AppLocalization.text(self.playback.playing == "original-\(index)" ? "Stop" : "Play original")) {
                             self.playback.play(audio, cut: nil, id: "original-\(index)")
                         }.fluidGlassAction()
-                        Button(PichiLocalization.text(self.playback.playing == "trained-\(index)" ? "Stop" : self.editedReferences.contains(index) ? "Play edited cut" : "Play trained cut")) {
+                        Button(AppLocalization.text(self.playback.playing == "trained-\(index)" ? "Stop" : self.editedReferences.contains(index) ? "Play edited cut" : "Play trained cut")) {
                             let cut = self.editedReferences.contains(index) ? self.referenceCuts[index] : DictionaryAudioCut(start: audio.selectedStart, end: audio.selectedEnd)
                             self.playback.play(audio, cut: cut, id: "trained-\(index)")
                         }.fluidGlassAction()
@@ -221,7 +221,7 @@ struct DictionaryAudioInspectionView: View {
                 }
                 DisclosureGroup("Inspect this training cut") {
                     DictionaryAudioCutView(
-                        title: PichiLocalization.format("Training recording %lld", index + 1),
+                        title: AppLocalization.format("Training recording %lld", index + 1),
                         audio: audio,
                         cut: Binding(
                             get: { self.referenceCuts[index] ?? .init(start: audio.selectedStart, end: min(audio.duration, audio.selectedEnd)) },
@@ -240,7 +240,7 @@ struct DictionaryAudioInspectionView: View {
                 }
                 .disclosureGroupStyle(FluidDisclosureGroupStyle())
             } else {
-                Text(PichiLocalization.text(self.loadingReferences && self.enrollments[index].inspectionID != nil ? "Loading audio…" : self.loadErrors.contains(index)
+                Text(AppLocalization.text(self.loadingReferences && self.enrollments[index].inspectionID != nil ? "Loading audio…" : self.loadErrors.contains(index)
                     ? "Saved audio couldn't be loaded. Its stored embedding is still compared."
                     : "Audio wasn't saved for this older example. Record a new example to hear it; its stored embedding is still compared."))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
@@ -270,9 +270,9 @@ private struct DictionaryAudioCutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack {
-                Text(PichiLocalization.text(self.title)).font(self.theme.typography.bodyStrong)
+                Text(AppLocalization.text(self.title)).font(self.theme.typography.bodyStrong)
                 Spacer()
-                Text(PichiLocalization.format("%.2f s", self.audio.duration)).font(self.theme.typography.caption).monospacedDigit()
+                Text(AppLocalization.format("%.2f s", self.audio.duration)).font(self.theme.typography.caption).monospacedDigit()
             }
             Canvas { context, size in
                 let duration = max(0.08, self.audio.duration)
@@ -292,17 +292,17 @@ private struct DictionaryAudioCutView: View {
             self.boundarySlider("Cut end", value: Binding(get: { self.cut.end }, set: { self.cut.end = max($0, self.cut.start + 0.08) }))
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(PichiLocalization.text(self.playback.playing == self.playbackID + "full" ? "Stop" : "Play full")) {
+                    Button(AppLocalization.text(self.playback.playing == self.playbackID + "full" ? "Stop" : "Play full")) {
                         self.playback.play(self.audio, cut: nil, id: self.playbackID + "full")
                     }.fluidGlassAction()
-                    Button(PichiLocalization.text(self.playback.playing == self.playbackID + "cut" ? "Stop" : "Play cut")) {
+                    Button(AppLocalization.text(self.playback.playing == self.playbackID + "cut" ? "Stop" : "Play cut")) {
                         self.playback.play(self.audio, cut: self.cut, id: self.playbackID + "cut")
                     }.fluidGlassAction()
                     Button("Reset") { self.cut = self.initialCut }.fluidGlassAction()
                 }
             }
             if let metrics = self.metrics {
-                Text(PichiLocalization.format("Quiet in cut: %.2f s at start · %.2f s at end", metrics.leadingQuiet, metrics.trailingQuiet))
+                Text(AppLocalization.format("Quiet in cut: %.2f s at start · %.2f s at end", metrics.leadingQuiet, metrics.trailingQuiet))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                 Button("Try quiet-edge trim") {
                     if let suggested = metrics.suggested { self.cut = suggested }
@@ -313,11 +313,11 @@ private struct DictionaryAudioCutView: View {
             Text("Quiet means below −45 dBFS; faint speech can also be quiet. No noise removal is applied.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
             if self.audio.paddedDuration > self.audio.duration + 0.001 {
-                Text(PichiLocalization.format("Model input added %.2f s of trailing padding. Playback uses captured audio only.", self.audio.paddedDuration - self.audio.duration))
+                Text(AppLocalization.format("Model input added %.2f s of trailing padding. Playback uses captured audio only.", self.audio.paddedDuration - self.audio.duration))
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             let heard = self.audio.words.filter { $0.start < self.cut.end && $0.end > self.cut.start }.map(\.text).joined(separator: " ")
-            Text("Recognizer heard: \(heard.isEmpty ? PichiLocalization.text("No timestamped words") : heard)")
+            Text("Recognizer heard: \(heard.isEmpty ? AppLocalization.text("No timestamped words") : heard)")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
         }
         .task {
@@ -336,10 +336,10 @@ private struct DictionaryAudioCutView: View {
 
     private func boundarySlider(_ title: String, value: Binding<Double>) -> some View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text(title)).frame(width: 54, alignment: .leading)
+            Text(AppLocalization.text(title)).frame(width: 54, alignment: .leading)
             Slider(value: value, in: 0...max(0.08, self.audio.duration), step: 0.08)
-                .accessibilityLabel("\(self.title) \(PichiLocalization.text(title).lowercased())")
-            Text(PichiLocalization.format("%.2f s", value.wrappedValue)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                .accessibilityLabel("\(self.title) \(AppLocalization.text(title).lowercased())")
+            Text(AppLocalization.format("%.2f s", value.wrappedValue)).monospacedDigit().frame(width: 56, alignment: .trailing)
         }
         .font(self.theme.typography.caption)
     }

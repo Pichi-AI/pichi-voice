@@ -18,7 +18,7 @@ enum PrivateAIModelLoadState: Equatable {
 
     static func failure(modelID: String, message: String) -> Self {
         // Verification crosses the provider bridge as text. Match only its known missing-file errors.
-        if message.hasPrefix("Missing local model: ") || message == self.missingModelMessage || message == PichiLocalization.text(self.missingModelMessage) {
+        if message.hasPrefix("Missing local model: ") || message == self.missingModelMessage || message == AppLocalization.text(self.missingModelMessage) {
             return .downloadRequired(modelID: modelID)
         }
         return .failed(modelID: modelID, message: message)
@@ -513,7 +513,7 @@ final class PrivateAISettingsController: ObservableObject {
                           PrivateAIIntegrationService.configuredModelID == configuredID,
                           self.settings.privateAIBackendPreference == backend else { throw CancellationError() }
                     guard status.state == .ready else {
-                        throw MaintenanceError(message: status.message ?? PichiLocalization.text("Model verification failed."))
+                        throw MaintenanceError(message: status.message ?? AppLocalization.text("Model verification failed."))
                     }
                     return true
                 }
@@ -541,7 +541,7 @@ final class PrivateAISettingsController: ObservableObject {
             } catch is CancellationError {
                 guard self.viewModel.profileIsCurrent, !Task.isCancelled else { return }
                 self.privateAILoadState = .idle
-                onCompletion?(PichiLocalization.text("Model settings changed. Please try again."))
+                onCompletion?(AppLocalization.text("Model settings changed. Please try again."))
             } catch {
                 guard self.viewModel.profileIsCurrent, !Task.isCancelled else { return }
                 let message = Self.errorMessage(for: error)

@@ -41,10 +41,10 @@ nonisolated struct MeetingRetainedProcessingCheckpoint: Sendable {
         case invalid, changedInput, changedConfiguration, unavailable
         var errorDescription: String? {
             switch self {
-            case .invalid: return PichiLocalization.text("The saved processing checkpoint is damaged. Keep the recording and restart processing.")
+            case .invalid: return AppLocalization.text("The saved processing checkpoint is damaged. Keep the recording and restart processing.")
             case .changedInput, .changedConfiguration:
-                return PichiLocalization.text("The recording or processing models changed since the checkpoint. Restart processing with the retained audio.")
-            case .unavailable: return PichiLocalization.text("The processing checkpoint could not be saved safely.")
+                return AppLocalization.text("The recording or processing models changed since the checkpoint. Restart processing with the retained audio.")
+            case .unavailable: return AppLocalization.text("The processing checkpoint could not be saved safely.")
             }
         }
     }

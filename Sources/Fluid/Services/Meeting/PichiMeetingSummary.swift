@@ -15,12 +15,12 @@ nonisolated struct PichiMeetingSummaryConfiguration: Sendable {
     // A loopback address identifies the first server, not where inference runs.
     var usesLoopbackEndpoint: Bool { Self.isLoopback(self.baseURL) }
 
-    func transcriptDestinationText(language: PichiInterfaceLanguage = PichiLocalization.language,
+    func transcriptDestinationText(language: PichiInterfaceLanguage = AppLocalization.language,
                                    bundle: Bundle = .main) -> String {
-        let destination = PichiLocalization.format("Transcript will be sent to %@ · %@", language: language,
+        let destination = AppLocalization.format("Transcript will be sent to %@ · %@", language: language,
                                                   bundle: bundle, arguments: [self.baseURL, self.modelID])
         guard self.usesLoopbackEndpoint else { return destination }
-        return destination + "\n" + PichiLocalization.text(
+        return destination + "\n" + AppLocalization.text(
             "This local server may forward the transcript to a cloud service. Check the model and server configuration.",
             language: language, bundle: bundle)
     }
@@ -751,6 +751,6 @@ nonisolated struct PichiMeetingSummaryCleanupError: LocalizedError {
     }
 
     var errorDescription: String? {
-        PichiLocalization.format("Could not release temporary summary resources: %@", self.underlying.localizedDescription)
+        AppLocalization.format("Could not release temporary summary resources: %@", self.underlying.localizedDescription)
     }
 }

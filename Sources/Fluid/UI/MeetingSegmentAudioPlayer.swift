@@ -33,17 +33,17 @@ struct MeetingSegmentAudioPlayer: View {
                         }
                         .fluidGlassAction(circular: true)
                         .disabled(self.isLoading)
-                        .accessibilityLabel(self.progress.isPlaying ? PichiLocalization.text("Pause audio chunk") : PichiLocalization.text("Play audio chunk"))
+                        .accessibilityLabel(self.progress.isPlaying ? AppLocalization.text("Pause audio chunk") : AppLocalization.text("Play audio chunk"))
                         self.action("Forward 5 seconds", symbol: "goforward.5") { self.playback.skip(by: 5) }
                     }
                 }
                 Spacer(minLength: self.theme.metrics.spacing.sm)
-                Text(self.isLoading ? PichiLocalization.text("Loading…") : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
+                Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .monospacedDigit()
                     .fixedSize()
-                    .accessibilityLabel(PichiLocalization.text("Playback time"))
+                    .accessibilityLabel(AppLocalization.text("Playback time"))
             }
             Slider(
                 value: Binding(
@@ -78,8 +78,8 @@ struct MeetingSegmentAudioPlayer: View {
         Button(action: action) { Image(systemName: symbol) }
             .fluidGlassAction(circular: true)
             .disabled(self.isLoading)
-            .help(PichiLocalization.text(title))
-            .accessibilityLabel(PichiLocalization.text(title))
+            .help(AppLocalization.text(title))
+            .accessibilityLabel(AppLocalization.text(title))
     }
 
     private static func time(_ seconds: Double) -> String {

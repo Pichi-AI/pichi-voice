@@ -2,20 +2,20 @@
 import Foundation
 import XCTest
 
-final class PichiLocalizationTests: XCTestCase {
+final class AppLocalizationTests: XCTestCase {
     @MainActor
     func testShortcutPresentationLocalizesNamedKeysWithoutChangingMatchingOrCoding() throws {
         let shortcut = HotkeyShortcut(keyCode: 61, modifierFlags: [])
         let encoded = try JSONEncoder().encode(shortcut)
-        XCTAssertEqual(shortcut.displayString, PichiLocalization.language == .russian ? "Правая ⌥" : "Right ⌥")
+        XCTAssertEqual(shortcut.displayString, AppLocalization.language == .russian ? "Правая ⌥" : "Right ⌥")
         XCTAssertEqual(shortcut.keyCode, 61)
         XCTAssertEqual(try JSONDecoder().decode(HotkeyShortcut.self, from: encoded), shortcut)
         XCTAssertTrue(shortcut.modifierFlags.isEmpty)
         XCTAssertEqual(HotkeyShortcut.mouseButtonToString(4),
-                       PichiLocalization.language == .russian ? "Кнопка мыши 5" : "Mouse 5")
+                       AppLocalization.language == .russian ? "Кнопка мыши 5" : "Mouse 5")
         XCTAssertEqual(HotkeyShortcut.mouseButtonToString(0),
-                       PichiLocalization.language == .russian ? "Левая кнопка мыши" : "Left Click")
-        XCTAssertEqual(HotkeyShortcut.keyCodeToString(49), PichiLocalization.language == .russian ? "Пробел" : "Space")
+                       AppLocalization.language == .russian ? "Левая кнопка мыши" : "Left Click")
+        XCTAssertEqual(HotkeyShortcut.keyCodeToString(49), AppLocalization.language == .russian ? "Пробел" : "Space")
     }
 
     @MainActor
@@ -48,22 +48,22 @@ final class PichiLocalizationTests: XCTestCase {
             (MeetingSessionStoreError.unsupportedSchema(999), "This meeting was created with unsupported schema version 999.", "Эта встреча создана в неподдерживаемой версии формата: 999."),
         ]
         for (error, english, russian) in cases {
-            XCTAssertEqual(error.localizedDescription, PichiLocalization.language == .russian ? russian : english)
+            XCTAssertEqual(error.localizedDescription, AppLocalization.language == .russian ? russian : english)
         }
         XCTAssertEqual(LLMError.networkError(URLError(.notConnectedToInternet)).localizedDescription,
-                       PichiLocalization.language == .russian ? "Ошибка сети: нет подключения к интернету." : "Network error: no internet connection.")
+                       AppLocalization.language == .russian ? "Ошибка сети: нет подключения к интернету." : "Network error: no internet connection.")
         XCTAssertEqual(PronunciationDictionaryStoreError.outdatedModelRevision.localizedDescription,
-                       PichiLocalization.language == .russian
+                       AppLocalization.language == .russian
                        ? "Эти записи произношения используют устаревшую модель речи. Заново обучите это слово голосом. Ваши слова и текстовые исправления сохранены."
                        : "These pronunciation recordings use an older voice model. Retrain this word by voice. Your custom words and text corrections remain saved.")
         XCTAssertEqual(MeetingDiarizationModelStore.userMessage(for: URLError(.notConnectedToInternet)),
-                       PichiLocalization.language == .russian
+                       AppLocalization.language == .russian
                        ? "Не удалось загрузить модель определения участников. Проверьте соединение с интернетом и попробуйте снова."
                        : "Couldn't download the speaker model. Check your internet connection and try again.")
     }
 
     func testUpdateFailuresRenderSelectedLanguageAndRetainRecoveryPaths() {
-        let russian = PichiLocalization.language == .russian
+        let russian = AppLocalization.language == .russian
         XCTAssertEqual(SimpleUpdateError.downloadFailed.errorDescription,
                        russian ? "Не удалось загрузить обновление." : "Failed to download update.")
         XCTAssertEqual(UpdateBundleValidator.ValidationError.identityMismatch.errorDescription,
@@ -93,8 +93,8 @@ final class PichiLocalizationTests: XCTestCase {
             "No rollback backup is available.": "Резервной копии для отката нет.",
         ]
         for (key, russian) in copy {
-            XCTAssertEqual(PichiLocalization.text(key, language: .russian, bundle: .main), russian)
-            XCTAssertEqual(PichiLocalization.text(key, language: .english, bundle: .main), key)
+            XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), russian)
+            XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
         }
         let version = "0.2.3-beta.1"
         XCTAssertEqual(AppBrand.format("Installing FluidVoice %@", profile: AppBrand.profile, language: .russian,
@@ -103,7 +103,7 @@ final class PichiLocalizationTests: XCTestCase {
                                        profile: AppBrand.profile, language: .russian, arguments: [version]),
                        "Доступна версия \(AppBrand.appName) \(version). После установки приложение автоматически перезапустится.")
         let path = "/Users/fixture/No Updates %@/Pichi Voice.app"
-        XCTAssertEqual(PichiLocalization.format("The app could not restart. Your previous version is saved at %@.",
+        XCTAssertEqual(AppLocalization.format("The app could not restart. Your previous version is saved at %@.",
                                                 language: .russian, bundle: .main, arguments: [path]),
                        "Не удалось перезапустить приложение. Предыдущая версия сохранена по адресу: \(path).")
     }
@@ -117,13 +117,13 @@ final class PichiLocalizationTests: XCTestCase {
             "Release Space to resume dictation": "Отпустите пробел, чтобы продолжить диктовку",
         ]
         for (key, russian) in copy {
-            XCTAssertEqual(PichiLocalization.text(key, language: .russian, bundle: .main), russian)
-            XCTAssertEqual(PichiLocalization.text(key, language: .english, bundle: .main), key)
+            XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), russian)
+            XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
         }
     }
 
     func testMissingAndUnknownPreferencesDefaultToRussianIndependentlyOfSpeechLanguage() throws {
-        let suite = "PichiLocalizationTests.\(UUID().uuidString)"
+        let suite = "AppLocalizationTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["en"], forKey: "AppleLanguages")
@@ -134,7 +134,7 @@ final class PichiLocalizationTests: XCTestCase {
     }
 
     func testChoicePersistsWithoutChangingSpeechOrSummaryPreferences() throws {
-        let suite = "PichiLocalizationTests.\(UUID().uuidString)"
+        let suite = "AppLocalizationTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("ru", forKey: "WhisperLanguage")
@@ -149,10 +149,10 @@ final class PichiLocalizationTests: XCTestCase {
 
     func testExplicitRussianLookupAndEnglishFallbackLeaveUnknownUserDataAlone() throws {
         try self.withLocalizedBundle { bundle in
-            XCTAssertEqual(PichiLocalization.text("Settings", language: .russian, bundle: bundle), "Настройки")
-            XCTAssertEqual(PichiLocalization.text("Settings", language: .english, bundle: bundle), "Settings")
+            XCTAssertEqual(AppLocalization.text("Settings", language: .russian, bundle: bundle), "Настройки")
+            XCTAssertEqual(AppLocalization.text("Settings", language: .english, bundle: bundle), "Settings")
             let privateTranscript = "settings [not a UI key] https://example.invalid/model-id"
-            XCTAssertEqual(PichiLocalization.text(privateTranscript, language: .russian, bundle: bundle), privateTranscript)
+            XCTAssertEqual(AppLocalization.text(privateTranscript, language: .russian, bundle: bundle), privateTranscript)
         }
     }
 
@@ -162,8 +162,8 @@ final class PichiLocalizationTests: XCTestCase {
             let regionalFrench = try XCTUnwrap(PichiInterfaceLanguage(rawValue: "fr-CA"))
             XCTAssertTrue(PichiInterfaceLanguage.availableLanguages(in: bundle).contains(french))
             XCTAssertFalse(PichiInterfaceLanguage.availableLanguages(in: bundle).contains { $0.rawValue == "base" })
-            XCTAssertEqual(PichiLocalization.text("Settings", language: regionalFrench, bundle: bundle), "Paramètres")
-            let suite = "PichiLocalizationTests.\(UUID().uuidString)"
+            XCTAssertEqual(AppLocalization.text("Settings", language: regionalFrench, bundle: bundle), "Paramètres")
+            let suite = "AppLocalizationTests.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             regionalFrench.persist(in: defaults)
@@ -189,11 +189,11 @@ final class PichiLocalizationTests: XCTestCase {
     func testFormattedKeysPreserveArgumentsAndLiteralPercent() throws {
         try self.withLocalizedBundle { bundle in
             XCTAssertEqual(
-                PichiLocalization.format("Progress: %lld%% for %@", language: .russian, bundle: bundle, arguments: [42, "GigaAM"]),
+                AppLocalization.format("Progress: %lld%% for %@", language: .russian, bundle: bundle, arguments: [42, "GigaAM"]),
                 "Готово: 42% для GigaAM"
             )
             XCTAssertEqual(
-                PichiLocalization.format("Progress: %lld%% for %@", language: .english, bundle: bundle, arguments: [42, "GigaAM"]),
+                AppLocalization.format("Progress: %lld%% for %@", language: .english, bundle: bundle, arguments: [42, "GigaAM"]),
                 "Progress: 42% for GigaAM"
             )
         }
@@ -211,33 +211,33 @@ final class PichiLocalizationTests: XCTestCase {
             (125.9, "2h 5m", "2 ч 5 мин"),
         ]
         for (minutes, english, russian) in cases {
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: minutes, language: .english), english)
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: minutes, language: .russian), russian)
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: minutes, language: .english), english)
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: minutes, language: .russian), russian)
         }
-        XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 125.9, hoursOnly: true, language: .english), "2h")
-        XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 125.9, hoursOnly: true, language: .russian), "2 ч")
-        XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 21, hoursOnly: true, language: .russian), "21 мин")
+        XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 125.9, hoursOnly: true, language: .english), "2h")
+        XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 125.9, hoursOnly: true, language: .russian), "2 ч")
+        XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 21, hoursOnly: true, language: .russian), "21 мин")
     }
 
     func testStatsDurationAcceptsAdditionalCatalogLanguageWithoutParsingUnitLabels() throws {
         try self.withLocalizedBundle { bundle in
             let french = try XCTUnwrap(PichiInterfaceLanguage(rawValue: "fr-CA"))
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 0, language: french, bundle: bundle), "moins de 1 minute")
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 21, language: french, bundle: bundle), "21 minutes")
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 60, language: french, bundle: bundle), "1 heure(s)")
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 125, language: french, bundle: bundle), "2 heure(s), 5 minute(s)")
-            XCTAssertEqual(PichiLocalization.formattedTimeSaved(minutes: 125, hoursOnly: true, language: french, bundle: bundle), "2 heure(s)")
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 0, language: french, bundle: bundle), "moins de 1 minute")
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 21, language: french, bundle: bundle), "21 minutes")
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 60, language: french, bundle: bundle), "1 heure(s)")
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 125, language: french, bundle: bundle), "2 heure(s), 5 minute(s)")
+            XCTAssertEqual(AppLocalization.formattedTimeSaved(minutes: 125, hoursOnly: true, language: french, bundle: bundle), "2 heure(s)")
         }
     }
 
     func testSemanticKeysRetainEnglishFallbackAndSeparateTranslationContexts() throws {
         try self.withLocalizedBundle { bundle in
-            XCTAssertEqual(PichiLocalization.text("action.edit", language: .russian, bundle: bundle, defaultValue: "Edit"), "Изменить")
-            XCTAssertEqual(PichiLocalization.text("Edit", language: .russian, bundle: bundle), "Редактирование")
-            XCTAssertEqual(PichiLocalization.text("action.edit", language: .english, bundle: bundle, defaultValue: "Edit"), "Edit")
+            XCTAssertEqual(AppLocalization.text("action.edit", language: .russian, bundle: bundle, defaultValue: "Edit"), "Изменить")
+            XCTAssertEqual(AppLocalization.text("Edit", language: .russian, bundle: bundle), "Редактирование")
+            XCTAssertEqual(AppLocalization.text("action.edit", language: .english, bundle: bundle, defaultValue: "Edit"), "Edit")
             let french = try XCTUnwrap(PichiInterfaceLanguage(rawValue: "fr"))
-            XCTAssertEqual(PichiLocalization.text("action.edit", language: french, bundle: bundle, defaultValue: "Edit"), "Edit")
-            XCTAssertEqual(PichiLocalization.text("future.context", language: .russian, bundle: bundle, defaultValue: "Future copy"), "Future copy")
+            XCTAssertEqual(AppLocalization.text("action.edit", language: french, bundle: bundle, defaultValue: "Edit"), "Edit")
+            XCTAssertEqual(AppLocalization.text("future.context", language: .russian, bundle: bundle, defaultValue: "Future copy"), "Future copy")
         }
     }
 
@@ -256,20 +256,20 @@ final class PichiLocalizationTests: XCTestCase {
         let russian = [0: "0 слов", 1: "1 слово", 2: "2 слова", 5: "5 слов", 11: "11 слов",
                        21: "21 слово", 22: "22 слова", 25: "25 слов", 101: "101 слово", 111: "111 слов"]
         for (count, expected) in russian {
-            XCTAssertEqual(PichiLocalization.format("%lld words", language: .russian, bundle: .main, arguments: [count]), expected)
+            XCTAssertEqual(AppLocalization.format("%lld words", language: .russian, bundle: .main, arguments: [count]), expected)
         }
-        XCTAssertEqual(PichiLocalization.format("%lld words", language: .english, bundle: .main, arguments: [1]), "1 word")
-        XCTAssertEqual(PichiLocalization.format("%lld words", language: .english, bundle: .main, arguments: [2]), "2 words")
-        XCTAssertEqual(PichiLocalization.format("%lld entries", language: .russian, bundle: .main, arguments: [22]), "22 записи")
-        XCTAssertEqual(PichiLocalization.format("%lld percent", language: .russian, bundle: .main, arguments: [21]), "21 процент")
+        XCTAssertEqual(AppLocalization.format("%lld words", language: .english, bundle: .main, arguments: [1]), "1 word")
+        XCTAssertEqual(AppLocalization.format("%lld words", language: .english, bundle: .main, arguments: [2]), "2 words")
+        XCTAssertEqual(AppLocalization.format("%lld entries", language: .russian, bundle: .main, arguments: [22]), "22 записи")
+        XCTAssertEqual(AppLocalization.format("%lld percent", language: .russian, bundle: .main, arguments: [21]), "21 процент")
     }
 
     func testCompiledStatsStreakUnitUsesNativeQuantityWithoutRepeatingTheNumber() {
         let russian = [0: "дней подряд", 1: "день подряд", 2: "дня подряд", 5: "дней подряд",
                        11: "дней подряд", 21: "день подряд", 22: "дня подряд"]
         for (count, expected) in russian {
-            XCTAssertEqual(PichiLocalization.formattedStreakUnit(days: count, language: .russian, bundle: .main), expected)
-            XCTAssertEqual(PichiLocalization.formattedStreakUnit(days: count, language: .english, bundle: .main), count == 1 ? "day streak" : "days in a row")
+            XCTAssertEqual(AppLocalization.formattedStreakUnit(days: count, language: .russian, bundle: .main), expected)
+            XCTAssertEqual(AppLocalization.formattedStreakUnit(days: count, language: .english, bundle: .main), count == 1 ? "day streak" : "days in a row")
         }
     }
 
@@ -279,21 +279,21 @@ final class PichiLocalizationTests: XCTestCase {
         ]
         XCTAssertEqual(HotkeyActivationMode.allCases.map(\.rawValue), ["toggle", "hold", "automatic"])
         for mode in HotkeyActivationMode.allCases {
-            XCTAssertEqual(PichiLocalization.text(mode.displayName, language: .russian, bundle: .main), activationLabels[mode])
-            XCTAssertNotEqual(PichiLocalization.text(mode.description, language: .russian, bundle: .main), mode.description)
-            XCTAssertEqual(PichiLocalization.text(mode.displayName, language: .english, bundle: .main), mode.displayName)
+            XCTAssertEqual(AppLocalization.text(mode.displayName, language: .russian, bundle: .main), activationLabels[mode])
+            XCTAssertNotEqual(AppLocalization.text(mode.description, language: .russian, bundle: .main), mode.description)
+            XCTAssertEqual(AppLocalization.text(mode.displayName, language: .english, bundle: .main), mode.displayName)
         }
 
         XCTAssertEqual(SettingsStore.TextInsertionMode.allCases.map(\.rawValue), ["reliablePaste", "standard"])
-        XCTAssertEqual(PichiLocalization.text(SettingsStore.TextInsertionMode.reliablePaste.displayName, language: .russian, bundle: .main), "Через буфер обмена (рекомендуется)")
-        XCTAssertEqual(PichiLocalization.text(SettingsStore.TextInsertionMode.standard.displayName, language: .russian, bundle: .main), "Прямая вставка")
+        XCTAssertEqual(AppLocalization.text(SettingsStore.TextInsertionMode.reliablePaste.displayName, language: .russian, bundle: .main), "Через буфер обмена (рекомендуется)")
+        XCTAssertEqual(AppLocalization.text(SettingsStore.TextInsertionMode.standard.displayName, language: .russian, bundle: .main), "Прямая вставка")
         for mode in SettingsStore.TextInsertionMode.allCases {
-            XCTAssertNotEqual(PichiLocalization.text(mode.description, language: .russian, bundle: .main), mode.description)
-            XCTAssertEqual(PichiLocalization.text(mode.description, language: .english, bundle: .main), mode.description)
+            XCTAssertNotEqual(AppLocalization.text(mode.description, language: .russian, bundle: .main), mode.description)
+            XCTAssertEqual(AppLocalization.text(mode.description, language: .english, bundle: .main), mode.description)
         }
         XCTAssertEqual(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases.map(\.rawValue), [1, 2, 3])
         XCTAssertEqual(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases.map {
-            PichiLocalization.text($0.displayName, language: .russian, bundle: .main)
+            AppLocalization.text($0.displayName, language: .russian, bundle: .main)
         }, ["1 исправления", "2 исправлений", "3 исправлений"])
 
         let descriptions = [
@@ -307,12 +307,12 @@ final class PichiLocalizationTests: XCTestCase {
             "Telemetry is disabled in this distribution.",
         ]
         for description in descriptions {
-            XCTAssertNotEqual(PichiLocalization.text(description, language: .russian, bundle: .main), description)
-            XCTAssertEqual(PichiLocalization.text(description, language: .english, bundle: .main), description)
+            XCTAssertNotEqual(AppLocalization.text(description, language: .russian, bundle: .main), description)
+            XCTAssertEqual(AppLocalization.text(description, language: .english, bundle: .main), description)
         }
-        let privacyCopy = PichiLocalization.text("For privacy questions, contact our support team.", language: .russian, bundle: .main)
+        let privacyCopy = AppLocalization.text("For privacy questions, contact our support team.", language: .russian, bundle: .main)
         XCTAssertEqual(privacyCopy, "По вопросам конфиденциальности обратитесь в службу поддержки.")
-        XCTAssertNotNil(privacyCopy.range(of: PichiLocalization.text("support team", language: .russian, bundle: .main)))
+        XCTAssertNotNil(privacyCopy.range(of: AppLocalization.text("support team", language: .russian, bundle: .main)))
     }
 
     func testCompiledSettingsAlertsPreserveBrandPathAndDateArgumentsAndUseNativePlurals() {
@@ -324,13 +324,13 @@ final class PichiLocalizationTests: XCTestCase {
         let path = "/tmp/FluidVoice/Settings ё %@.json"
         XCTAssertEqual(AppBrand.format("Saved your FluidVoice backup to:\n%@", profile: profile, language: .russian,
                                        bundle: .main, arguments: [path]), "Резервная копия Settings 100% сохранена:\n\(path)")
-        XCTAssertEqual(PichiLocalization.format("Saved your dictation audio export to:\n%@", language: .russian,
+        XCTAssertEqual(AppLocalization.format("Saved your dictation audio export to:\n%@", language: .russian,
                                                 bundle: .main, arguments: [path]), "Экспорт аудиозаписей диктовок сохранён:\n\(path)")
         let exportedDate = "Settings ё 10.10.2026, 12:34"
         let importBody = "This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed."
         for language in [PichiInterfaceLanguage.english, .russian] {
-            XCTAssertTrue(PichiLocalization.format(importBody, language: language, bundle: .main, arguments: [exportedDate]).contains(exportedDate))
-            XCTAssertTrue(PichiLocalization.format("This budget is below current audio usage. %@ will delete the oldest saved audio first and keep transcript history.",
+            XCTAssertTrue(AppLocalization.format(importBody, language: language, bundle: .main, arguments: [exportedDate]).contains(exportedDate))
+            XCTAssertTrue(AppLocalization.format("This budget is below current audio usage. %@ will delete the oldest saved audio first and keep transcript history.",
                                                     language: language, bundle: .main, arguments: [profile.appName]).contains(profile.appName))
         }
         for (key, expected) in [
@@ -341,18 +341,18 @@ final class PichiLocalizationTests: XCTestCase {
             "This removes saved dictation audio only. Transcript history stays intact.": "Будут удалены только сохранённые аудиозаписи диктовок. История расшифровок останется.",
             "Your settings, prompt profiles, and stats were restored successfully.": "Настройки, профили запросов и статистика успешно восстановлены.",
         ] {
-            XCTAssertEqual(PichiLocalization.text(key, language: .russian, bundle: .main), expected)
-            XCTAssertEqual(PichiLocalization.text(key, language: .english, bundle: .main), key)
+            XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), expected)
+            XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
         }
         for (key, prefix) in [
             "Deleted oldest saved audio from %lld history entries.": "Удалено старое аудио из",
             "Removed audio from %lld history entries.": "Аудио удалено из",
         ] {
             for (count, noun) in [0: "записей", 1: "записи", 2: "записей", 5: "записей", 11: "записей", 21: "записи", 22: "записей"] {
-                XCTAssertEqual(PichiLocalization.format(key, language: .russian, bundle: .main, arguments: [Int64(count)]), "\(prefix) \(count) \(noun) истории.")
+                XCTAssertEqual(AppLocalization.format(key, language: .russian, bundle: .main, arguments: [Int64(count)]), "\(prefix) \(count) \(noun) истории.")
             }
-            XCTAssertTrue(PichiLocalization.format(key, language: .english, bundle: .main, arguments: [Int64(1)]).hasSuffix("1 history entry."))
-            XCTAssertTrue(PichiLocalization.format(key, language: .english, bundle: .main, arguments: [Int64(2)]).hasSuffix("2 history entries."))
+            XCTAssertTrue(AppLocalization.format(key, language: .english, bundle: .main, arguments: [Int64(1)]).hasSuffix("1 history entry."))
+            XCTAssertTrue(AppLocalization.format(key, language: .english, bundle: .main, arguments: [Int64(2)]).hasSuffix("2 history entries."))
         }
     }
 
@@ -409,9 +409,9 @@ final class PichiLocalizationTests: XCTestCase {
         try self.withLocalizedBundle { bundle in
             let french = try XCTUnwrap(PichiInterfaceLanguage(rawValue: "fr"))
             XCTAssertTrue(PichiInterfaceLanguage.availableLanguages(in: bundle).contains(french))
-            XCTAssertEqual(PichiLocalization.text("Settings", language: french, bundle: bundle), "Paramètres")
+            XCTAssertEqual(AppLocalization.text("Settings", language: french, bundle: bundle), "Paramètres")
             for (count, expected) in [0: "0 words", 1: "1 word", 2: "2 words"] {
-                XCTAssertEqual(PichiLocalization.format("%lld words", language: french, bundle: bundle, arguments: [count]), expected)
+                XCTAssertEqual(AppLocalization.format("%lld words", language: french, bundle: bundle, arguments: [count]), expected)
             }
         }
     }
@@ -441,7 +441,7 @@ final class PichiLocalizationTests: XCTestCase {
     }
 
     private func withLocalizedBundle(_ body: (Bundle) throws -> Void) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("PichiLocalization-\(UUID().uuidString).bundle")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AppLocalization-\(UUID().uuidString).bundle")
         defer { try? FileManager.default.removeItem(at: directory) }
         let translations = directory.appendingPathComponent("ru.lproj", isDirectory: true)
         try FileManager.default.createDirectory(at: translations, withIntermediateDirectories: true)

@@ -67,6 +67,10 @@
     }
   },
   "links": {
-    "repository": "https://github.com/Pichi-AI/pichi-voice"
+    "repository": "https://github.com/Pichi-AI/pichi-voice",
+    "documentation": {
+      "default": "https://pichi.ai/voice/docs/",
+      "ru": "https://pichi.ai/ru/voice/docs/"
+    }
   }
 }

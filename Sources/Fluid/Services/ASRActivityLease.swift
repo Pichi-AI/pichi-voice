@@ -38,9 +38,9 @@ nonisolated enum ASRActivityError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .activityInProgress(activity):
-            return PichiLocalization.format("Wait for the active %@ to finish.", PichiLocalization.text(activity.displayName))
+            return AppLocalization.format("Wait for the active %@ to finish.", AppLocalization.text(activity.displayName))
         case .settingsRestoreUnavailable:
-            return PichiLocalization.text("Finish the current recording, transcription, microphone preview, or voice model operation, then import the backup again.")
+            return AppLocalization.text("Finish the current recording, transcription, microphone preview, or voice model operation, then import the backup again.")
         }
     }
 }

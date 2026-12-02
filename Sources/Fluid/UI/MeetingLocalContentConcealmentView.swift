@@ -7,9 +7,9 @@ struct MeetingLocalContentConcealmentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
-            Label(PichiLocalization.text("recording.protection.concealed.title"), systemImage: "lock.fill")
+            Label(AppLocalization.text("recording.protection.concealed.title"), systemImage: "lock.fill")
                 .font(theme.typography.sectionTitle)
-            Text(PichiLocalization.text("recording.protection.concealed.detail"))
+            Text(AppLocalization.text("recording.protection.concealed.detail"))
                 .font(theme.typography.bodySmall)
                 .foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

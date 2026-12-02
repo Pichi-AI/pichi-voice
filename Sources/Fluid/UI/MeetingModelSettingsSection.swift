@@ -15,7 +15,7 @@ struct MeetingModelSettingsSection: View {
     }
 
     var body: some View {
-        FluidManagementGroup(title: PichiLocalization.text("Speaker labels")) {
+        FluidManagementGroup(title: AppLocalization.text("Speaker labels")) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
@@ -34,13 +34,13 @@ struct MeetingModelSettingsSection: View {
                 DisclosureGroup(isExpanded: self.$showingDetails) {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                         if case let .ready(installed) = self.store.state {
-                            Text("Nemotron 3 Diarization · \(installed.totalByteCount.formatted(.byteCount(style: .file).locale(PichiLocalization.locale)))")
+                            Text("Nemotron 3 Diarization · \(installed.totalByteCount.formatted(.byteCount(style: .file).locale(AppLocalization.locale)))")
                         }
                         Text(CPUArchitecture.isAppleSilicon
                             ? (self.processingMode == .streaming
-                                ? PichiLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally during recording.")
-                                : PichiLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally after recording."))
-                            : PichiLocalization.text("Automatic speaker separation requires Apple Silicon. GigaAM can transcribe recordings on Intel with unknown speaker identities."))
+                                ? AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally during recording.")
+                                : AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally after recording."))
+                            : AppLocalization.text("Automatic speaker separation requires Apple Silicon. GigaAM can transcribe recordings on Intel with unknown speaker identities."))
                     }
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -74,15 +74,15 @@ struct MeetingModelSettingsSection: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ProgressView(value: fraction)
                     .frame(maxWidth: 220)
-                Text(fraction < 1 ? "Downloading · \(Int(fraction * 100))%" : PichiLocalization.text("Installing…"))
+                Text(fraction < 1 ? "Downloading · \(Int(fraction * 100))%" : AppLocalization.text("Installing…"))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .monospacedDigit()
             }
         case .ready:
             Label(self.processingMode == .streaming
-                ? PichiLocalization.text("Ready · runs during recording")
-                : PichiLocalization.text("Ready · runs after recording"), systemImage: "checkmark.circle.fill")
+                ? AppLocalization.text("Ready · runs during recording")
+                : AppLocalization.text("Ready · runs after recording"), systemImage: "checkmark.circle.fill")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.success)
         case let .failed(message):

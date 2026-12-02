@@ -18,9 +18,9 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
 
     var guidance: String {
         switch self {
-        case .recording: PichiLocalization.text("Choose your audio sources and transcript language.")
-        case .automation: PichiLocalization.text("Choose when to see a recording prompt and how long to keep audio.")
-        case .integrations: PichiLocalization.text("Connect your meeting notes to the AI assistants you already use.")
+        case .recording: AppLocalization.text("Choose your audio sources and transcript language.")
+        case .automation: AppLocalization.text("Choose when to see a recording prompt and how long to keep audio.")
+        case .integrations: AppLocalization.text("Connect your meeting notes to the AI assistants you already use.")
         }
     }
 }
@@ -110,14 +110,14 @@ struct MeetingRecordingSettingsSheet: View {
     private var saveHelp: String? {
         guard !self.canSave else { return nil }
         if !self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) {
-            return PichiLocalization.text("Choose an available microphone to save this setup.")
+            return AppLocalization.text("Choose an available microphone to save this setup.")
         }
         if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .selectedApplication, !self.draft.usesAutomaticApplication,
            !self.applications.contains(where: { $0.id == self.draft.selectedApplicationID })
         {
-            return PichiLocalization.text("Choose an available meeting application to save this setup.")
+            return AppLocalization.text("Choose an available meeting application to save this setup.")
         }
-        return self.readiness.blockingMessage.map(PichiLocalization.text)
+        return self.readiness.blockingMessage.map(AppLocalization.text)
     }
 
     var body: some View {
@@ -177,7 +177,7 @@ struct MeetingRecordingSettingsSheet: View {
                         Image(systemName: section.symbol)
                             .frame(width: self.theme.metrics.spacing.lg)
                             .foregroundStyle(self.theme.palette.secondaryText)
-                        Text(PichiLocalization.text(section.rawValue))
+                        Text(AppLocalization.text(section.rawValue))
                             .font(self.selectedSection == section ? self.theme.typography.bodySmallStrong : self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.primaryText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -213,7 +213,7 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var sectionHeading: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Text(PichiLocalization.text(self.selectedSection.rawValue))
+            Text(AppLocalization.text(self.selectedSection.rawValue))
                 .font(self.theme.typography.sectionTitle)
                 .foregroundStyle(self.theme.palette.primaryText)
             Text(self.selectedSection.guidance)
@@ -225,11 +225,13 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var recordingSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            FluidManagementGroup(title: PichiLocalization.text("Audio sources")) {
+            DocumentationButton(topic: .meetingAudio)
+            .buttonStyle(.link)
+            FluidManagementGroup(title: AppLocalization.text("Audio sources")) {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(
-                        title: PichiLocalization.text("Meeting type"),
-                        detail: self.draft.mode == .onlineCall ? PichiLocalization.text("Meeting app and microphone.") : PichiLocalization.text("Microphone only.")
+                        title: AppLocalization.text("Meeting type"),
+                        detail: self.draft.mode == .onlineCall ? AppLocalization.text("Meeting app and microphone.") : AppLocalization.text("Microphone only.")
                     ) {
                         Menu {
                             Picker("Meeting type", selection: self.$draft.mode) {
@@ -238,7 +240,7 @@ struct MeetingRecordingSettingsSheet: View {
                             }
                             .pickerStyle(.inline)
                         } label: {
-                            Text(self.draft.mode == .onlineCall ? PichiLocalization.text("Online call") : PichiLocalization.text("In-room"))
+                            Text(self.draft.mode == .onlineCall ? AppLocalization.text("Online call") : AppLocalization.text("In-room"))
                         }
                         .fluidDropdownStyle(fillsWidth: true)
                         .accessibilityLabel("Default meeting type")
@@ -250,8 +252,8 @@ struct MeetingRecordingSettingsSheet: View {
                     if self.draft.mode == .onlineCall {
                         Divider()
                         MeetingAdaptiveSetupRow(
-                            title: PichiLocalization.text("Meeting audio"),
-                            detail: PichiLocalization.text("System audio includes apps opened during recording.")
+                            title: AppLocalization.text("Meeting audio"),
+                            detail: AppLocalization.text("System audio includes apps opened during recording.")
                         ) {
                             Menu {
                                 Button { self.draft.chooseSystemAudio() } label: {
@@ -260,7 +262,7 @@ struct MeetingRecordingSettingsSheet: View {
                                     } else { Text("System audio · all apps") }
                                 }
                                 Divider()
-                                self.applicationMenuEntry(title: PichiLocalization.text("Automatic"), id: nil)
+                                self.applicationMenuEntry(title: AppLocalization.text("Automatic"), id: nil)
                                 ForEach(self.meetingApplications) { option in
                                     self.applicationMenuEntry(title: self.applicationDisplayName(option), id: option.id)
                                 }
@@ -282,8 +284,8 @@ struct MeetingRecordingSettingsSheet: View {
 
                     Divider()
                     MeetingAdaptiveSetupRow(
-                        title: PichiLocalization.text("Microphone"),
-                        detail: PichiLocalization.text("Capture your side of the conversation.")
+                        title: AppLocalization.text("Microphone"),
+                        detail: AppLocalization.text("Capture your side of the conversation.")
                     ) {
                         Menu {
                             Picker("Microphone", selection: self.$draft.selectedMicrophoneID) {
@@ -294,7 +296,7 @@ struct MeetingRecordingSettingsSheet: View {
                             }
                             .pickerStyle(.inline)
                         } label: {
-                            Text(self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName ?? PichiLocalization.text("Choose microphone…"))
+                            Text(self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName ?? AppLocalization.text("Choose microphone…"))
                         }
                         .fluidDropdownStyle(fillsWidth: true)
                         .accessibilityLabel("Default meeting microphone")
@@ -302,7 +304,7 @@ struct MeetingRecordingSettingsSheet: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                Button(self.readiness.isCheckingSources ? PichiLocalization.text("Refreshing…") : PichiLocalization.text("Refresh"), systemImage: "arrow.clockwise", action: self.onRefreshSources)
+                Button(self.readiness.isCheckingSources ? AppLocalization.text("Refreshing…") : AppLocalization.text("Refresh"), systemImage: "arrow.clockwise", action: self.onRefreshSources)
                     .buttonStyle(.plain)
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.accentText)
@@ -311,10 +313,10 @@ struct MeetingRecordingSettingsSheet: View {
                     .accessibilityLabel("Refresh audio sources")
             }
 
-            FluidManagementGroup(title: PichiLocalization.text("Transcript language")) {
+            FluidManagementGroup(title: AppLocalization.text("Transcript language")) {
                 MeetingAdaptiveSetupRow(
-                    title: PichiLocalization.text("Language"),
-                    detail: PichiLocalization.text("Models with meeting captions show them in their supported languages. Other models show English live captions on Apple Silicon only.")
+                    title: AppLocalization.text("Language"),
+                    detail: AppLocalization.text("Models with meeting captions show them in their supported languages. Other models show English live captions on Apple Silicon only.")
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {
@@ -324,7 +326,7 @@ struct MeetingRecordingSettingsSheet: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(VoiceEngineLanguageCatalog.language(id: self.draft.languageCode, availableModels: [.parakeetTDT])?.localizedDisplayName(locale: self.locale) ?? PichiLocalization.text("Choose language…"))
+                        Text(VoiceEngineLanguageCatalog.language(id: self.draft.languageCode, availableModels: [.parakeetTDT])?.localizedDisplayName(locale: self.locale) ?? AppLocalization.text("Choose language…"))
                     }
                     .fluidDropdownStyle(fillsWidth: true)
                     .accessibilityLabel("Meeting transcript language")
@@ -338,13 +340,13 @@ struct MeetingRecordingSettingsSheet: View {
                     onModelImported: self.onModelImported)
             }
 
-            FluidManagementGroup(title: PichiLocalization.text("My voice")) {
+            FluidManagementGroup(title: AppLocalization.text("My voice")) {
                 MeetingOwnerVoiceSettingsContent(audioArbiter: self.appServices.meetingAudioActivityArbiter,
                     microphone: self.microphones.first { $0.id == self.draft.selectedMicrophoneID }?.identity)
             }
 
             if self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction {
-                FluidManagementGroup(title: PichiLocalization.text("Permissions need attention")) {
+                FluidManagementGroup(title: AppLocalization.text("Permissions need attention")) {
                     Text("Allow the requested access in macOS Settings, then refresh your sources.")
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -386,10 +388,10 @@ struct MeetingRecordingSettingsSheet: View {
     }
 
     private var selectedApplicationName: String {
-        if self.draft.applicationAudioScope == .systemAudio { return PichiLocalization.text("System audio") }
-        guard !self.draft.usesAutomaticApplication else { return PichiLocalization.text("Automatic") }
+        if self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("System audio") }
+        guard !self.draft.usesAutomaticApplication else { return AppLocalization.text("Automatic") }
         guard let selected = self.applications.first(where: { $0.id == self.draft.selectedApplicationID }) else {
-            return PichiLocalization.text("Source unavailable")
+            return AppLocalization.text("Source unavailable")
         }
         return self.applicationDisplayName(selected)
     }
@@ -399,35 +401,35 @@ struct MeetingRecordingSettingsSheet: View {
         if !name.isEmpty { return name }
         let bundleIdentifier = option.identity.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         if !bundleIdentifier.isEmpty { return bundleIdentifier }
-        if let processID = option.identity.processID { return PichiLocalization.format("Audio source (%d)", processID) }
-        return PichiLocalization.text("Audio source")
+        if let processID = option.identity.processID { return AppLocalization.format("Audio source (%d)", processID) }
+        return AppLocalization.text("Audio source")
     }
 
     private var automationSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            FluidManagementGroup(title: PichiLocalization.text("Meeting location")) {
+            FluidManagementGroup(title: AppLocalization.text("Meeting location")) {
                 MeetingLocationSettingsContent()
-                Text(PichiLocalization.text("Location changes apply immediately, including when you close without saving other settings."))
+                Text(AppLocalization.text("Location changes apply immediately, including when you close without saving other settings."))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            FluidManagementGroup(title: PichiLocalization.text("Your preferences")) {
+            FluidManagementGroup(title: AppLocalization.text("Your preferences")) {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(
-                        title: PichiLocalization.text("Keep recordings"),
-                        detail: PichiLocalization.text("Includes past meetings. Transcripts are always kept.")
+                        title: AppLocalization.text("Keep recordings"),
+                        detail: AppLocalization.text("Includes past meetings. Transcripts are always kept.")
                     ) {
                         Menu {
                             Picker("Keep audio", selection: self.$retentionPolicy) {
                                 ForEach(MeetingAudioRetentionPolicy.allCases, id: \.self) { policy in
-                                    Text(PichiLocalization.text(policy.displayName)).tag(policy)
+                                    Text(AppLocalization.text(policy.displayName)).tag(policy)
                                 }
                             }
                             .pickerStyle(.inline)
                         } label: {
-                            Text(PichiLocalization.text(self.retentionPolicy.displayName))
+                            Text(AppLocalization.text(self.retentionPolicy.displayName))
                         }
                         .fluidDropdownStyle(fillsWidth: true)
                         .accessibilityLabel("Audio retention")
@@ -435,8 +437,8 @@ struct MeetingRecordingSettingsSheet: View {
 
                     Divider()
                     MeetingAdaptiveSetupRow(
-                        title: PichiLocalization.text("Detect meetings automatically"),
-                        detail: PichiLocalization.text("Offer to record Zoom, Teams, and Webex meetings. Recording always starts with you."),
+                        title: AppLocalization.text("Detect meetings automatically"),
+                        detail: AppLocalization.text("Offer to record Zoom, Teams, and Webex meetings. Recording always starts with you."),
                         trailingSwitch: true
                     ) {
                         Toggle("Detect meetings automatically", isOn: self.$draft.autoDetectEnabled)
@@ -449,8 +451,8 @@ struct MeetingRecordingSettingsSheet: View {
                     if self.draft.autoDetectEnabled {
                         Divider()
                         MeetingAdaptiveSetupRow(
-                            title: PichiLocalization.text("Include browser meetings"),
-                            detail: PichiLocalization.text("Check the frontmost tab for supported meeting sites. Tab addresses are never stored or sent."),
+                            title: AppLocalization.text("Include browser meetings"),
+                            detail: AppLocalization.text("Check the frontmost tab for supported meeting sites. Tab addresses are never stored or sent."),
                             trailingSwitch: true
                         ) {
                             Toggle("Include browser meetings", isOn: self.$draft.browserDetectionEnabled)
@@ -467,7 +469,7 @@ struct MeetingRecordingSettingsSheet: View {
                self.appServices.meetingAutoDetectHealth == .zoomWindowTitleUnreadable
             {
                 MeetingAdaptiveSetupRow(
-                    title: PichiLocalization.text("Zoom window access needs repair"),
+                    title: AppLocalization.text("Zoom window access needs repair"),
                     detail: AppBrand.text("Screen Recording or Accessibility access is preventing FluidVoice from reading Zoom meeting windows. Recording has not started.")
                 ) {
                     Button("Open Screen Recording Settings") {
@@ -478,7 +480,7 @@ struct MeetingRecordingSettingsSheet: View {
             }
 
             if self.dismissalAdvisor.shouldSuggest {
-                FluidManagementGroup(title: PichiLocalization.text("Fewer interruptions")) {
+                FluidManagementGroup(title: AppLocalization.text("Fewer interruptions")) {
                     Text("You’ve dismissed several meeting prompts recently. You can turn off detection and still record manually.")
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -527,7 +529,7 @@ struct MeetingRecordingSettingsSheet: View {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Spacer(minLength: self.theme.metrics.spacing.md)
                     Button(action: self.onCancel) {
-                        Text(PichiLocalization.text(Self.dismissTitle(
+                        Text(AppLocalization.text(Self.dismissTitle(
                             isFirstSetup: self.isFirstSetup,
                             section: self.selectedSection,
                             hasUnsavedChanges: self.hasUnsavedChanges
@@ -536,7 +538,7 @@ struct MeetingRecordingSettingsSheet: View {
                     .meetingGlassAction()
                     .keyboardShortcut(.cancelAction)
                     Button(action: self.onSave) {
-                        Text(self.isFirstSetup ? PichiLocalization.text("Save setup") : PichiLocalization.text("Save")).frame(minWidth: 72)
+                        Text(self.isFirstSetup ? AppLocalization.text("Save setup") : AppLocalization.text("Save")).frame(minWidth: 72)
                     }
                     .meetingGlassAction(prominent: true)
                     .disabled(!self.canSave)

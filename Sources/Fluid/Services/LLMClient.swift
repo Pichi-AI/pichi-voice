@@ -14,17 +14,17 @@ nonisolated enum LLMError: Error, LocalizedError, @unchecked Sendable {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return PichiLocalization.text("Invalid URL")
+            return AppLocalization.text("Invalid URL")
         case .invalidResponse:
-            return PichiLocalization.text("Invalid response from LLM")
+            return AppLocalization.text("Invalid response from LLM")
         case let .httpError(code, message):
-            return PichiLocalization.format("HTTP %@: %@", String(describing: code), String(describing: message.trimmingCharacters(in: .whitespacesAndNewlines)))
+            return AppLocalization.format("HTTP %@: %@", String(describing: code), String(describing: message.trimmingCharacters(in: .whitespacesAndNewlines)))
         case let .networkError(error):
             return Self.userFacingNetworkMessage(from: error)
         case .encodingError:
-            return PichiLocalization.text("Failed to encode request")
+            return AppLocalization.text("Failed to encode request")
         case let .timeout(seconds):
-            return PichiLocalization.format("Request timed out after %@ seconds", String(describing: Int(seconds)))
+            return AppLocalization.format("Request timed out after %@ seconds", String(describing: Int(seconds)))
         case let .invalidRequest(message):
             return message
         }
@@ -32,24 +32,24 @@ nonisolated enum LLMError: Error, LocalizedError, @unchecked Sendable {
 
     private static func userFacingNetworkMessage(from error: Error) -> String {
         guard let urlError = error as? URLError else {
-            return PichiLocalization.format("Network error: %@", String(describing: error.localizedDescription))
+            return AppLocalization.format("Network error: %@", String(describing: error.localizedDescription))
         }
 
         switch urlError.code {
         case .notConnectedToInternet:
-            return PichiLocalization.text("Network error: no internet connection.")
+            return AppLocalization.text("Network error: no internet connection.")
         case .timedOut:
-            return PichiLocalization.text("Network error: request timed out.")
+            return AppLocalization.text("Network error: request timed out.")
         case .cannotFindHost:
-            return PichiLocalization.text("Network error: could not find API host.")
+            return AppLocalization.text("Network error: could not find API host.")
         case .cannotConnectToHost:
-            return PichiLocalization.text("Network error: could not connect to API host.")
+            return AppLocalization.text("Network error: could not connect to API host.")
         case .networkConnectionLost:
-            return PichiLocalization.text("Network error: connection dropped during the request.")
+            return AppLocalization.text("Network error: connection dropped during the request.")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid:
-            return PichiLocalization.text("Network error: TLS certificate validation failed.")
+            return AppLocalization.text("Network error: TLS certificate validation failed.")
         default:
-            return PichiLocalization.format("Network error: %@", String(describing: urlError.localizedDescription))
+            return AppLocalization.format("Network error: %@", String(describing: urlError.localizedDescription))
         }
     }
 }
@@ -450,7 +450,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
             let options = try provider.normalizedOptions(config.providerOptions)
             try provider.validateModel(config.model, options: options)
             if !provider.supportsTools, !config.tools.isEmpty {
-                throw LLMError.invalidRequest(PichiLocalization.text("This provider supports text enhancement and summaries. Use a provider with tool support for command mode."))
+                throw LLMError.invalidRequest(AppLocalization.text("This provider supports text enhancement and summaries. Use a provider with tool support for command mode."))
             }
             if let header = provider.projectHeader { request.setValue(options["project"], forHTTPHeaderField: header) }
             if case let .apiKey(scheme) = provider.authorization, !config.apiKey.isEmpty {
@@ -693,7 +693,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
         guard let configuration = self.localSession.configuration.copy() as? URLSessionConfiguration else { throw LLMError.invalidResponse }
         let requested = try OllamaChatAdapter.timeout(config)
         let cap = timeoutCap ?? requested
-        guard cap.isFinite, cap > 0 else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model timeout.")) }
+        guard cap.isFinite, cap > 0 else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model timeout.")) }
         let timeout = min(requested, cap)
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
@@ -748,7 +748,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
     }
 
     private func safeHTTPErrorBody(_ data: Data, request: URLRequest) -> String {
-        if CloudTextProvider.descriptor(forEndpoint: request.url?.absoluteString ?? "") != nil { return PichiLocalization.text("Cloud provider request failed.") }
+        if CloudTextProvider.descriptor(forEndpoint: request.url?.absoluteString ?? "") != nil { return AppLocalization.text("Cloud provider request failed.") }
         return String(data: data, encoding: .utf8) ?? "Unknown error"
     }
 

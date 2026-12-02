@@ -120,13 +120,13 @@ struct FeedbackClient {
 
         var errorDescription: String? {
             switch self {
-            case .notConfigured: PichiLocalization.text("Use the support link for this distribution.")
-            case .invalid: PichiLocalization.text("Add a valid email and a message within the character limit.")
-            case .rateLimited: PichiLocalization.text("Too many messages at once. Please wait a minute, then try again. Your draft is still here.")
-            case .rejected: PichiLocalization.text("The server couldn’t accept this message. Check your email and message length. Your draft is still here.")
-            case .server: PichiLocalization.text("Feedback is temporarily unavailable. Please try again later. Your draft is still here.")
-            case .connection: PichiLocalization.text("Delivery couldn’t be confirmed. Check your connection before retrying; your message may already have arrived. Your draft is still here.")
-            case .unconfirmed: PichiLocalization.text("We couldn’t confirm delivery. Your draft is still here; please try again later.")
+            case .notConfigured: AppLocalization.text("Use the support link for this distribution.")
+            case .invalid: AppLocalization.text("Add a valid email and a message within the character limit.")
+            case .rateLimited: AppLocalization.text("Too many messages at once. Please wait a minute, then try again. Your draft is still here.")
+            case .rejected: AppLocalization.text("The server couldn’t accept this message. Check your email and message length. Your draft is still here.")
+            case .server: AppLocalization.text("Feedback is temporarily unavailable. Please try again later. Your draft is still here.")
+            case .connection: AppLocalization.text("Delivery couldn’t be confirmed. Check your connection before retrying; your message may already have arrived. Your draft is still here.")
+            case .unconfirmed: AppLocalization.text("We couldn’t confirm delivery. Your draft is still here; please try again later.")
             }
         }
     }

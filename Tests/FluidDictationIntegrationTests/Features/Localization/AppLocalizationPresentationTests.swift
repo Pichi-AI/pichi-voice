@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import XCTest
 
-final class PichiLocalizationPresentationTests: XCTestCase {
+final class AppLocalizationPresentationTests: XCTestCase {
     func testCachedSummaryMessagesRenderInTheNewLanguageWithTheSameArguments() throws {
         try self.withLocalizedBundle { bundle in
             let progress = PichiMeetingSummaryProgress(index: 2, total: 7)
@@ -64,7 +64,7 @@ final class PichiLocalizationPresentationTests: XCTestCase {
 
     @MainActor
     func testDiscoveryFailureStaysTypedAndDoesNotChangeSummarySelectionWhenRendered() async throws {
-        let suite = "PichiLocalizationPresentationTests.\(UUID().uuidString)"
+        let suite = "AppLocalizationPresentationTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = PichiMeetingSummarySettings(defaults: defaults)
@@ -112,7 +112,7 @@ final class PichiLocalizationPresentationTests: XCTestCase {
             XCTAssertEqual(progress.text(language: .english, bundle: bundle), "Processing transcript part 1 of 1…")
             XCTAssertEqual(progress.text(language: .russian, bundle: bundle), "Обработка части 1 из 1…")
         }
-        NotificationCenter.default.post(name: PichiLocalization.languageChanged, object: nil)
+        NotificationCenter.default.post(name: AppLocalization.languageChanged, object: nil)
         await Task.yield()
         XCTAssertTrue(controller.generating, "Changing presentation must not cancel or restart inference")
         XCTAssertEqual(controller.progressState, progress)

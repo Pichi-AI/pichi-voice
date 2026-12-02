@@ -7,7 +7,7 @@ typealias MeetingBackendSpeakerToken = String
 
 nonisolated struct MeetingPCMTranscriptBatch: Sendable { let text: String }
 nonisolated struct MeetingBackendSpeakerActivity: Sendable {}
-nonisolated enum PichiLocalization { static func text(_ key: String) -> String { key } }
+nonisolated enum AppLocalization { static func text(_ key: String) -> String { key } }
 private enum ExpectedFailure: Error { case prepare, recognize, cleanup }
 
 private actor Signal {

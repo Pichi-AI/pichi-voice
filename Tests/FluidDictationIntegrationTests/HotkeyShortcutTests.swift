@@ -120,7 +120,7 @@ final class HotkeyShortcutTests: XCTestCase {
         // 800-point minimum window minus sidebar, settings insets, and card padding.
         for language in [PichiInterfaceLanguage.english, .russian] {
             setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
-            XCTAssertEqual(PichiLocalization.language, language)
+            XCTAssertEqual(AppLocalization.language, language)
             for width: CGFloat in [420, 520, 900] {
                 for scheme in [ColorScheme.light, .dark] {
                     for overlaySize in SettingsStore.OverlaySize.allCases {

@@ -1312,7 +1312,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
 
     private struct Accumulator {
         // Freeze presentation policy for new names; checkpoint/user names remain data.
-        let speakerLabelLanguage = PichiLocalization.language
+        let speakerLabelLanguage = AppLocalization.language
         var speakers: [MeetingSessionSpeaker] = []
         var segments: [MeetingTranscriptSegment] = []
         var speakerIDByKey: [String: SessionSpeakerID] = [:]
@@ -2061,7 +2061,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
         let request = plan.request
-        let speakerNameFormat = PichiLocalization.text("Speaker %lld")
+        let speakerNameFormat = AppLocalization.text("Speaker %lld")
         let observer = self.chunkObserver ?? MeetingChunkAudioObserver(
             sessionDirectory: request.sessionDirectory
         )
@@ -2681,7 +2681,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 accumulator.addResolvedSpeaker(
                     id: speakerID,
                     key: "remote-cluster:\(speakerID.uuidString)",
-                    displayName: PichiLocalization.format("Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(accumulator.nextRemoteSpeaker)]),
+                    displayName: AppLocalization.format("Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(accumulator.nextRemoteSpeaker)]),
                     clusterID: firstLabel,
                     trackKind: .applicationAudio,
                     isLocalUser: false
@@ -3322,7 +3322,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             for turn in stagedTurns {
                 let isNewSpeaker = !accumulator.speakers.contains { $0.id == turn.clusterID }
                 if isNewSpeaker {
-                    let displayName = PichiLocalization.format("Room Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(accumulator.nextMicrophoneSpeaker)])
+                    let displayName = AppLocalization.format("Room Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(accumulator.nextMicrophoneSpeaker)])
                     accumulator.nextMicrophoneSpeaker += 1
                     accumulator.addResolvedSpeaker(
                         id: turn.clusterID,
@@ -3336,7 +3336,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     accumulator.addResolvedSpeaker(
                         id: turn.clusterID,
                         key: "room-cluster:\(turn.clusterID.uuidString)",
-                        displayName: PichiLocalization.text("Room Speaker", language: accumulator.speakerLabelLanguage, bundle: .main),
+                        displayName: AppLocalization.text("Room Speaker", language: accumulator.speakerLabelLanguage, bundle: .main),
                         clusterID: turn.clusterLabel,
                         trackKind: .microphone,
                         isLocalUser: false
@@ -3392,7 +3392,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     accumulator.addResolvedSpeaker(
                         id: turn.clusterID,
                         key: "microphone-speaker:\(turn.clusterID.uuidString)",
-                        displayName: PichiLocalization.format("Microphone Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(ordinal)]),
+                        displayName: AppLocalization.format("Microphone Speaker %lld", language: accumulator.speakerLabelLanguage, bundle: .main, arguments: [Int64(ordinal)]),
                         clusterID: turn.clusterLabel,
                         trackKind: .microphone,
                         isLocalUser: false
@@ -3757,19 +3757,19 @@ nonisolated enum MeetingProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedLanguage:
-            return PichiLocalization.text("Choose a supported meeting language from Recording settings.")
+            return AppLocalization.text("Choose a supported meeting language from Recording settings.")
         case .noRecoverableAudio:
-            return PichiLocalization.text("No finalized meeting audio is available to transcribe.")
+            return AppLocalization.text("No finalized meeting audio is available to transcribe.")
         case .dictationActive:
-            return PichiLocalization.text("Finish the active dictation before transcribing this meeting.")
+            return AppLocalization.text("Finish the active dictation before transcribing this meeting.")
         case .modelUnavailable:
-            return PichiLocalization.text("The selected speech model is not ready.")
+            return AppLocalization.text("The selected speech model is not ready.")
         case let .providerDoesNotSupportLanguage(languageCode):
-            return PichiLocalization.format("The selected speech model cannot transcribe meeting language %@.", String(describing: languageCode))
+            return AppLocalization.format("The selected speech model cannot transcribe meeting language %@.", String(describing: languageCode))
         case .audioUnreadable:
-            return PichiLocalization.text("A finalized meeting audio chunk could not be read.")
+            return AppLocalization.text("A finalized meeting audio chunk could not be read.")
         case .noSpeech:
-            return PichiLocalization.text("No speech was detected in the saved meeting audio.")
+            return AppLocalization.text("No speech was detected in the saved meeting audio.")
         }
     }
 }

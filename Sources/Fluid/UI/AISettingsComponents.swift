@@ -69,7 +69,7 @@ struct LiquidBar: View {
                 Image(systemName: self.icon)
                     .font(self.theme.typography.tiny)
                     .foregroundStyle(self.theme.palette.readableText(self.color))
-                Text(PichiLocalization.text(self.label))
+                Text(AppLocalization.text(self.label))
                     .font(self.theme.typography.tinyStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }

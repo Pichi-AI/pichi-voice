@@ -82,8 +82,8 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(PichiLocalization.format("Show %@", self.title(for: id)))
-                    .accessibilityValue(self.displayedPreviewID == id ? PichiLocalization.text("Current page") : "")
+                    .accessibilityLabel(AppLocalization.format("Show %@", self.title(for: id)))
+                    .accessibilityValue(self.displayedPreviewID == id ? AppLocalization.text("Current page") : "")
                 }
             }
         }
@@ -119,7 +119,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                 .contentShape(Circle())
         }
         .fluidGlassAction(circular: true)
-        .accessibilityLabel(PichiLocalization.text(forward ? "Next model" : "Previous model"))
+        .accessibilityLabel(AppLocalization.text(forward ? "Next model" : "Previous model"))
         .disabled(self.itemIDs.count < 2)
     }
 
@@ -158,7 +158,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: AppTheme.Metrics.Showcase.cardRadius))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PichiLocalization.format("Preview %@, coming soon", model.title))
-        .accessibilityHint(PichiLocalization.text("Preview only. This model cannot be activated or downloaded."))
+        .accessibilityLabel(AppLocalization.format("Preview %@, coming soon", model.title))
+        .accessibilityHint(AppLocalization.text("Preview only. This model cannot be activated or downloaded."))
     }
 }

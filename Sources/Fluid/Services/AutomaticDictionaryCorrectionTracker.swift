@@ -887,10 +887,10 @@ final class AutomaticDictionaryCorrectionTracker {
         if let pendingArchive { accepted = owner.acceptHeld(pendingArchive, archive: archive, completion: completion) }
         else if let example = candidate.trainingExample { accepted = owner.accept(example, archive: archive, completion: completion) }
         else {
-            if archiveWasRequested { completion(PichiLocalization.text("The correction is saved, but its audio example could not be stored.")) }
+            if archiveWasRequested { completion(AppLocalization.text("The correction is saved, but its audio example could not be stored.")) }
             return false
         }
-        if !accepted { completion(PichiLocalization.text("The correction is saved, but its audio example could not be stored.")) }
+        if !accepted { completion(AppLocalization.text("The correction is saved, but its audio example could not be stored.")) }
         return accepted
     }
 
