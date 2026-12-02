@@ -56,6 +56,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var titleWasEdited = false
     var autoDetectEnabled: Bool
     var browserDetectionEnabled: Bool
+    var followCallMicrophone = true
 
     init(settings: SettingsStore = .shared) {
         self.init(
@@ -64,6 +65,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
             browserDetectionEnabled: settings.meetingAutoDetectBrowserEnabled,
             fallbackLanguageCode: PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "ru"
         )
+        self.followCallMicrophone = settings.meetingFollowCallMicrophone
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
@@ -1640,6 +1642,7 @@ struct MeetingTranscriptionView: View {
         self.meetingSettingsInitialSection = section
         self.privateState.setupDraft.autoDetectEnabled = SettingsStore.shared.meetingAutoDetectEnabled
         self.privateState.setupDraft.browserDetectionEnabled = SettingsStore.shared.meetingAutoDetectBrowserEnabled
+        self.privateState.setupDraft.followCallMicrophone = SettingsStore.shared.meetingFollowCallMicrophone
         self.privateState.setupDraft.applicationSelectionWasEdited = false
         self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
         self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
@@ -1705,6 +1708,9 @@ struct MeetingTranscriptionView: View {
         }
         if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
+        }
+        if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
+            settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
         }
         settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
         if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {

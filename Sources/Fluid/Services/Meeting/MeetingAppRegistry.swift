@@ -161,6 +161,8 @@ nonisolated enum MeetingAppRegistry {
         "Reunião do Zoom", "Webinar do Zoom",
         // ja
         "Zoom ミーティング", "Zoom ウェビナー",
+        // ru
+        "Конференция Zoom",
     ]
 
     private static let zoomNonMeetingWindowTitles: Set<String> = [
@@ -184,7 +186,7 @@ nonisolated enum MeetingInCallURLMatcher {
         case host.hasSuffix(".zoom.us") || host == "zoom.us":
             return self.matchesZoomPath(path)
         case host == "teams.microsoft.com" || host == "teams.live.com":
-            return self.matchesTeamsPath(path)
+            return self.matchesTeamsPath(path, host: host)
         case host == "whereby.com" || host == "www.whereby.com":
             return self.matchesRoomPath(path, excluding: Self.wherebyReservedPaths)
         case host == "meet.jit.si":
@@ -213,9 +215,14 @@ nonisolated enum MeetingInCallURLMatcher {
         path.hasPrefix("/j/") || path.hasPrefix("/wc/")
     }
 
-    private static func matchesTeamsPath(_ path: String) -> Bool {
+    private static func matchesTeamsPath(_ path: String, host: String) -> Bool {
         let lowered = path.lowercased()
-        return lowered.contains("meetup-join") || lowered.contains("prejoin") || lowered.contains("pre-join")
+        if lowered.contains("meetup-join") || lowered.contains("prejoin") || lowered.contains("pre-join") { return true }
+        guard host == "teams.live.com",
+              let prefix = ["/meet/", "/v2/meet/"].first(where: lowered.hasPrefix) else { return false }
+        var meetingID = lowered.dropFirst(prefix.count)
+        if meetingID.last == "/" { meetingID = meetingID.dropLast() }
+        return !meetingID.isEmpty && meetingID.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     private static let wherebyReservedPaths: Set<String> = ["", "login", "signup", "pricing", "help", "download", "about"]

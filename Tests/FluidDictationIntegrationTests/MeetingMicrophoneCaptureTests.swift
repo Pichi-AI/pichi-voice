@@ -840,6 +840,55 @@ extension MeetingMicrophoneCaptureTests {
                        "The non-privacy reset still clamps against genuinely emitted PCM")
     }
 
+    @MainActor
+    func testCallSyncPreferenceControlsPCMAndPreservesManualMute() async throws {
+        for sync in [true, false] {
+            let host = PrivacyHostClock(), sink = AcquisitionSink(), source = ConferenceChangeSource()
+            let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
+                hostTime: host.now, automaticWatchdog: false)
+            let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: { _ in })
+            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, handler in
+                source.handler = handler
+                return source
+            }, keyListenerFactory: { _ in source })
+            var configuration = MeetingCaptureConfiguration(mode: .systemAudio, title: "Fixture", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
+            configuration.followCallMicrophone = sync
+            let monitor = MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service)
+            try monitor?.start()
+            XCTAssertEqual(service.activeMicrophoneObservationCount, sync ? 1 : 0)
+            func offer(at time: Double) throws -> Bool {
+                let sample = try self.acquisitionSample(at: CMTime(seconds: time, preferredTimescale: 48_000))
+                host.set(time + 0.02)
+                return gate.submit(sample, deliveryQueue: sink.queue, delivery: sink.receive)
+            }
+            host.set(1_001)
+            source.handler?(.init(state: .muted, observedAtHostTime: host.now(), generation: 1))
+            XCTAssertEqual(try offer(at: 1_001.1), !sync)
+            host.set(1_003)
+            source.handler?(.init(state: .unmuted, observedAtHostTime: host.now(), generation: 1))
+            XCTAssertTrue(try offer(at: 1_003.1))
+            host.set(1_005); gate.checkFreshnessAndDrain(); sink.join()
+            XCTAssertEqual(sink.count, sync ? 1 : 2)
+            XCTAssertTrue(gate.permitsReleasedSample(try XCTUnwrap(sink.last)))
+            control.setManuallyMuted(true)
+            source.handler?(.init(state: .unmuted, observedAtHostTime: host.now(), generation: 1))
+            XCTAssertFalse(try offer(at: 1_005.1))
+            await monitor?.stop()
+            await service.shutdown()
+            await gate.stop()
+        }
+    }
+
+    private final nonisolated class ConferenceChangeSource: MeetingMicrophoneObservationPolling, MeetingCallKeyListening, @unchecked Sendable {
+        var handler: MeetingMicrophoneMuteMonitor.Handler?
+        func start(externallyDriven: Bool) {}
+        func start() -> Bool { true }
+        func requestPoll() {}
+        func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {}
+        func stop() {}
+        func stop() async {}
+    }
+
     func testOnlyVerifiedAcquisitionCanQuarantineCanonicalFuturePCM() async throws {
         let host = PrivacyHostClock(), sink = AcquisitionSink()
         let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),

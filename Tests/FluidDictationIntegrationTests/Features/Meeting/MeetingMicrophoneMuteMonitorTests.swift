@@ -85,10 +85,18 @@ final class MeetingMicrophoneMuteMonitorTests: XCTestCase {
 
     func testMeetSelectorsDoNotAcceptCameraOrAnotherParticipant() {
         XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Turn on microphone", description: nil), .muted)
-        XCTAssertEqual(MeetingMuteUISemantics.meet(title: nil, description: "Turn off microphone (shortcut)"), .unmuted)
+        XCTAssertEqual(MeetingMuteUISemantics.meet(title: nil, description: "Turn off microphone (⌘ D)"), .unmuted)
         XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Turn off microphone", description: "Turn on microphone"), .unknown)
         XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Turn off camera", description: nil), .unknown)
         XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Turn on microphone for another participant", description: nil), .unknown)
+    }
+
+    func testRenderedMeetUsesSameRussianControlsAsItsCallModule() {
+        XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Включить микрофон (⌘ D)", description: nil), .muted)
+        XCTAssertEqual(MeetingMuteUISemantics.meet(title: nil, description: "Выключить микрофон"), .unmuted)
+        XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Включить микрофон", description: "Отключить микрофон"), .unknown)
+        XCTAssertEqual(MeetingMuteUISemantics.meet(title: "Включить микрофон (участник)", description: nil), .unknown)
+        XCTAssertTrue(GoogleMeetCommunicationModule.leave.matches(.init(role: "AXButton", labels: ["Выйти из звонка"])))
     }
 
     func testPositiveUnmuteRequiresBothSemanticsAndIcon() {
@@ -757,7 +765,7 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
     }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                  modules: MeetingCommunicationModuleSnapshot,
-                 completion: @escaping @Sendable ([MeetingCommunicationObservation]) -> Void) {
+                 completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let (mic, phase, window, alsoPreview, handler) = self.lock.withLock {
             self.requestedBounds.append(boundWindowID)
             return (self.microphone, self.callState, self.windowID, self.alsoPreview, self.requestHandler)
