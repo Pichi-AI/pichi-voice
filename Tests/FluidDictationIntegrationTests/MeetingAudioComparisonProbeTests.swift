@@ -154,8 +154,13 @@ final class MeetingAudioComparisonProbeTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("comparison.json").path))
             completed.fulfill()
         })
-        for stage in MeetingAudioComparisonProbe.Stage.allCases {
-            try probe.offer(self.sample(value: 0.1, frames: 1_440_000), stage: stage)
+        // 30 s per stage as 60 buffers of 0.5 s with advancing timestamps. The writer admits at most 65_536 frames per
+        // buffer and 10 s queued, so one 30 s buffer is dropped. The 40 ms pause keeps the queue far below those bounds.
+        for index in 0..<60 {
+            for stage in MeetingAudioComparisonProbe.Stage.allCases {
+                try probe.offer(self.sample(value: 0.1, pts: 42 + Double(index) * 0.5, frames: 24_000), stage: stage)
+            }
+            try await Task.sleep(nanoseconds: 40_000_000)
         }
         await probe.stop()
         await probe.stop()
