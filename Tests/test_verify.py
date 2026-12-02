@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -429,11 +430,11 @@ class ProbeTests(unittest.TestCase):
     def shard(self, quarantine=NOTHING, part="probes-1"):
         return VERIFY.probe_selection(quarantine, part)
 
-    def test_a_shard_keeps_every_other_probe_of_the_sorted_registry(self):
+    def test_a_shard_is_sorted_by_name_and_the_whole_selection_too(self):
         whole = VERIFY.probe_selection(NOTHING)
         self.assertEqual(whole, sorted(whole))
-        self.assertEqual(self.shard(part="probes-1"), whole[0::2])
-        self.assertEqual(self.shard(part="probes-2"), whole[1::2])
+        for part in ("probes-1", "probes-2"):
+            self.assertEqual(self.shard(part=part), sorted(self.shard(part=part)))
 
     def test_the_two_shards_are_disjoint_and_together_equal_the_whole_selection(self):
         whole = VERIFY.probe_selection(NOTHING)
@@ -444,21 +445,77 @@ class ProbeTests(unittest.TestCase):
         registered = {probe.name for probe in VERIFY.RUNNER.PROBES if not probe.requires_ui}
         self.assertEqual(set(whole), registered)
 
-    def test_the_shards_differ_in_size_by_at_most_one_probe(self):
+    def test_the_shards_are_balanced_by_the_measured_seconds_of_the_checked_in_table(self):
+        table = VERIFY.read_probe_timings()
+        typical = statistics.median(table.values())
         for quarantined in (set(), {VERIFY.RUNNER.PROBES[0].name}, {probe.name for probe in VERIFY.RUNNER.PROBES[:7]}):
             with self.subTest(quarantined=len(quarantined)):
                 quarantine = VERIFY.Quarantine(tests=set(), probes=quarantined)
-                sizes = [len(self.shard(quarantine, part)) for part in ("probes-1", "probes-2")]
-                self.assertLessEqual(abs(sizes[0] - sizes[1]), 1)
-                self.assertGreaterEqual(sizes[0], sizes[1])
+                loads = [sum(table.get(name, typical) for name in self.shard(quarantine, part)) for part in ("probes-1", "probes-2")]
+                self.assertLess(abs(loads[0] - loads[1]), 0.02 * sum(loads))
 
-    def test_a_quarantined_probe_runs_in_no_shard_and_the_rest_still_split_evenly(self):
+    def test_the_checked_in_table_beats_the_alternating_split_it_replaced(self):
+        table = VERIFY.read_probe_timings()
+        typical = statistics.median(table.values())
+        whole = VERIFY.probe_selection(NOTHING)
+        weight = lambda names: sum(table.get(name, typical) for name in names)
+        alternating = abs(weight(whole[0::2]) - weight(whole[1::2]))
+        measured = abs(weight(self.shard(part="probes-1")) - weight(self.shard(part="probes-2")))
+        self.assertGreater(alternating, 0.2 * weight(whole))
+        self.assertLess(measured, alternating / 10)
+
+    def test_the_checked_in_table_is_valid_and_names_only_registered_probes(self):
+        document = json.loads(VERIFY.PROBE_TIMINGS.read_text())
+        self.assertEqual(document["version"], 1)
+        self.assertTrue(document["date"] and document["source"]["ciRuns"])
+        table = VERIFY.read_probe_timings()
+        self.assertEqual(sorted(set(table) - {probe.name for probe in VERIFY.RUNNER.PROBES}), [], "stale entries: rebuild the table")
+        self.assertGreater(len(table), 100)
+
+    def test_the_split_is_deterministic_and_does_not_depend_on_the_order_of_the_names(self):
+        table = {"a": 30.0, "b": 20.0, "c": 20.0, "d": 10.0, "e": 5.0}
+        names = ["e", "c", "a", "d", "b", "x"]
+        expected = VERIFY.split_probes(names, table)
+        self.assertEqual(VERIFY.split_probes(sorted(names), table), expected)
+        self.assertEqual(VERIFY.split_probes(list(reversed(names)), table), expected)
+        self.assertEqual(VERIFY.split_probes(names, dict(reversed(table.items()))), expected)
+
+    def test_the_split_puts_the_slowest_probe_first_into_the_lighter_half_and_breaks_ties_by_name(self):
+        first, second = VERIFY.split_probes(["a", "b", "c", "d", "e"], {"a": 30.0, "b": 20.0, "c": 20.0, "d": 10.0, "e": 5.0})
+        self.assertEqual((first, second), (["a", "d", "e"], ["b", "c"]))
+        self.assertEqual(VERIFY.split_probes(["b", "a"], {"a": 5.0, "b": 5.0}), (["a"], ["b"]))
+        self.assertEqual(VERIFY.split_probes(["d", "b", "c", "a"], {}), (["a", "c"], ["b", "d"]))
+
+    def test_a_probe_without_a_measurement_counts_as_the_median_of_the_table(self):
+        table = {"a": 30.0, "b": 20.0, "c": 20.0, "d": 10.0, "e": 5.0}
+        names = ["a", "b", "c", "d", "e", "new"]
+        self.assertEqual(VERIFY.split_probes(names, table), VERIFY.split_probes(names, {**table, "new": 20.0}))
+        first, second = VERIFY.split_probes(names, table)
+        self.assertEqual(sorted(first + second), sorted(names))
+        self.assertFalse(set(first) & set(second))
+        self.assertEqual(sum("new" in half for half in (first, second)), 1)
+
+    def test_an_unmeasured_registered_probe_runs_in_exactly_one_shard(self):
+        unknown = VERIFY.probe_selection(NOTHING)[0]
+        table = {name: seconds for name, seconds in VERIFY.read_probe_timings().items() if name != unknown}
+        halves = [VERIFY.probe_selection(NOTHING, part, table) for part in ("probes-1", "probes-2")]
+        self.assertEqual(sum(unknown in half for half in halves), 1)
+        self.assertEqual(sorted(halves[0] + halves[1]), VERIFY.probe_selection(NOTHING))
+
+    def test_a_quarantined_probe_runs_in_no_shard_and_the_rest_are_still_balanced(self):
         victim = VERIFY.probe_selection(NOTHING)[3]
         quarantine = VERIFY.Quarantine(tests=set(), probes={victim})
         first, second = self.shard(quarantine, "probes-1"), self.shard(quarantine, "probes-2")
         self.assertNotIn(victim, first + second)
         self.assertEqual(sorted(first + second), [name for name in VERIFY.probe_selection(NOTHING) if name != victim])
-        self.assertLessEqual(abs(len(first) - len(second)), 1)
+
+    def test_a_table_with_a_bad_number_is_refused(self):
+        for bad in (0, -1.5, "7", None, True, float("inf")):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "probe-timings.json"
+                path.write_text(json.dumps({"probes": {"a": 1.0, "b": bad}}, allow_nan=True))
+                with self.assertRaises(ValueError):
+                    VERIFY.read_probe_timings(path)
 
     def test_the_opt_in_ui_probe_runs_in_no_shard(self):
         ui = [probe.name for probe in VERIFY.RUNNER.PROBES if probe.requires_ui]
@@ -491,6 +548,29 @@ class ProbeTests(unittest.TestCase):
             with patch.object(VERIFY, "artifact_directory", return_value=directory):
                 VERIFY.name_failed_probes(receipt, {"status": "failed"})
             self.assertEqual(receipt.value["probesFailed"], ["a"])
+
+
+    def test_the_seconds_of_every_finished_probe_go_into_the_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            rows = [{"name": "b", "status": "PASS", "durationSeconds": 12.34}, {"name": "a", "status": "FAIL", "durationSeconds": 3.0},
+                    {"name": "ui", "status": "SKIP", "reason": VERIFY.UI_OPT_IN, "durationSeconds": 0.0},
+                    {"name": "gone", "status": "FAIL", "reason": "interrupted", "durationSeconds": 9.0}]
+            (directory / "summary.json").write_text(json.dumps({"results": rows}))
+            receipt = VERIFY.Receipt(directory)
+            with patch.object(VERIFY, "artifact_directory", return_value=directory):
+                VERIFY.record_probe_seconds(receipt, {"status": "passed"})
+            self.assertEqual(receipt.value["probeSeconds"], {"a": 3.0, "b": 12.3})
+            self.assertEqual(list(receipt.value["probeSeconds"]), ["a", "b"])
+
+    def test_a_probe_run_without_a_readable_report_leaves_the_receipt_without_seconds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = VERIFY.Receipt(Path(temporary))
+            with patch.object(VERIFY, "artifact_directory", return_value=Path(temporary) / "missing"):
+                VERIFY.record_probe_seconds(receipt, {"status": "passed"})
+            with patch.object(VERIFY, "artifact_directory", return_value=None):
+                VERIFY.record_probe_seconds(receipt, {"status": "passed"})
+            self.assertNotIn("probeSeconds", receipt.value)
 
 
 class ProbeRetryTests(unittest.TestCase):
