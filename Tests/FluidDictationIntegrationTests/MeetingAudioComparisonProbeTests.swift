@@ -155,12 +155,13 @@ final class MeetingAudioComparisonProbeTests: XCTestCase {
             completed.fulfill()
         })
         // 30 s per stage as 60 buffers of 0.5 s with advancing timestamps. The writer admits at most 65_536 frames per
-        // buffer and 10 s queued, so one 30 s buffer is dropped. The 40 ms pause keeps the queue far below those bounds.
+        // buffer and 10 s queued, so one 30 s buffer is dropped. The 100 ms pause per round keeps the backlog at 5x
+        // realtime at most, so a writer can stall for about 2 s (20 buffers of 0.5 s) before the 10 s bound drops one.
         for index in 0..<60 {
             for stage in MeetingAudioComparisonProbe.Stage.allCases {
                 try probe.offer(self.sample(value: 0.1, pts: 42 + Double(index) * 0.5, frames: 24_000), stage: stage)
             }
-            try await Task.sleep(nanoseconds: 40_000_000)
+            try await Task.sleep(nanoseconds: 100_000_000)
         }
         await probe.stop()
         await probe.stop()
