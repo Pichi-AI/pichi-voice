@@ -9,8 +9,8 @@ nonisolated enum GoogleMeetCommunicationModule {
     static var registration: MeetingCommunicationModuleRegistration? {
         let descriptor = MeetingCommunicationProfiles.descriptor(id: "google-meet", name: "Google Meet", hosts: ["meet.google.com"],
             connected: self.leave.labels, muted: self.turnOn.labels, unmuted: self.turnOff.labels, chords: [.init()], validation: .nativeValidated)
-        return MeetingCommunicationProfiles.registration(descriptor, renderedFactory: { application, firstObservation, handler in
-            MeetingMicrophoneMuteMonitor(application: application, controlPlatform: .googleMeet, firstObservation: firstObservation, handler: handler)
+        return MeetingCommunicationProfiles.registration(descriptor, renderedFactory: { application, binding, handler in
+            MeetingMicrophoneMuteMonitor(application: application, controlPlatform: .googleMeet, binding: binding, handler: handler)
         }, renderedBundleIdentifiers: ["com.google.Chrome"], allowsLegacyURLDetection: true)
     }
 }

@@ -128,13 +128,21 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         XCTAssertEqual(states.states, [.unmuted])
     }
 
+    func testRenderedHandoffPreservesPreviousDenialUntilRenderedUnmute() {
+        let observation = MeetingCommunicationObservation(snapshot: .init(bundleIdentifier: "com.google.Chrome", processID: 1, windowID: 7,
+            documentURL: "https://meet.google.com/abc-defg-hij"), evidence: .init(moduleID: "google-meet", callState: .inCall, microphoneState: .unmuted),
+            acquiredAtHostTime: mach_absolute_time())
+        XCTAssertTrue(MeetingRenderedMicrophoneBinding(observation: observation, previous: .muted).initiallyMuted)
+        XCTAssertFalse(MeetingRenderedMicrophoneBinding(observation: observation, previous: .unmuted).initiallyMuted)
+    }
+
     func testRenderedHandoffKeepsFirstObservedMuteWithoutScreenSharingPermission() async {
         let start = self.expectation(description: "first published state")
         let states = BindingStates([start])
         let first = MeetingCommunicationObservation(snapshot: .init(bundleIdentifier: "com.google.Chrome", processID: 1, windowID: 7,
             documentURL: "https://meet.google.com/abc-defg-hij"), evidence: .init(moduleID: "google-meet", callState: .inCall, microphoneState: .muted),
             acquiredAtHostTime: mach_absolute_time())
-        let monitor = MeetingMicrophoneMuteMonitor(application: nil, controlPlatform: .googleMeet, firstObservation: first, handler: states.append)
+        let monitor = MeetingMicrophoneMuteMonitor(application: nil, controlPlatform: .googleMeet, binding: .init(observation: first, previous: .unmuted), handler: states.append)
         monitor.start(externallyDriven: true)
         await fulfillment(of: [start], timeout: 2)
         await monitor.stop()

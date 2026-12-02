@@ -112,7 +112,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.documentVersion = observation.documentVersion
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
-                let rendered = factory(bound, observation, self.handler)
+                let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
+                let rendered = factory(bound, binding, self.handler)
                 self.rendered = rendered
                 rendered.start(externallyDriven: true)
                 return

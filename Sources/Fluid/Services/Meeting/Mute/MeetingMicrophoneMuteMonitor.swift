@@ -19,6 +19,21 @@ nonisolated struct MeetingMicrophoneMuteObservation: Sendable {
     var refinementUntilHostTime: UInt64? = nil
 }
 
+/// Only scalar ownership and mute history cross from discovery to the rendered reader.
+nonisolated struct MeetingRenderedMicrophoneBinding: Sendable {
+    let windowID: UInt32
+    let document: String?
+    let acquiredAt: UInt64
+    let initiallyMuted: Bool
+
+    init(observation: MeetingCommunicationObservation, previous: MeetingMicrophoneMuteState) {
+        self.windowID = observation.snapshot.windowID
+        self.document = observation.snapshot.documentURL
+        self.acquiredAt = observation.acquiredAtHostTime
+        self.initiallyMuted = previous == .muted || observation.evidence.callState == .onHold || observation.evidence.microphoneState == .muted
+    }
+}
+
 /// Best-effort observation of the selected conference's actual microphone control. It never
 /// opens an audio device, requests a permission or persists an image. Missing observations
 /// preserve the last state; a new attempt starts unmuted by the recording policy.
@@ -45,7 +60,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     private var unboundGeometry: [UInt32: (frame: CGRect, title: String?)] = [:]
     private var boundWindowID: UInt32?
     private var boundDocumentURL: String?
-    private let firstObservation: MeetingCommunicationObservation?
+    private let binding: MeetingRenderedMicrophoneBinding?
     private var transition = MeetingMuteTransitionState()
     private var lastPublishedState: MeetingMicrophoneMuteState?
     private let renderedStatus: (any MeetingRenderedAudioStatusObserving)?
@@ -81,12 +96,12 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
 
     init(application: MeetingApplicationIdentity?, controlPlatform: MeetingMuteControlLocator.Platform? = nil,
          renderedStatus: (any MeetingRenderedAudioStatusObserving)? = nil,
-         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], firstObservation: MeetingCommunicationObservation? = nil, handler: @escaping Handler) {
+         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], binding: MeetingRenderedMicrophoneBinding? = nil, handler: @escaping Handler) {
         self.application = application
         self.handler = handler
-        self.firstObservation = firstObservation
-        self.boundWindowID = firstObservation?.snapshot.windowID
-        self.boundDocumentURL = firstObservation?.snapshot.documentURL.flatMap(MeetingMuteControlLocator.meetDocumentIdentity)
+        self.binding = binding
+        self.boundWindowID = binding?.windowID
+        self.boundDocumentURL = binding?.document.flatMap(MeetingMuteControlLocator.meetDocumentIdentity)
         self.platform = controlPlatform
         self.renderedStatus = renderedStatus
         self.pushToTalkChords = pushToTalkChords
@@ -104,10 +119,10 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
             self.running = true
             DebugLogger.shared.info("Meeting mute observer started: accessibilityTrusted=\(AXIsProcessTrusted())", source: "MeetingMicrophoneMuteMonitor")
             self.generation &+= 1
-            if let initial = self.firstObservation {
-                if initial.evidence.callState == .onHold || initial.evidence.microphoneState == .muted {
-                    _ = self.transition.observe(.muted, at: initial.acquiredAtHostTime)
-                    self.publishTransition(at: initial.acquiredAtHostTime)
+            if let binding = self.binding {
+                if binding.initiallyMuted {
+                    _ = self.transition.observe(.muted, at: binding.acquiredAt)
+                    self.publishTransition(at: binding.acquiredAt)
                 }
             } else {
                 self.publish(.unmuted, at: mach_absolute_time())
