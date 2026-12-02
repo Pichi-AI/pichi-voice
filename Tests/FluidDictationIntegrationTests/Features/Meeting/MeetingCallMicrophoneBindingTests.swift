@@ -42,6 +42,25 @@ private final nonisolated class BindingStates: @unchecked Sendable {
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    @MainActor
+    func testSavedMicrophonePreferenceReopensIndependentlyOfDetection() throws {
+        let suite = "MeetingCallMicrophoneBindingTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, initializeDesktop: false)
+        XCTAssertTrue(MeetingTranscriptionSetupDraft(settings: store).followCallMicrophone)
+        store.meetingAutoDetectEnabled = false
+        store.meetingFollowCallMicrophone = false
+        let reopened = SettingsStore(defaults: defaults, initializeDesktop: false)
+        XCTAssertFalse(MeetingTranscriptionSetupDraft(settings: reopened).followCallMicrophone)
+        reopened.meetingFollowCallMicrophone = true
+        XCTAssertFalse(reopened.meetingAutoDetectEnabled)
+        XCTAssertTrue(MeetingTranscriptionSetupDraft(settings: reopened).followCallMicrophone)
+        let original = MeetingCaptureConfiguration(mode: .systemAudio, title: "Legacy", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
+        let data = try JSONEncoder().encode(original)
+        XCTAssertNil(try JSONDecoder().decode(MeetingCaptureConfiguration.self, from: data).followCallMicrophone)
+    }
+
     func testSystemAudioBindsOnlyConnectedOwnerAndStaysWithOriginalDocument() async throws {
         let probe = BindingProbe(), owners = [11, 22].map { MeetingProcessOwner(processID: Int32($0), bundleIdentifier: "com.apple.Safari", bundlePath: "/fixture") }
         let arrivals = ["initial", "muted", "unmuted"].map { self.expectation(description: $0) }
