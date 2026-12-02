@@ -5,7 +5,9 @@ import PichiCallObservation
 /// Generic module driver. The common scheduler owns its lifetime and cadence. A session pins
 /// one module, process, window and document; absent/ambiguous evidence never changes its latch.
 final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObservationPolling, @unchecked Sendable {
-    private let application: MeetingApplicationIdentity?
+    private let selection: MeetingApplicationIdentity?
+    private let runningOwners: @Sendable () -> [MeetingProcessOwner]
+    private var application: MeetingApplicationIdentity?
     private let modules: MeetingCommunicationModuleSnapshot
     private let probe: any MeetingCommunicationObservationReading
     private let handler: MeetingMicrophoneMuteMonitor.Handler
@@ -16,6 +18,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var pending = false
     private var windowID: UInt32?
     private var document: String?
+    private var documentVersion: Int?
+    private var nextDiscovery = -Double.infinity
     private var moduleID: String?
     private var ownedChord: CommunicationPushToTalkChord?
     private var lastPublished: MeetingMicrophoneMuteState?
@@ -24,8 +28,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     init(application: MeetingApplicationIdentity?, snapshot: MeetingCommunicationModuleSnapshot,
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
+         runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
-        self.application = application; self.modules = snapshot; self.probe = probe; self.handler = handler
+        self.selection = application
+        self.runningOwners = runningOwners
+        if application?.processID != nil, application?.capturesAllInstances != true { self.application = application }
+        self.modules = snapshot; self.probe = probe; self.handler = handler
     }
 
     func start(externallyDriven: Bool) {
@@ -41,57 +49,87 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             guard self.running else { return }
             if let rendered = self.rendered { rendered.requestPoll(); return }
             if self.transition.temporaryUnmute, let application = self.application, let window = self.windowID,
-               !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document) {
+               !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) {
                 self.ownedChord = nil
                 let now = mach_absolute_time()
                 if self.transition.retireTemporaryGrant(at: now) { self.publish(.muted, at: now, unsafeStart: now, refine: true) }
             }
-            guard !self.pending, let application = self.application,
-                  !self.modules.registry.candidates(bundleIdentifier: application.bundleIdentifier).isEmpty else { return }
-            self.pending = true
-            let generation = self.generation
-            self.probe.request(application: application, boundWindowID: self.windowID,
-                boundDocument: self.document, modules: self.modules) { [weak self] observations in
-                self?.queue.async { [weak self] in
-                    guard let self, self.running, self.generation == generation else { return }
-                    self.pending = false
-                    let allPositive = observations.filter { $0.evidence.callState != .indeterminate }
-                    // Prejoin/ringing may live in a different window from the eventual call.
-                    // Prefer one connected surface and pin ownership only after connection.
-                    let connected = allPositive.filter { $0.evidence.callState == .inCall || $0.evidence.callState == .onHold }
-                    let positive = self.windowID == nil && !connected.isEmpty ? connected : allPositive
-                    guard positive.count == 1, let observation = positive.first,
-                          self.moduleID == nil || self.moduleID == observation.evidence.moduleID,
-                          MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: mach_absolute_time()) <= 0.65 else { return }
-                    if self.moduleID == nil, observation.evidence.callState == .inCall || observation.evidence.callState == .onHold {
-                        self.moduleID = observation.evidence.moduleID
-                        self.windowID = observation.snapshot.windowID
-                        self.document = observation.snapshot.documentURL
-                        if let registration = self.modules.registration(id: observation.evidence.moduleID),
-                           registration.renderedBundleIdentifiers.contains(application.bundleIdentifier),
-                           let factory = registration.renderedFactory {
-                            var boundApplication = application; boundApplication.windowID = self.windowID
-                            let rendered = factory(boundApplication, self.handler)
-                            self.rendered = rendered; rendered.start(externallyDriven: true); return
-                        }
-                    }
-                    let state: MeetingMicrophoneMuteState?
-                    switch observation.evidence.callState {
-                    case .ringing, .onHold, .ended:
-                        state = .muted // Explicit non-transmitting phase, never inferred from absence.
-                    case .inCall:
-                        switch observation.evidence.microphoneState {
-                        case .muted: state = .muted
-                        case .unmuted: state = .unmuted
-                        case .indeterminate: state = nil
-                        }
-                    case .prejoin, .indeterminate: state = nil
-                    }
-                    if self.transition.observe(state, at: observation.acquiredAtHostTime) {
-                        self.publish(self.transition.state, at: observation.acquiredAtHostTime)
-                    }
+            guard !self.pending else { return }
+            let candidates: [MeetingApplicationIdentity]
+            if let application = self.application { candidates = [application] }
+            else {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now >= self.nextDiscovery else { return }
+                self.nextDiscovery = now + 1
+                candidates = self.runningOwners().compactMap { owner in
+                    guard self.selection == nil || self.selection?.bundleIdentifier == owner.bundleIdentifier,
+                          !self.modules.registry.candidates(bundleIdentifier: owner.bundleIdentifier).isEmpty else { return nil }
+                    return MeetingApplicationIdentity(bundleIdentifier: owner.bundleIdentifier, processID: owner.processID, displayName: owner.bundleIdentifier)
                 }
             }
+            guard !candidates.isEmpty, candidates.count <= 16 else { return }
+            self.pending = true
+            self.poll(candidates[...], positives: [], generation: self.generation)
+        }
+    }
+
+    private func poll(_ remaining: ArraySlice<MeetingApplicationIdentity>, positives: [MeetingCommunicationObservation], generation: UInt64) {
+        guard let target = remaining.first else {
+            self.pending = false
+            self.consume(positives)
+            return
+        }
+        self.probe.request(application: target, boundWindowID: self.windowID, boundDocument: self.document, modules: self.modules) { [weak self] rows in
+            self?.queue.async { [weak self] in
+                guard let self, self.running, generation == self.generation else { return }
+                let valid = rows.filter { row in
+                    row.snapshot.processID == target.processID && row.snapshot.bundleIdentifier == target.bundleIdentifier
+                        && row.evidence.callState != .indeterminate
+                }
+                self.poll(remaining.dropFirst(), positives: positives + valid, generation: generation)
+            }
+        }
+    }
+
+    private func consume(_ allPositive: [MeetingCommunicationObservation]) {
+        let connected = allPositive.filter { $0.evidence.callState == .inCall || $0.evidence.callState == .onHold }
+        // Until an all-audio source is bound, ringing in another application is unrelated.
+        let positive = self.windowID == nil && (self.application == nil || !connected.isEmpty) ? connected : allPositive
+        guard positive.count == 1, let observation = positive.first,
+              MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: mach_absolute_time()) <= 0.65 else { return }
+        if self.moduleID != nil {
+            guard self.moduleID == observation.evidence.moduleID, self.windowID == observation.snapshot.windowID,
+                  self.document == observation.snapshot.documentURL, self.documentVersion == observation.documentVersion else { return }
+        } else if observation.evidence.callState == .inCall || observation.evidence.callState == .onHold {
+            let source = observation.snapshot
+            let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
+                                                  displayName: source.bundleIdentifier, windowID: source.windowID)
+            self.application = bound
+            self.moduleID = observation.evidence.moduleID
+            self.windowID = source.windowID
+            self.document = source.documentURL
+            self.documentVersion = observation.documentVersion
+            if let registration = self.modules.registration(id: observation.evidence.moduleID),
+               registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
+                let rendered = factory(bound, observation, self.handler)
+                self.rendered = rendered
+                rendered.start(externallyDriven: true)
+                return
+            }
+        }
+        let state: MeetingMicrophoneMuteState?
+        switch observation.evidence.callState {
+        case .ringing, .onHold, .ended: state = .muted
+        case .inCall:
+            switch observation.evidence.microphoneState {
+            case .muted: state = .muted
+            case .unmuted: state = .unmuted
+            case .indeterminate: state = nil
+            }
+        case .prejoin, .indeterminate: state = nil
+        }
+        if self.transition.observe(state, at: observation.acquiredAtHostTime) {
+            self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
     }
 
@@ -113,7 +151,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 if held {
                     guard let chord = MeetingPTTChordMatcher.chord(in: chords, keyCode: code, flags: flags) else { return }
                     guard let application = self.application, let window = self.windowID,
-                          self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document) else { return }
+                          self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) else { return }
                     self.ownedChord = chord
                     self.transition.keyDown(at: timestamp.map(MeetingMicrophoneMuteMonitor.hostTime(nanoseconds:)))
                 } else {

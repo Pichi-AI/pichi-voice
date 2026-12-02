@@ -4,7 +4,7 @@ import PichiCallObservation
 
 /// Composition-only registration. Module implementations own platform names and selectors.
 nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
-    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
+    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingCommunicationObservation?, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     let module: any CommunicationObservationModule
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
@@ -70,9 +70,9 @@ nonisolated enum MeetingCommunicationModuleHost {
     static func makeMicrophoneDriver(application: MeetingApplicationIdentity?,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling {
         let snapshot = self.snapshot
-        if let bundle = application?.bundleIdentifier,
-           let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(bundle) }),
-           let factory = direct.renderedFactory { return factory(application, handler) }
+        if let application, application.processID != nil, application.capturesAllInstances != true,
+           let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(application.bundleIdentifier) }),
+           let factory = direct.renderedFactory { return factory(application, nil, handler) }
         return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, handler: handler)
     }
 

@@ -681,7 +681,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return await AudioTopologyListenerExecution.perform { readActivity(owners) }
     }
 
-    private nonisolated static func runningOwners() -> [MeetingProcessOwner] {
+    nonisolated static func runningOwners() -> [MeetingProcessOwner] {
         // AppKit documents runningApplications and these properties as thread safe.
         // The returned value contains no NSRunningApplication instances.
         NSWorkspace.shared.runningApplications.compactMap { app -> MeetingProcessOwner? in

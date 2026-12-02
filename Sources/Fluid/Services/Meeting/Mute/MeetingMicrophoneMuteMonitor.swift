@@ -45,6 +45,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     private var unboundGeometry: [UInt32: (frame: CGRect, title: String?)] = [:]
     private var boundWindowID: UInt32?
     private var boundDocumentURL: String?
+    private let firstObservation: MeetingCommunicationObservation?
     private var transition = MeetingMuteTransitionState()
     private var lastPublishedState: MeetingMicrophoneMuteState?
     private let renderedStatus: (any MeetingRenderedAudioStatusObserving)?
@@ -80,9 +81,12 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
 
     init(application: MeetingApplicationIdentity?, controlPlatform: MeetingMuteControlLocator.Platform? = nil,
          renderedStatus: (any MeetingRenderedAudioStatusObserving)? = nil,
-         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], handler: @escaping Handler) {
+         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], firstObservation: MeetingCommunicationObservation? = nil, handler: @escaping Handler) {
         self.application = application
         self.handler = handler
+        self.firstObservation = firstObservation
+        self.boundWindowID = firstObservation?.snapshot.windowID
+        self.boundDocumentURL = firstObservation?.snapshot.documentURL.flatMap(MeetingMuteControlLocator.meetDocumentIdentity)
         self.platform = controlPlatform
         self.renderedStatus = renderedStatus
         self.pushToTalkChords = pushToTalkChords
@@ -100,7 +104,14 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
             self.running = true
             DebugLogger.shared.info("Meeting mute observer started: accessibilityTrusted=\(AXIsProcessTrusted())", source: "MeetingMicrophoneMuteMonitor")
             self.generation &+= 1
-            self.publish(.unmuted, at: mach_absolute_time())
+            if let initial = self.firstObservation {
+                if initial.evidence.callState == .onHold || initial.evidence.microphoneState == .muted {
+                    _ = self.transition.observe(.muted, at: initial.acquiredAtHostTime)
+                    self.publishTransition(at: initial.acquiredAtHostTime)
+                }
+            } else {
+                self.publish(.unmuted, at: mach_absolute_time())
+            }
             guard self.platform != nil, self.application?.processID.map({ $0 > 0 }) == true else {
                 return
             }
