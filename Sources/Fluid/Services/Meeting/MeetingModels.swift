@@ -342,6 +342,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable, Sendable {
     /// Optional so existing capture snapshots retain after-recording behavior.
     var speakerProcessingMode: MeetingSpeakerProcessingMode? = nil
     var piiRedactionEnabled: Bool? = nil
+    /// Frozen at macOS capture admission. Missing from older configurations, which followed the call.
+    var followCallMicrophone: Bool?
     /// A frozen local data-handling requirement, independent of the inference backend.
     var requiresEncryptedPersistence: Bool? = nil
     /// An explicit request override, separate from ambient saved-backend preferences.

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PichiCallObservation
 
 /// An external application's control action, not an audio-device mute flag.
 nonisolated enum MeetingMuteSemanticState: Equatable, Sendable {
@@ -26,21 +27,11 @@ nonisolated enum MeetingMuteUISemantics {
     }
 
     static func meet(title: String?, description: String?) -> MeetingMuteSemanticState {
-        self.consensus([title, description].compactMap { label in
-            guard let label else { return nil }
-            if self.isMeetMicrophoneLabel(label, prefix: "Turn on microphone") { return .muted }
-            if self.isMeetMicrophoneLabel(label, prefix: "Turn off microphone") { return .unmuted }
-            return nil
-        })
-    }
-
-    static func isMeetMicrophoneLabel(_ label: String) -> Bool {
-        self.isMeetMicrophoneLabel(label, prefix: "Turn on microphone")
-            || self.isMeetMicrophoneLabel(label, prefix: "Turn off microphone")
-    }
-
-    private static func isMeetMicrophoneLabel(_ label: String, prefix: String) -> Bool {
-        label == prefix || label.hasPrefix(prefix + " (")
+        let control = CommunicationControlSnapshot(role: "AXButton", labels: [title, description].compactMap { $0 })
+        let muted = GoogleMeetCommunicationModule.turnOn.matches(control)
+        let unmuted = GoogleMeetCommunicationModule.turnOff.matches(control)
+        guard muted != unmuted else { return .unknown }
+        return muted ? .muted : .unmuted
     }
 
     private static func action(_ label: String, prefix: String) -> Bool {
