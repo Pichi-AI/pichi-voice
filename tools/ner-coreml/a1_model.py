@@ -75,6 +75,10 @@ class A1ExportWrapper(nn.Module):
     def __init__(self, model: A1Model):
         super().__init__()
         self.backbone = model.backbone
+        # transformers builds the additive mask as (1 - mask) * finfo(float32).min. In an fp16 Core ML program that
+        # constant becomes -inf and 0 * -inf = NaN for every token. A finite -1e4 is numerically identical after the
+        # softmax and survives fp16.
+        self.backbone.get_extended_attention_mask = self._finite_extended_mask
         self.ner = model.ner
         self.aux_ner = model.aux_ner
         self.types = model.types
@@ -86,6 +90,11 @@ class A1ExportWrapper(nn.Module):
         for label, tensors in self.groups.items():
             for name, tensor in zip(("other", "begin", "inside"), tensors):
                 self.register_buffer(f"idx_{label}_{name}", tensor, persistent=False)
+
+    @staticmethod
+    def _finite_extended_mask(attention_mask, input_shape=None, device=None, dtype=None):
+        mask = attention_mask[:, None, None, :].to(torch.float32)
+        return (1.0 - mask) * -1e4
 
     def forward(self, input_ids, attention_mask, token_type_ids):
         hidden = self.backbone(input_ids=input_ids, attention_mask=attention_mask,
