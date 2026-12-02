@@ -244,6 +244,22 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
             self.assertIn(".build/XcodeRegression", call)
             self.assertNotIn(".build/Xcode ", call)
 
+    def test_the_coverage_switch_adds_the_flags_to_both_xcodebuild_calls_and_nothing_else_changes(self):
+        flags = ("-enableCodeCoverage YES", "ENABLE_CODE_COVERAGE=YES", "CLANG_COVERAGE_MAPPING=YES")
+        _, run, calls = self.run_command(extra={"PICHI_REGRESSION_COVERAGE": "1"})
+        build, tests = calls.splitlines()[:2]
+        for call in (build, tests):
+            for flag in flags:
+                self.assertIn(flag, call)
+        self.assertIn("Code coverage: on", (run / "run.txt").read_text())
+        _, run, calls = self.run_command()
+        for call in calls.splitlines()[:2]:
+            for flag in ("Coverage", "COVERAGE"):
+                self.assertNotIn(flag, call)
+        self.assertNotIn("Code coverage", (run / "run.txt").read_text())
+        _, _, calls = self.run_command(extra={"PICHI_REGRESSION_COVERAGE": "0"})
+        self.assertNotIn("COVERAGE", calls)
+
     def test_test_failure_still_extracts_actual_summary_and_preserves_exit(self):
         result, run, calls = self.run_command(test_status=65)
         self.assertEqual(result.returncode, 65, result.stderr)

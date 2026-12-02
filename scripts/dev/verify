@@ -511,8 +511,10 @@ def real_model_selection(quarantine):
     return [test for test in REAL_MODEL_TESTS if test not in quarantine.tests]
 
 
-def run_real_model_tests(receipt, quarantine, main_row):
-    """Run the real-model tests after the main suite, in a fresh run with a fresh home. Return their results."""
+def run_real_model_tests(receipt, quarantine, main_row, coverage=False):
+    """Run the real-model tests after the main suite, in a fresh run with a fresh home. Return their results. With
+    coverage the step gets the same compiler switch as the main suite, so it reuses the build products of the shared
+    DerivedData instead of compiling the app and test targets a second time; its own bundle stays out of the summary."""
     selected = real_model_selection(quarantine)
     if not selected:
         receipt.skip("xctest-models", "every real-model test is quarantined")
@@ -521,11 +523,53 @@ def run_real_model_tests(receipt, quarantine, main_row):
         receipt.skip("xctest-models", "the build failed, so no test ran")
         return {}
     command = ["bash", "scripts/dev/macos.sh", "regression", *[f"-only-testing:{test}" for test in selected]]
-    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS))[0]
+    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS,
+                                     environment={"PICHI_REGRESSION_COVERAGE": "1"} if coverage else None))[0]
     return xctest_results(row)
 
 
-def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all"):
+COVERAGE_SUMMARY = "scripts/dev/coverage-summary.py"
+COVERAGE_SECONDS = 900
+
+
+def coverage_entry(requested, part):
+    """The receipt entry before the XCTest step has run. Anything but a measurement is spelled out."""
+    if not requested:
+        return {"status": "not requested"}
+    if part not in ("all", "xctest"):
+        return {"status": "not requested", "reason": "this part runs no XCTest"}
+    return {"status": "failed", "reason": "the XCTest step did not run"}
+
+
+def record_coverage(receipt, row):
+    """Summarize the coverage of the XCTest bundle into coverage.json and coverage.md beside the receipt. The outcome
+    is a receipt entry with a status and never changes the result of the gate: a failure is named, not red."""
+    entry = {"status": "failed", "reason": "no summary was written"}
+    try:
+        directory = artifact_directory(row, "Regression artifacts")
+        bundle = directory / "tests.xcresult" if directory else None
+        if bundle is None or not bundle.exists():
+            entry["reason"] = "the XCTest step left no test result bundle"
+        else:
+            command = ["python3", "-S", COVERAGE_SUMMARY, "--xcresult", str(bundle), "--revision", receipt.value["revision"],
+                       "--output-dir", str(receipt.directory), "--repo-root", str(ROOT)]
+            done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=COVERAGE_SECONDS, check=False)
+            (receipt.directory / "coverage.log").write_text(done.stdout + done.stderr)
+            if done.returncode == 0:
+                total = json.loads((receipt.directory / "coverage.json").read_text())["scopes"][0]
+                entry = {"status": "measured", "json": str(receipt.directory / "coverage.json"),
+                         "markdown": str(receipt.directory / "coverage.md"), "functionPercent": total["functionPercent"],
+                         "linePercent": total["linePercent"]}
+            else:
+                lines = (done.stderr.strip() or done.stdout.strip() or "no message").splitlines()
+                entry["reason"] = f"coverage-summary.py exited {done.returncode}: {lines[-1][:300]}"
+    except Exception as error:  # noqa: BLE001 - whatever goes wrong here must stay out of the gate result
+        entry["reason"] = f"coverage summary error: {type(error).__name__}: {error}"[:400]
+    receipt.value["coverage"] = entry
+    receipt.save()
+
+
+def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", coverage=False):
     """Return the result of every XCTest. Probes compile too, so beside XCTest they wait until the build has
     finished. A part of the gate on a machine of its own runs only its side. The real-model tests follow the
     main XCTest suite, see REAL_MODEL_TESTS."""
@@ -537,7 +581,8 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all"):
             for test in L2_ONLY_TESTS:
                 skipped.append(f"-skip-testing:{test}")
                 receipt.skip(test.split("/", 1)[1], "a long soak test that runs in L2")
-        xctest = receipt.begin("xctest", ["bash", "scripts/dev/macos.sh", "regression", *skipped], hosts=REGRESSION_PRODUCTS)
+        xctest = receipt.begin("xctest", ["bash", "scripts/dev/macos.sh", "regression", *skipped], hosts=REGRESSION_PRODUCTS,
+                               environment={"PICHI_REGRESSION_COVERAGE": "1"} if coverage else None)
     if part == "all" or part in PROBE_PARTS:
         receipt.value["probesSelected"] = probe_selection(quarantine, part)
         if not receipt.value["probesSelected"]:
@@ -554,11 +599,13 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all"):
         name_failed_probes(receipt, probes_row)
         retry_failed_probes(receipt, probes_row)
     found = xctest_results(xctest_row) if xctest_row is not None else {}
+    if xctest_row is not None and coverage:
+        record_coverage(receipt, xctest_row)
     if xctest_row is not None and xctest_row["status"] == "timed out" and waited_for_lock(xctest_row):
         xctest_row["note"] = "part of the limit went to waiting for the regression tests of another worktree"
         receipt.save()
     if xctest_row is not None:
-        found = {**found, **run_real_model_tests(receipt, quarantine, xctest_row)}
+        found = {**found, **run_real_model_tests(receipt, quarantine, xctest_row, coverage)}
     return found
 
 
@@ -657,7 +704,7 @@ def read_quarantine(ci=None):
                       probes={test.removeprefix("probe:") for test in tests if test.startswith("probe:")})
 
 
-def execute(receipt, layer, paths, base, jobs, part="all"):
+def execute(receipt, layer, paths, base, jobs, part="all", coverage=False):
     def mine(name):
         return part == "all" or PART_OF[name] == part or (name == "probes" and part in PROBE_PARTS)
 
@@ -695,7 +742,7 @@ def execute(receipt, layer, paths, base, jobs, part="all"):
         return "incomplete"
     quarantine = read_quarantine()
     receipt.value["quarantined"] = sorted(quarantine.tests) + sorted(f"probe:{name}" for name in quarantine.probes)
-    results = run_xctest_and_probes(receipt, quarantine, jobs, layer, part) if mine("xctest") or mine("probes") else {}
+    results = run_xctest_and_probes(receipt, quarantine, jobs, layer, part, coverage) if mine("xctest") or mine("probes") else {}
     for name in ("xctest", "xctest-models", "probes"):
         if not mine(name):
             elsewhere(name)
@@ -732,6 +779,11 @@ def summary_lines(value, directory):
     for key in ("testsFailed", "probesFailed", "probesFlaky"):
         if value.get(key):
             lines.append(f"  {key}: {', '.join(value[key])}")
+    coverage = value.get("coverage", {})
+    if coverage.get("status") == "measured":
+        lines.append(f"  coverage measured: functions {coverage['functionPercent']}%, lines {coverage['linePercent']}% ({coverage['markdown']})")
+    elif coverage.get("status") == "failed":
+        lines.append(f"  coverage failed (the gate result is unchanged): {coverage['reason']}")
     if value.get("simulator", {}).get("deleted") is False:
         lines.append(f"  simulator {value['simulator']['udid']} was not deleted")
     if value.get("error"):
@@ -820,6 +872,9 @@ def main():
                         help="Run one part of the gate, for CI jobs on separate machines: xctest (with the repository "
                              "checks, Vendor packages and the policy check of its results), probes (all of them), "
                              "probes-1 and probes-2 (half of the probes each, split by measured duration), or ios")
+    parser.add_argument("--coverage", action="store_true",
+                        help="Record code coverage in the XCTest step and write coverage.json and coverage.md beside the "
+                             "receipt. A measurement only: it never changes the result of the gate")
     arguments = parser.parse_args()
     try:
         merge_base, paths = changed_paths(arguments.base)
@@ -838,9 +893,11 @@ def main():
     directory = ROOT / ".build/verify" / f"{moment}-{revision[:8]}-{os.getpid()}"
     directory.mkdir(parents=True)
     receipt = Receipt(directory, layer=layer, reason=reason, revision=revision, workingTree="dirty" if status.strip() else "clean",
-                      tree=tree, base=merge_base, changedFiles=len(paths), part=arguments.part)
+                      tree=tree, base=merge_base, changedFiles=len(paths), part=arguments.part,
+                      coverage=coverage_entry(arguments.coverage, arguments.part))
     print(f"Verify {layer}" + (f" ({arguments.part} part)" if arguments.part != "all" else "") + f": {reason}", flush=True)
-    run_guarded(receipt, lambda: finish(receipt, execute(receipt, layer, paths, arguments.base, arguments.jobs, arguments.part),
+    run_guarded(receipt, lambda: finish(receipt, execute(receipt, layer, paths, arguments.base, arguments.jobs, arguments.part,
+                                                coverage=arguments.coverage),
                                         tree, dirty_before))
     print("\n".join(summary_lines(receipt.value, directory)))
     return {"passed": 0, "failed": 1, "incomplete": 2, "interrupted": 130}[receipt.value["result"]]

@@ -1294,5 +1294,211 @@ class RegressionLockTests(unittest.TestCase):
             self.assertFalse(lock.exists())
 
 
+class CoverageTests(unittest.TestCase):
+    """--coverage measures the XCTest step. A failed summary is named in the receipt and never turns the gate red."""
+
+    def run_xctest(self, coverage, part="xctest"):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [(0, {PASSING: "Passed"}), (0, None), MODELS])
+            receipt.value["revision"] = "a" * 40
+            with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Passed"}), \
+                    patch.object(VERIFY, "run_real_model_tests", return_value={}), patch.object(VERIFY, "artifact_directory", return_value=None), \
+                    patch.object(VERIFY, "record_coverage") as record:
+                found = VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", part, coverage)
+            receipt.finish()
+            return receipt, found, record
+
+    def test_only_the_xctest_step_gets_the_coverage_switch(self):
+        receipt, found, record = self.run_xctest(True)
+        self.assertEqual(receipt.calls[0][0:1] + (receipt.calls[0][2],), ("xctest", {"PICHI_REGRESSION_COVERAGE": "1"}))
+        record.assert_called_once()
+        self.assertEqual(found, {PASSING: "Passed"})
+        receipt, _, record = self.run_xctest(True, part="all")
+        self.assertEqual({call[0]: call[2] for call in receipt.calls if len(call) == 3 and call[0] != "wait"},
+                         {"xctest": {"PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
+
+    def test_the_real_model_step_gets_the_switch_too_so_the_build_products_are_reused(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(VERIFY, "artifact_directory", return_value=None):
+            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, None)):
+                receipt = FakeReceipt(Path(temporary), [MODELS])
+                VERIFY.run_real_model_tests(receipt, NOTHING, {"status": "passed"}, coverage)
+                self.assertEqual((receipt.calls[0][0], receipt.calls[0][2]), ("xctest-models", expected))
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [(0, {PASSING: "Passed"}), (0, None)])
+            with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Passed"}), patch.object(VERIFY, "record_coverage"), \
+                    patch.object(VERIFY, "artifact_directory", return_value=None), \
+                    patch.object(VERIFY, "run_real_model_tests", return_value={}) as models:
+                VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", "xctest", True)
+            self.assertTrue(models.call_args.args[-1])
+
+    def test_without_the_option_nothing_changes(self):
+        receipt, _, record = self.run_xctest(False)
+        self.assertIsNone(receipt.calls[0][2])
+        record.assert_not_called()
+        self.assertNotIn("coverage", receipt.value)
+
+    def test_a_part_without_xctest_measures_nothing(self):
+        for part in ("probes-1", "probes-2", "probes"):
+            with tempfile.TemporaryDirectory() as temporary:
+                receipt = FakeReceipt(Path(temporary), [(0, None)])
+                with patch.object(VERIFY, "record_coverage") as record, patch.object(VERIFY, "artifact_directory", return_value=None):
+                    VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", part, True)
+                record.assert_not_called()
+
+    def test_the_receipt_says_before_the_step_runs_what_the_coverage_status_is(self):
+        self.assertEqual(VERIFY.coverage_entry(False, "xctest"), {"status": "not requested"})
+        self.assertEqual(VERIFY.coverage_entry(True, "ios")["status"], "not requested")
+        self.assertIn("no XCTest", VERIFY.coverage_entry(True, "probes-1")["reason"])
+        for part in ("all", "xctest"):
+            entry = VERIFY.coverage_entry(True, part)
+            self.assertEqual(entry["status"], "failed")
+            self.assertIn("did not run", entry["reason"])
+
+    def test_execute_passes_the_option_on_to_the_xctest_step(self):
+        class Usage:
+            free = 50 * 2**30
+
+        for coverage in (True, False):
+            with tempfile.TemporaryDirectory() as temporary:
+                receipt = FakeReceipt(Path(temporary), [(0, None)] * 3)
+                with patch.object(VERIFY.shutil, "which", return_value="/usr/bin/tool"), patch.object(VERIFY.shutil, "disk_usage", return_value=Usage), \
+                        patch.object(VERIFY, "read_quarantine", return_value=NOTHING), patch.object(VERIFY, "run_vendor"), \
+                        patch.object(VERIFY, "run_xctest_and_probes", return_value={PASSING: "Passed"}) as xctest:
+                    VERIFY.execute(receipt, "L1", [], "origin/main", 4, "xctest", coverage)
+                self.assertEqual(xctest.call_args.args[5], coverage)
+
+    def test_the_command_line_option_reaches_the_receipt_and_the_step(self):
+        for arguments, expected, passed in ((["--coverage"], "failed", True), ([], "not requested", False),
+                                            (["--part", "probes-1", "--coverage"], "not requested", True)):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "Fluid.xcodeproj").mkdir()
+                (root / "Fluid.xcodeproj/project.pbxproj").write_text("")
+                with patch.object(VERIFY, "ROOT", root), patch.object(VERIFY, "changed_paths", return_value=("b" * 40, [])), \
+                        patch.object(VERIFY, "git", return_value="c" * 40), patch.object(VERIFY, "tree_fingerprint", return_value="t"), \
+                        patch.object(VERIFY, "dirty_state", return_value={}), patch.object(VERIFY, "execute", return_value=None) as execute, \
+                        patch.object(sys, "argv", ["verify", "--layer", "L1", *arguments]), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(VERIFY.main(), 0)
+                self.assertEqual(execute.call_args.kwargs["coverage"], passed)
+                receipt = json.loads(next((root / ".build/verify").glob("*/receipt.json")).read_text())
+                self.assertEqual(receipt["coverage"]["status"], expected, arguments)
+
+    def test_a_measured_run_records_the_paths_and_the_total(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary)
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            (temporary / "receipt").mkdir()
+            receipt = FakeReceipt(temporary / "receipt", [])
+            receipt.value["revision"] = "d" * 40
+
+            def summary(command, **options):
+                self.assertEqual(command[:4], ["python3", "-S", "scripts/dev/coverage-summary.py", "--xcresult"])
+                self.assertEqual(command[command.index("--revision") + 1], "d" * 40)
+                self.assertEqual(command[command.index("--output-dir") + 1], str(receipt.directory))
+                self.assertEqual(options["cwd"], VERIFY.ROOT)
+                (receipt.directory / "coverage.json").write_text(json.dumps({"scopes": [{"functionPercent": 41.5, "linePercent": 38.0}]}))
+                (receipt.directory / "coverage.md").write_text("table")
+                return subprocess.CompletedProcess(command, 0, stdout="ok\n", stderr="")
+
+            with patch.object(VERIFY, "artifact_directory", return_value=temporary / "run"), patch.object(VERIFY.subprocess, "run", side_effect=summary):
+                VERIFY.record_coverage(receipt, {"log": "x"})
+            self.assertEqual(receipt.value["coverage"], {"status": "measured", "json": str(receipt.directory / "coverage.json"),
+                                                         "markdown": str(receipt.directory / "coverage.md"),
+                                                         "functionPercent": 41.5, "linePercent": 38.0})
+            self.assertEqual(json.loads((receipt.directory / "receipt.json").read_text())["coverage"]["status"], "measured")
+            text = "\n".join(VERIFY.summary_lines({**receipt.value, "layer": "L1", "result": "passed", "seconds": 1.0, "workingTree": "clean",
+                                                   "revision": "d" * 40, "base": "b" * 40, "reason": "x", "steps": [], "skipped": [],
+                                                   "quarantined": []}, receipt.directory))
+            self.assertIn("coverage measured: functions 41.5%, lines 38.0%", text)
+
+    def failed(self, prepare, run):
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary)
+            (temporary / "receipt").mkdir()
+            receipt = FakeReceipt(temporary / "receipt", [])
+            receipt.value["revision"] = "e" * 40
+            directory = prepare(temporary)
+            with patch.object(VERIFY, "artifact_directory", return_value=directory), patch.object(VERIFY.subprocess, "run", side_effect=run):
+                VERIFY.record_coverage(receipt, {"log": "x"})
+            return receipt.value["coverage"]
+
+    def test_every_way_the_summary_can_fail_is_named_in_the_receipt(self):
+        def bundle(temporary):
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            return temporary / "run"
+
+        def exited(command, **options):
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="coverage-summary: the report holds no file under Sources/\n")
+
+        def hung(command, **options):
+            raise subprocess.TimeoutExpired(command, 900)
+
+        def broken(command, **options):
+            raise OSError("python3 is gone")
+
+        def silent(command, **options):
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        cases = (("the XCTest step left no test result bundle", lambda temporary: None, exited),
+                 ("the XCTest step left no test result bundle", lambda temporary: temporary / "missing", exited),
+                 ("coverage-summary.py exited 1: coverage-summary: the report holds no file under Sources/", bundle, exited),
+                 ("TimeoutExpired", bundle, hung), ("python3 is gone", bundle, broken), ("FileNotFoundError", bundle, silent))
+        for reason, prepare, run in cases:
+            entry = self.failed(prepare, run)
+            self.assertEqual(entry["status"], "failed", reason)
+            self.assertIn(reason, entry["reason"])
+
+    def test_a_failed_summary_leaves_the_gate_green_and_a_red_gate_red(self):
+        for tests_red in (False, True):
+            def failing(receipt, row):
+                receipt.value["coverage"] = {"status": "failed", "reason": "synthetic"}
+
+            code = 65 if tests_red else 0
+            with tempfile.TemporaryDirectory() as temporary:
+                receipt = FakeReceipt(Path(temporary), [(code, {PASSING: "Failed" if tests_red else "Passed"}), MODELS])
+                with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Failed" if tests_red else "Passed"}), \
+                        patch.object(VERIFY, "run_real_model_tests", return_value={}), patch.object(VERIFY, "record_coverage", side_effect=failing):
+                    VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", "xctest", True)
+                receipt.finish()
+                self.assertEqual(receipt.value["result"], "failed" if tests_red else "passed")
+                self.assertEqual(receipt.value["coverage"]["status"], "failed")
+                text = "\n".join(VERIFY.summary_lines({**receipt.value, "layer": "L1", "seconds": 1.0, "workingTree": "clean",
+                                                       "revision": "e" * 40, "base": "b" * 40, "reason": "x"}, receipt.directory))
+                self.assertIn("coverage failed (the gate result is unchanged): synthetic", text)
+
+    def test_an_error_inside_the_summary_never_escapes_into_the_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [])
+            with patch.object(VERIFY, "artifact_directory", side_effect=OSError("log is gone")):
+                VERIFY.record_coverage(receipt, {"log": "x"})
+            self.assertEqual(receipt.value["coverage"]["status"], "failed")
+            self.assertIn("log is gone", receipt.value["coverage"]["reason"])
+
+    def test_the_real_script_runs_through_record_coverage_with_a_fake_xcrun(self):
+        report = {"targets": [{"name": "t", "files": [{"path": f"{VERIFY.ROOT}/Sources/Fluid/UI/V.swift", "coveredLines": 1, "executableLines": 2,
+                                                       "functions": [{"name": "v()", "lineNumber": 1, "executionCount": 1},
+                                                                     {"name": "w()", "lineNumber": 5, "executionCount": 0}]}]}]}
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary)
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            (temporary / "receipt").mkdir()
+            tools = temporary / "tools"
+            tools.mkdir()
+            fake = tools / "xcrun"
+            fake.write_text("#!/bin/sh\ncat \"$FAKE_XCCOV_REPORT\"\n")
+            fake.chmod(0o755)
+            (temporary / "report.json").write_text(json.dumps(report))
+            receipt = FakeReceipt(temporary / "receipt", [])
+            receipt.value["revision"] = "f" * 40
+            environment = {"PATH": f"{tools}:{os.environ['PATH']}", "FAKE_XCCOV_REPORT": str(temporary / "report.json")}
+            with patch.dict(os.environ, environment), patch.object(VERIFY, "artifact_directory", return_value=temporary / "run"):
+                VERIFY.record_coverage(receipt, {"log": "x"})
+            self.assertEqual(receipt.value["coverage"]["status"], "measured", receipt.value["coverage"])
+            written = json.loads((receipt.directory / "coverage.json").read_text())
+            self.assertEqual((written["revision"], written["scopes"][0]["functionsExecuted"], written["scopes"][0]["functionsTotal"]),
+                             ("f" * 40, 1, 2))
+            self.assertIn("Sources/Fluid/UI", (receipt.directory / "coverage.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
