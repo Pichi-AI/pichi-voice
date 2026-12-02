@@ -467,8 +467,10 @@ def real_model_selection(quarantine):
     return [test for test in REAL_MODEL_TESTS if test not in quarantine.tests]
 
 
-def run_real_model_tests(receipt, quarantine, main_row):
-    """Run the real-model tests after the main suite, in a fresh run with a fresh home. Return their results."""
+def run_real_model_tests(receipt, quarantine, main_row, coverage=False):
+    """Run the real-model tests after the main suite, in a fresh run with a fresh home. Return their results. With
+    coverage the step gets the same compiler switch as the main suite, so it reuses the build products of the shared
+    DerivedData instead of compiling the app and test targets a second time; its own bundle stays out of the summary."""
     selected = real_model_selection(quarantine)
     if not selected:
         receipt.skip("xctest-models", "every real-model test is quarantined")
@@ -477,7 +479,8 @@ def run_real_model_tests(receipt, quarantine, main_row):
         receipt.skip("xctest-models", "the build failed, so no test ran")
         return {}
     command = ["bash", "scripts/dev/macos.sh", "regression", *[f"-only-testing:{test}" for test in selected]]
-    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS))[0]
+    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS,
+                                     environment={"PICHI_REGRESSION_COVERAGE": "1"} if coverage else None))[0]
     return xctest_results(row)
 
 
@@ -557,7 +560,7 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", cov
         xctest_row["note"] = "part of the limit went to waiting for the regression tests of another worktree"
         receipt.save()
     if xctest_row is not None:
-        found = {**found, **run_real_model_tests(receipt, quarantine, xctest_row)}
+        found = {**found, **run_real_model_tests(receipt, quarantine, xctest_row, coverage)}
     return found
 
 

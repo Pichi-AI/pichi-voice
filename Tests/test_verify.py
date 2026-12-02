@@ -1237,6 +1237,20 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual({call[0]: call[2] for call in receipt.calls if len(call) == 3 and call[0] != "wait"},
                          {"xctest": {"PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
 
+    def test_the_real_model_step_gets_the_switch_too_so_the_build_products_are_reused(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(VERIFY, "artifact_directory", return_value=None):
+            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, None)):
+                receipt = FakeReceipt(Path(temporary), [MODELS])
+                VERIFY.run_real_model_tests(receipt, NOTHING, {"status": "passed"}, coverage)
+                self.assertEqual((receipt.calls[0][0], receipt.calls[0][2]), ("xctest-models", expected))
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [(0, {PASSING: "Passed"}), (0, None)])
+            with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Passed"}), patch.object(VERIFY, "record_coverage"), \
+                    patch.object(VERIFY, "artifact_directory", return_value=None), \
+                    patch.object(VERIFY, "run_real_model_tests", return_value={}) as models:
+                VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", "xctest", True)
+            self.assertTrue(models.call_args.args[-1])
+
     def test_without_the_option_nothing_changes(self):
         receipt, _, record = self.run_xctest(False)
         self.assertIsNone(receipt.calls[0][2])
