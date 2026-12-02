@@ -42,15 +42,17 @@ enum PrivateAIIdleUnloaderTests {
         }
         do {
             let recorder = Recorder()
-            await recorder.set(delayMs: 150)
+            // The countdown is long enough for a loaded CI machine to stretch a 60 ms pause, and the activity
+            // lasts 780 ms, more than 1.5 times the countdown, so only a restart on each activity avoids the unload.
+            await recorder.set(delayMs: 500)
             let unloader = makeUnloader(recorder)
-            for _ in 0..<4 {
+            for _ in 0..<13 {
                 await unloader.tracking {}
                 await pause(60)
             }
             var unloads = await recorder.unloads
             expect(unloads == 0, "activity keeps restarting the countdown")
-            await pause(400)
+            await pause(1_200)
             unloads = await recorder.unloads
             expect(unloads == 1, "unloads after activity stops")
         }
