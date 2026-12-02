@@ -9,15 +9,17 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
     private let lock = NSLock()
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
+    var unavailablePID: Int32?
     var onRead: (@Sendable (Int32) -> Void)?
 
     func configure(_ values: [Int32: (String, Int)]) { self.lock.withLock { self.states = values } }
     var visited: [Int32] { self.lock.withLock { self.requests } }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, modules: MeetingCommunicationModuleSnapshot,
-                 completion: @escaping @Sendable ([MeetingCommunicationObservation]) -> Void) {
+                 completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let pid = application.processID ?? 0
         let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
-        if let (label, version) = value {
+        if pid == self.unavailablePID { completion(nil) }
+        else if let (label, version) = value {
             let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
                 controls: [.init(role: "AXButton", labels: ["Выйти из встречи"]), .init(role: "AXButton", labels: [label])])
             if let evidence = modules.resolve(snapshot) {
@@ -105,6 +107,24 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         await fulfillment(of: [last], timeout: 2)
         await observer.stop()
         XCTAssertEqual(probe.visited, [1, 2])
+        XCTAssertEqual(states.states, [.unmuted])
+    }
+
+    func testIncompleteDiscoveryCannotBindTheOnlyRespondingCall() async {
+        let probe = BindingProbe()
+        let owners = [11, 22].map { MeetingProcessOwner(processID: Int32($0), bundleIdentifier: probe.bundle, bundlePath: "/fixture") }
+        probe.configure([11: ("Включить микрофон", 1)])
+        probe.unavailablePID = 22
+        let initial = expectation(description: "initial"), last = expectation(description: "unavailable second app")
+        let states = BindingStates([initial])
+        probe.onRead = { if $0 == 22 { last.fulfill() } }
+        let observer = MeetingModuleMicrophoneObserver(application: nil, snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe, runningOwners: { owners }, handler: states.append)
+        observer.start(externallyDriven: true)
+        await fulfillment(of: [initial], timeout: 2)
+        observer.requestPoll()
+        await fulfillment(of: [last], timeout: 2)
+        await observer.stop()
         XCTAssertEqual(states.states, [.unmuted])
     }
 

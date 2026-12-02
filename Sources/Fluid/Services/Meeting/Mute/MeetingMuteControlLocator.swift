@@ -148,7 +148,12 @@ final nonisolated class MeetingMuteControlLocator {
             let app = AXUIElementCreateApplication(processID)
             guard let value = try reader.value(app, kAXFocusedWindowAttribute as String),
                   CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
-            return CFEqual(value, cache.window)
+            guard CFEqual(value, cache.window) else { return false }
+            if let surface = cache.surface {
+                guard try surface.stillOwnsFrames(reader: &reader), try reader.validate(cache.path),
+                      let leave = cache.callControlPath, try reader.validate(leave) else { return false }
+            }
+            return true
         } catch { return false }
     }
 

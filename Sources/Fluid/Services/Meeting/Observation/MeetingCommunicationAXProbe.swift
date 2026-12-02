@@ -13,9 +13,10 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
+    /// An unavailable read must not be counted as another app with zero active calls.
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                  modules: MeetingCommunicationModuleSnapshot,
-                 completion: @escaping @Sendable ([MeetingCommunicationObservation]) -> Void)
+                 completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool
 }
@@ -51,7 +52,7 @@ nonisolated enum MeetingCommunicationAXValue {
 /// validated cached call controls. Text inputs, chat text and participant names are not sampled.
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
-    typealias Completion = @Sendable ([MeetingCommunicationObservation]) -> Void
+    typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
     private let queue = DispatchQueue(label: "meeting.communication.ax", qos: .utility)
     private let admissionLock = NSLock()
     private var admitted = 0
@@ -71,7 +72,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             guard self.admitted < 2 else { return false }
             self.admitted += 1; return true
         }
-        guard accepted else { completion([]); return }
+        guard accepted else { completion(nil); return }
         self.queue.async {
             defer { self.admissionLock.withLock { self.admitted -= 1 } }
             completion(self.read(application: application, boundWindowID: boundWindowID,
@@ -82,14 +83,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                      modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation] {
+                      modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return [] }
+              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
         guard !candidates.isEmpty else { return [] }
         let began = mach_absolute_time()
         let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
-        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return [] }
+        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
         let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
             guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -100,13 +101,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             return .init(windowID: id, processID: pid, bundleIdentifier: application.bundleIdentifier,
                          frame: frame, title: row[kCGWindowName as String] as? String)
         }
-        guard !descriptors.isEmpty, descriptors.count <= 16 else { return [] }
+        guard descriptors.count <= 16 else { return nil }
+        if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let windows = try reader.elements(app, kAXWindowsAttribute as String)
-            guard windows.count <= 16 else { return [] }
+            guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
             for window in windows {
                 guard let frame = try reader.frame(window),
@@ -142,7 +144,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
                         return selectors.contains { $0.matches(value) }
                     }
-                    guard let surface else { continue }
+                    guard let surface else { return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }
                     if !surface.controls.isEmpty { self.cache[key] = cached }
@@ -163,7 +165,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
             }
             return results
-        } catch { return [] }
+        } catch { return nil }
     }
 
     private func control(_ element: AXUIElement, ancestors: [String], reader: inout MeetingMuteControlLocator.Reader) throws -> CommunicationControlSnapshot {

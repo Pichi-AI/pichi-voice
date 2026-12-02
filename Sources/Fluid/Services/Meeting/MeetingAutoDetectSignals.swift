@@ -913,7 +913,7 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
             let application = MeetingApplicationIdentity(bundleIdentifier: bundle, processID: pid, displayName: app.localizedName ?? bundle)
             let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
                 MeetingCommunicationAXProbe.shared.request(application: application, modules: MeetingCommunicationModuleHost.snapshot) {
-                    continuation.resume(returning: $0)
+                    continuation.resume(returning: $0 ?? [])
                 }
             }
             guard !Task.isCancelled else { return [] }
