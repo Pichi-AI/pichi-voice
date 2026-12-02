@@ -592,6 +592,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             DebugLogger.shared.info("captureID=\(reservation) phase=start_admitted uptimeMs=\(Int64(ProcessInfo.processInfo.systemUptime * 1000))", source: "MeetingCaptureStartup")
         }
         defer { if self.startReservation == reservation { self.startReservation = nil } }
+        #if os(macOS)
+        var configuration = configuration
+        configuration.followCallMicrophone = self.settings.meetingFollowCallMicrophone
+        #endif
         await self.ensureRestored()
         let passiveOffer = passiveOffer ?? self.activeSession.flatMap { offer in
             (offer.state == .interrupted || offer.state == .failed) ? offer : nil

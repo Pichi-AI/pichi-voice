@@ -2621,6 +2621,35 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")
     }
 
+    func testCallMicrophoneSwitchUpdatesOnlyItsSetupDraftWhenDetectionIsOff() throws {
+        let fixture = self.makeMeetingUISetupFixture()
+        var draft = fixture.draft
+        draft.autoDetectEnabled = false
+        draft.followCallMicrophone = true
+        let sheet = MeetingRecordingSettingsSheet(draft: Binding(get: { draft }, set: { draft = $0 }), retentionPolicy: .constant(.days7),
+            applications: fixture.applications, microphones: fixture.microphones, readiness: fixture.readiness, isFirstSetup: false,
+            onRefreshSources: {}, onOpenMicrophoneSettings: {}, onOpenScreenRecordingSettings: {}, onOpenVoiceEngine: {},
+            onCancel: {}, onSave: {}, initialSection: .automation)
+        let host = NSHostingView(rootView: sheet.frame(width: 820, height: 700))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        var views = [host as NSView], switches: [NSSwitch] = []
+        while let view = views.popLast() {
+            if let control = view as? NSSwitch { switches.append(control) }
+            views.append(contentsOf: view.subviews)
+        }
+        // With automatic detection off, sync is the only switch whose value starts on.
+        let enabled = switches.filter { $0.state == .on }
+        XCTAssertEqual(enabled.count, 1)
+        let control = try XCTUnwrap(enabled.first)
+        _ = control.accessibilityPerformPress()
+        XCTAssertFalse(draft.followCallMicrophone)
+        XCTAssertFalse(draft.autoDetectEnabled)
+    }
+
     func testFluidMeetCompletedActionErrorRendersWithoutSideEffects() throws {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()

@@ -696,7 +696,7 @@ final class MeetingAutoDetector {
                 self.onEpisodeInvalidated?(episode.id)
             }
         }
-        guard let url, url.callState != .ended, MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path) else {
+        guard let url, url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) else {
             // Unreadable AXURL (nil) or the tab navigated off an in-call URL: fail closed and,
             // if this record had live evidence, start the loss clock so the episode can end.
             if self.records[pid]?.hasLiveWindow == true {

@@ -23114,6 +23114,23 @@
         }
       }
     },
+    "Sync microphone with call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync microphone with call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Синхронизировать микрофон с ВКС"
+          }
+        }
+      }
+    },
     "Follow these steps to enable Accessibility:": {
       "extractionState": "manual",
       "localizations": {
@@ -25871,6 +25888,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "В одной комнате · только микрофон"
+          }
+        }
+      }
+    },
+    "In supported calls, muting or unmuting your microphone also pauses or resumes recording your voice. Applies to new recordings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In supported calls, muting or unmuting your microphone also pauses or resumes recording your voice. Applies to new recordings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В поддерживаемых звонках запись вашего голоса приостанавливается при выключении микрофона и возобновляется при включении. Действует со следующей записи."
           }
         }
       }

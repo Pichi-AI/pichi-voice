@@ -16,7 +16,7 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
         let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
             MeetingCommunicationAXProbe.shared.request(application: application, boundDocument: document, modules: modules) {
-                continuation.resume(returning: $0)
+                continuation.resume(returning: $0 ?? [])
             }
         }
         guard !Task.isCancelled else { return nil }
