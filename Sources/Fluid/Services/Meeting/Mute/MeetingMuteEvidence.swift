@@ -12,16 +12,22 @@ nonisolated enum MeetingMuteSemanticState: Equatable, Sendable {
 /// External UI adapters keep their selectors here. Unrecognized/localized or contradictory
 /// controls remain unknown; these strings are never used as Pichi interface copy.
 nonisolated enum MeetingMuteUISemantics {
+    static let zoomMuteActionPrefixes = ["mute my audio", "выключить мой звук"]
+    static let zoomUnmuteActionPrefixes = ["unmute my audio", "включить мой звук"]
+
     static func zoom(title: String?, description: String?, help: String?) -> MeetingMuteSemanticState {
         var states: [MeetingMuteSemanticState] = []
         for label in [title, description].compactMap({ $0 }) {
             let label = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if self.action(label, prefix: "unmute my audio") { states.append(.muted) }
-            else if self.action(label, prefix: "mute my audio") { states.append(.unmuted) }
+            if Self.zoomUnmuteActionPrefixes.contains(where: { self.action(label, prefix: $0) }) { states.append(.muted) }
+            else if Self.zoomMuteActionPrefixes.contains(where: { self.action(label, prefix: $0) }) { states.append(.unmuted) }
         }
         if let help = help?.lowercased() {
-            if help.range(of: #"\bmute my audio\b"#, options: .regularExpression) != nil { states.append(.unmuted) }
-            if help.contains("to unmute") || self.action(help, prefix: "unmute my audio") { states.append(.muted) }
+            if help.range(of: #"\bmute my audio\b"#, options: .regularExpression) != nil
+                || Self.zoomMuteActionPrefixes.dropFirst().contains(where: { self.action(help, prefix: $0) })
+                || help.range(of: #"выключить мой звук"#, options: .regularExpression) != nil { states.append(.unmuted) }
+            if help.contains("to unmute") || help.contains("включить мой звук")
+                || Self.zoomUnmuteActionPrefixes.contains(where: { self.action(help, prefix: $0) }) { states.append(.muted) }
         }
         return self.consensus(states)
     }
