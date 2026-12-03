@@ -25,7 +25,7 @@ Rejecting a substitution provides negative feedback without deleting the diction
 
 Start a recording from Recordings. Grant screen/system-audio access for computer-audio recording and check your selected sources.
 
-Microphone capture is separately controlled. Pausing, switching off Pichi's microphone and muting inside a conferencing app have different meanings. Automatic conference mute observation depends on client support and permissions. Use Pichi Voice's own control for direct microphone admission.
+In recording settings, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
 

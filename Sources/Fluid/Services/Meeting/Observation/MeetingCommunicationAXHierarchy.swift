@@ -1,0 +1,101 @@
+#if os(macOS)
+import ApplicationServices
+import Foundation
+
+/// Read only structural attributes while looking for the document that owns a call.
+nonisolated protocol MeetingCommunicationAXHierarchyReading {
+    associatedtype Element: Equatable
+    mutating func role(_ element: Element) throws -> String
+    mutating func documentURL(_ element: Element) throws -> String?
+    mutating func children(_ element: Element) throws -> [Element]
+    mutating func identifier(_ element: Element) throws -> String?
+}
+
+extension MeetingMuteControlLocator.Reader: MeetingCommunicationAXHierarchyReading {
+    mutating func role(_ element: AXUIElement) throws -> String {
+        try self.visit()
+        return try self.string(element, kAXRoleAttribute as String) ?? ""
+    }
+
+    mutating func documentURL(_ element: AXUIElement) throws -> String? { try self.string(element, "AXURL") }
+    mutating func children(_ element: AXUIElement) throws -> [AXUIElement] { try self.elements(element) }
+    mutating func identifier(_ element: AXUIElement) throws -> String? { try self.string(element, kAXIdentifierAttribute as String) }
+}
+
+nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
+    struct Control {
+        let path: [Element]
+        let ancestors: [String]
+    }
+
+    struct Surface {
+        let document: String?
+        // An in-process discriminator also distinguishes SPA navigation in query/fragment.
+        // The raw URL can contain credentials for the room and is never cached or published.
+        let documentVersion: Int?
+        let frames: [Element]
+        let controls: [Control]
+
+        func stillOwnsFrames<R: MeetingCommunicationAXHierarchyReading>(reader: inout R) throws -> Bool where R.Element == Element {
+            guard let top = self.frames.first else { return self.document == nil }
+            guard let url = try reader.documentURL(top), url.hashValue == self.documentVersion,
+                  MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
+            return try self.frames.dropFirst().allSatisfy { try reader.documentURL($0) == url }
+        }
+    }
+
+    static func outerDocument<R: MeetingCommunicationAXHierarchyReading>(in window: Element, reader: inout R) throws -> [Element]? where R.Element == Element {
+        var pending = [[window]], found: [Element]?
+        while let path = pending.popLast(), let node = path.last {
+            let role = try reader.role(node)
+            if role == "AXWebArea" {
+                guard found == nil else { return nil }
+                found = path
+                continue
+            }
+            guard path.count <= 9, MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - 1),
+                  !["AXToolbar", "AXButton", "AXPopUpButton"].contains(role) else { continue }
+            for child in try reader.children(node) { pending.append(path + [child]) }
+            guard pending.count <= 128 else { return nil }
+        }
+        return found
+    }
+
+    /// Keep controls from a single document. An iframe may represent a different call even
+    /// on the same conferencing host. A matching call and microphone from separate frames
+    /// must never combine into a microphone admission decision.
+    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, reader: inout R,
+        relevant: (Control, inout R) throws -> Bool) throws -> Surface? where R.Element == Element {
+        guard let root = prefix.last else { return nil }
+        let document = browserURL.flatMap(MeetingCommunicationAXProbe.documentIdentity)
+        guard browserURL == nil || document != nil else { return nil }
+        let outerFrame = browserURL == nil ? [] : [root]
+        var pending: [([Element], [String], [Element])] = [(prefix, [], outerFrame)]
+        var controls: [Control] = [], owner: [Element]?, visitedControls = 0
+        while let (path, ancestors, inheritedFrames) = pending.popLast(), let node = path.last {
+            let role = try reader.role(node)
+            var frames = inheritedFrames
+            if let browserURL, role == "AXWebArea", path.count > prefix.count {
+                guard try reader.documentURL(node) == browserURL else { continue }
+                frames.append(node)
+            }
+            if ["AXButton", "AXCheckBox", "AXSwitch", "AXToggleButton", "AXMenuButton", "AXPopUpButton"].contains(role) {
+                visitedControls += 1
+                guard visitedControls <= 128 else { return nil }
+                let control = Control(path: path, ancestors: ancestors)
+                if try relevant(control, &reader) {
+                    guard controls.count < 32, owner == nil || owner == frames else { return nil }
+                    owner = frames
+                    controls.append(control)
+                }
+                continue
+            }
+            guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count) else { continue }
+            let next = ancestors + (try reader.identifier(node).map { [$0] } ?? [])
+            for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
+            guard pending.count <= 512 else { return nil }
+        }
+        return .init(document: document, documentVersion: browserURL?.hashValue, frames: owner ?? outerFrame, controls: controls)
+    }
+}
+#endif

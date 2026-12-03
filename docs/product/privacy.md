@@ -34,7 +34,7 @@ distribution sends analytics and identifies its configured destination.
 
 ## Meeting microphones
 
-Mac microphone and computer audio are separate sources. Pichi Voice's microphone control governs its local microphone admission. A conferencing app's mute state is a separate control unless a verified observer connects them. Client changes and observation delay can affect automatic mute handling; services do not share a universal timing guarantee.
+Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.
 
 ## Export and support
 

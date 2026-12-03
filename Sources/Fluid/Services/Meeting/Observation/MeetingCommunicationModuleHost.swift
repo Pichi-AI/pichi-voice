@@ -4,7 +4,7 @@ import PichiCallObservation
 
 /// Composition-only registration. Module implementations own platform names and selectors.
 nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
-    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
+    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingRenderedMicrophoneBinding?, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     let module: any CommunicationObservationModule
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
@@ -70,9 +70,9 @@ nonisolated enum MeetingCommunicationModuleHost {
     static func makeMicrophoneDriver(application: MeetingApplicationIdentity?,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling {
         let snapshot = self.snapshot
-        if let bundle = application?.bundleIdentifier,
-           let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(bundle) }),
-           let factory = direct.renderedFactory { return factory(application, handler) }
+        if let application, application.processID != nil, application.capturesAllInstances != true,
+           let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(application.bundleIdentifier) }),
+           let factory = direct.renderedFactory { return factory(application, nil, handler) }
         return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, handler: handler)
     }
 
@@ -101,12 +101,6 @@ nonisolated enum MeetingCommunicationProfiles {
     static func button(_ labels: [String], id: String? = nil) -> CommunicationControlSelector {
         .init(identifier: id, labels: labels, allowsShortcutSuffix: true)
     }
-    static func popUpButton(_ labels: [String], id: String? = nil) -> CommunicationControlSelector {
-        .init(role: "AXPopUpButton", identifier: id, labels: labels, allowsShortcutSuffix: true)
-    }
-    static func callButtons(_ labels: [String]) -> [CommunicationControlSelector] {
-        labels.flatMap { [self.button([$0]), self.popUpButton([$0])] }
-    }
     static func registration(_ descriptor: CommunicationModuleDescriptor,
         renderedFactory: MeetingCommunicationModuleRegistration.RenderedFactory? = nil,
         nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil,
@@ -121,16 +115,20 @@ nonisolated enum MeetingCommunicationProfiles {
         }
     }
     static func descriptor(id: String, name: String, native: [String] = [], hosts: [String] = [],
-        connected: [String], muted: [String], unmuted: [String], ringing: [String] = [], held: [String] = [], prejoin: [String] = [],
+        connected: [String], allowsConnectedPopUp: Bool = false, muted: [String], unmuted: [String], ringing: [String] = [], held: [String] = [], prejoin: [String] = [],
         chords: [CommunicationPushToTalkChord] = [], validation: CommunicationModuleValidation = .contractTested, allowsSubdomains: Bool = false,
         nativeWindowIdentifiers: [String] = []) -> CommunicationModuleDescriptor {
-        .init(id: id, displayName: name, nativeBundleIdentifiers: native,
+        let callButtons = connected.map { self.button([$0]) }
+        let callPopUps = allowsConnectedPopUp ? [
+            CommunicationControlSelector(role: "AXPopUpButton", labels: connected, allowsShortcutSuffix: true)
+        ] : []
+        return .init(id: id, displayName: name, nativeBundleIdentifiers: native,
             browserBundleIdentifiers: hosts.isEmpty ? [] : self.browsers,
             urlRules: hosts.map { .init(host: $0, allowsSubdomains: allowsSubdomains, excludedPathPrefixes: ["/login", "/signin", "/settings"]) },
             validation: validation,
-            callRules: .init(connected: self.callButtons(connected),
-                ended: self.callButtons(["Rejoin", "Вернуться в звонок", "Присоединиться снова"]),
-                ringing: self.callButtons(ringing), held: self.callButtons(held), prejoin: self.callButtons(prejoin)),
+            callRules: .init(connected: callButtons + callPopUps,
+                ended: ["Rejoin", "Вернуться в звонок", "Присоединиться снова"].map { self.button([$0]) },
+                ringing: ringing.map { self.button([$0]) }, held: held.map { self.button([$0]) }, prejoin: prejoin.map { self.button([$0]) }),
             microphoneRules: .init(muted: muted.map { self.button([$0]) }, unmuted: unmuted.map { self.button([$0]) }),
             pushToTalkChords: chords, nativeWindowIdentifiers: nativeWindowIdentifiers)
     }

@@ -9,13 +9,23 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
     let snapshot: CommunicationObservationSnapshot
     let evidence: CommunicationModuleEvidence
     let acquiredAtHostTime: UInt64
+    var documentVersion: Int? = nil
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
+    /// An unavailable read must not be counted as another app with zero active calls.
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                  modules: MeetingCommunicationModuleSnapshot,
-                 completion: @escaping @Sendable ([MeetingCommunicationObservation]) -> Void)
+                 completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool
+}
+
+extension MeetingCommunicationObservationReading {
+    nonisolated func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
+        guard documentVersion == nil else { return false }
+        return self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument)
+    }
 }
 
 /// Native Teams and Slack wrap their entire web content in a scroll area. Prune history/list
@@ -42,16 +52,15 @@ nonisolated enum MeetingCommunicationAXValue {
 /// validated cached call controls. Text inputs, chat text and participant names are not sampled.
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
-    typealias Completion = @Sendable ([MeetingCommunicationObservation]) -> Void
+    typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
     private let queue = DispatchQueue(label: "meeting.communication.ax", qos: .utility)
     private let admissionLock = NSLock()
     private var admitted = 0
-    private struct CachedControl { let path: [AXUIElement]; let ancestors: [String] }
+    private typealias Hierarchy = MeetingCommunicationAXHierarchy<AXUIElement>
     private struct CachedWindow {
         let window: AXUIElement
         let areaPath: [AXUIElement]?
-        let document: String?
-        let controls: [CachedControl]
+        let surface: Hierarchy.Surface
     }
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
@@ -63,7 +72,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             guard self.admitted < 2 else { return false }
             self.admitted += 1; return true
         }
-        guard accepted else { completion([]); return }
+        guard accepted else { completion(nil); return }
         self.queue.async {
             defer { self.admissionLock.withLock { self.admitted -= 1 } }
             completion(self.read(application: application, boundWindowID: boundWindowID,
@@ -74,14 +83,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                      modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation] {
+                      modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return [] }
+              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
         guard !candidates.isEmpty else { return [] }
         let began = mach_absolute_time()
         let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
-        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return [] }
+        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
         let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
             guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                   (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -92,13 +101,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             return .init(windowID: id, processID: pid, bundleIdentifier: application.bundleIdentifier,
                          frame: frame, title: row[kCGWindowName as String] as? String)
         }
-        guard !descriptors.isEmpty, descriptors.count <= 16 else { return [] }
+        guard descriptors.count <= 16 else { return nil }
+        if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let windows = try reader.elements(app, kAXWindowsAttribute as String)
-            guard windows.count <= 16 else { return [] }
+            guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
             for window in windows {
                 guard let frame = try reader.frame(window),
@@ -109,7 +119,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 var cached = self.cache[key]
                 if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= 1 { cached = nil; self.cache[key] = nil }
                 if let current = cached {
-                    let controlsValid = try current.controls.allSatisfy { try reader.validate($0.path) }
+                    let controlsValid = try current.surface.controls.allSatisfy { try reader.validate($0.path) }
                     let areaValid = try current.areaPath.map { try reader.validate($0) } ?? true
                     if !CFEqual(current.window, window) || !controlsValid || !areaValid { cached = nil; self.cache[key] = nil }
                 }
@@ -118,44 +128,44 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     guard now - (self.lastDiscovery[key] ?? -.infinity) >= 1 else { continue }
                     if self.lastDiscovery.count >= 64, self.lastDiscovery[key] == nil, let oldest = self.lastDiscovery.min(by: { $0.value < $1.value })?.key { self.lastDiscovery[oldest] = nil; self.cache[oldest] = nil }
                     self.lastDiscovery[key] = now
-                    var areaPath: [AXUIElement]?, document: String?
+                    var areaPath: [AXUIElement]?, browserURL: String?
                     if browser {
-                        let areas = try self.webAreas(root: window, bundle: application.bundleIdentifier, candidates: candidates, reader: &reader)
-                        guard let area = areas.max(by: { $0.0.count < $1.0.count }) else { continue }
-                        areaPath = area.0; document = area.1
+                        guard let path = try Hierarchy.outerDocument(in: window, reader: &reader), let area = path.last,
+                              let rawURL = try reader.documentURL(area), let document = Self.documentIdentity(rawURL),
+                              boundDocument == nil || boundDocument == document,
+                              candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: document) }) else { continue }
+                        areaPath = path
+                        browserURL = rawURL
                     }
-                    let root = areaPath?.last ?? window
-                    let controls = try self.discoverControls(root: root, prefix: areaPath ?? [window], reader: &reader)
-                    let selectors = candidates.flatMap { $0.descriptor.selectors }
-                    let relevant = try controls.filter { item in
+                    let selectors = candidates.filter { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: browserURL) }
+                        .flatMap { $0.descriptor.selectors }
+                    let surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, reader: &reader) { item, reader in
                         guard let element = item.path.last else { return false }
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
                         return selectors.contains { $0.matches(value) }
                     }
-                    guard relevant.count <= 32 else { continue }
-                    cached = CachedWindow(window: window, areaPath: areaPath, document: document, controls: relevant)
+                    guard let surface else { return nil }
+                    cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }
-                    if !relevant.isEmpty { self.cache[key] = cached }
+                    if !surface.controls.isEmpty { self.cache[key] = cached }
                 }
                 guard let current = cached else { continue }
-                let document = try current.areaPath?.last.flatMap { area in
-                    try reader.string(area, "AXURL").flatMap(Self.documentIdentity)
-                }
-                guard document == current.document,
-                      boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
-                let controls = try current.controls.compactMap { item -> CommunicationControlSnapshot? in
+                let document = current.surface.document
+                guard boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
+                let controls = try current.surface.controls.compactMap { item -> CommunicationControlSnapshot? in
                     guard let element = item.path.last else { return nil }
                     return try self.control(element, ancestors: item.ancestors, reader: &reader)
                 }
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
                     windowIdentifier: try reader.string(window, kAXIdentifierAttribute as String), windowTitle: descriptor.title, controls: controls)
+                guard try current.surface.stillOwnsFrames(reader: &reader) else { self.cache[key] = nil; continue }
                 if let evidence = modules.resolve(snapshot) {
-                    results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began))
+                    results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
             return results
-        } catch { return [] }
+        } catch { return nil }
     }
 
     private func control(_ element: AXUIElement, ancestors: [String], reader: inout MeetingMuteControlLocator.Reader) throws -> CommunicationControlSnapshot {
@@ -166,47 +176,6 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             value: MeetingCommunicationAXValue.string(try reader.value(element, kAXValueAttribute as String)), ancestorIdentifiers: ancestors)
     }
 
-    private func discoverControls(root: AXUIElement, prefix: [AXUIElement], reader: inout MeetingMuteControlLocator.Reader) throws -> [CachedControl] {
-        var pending: [([AXUIElement], [String], Int)] = [(prefix, [], 0)]
-        var found: [CachedControl] = []
-        while let (path, ancestors, depth) = pending.popLast(), let node = path.last {
-            try reader.visit()
-            let role = try reader.string(node, kAXRoleAttribute as String) ?? ""
-            let identifier = try reader.string(node, kAXIdentifierAttribute as String)
-            if ["AXButton", "AXCheckBox", "AXSwitch", "AXToggleButton", "AXMenuButton", "AXPopUpButton"].contains(role) {
-                found.append(.init(path: path, ancestors: ancestors))
-                guard found.count <= 128 else { return [] }
-                continue
-            }
-            guard MeetingCommunicationAXTraversal.descends(role: role, depth: depth) else { continue }
-            let next = ancestors + (identifier.map { [$0] } ?? [])
-            for child in try reader.elements(node).reversed() { pending.append((path + [child], next, depth + 1)) }
-            guard pending.count <= 512 else { return [] }
-        }
-        return found
-    }
-
-    private func webAreas(root: AXUIElement, bundle: String, candidates: [any CommunicationObservationModule],
-                          reader: inout MeetingMuteControlLocator.Reader) throws -> [([AXUIElement], String)] {
-        var pending = [([root], 0)], found: [([AXUIElement], String)] = []
-        while let (path, depth) = pending.popLast(), let node = path.last {
-            try reader.visit()
-            let role = try reader.string(node, kAXRoleAttribute as String) ?? ""
-            let isWebArea = role == "AXWebArea"
-            if isWebArea, let url = try reader.string(node, "AXURL").flatMap(Self.documentIdentity),
-               candidates.contains(where: { $0.matches(bundleIdentifier: bundle, documentURL: url) }) { found.append((path, url)) }
-            // Same-origin iframes expose a nested AXWebArea inside the page's AXWebArea; the inner
-            // frame is where call controls actually live. Keep descending through AXWebArea so the
-            // innermost match wins at the caller.
-            if !isWebArea {
-                guard depth < 8, !["AXToolbar", "AXTabGroup", "AXStaticText", "AXTextField", "AXTextArea", "AXButton", "AXImage", "AXMenu"].contains(role) else { continue }
-            }
-            for child in try reader.elements(node).reversed() { pending.append((path + [child], depth + 1)) }
-            guard pending.count <= 128 else { return [] }
-        }
-        return found
-    }
-
     static func documentIdentity(_ value: String) -> String? {
         guard value.utf8.count <= 4096, var url = URLComponents(string: value),
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { return nil }
@@ -215,6 +184,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
 
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool {
+        self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument, documentVersion: nil)
+    }
+
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
         guard let pid = application.processID, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return false }
         do {
@@ -227,9 +200,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             // A tab switch can keep the same focused window. Validate the pinned web area
             // before retaining a temporary grant or attributing another key-down to this call.
             if let boundDocument {
-                guard owned.document == boundDocument, let path = owned.areaPath, let area = path.last,
-                      try reader.validate(path),
-                      try reader.string(area, "AXURL").flatMap(Self.documentIdentity) == boundDocument else { return false }
+                guard owned.surface.document == boundDocument, documentVersion == nil || owned.surface.documentVersion == documentVersion,
+                      let path = owned.areaPath,
+                      try reader.validate(path), try owned.surface.stillOwnsFrames(reader: &reader),
+                      try owned.surface.controls.allSatisfy({ try reader.validate($0.path) }) else { return false }
             }
             return true
         } catch { return false }
