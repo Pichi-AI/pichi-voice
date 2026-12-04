@@ -165,7 +165,7 @@ def render_markdown(summary):
     shown = [row for row in rows if row not in services] + services[:MARKDOWN_SERVICE_ROWS]
     lines = ["### XCTest coverage (measurement only, no threshold)", "",
              f"Revision `{summary['revision'][:8]}`, collected {summary['collected']}.", "",
-             "| Scope | Functions executed | Functions | Line coverage | Lines |",
+             "| Scope | Functions executed | Function coverage | Lines covered | Line coverage |",
              "|---|---:|---:|---:|---:|"]
     for row in shown:
         lines.append(f"| {row['scope']} | {row['functionsExecuted']:,} of {row['functionsTotal']:,} "

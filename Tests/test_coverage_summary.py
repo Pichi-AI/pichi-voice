@@ -148,6 +148,16 @@ class OutputTests(unittest.TestCase):
         text = SUMMARY.render_markdown(summarize(RUN))
         self.assertIn("no threshold", text)
         self.assertIn("`01234567`", text)
+        header = next(line for line in text.splitlines() if line.startswith("| Scope |"))
+        total = next(line for line in text.splitlines() if line.startswith("| Sources (all) |"))
+        self.assertEqual([cell.strip() for cell in header.strip("|").split("|")],
+                         ["Scope", "Functions executed", "Function coverage", "Lines covered", "Line coverage"])
+        # Each header names what its column holds: counts "N of M", then the percent of those counts.
+        values = [cell.strip() for cell in total.strip("|").split("|")]
+        self.assertRegex(values[1], r"^\d[\d,]* of \d[\d,]*$")
+        self.assertTrue(values[2].endswith("%") and values[4].endswith("%"))
+        self.assertRegex(values[3], r"^\d[\d,]* of \d[\d,]*$")
+        self.assertEqual(values[1:], ["4 of 9", "44.4%", "19 of 29", "65.5%"])
         self.assertIn("| Sources (all) | 4 of 9 | 44.4% | 19 of 29 | 65.5% |", text)
         self.assertIn("| Sources/Fluid/Account | 1 of 2 | 50.0% | 3 of 4 | 75.0% |", text)
         self.assertIn("Definition: Only files under Sources/ count.", text)
