@@ -270,6 +270,30 @@ class Receipt:
     def step(self, name, command, environment=None, limit=STEP_LIMIT_SECONDS):
         return self.join(self.begin(name, command, environment), limit=limit)[0]
 
+    def run_aside(self, name, command, limit):
+        """Run a command whose outcome is not a gate step: it is not in the receipt's steps and cannot turn the gate
+        red. It still runs as an owned step, so a signal, a timeout or a leftover descendant stops its whole process
+        group before this returns or raises. Returns (exit code, timed out); the exit code is None after a timeout."""
+        entry = self.begin(name, command)
+        try:
+            while entry["process"].poll() is None:
+                if time.monotonic() - entry["started"] > limit:
+                    entry["timedOut"] = True
+                    break
+                time.sleep(POLL_SECONDS)
+            # A step that ended may have left descendants running, and one that timed out is still running.
+            if entry["timedOut"] or RUNNER.live_process_group(entry["process"].pid):
+                self.stop(entry)
+        except BaseException:
+            self.stop_running()
+            raise
+        finally:
+            with contextlib.suppress(OSError):
+                entry["stream"].close()
+            if entry in self.running:
+                self.running.remove(entry)
+        return (None if entry["timedOut"] else entry["process"].returncode), entry["timedOut"]
+
     def record(self, entry):
         entry["stream"].close()
         self.running.remove(entry)
@@ -499,7 +523,9 @@ def coverage_entry(requested, part):
 
 def record_coverage(receipt, row):
     """Summarize the coverage of the XCTest bundle into coverage.json and coverage.md beside the receipt. The outcome
-    is a receipt entry with a status and never changes the result of the gate: a failure is named, not red."""
+    is a receipt entry with a status and never changes the result of the gate: a failure is named, not red. The
+    summary runs as an owned process group (Receipt.run_aside), so its xcrun xccov child is stopped and joined when
+    verify is cancelled or the summary runs too long. A cancellation is recorded and then continues to the caller."""
     entry = {"status": "failed", "reason": "no summary was written"}
     try:
         directory = artifact_directory(row, "Regression artifacts")
@@ -509,18 +535,24 @@ def record_coverage(receipt, row):
         else:
             command = ["python3", "-S", COVERAGE_SUMMARY, "--xcresult", str(bundle), "--revision", receipt.value["revision"],
                        "--output-dir", str(receipt.directory), "--repo-root", str(ROOT)]
-            done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=COVERAGE_SECONDS, check=False)
-            (receipt.directory / "coverage.log").write_text(done.stdout + done.stderr)
-            if done.returncode == 0:
+            code, timed_out = receipt.run_aside("coverage", command, COVERAGE_SECONDS)
+            if timed_out:
+                entry["reason"] = f"coverage-summary.py ran longer than {COVERAGE_SECONDS} s and was stopped"
+            elif code == 0:
                 total = json.loads((receipt.directory / "coverage.json").read_text())["scopes"][0]
                 entry = {"status": "measured", "json": str(receipt.directory / "coverage.json"),
                          "markdown": str(receipt.directory / "coverage.md"), "functionPercent": total["functionPercent"],
                          "linePercent": total["linePercent"]}
             else:
-                lines = (done.stderr.strip() or done.stdout.strip() or "no message").splitlines()
-                entry["reason"] = f"coverage-summary.py exited {done.returncode}: {lines[-1][:300]}"
+                lines = ((receipt.directory / "coverage.log").read_text(errors="replace").strip() or "no message").splitlines()
+                entry["reason"] = f"coverage-summary.py exited {code}: {lines[-1][:300]}"
     except Exception as error:  # noqa: BLE001 - whatever goes wrong here must stay out of the gate result
         entry["reason"] = f"coverage summary error: {type(error).__name__}: {error}"[:400]
+    except BaseException:
+        entry["reason"] = "verify was cancelled while the coverage summary ran, and the summary was stopped"
+        receipt.value["coverage"] = entry
+        receipt.save()
+        raise
     receipt.value["coverage"] = entry
     receipt.save()
 

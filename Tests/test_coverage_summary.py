@@ -452,7 +452,7 @@ class PublishTests(unittest.TestCase):
         folder.mkdir()
         receipt = VERIFY.Receipt(folder, revision="e" * 40)
 
-        def summarize_through_the_script(command, **options):
+        def summarize_through_the_script(name, command, limit):
             arguments = command[3:]
             if arguments[0] == "--xcresult":
                 saved = Path(self.directory.name) / "xccov.json"
@@ -460,9 +460,9 @@ class PublishTests(unittest.TestCase):
                 arguments = ["--xccov-json", str(saved), *arguments[2:]]
             with contextlib.redirect_stdout(io.StringIO()):
                 code = SUMMARY.main([*arguments, "--repo-root", REPO])
-            return subprocess.CompletedProcess(command, code, stdout="", stderr="")
+            return code, False
 
-        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(VERIFY.subprocess, "run", side_effect=summarize_through_the_script):
+        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(receipt, "run_aside", side_effect=summarize_through_the_script):
             VERIFY.record_coverage(receipt, {"log": "x"})
         entry = json.loads((folder / "receipt.json").read_text())["coverage"]
         self.assertEqual(entry["status"], "measured")
