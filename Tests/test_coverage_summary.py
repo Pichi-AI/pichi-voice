@@ -3,7 +3,9 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,10 @@ LOADER = importlib.machinery.SourceFileLoader("coverage_summary", str(SCRIPT))
 SPEC = importlib.util.spec_from_loader("coverage_summary", LOADER)
 SUMMARY = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(SUMMARY)
+VERIFY_LOADER = importlib.machinery.SourceFileLoader("verify", str(ROOT / "scripts/dev/verify"))
+VERIFY_SPEC = importlib.util.spec_from_loader("verify", VERIFY_LOADER)
+VERIFY = importlib.util.module_from_spec(VERIFY_SPEC)
+VERIFY_LOADER.exec_module(VERIFY)
 REPO = "/work/repo"
 
 
@@ -251,6 +257,206 @@ class MalformedInputTests(unittest.TestCase):
                 code, _ = self.run_main(["--xcresult", str(bundle), "--output-dir", temporary, "--repo-root", REPO])
             self.assertEqual(code, 0)
             self.assertEqual(called.call_args.args[0], ["xcrun", "xccov", "view", "--report", "--json", str(bundle)])
+
+
+class PublishTests(unittest.TestCase):
+    """--publish-from is the CI step that publishes what verify recorded. It reads the receipt keys of verify's
+    record_coverage and never fails the job."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.verify = Path(self.directory.name) / "verify"
+        self.target = Path(self.directory.name) / "published"
+        self.summary = Path(self.directory.name) / "step-summary.md"
+        self.verify.mkdir()
+        self.clock = 1_000_000
+
+    def receipt(self, name, coverage, files=("coverage.json", "coverage.md"), raw=None, age=None):
+        folder = self.verify / name
+        folder.mkdir()
+        for file in files:
+            (folder / file).write_text(f"{name} {file}\n")
+        path = folder / "receipt.json"
+        path.write_text(raw if raw is not None else json.dumps({"version": 1, "coverage": coverage}))
+        self.clock += 10 if age is None else age
+        os.utime(path, (self.clock, self.clock))
+        return folder
+
+    def publish(self, *extra, summary=True):
+        output = io.StringIO()
+        arguments = ["--publish-from", str(self.verify), "--publish-to", str(self.target), *extra]
+        if summary and "--summary" not in extra:
+            arguments += ["--summary", str(self.summary)]
+        with contextlib.redirect_stdout(output):
+            code = SUMMARY.main(arguments)
+        return code, output.getvalue().splitlines()
+
+    def written(self):
+        return self.summary.read_text() if self.summary.exists() else ""
+
+    def test_a_measured_run_copies_the_json_and_appends_the_markdown_to_the_summary(self):
+        self.receipt("run", {"status": "measured"})
+        code, lines = self.publish()
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["Coverage measured; the report is in the job summary and the coverage artifact."])
+        self.assertEqual((self.target / "coverage.json").read_text(), "run coverage.json\n")
+        self.assertEqual(self.written(), "run coverage.md\n\n")
+
+    def test_the_markdown_is_appended_to_a_summary_that_already_has_text(self):
+        self.summary.write_text("earlier\n")
+        self.receipt("run", {"status": "measured"})
+        self.publish()
+        self.assertEqual(self.written(), "earlier\nrun coverage.md\n\n")
+
+    def test_a_failed_run_warns_with_the_reason_and_notes_it_in_the_summary(self):
+        self.receipt("run", {"status": "failed", "reason": "the XCTest step left no test result bundle"})
+        code, lines = self.publish()
+        self.assertEqual((code, lines), (0, ["::warning title=Coverage report failed::the XCTest step left no test result bundle"]))
+        self.assertEqual(self.written(), "### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is "
+                                         "not affected): the XCTest step left no test result bundle\n\n")
+        self.assertFalse((self.target / "coverage.json").exists())
+
+    def test_a_failed_run_without_a_reason_says_so(self):
+        self.receipt("run", {"status": "failed"})
+        _, lines = self.publish()
+        self.assertEqual(lines, ["::warning title=Coverage report failed::no reason recorded"])
+
+    def test_a_run_that_was_not_requested_prints_one_line_and_writes_nothing(self):
+        self.receipt("run", {"status": "not requested"})
+        code, lines = self.publish()
+        self.assertEqual((code, lines), (0, ["Coverage: not requested."]))
+        self.assertEqual(self.written(), "")
+        self.assertFalse((self.target / "coverage.json").exists())
+
+    def test_a_receipt_without_a_coverage_entry_says_no_entry(self):
+        self.receipt("run", None, raw=json.dumps({"version": 1}))
+        self.assertEqual(self.publish(), (0, ["Coverage: no entry."]))
+
+    def test_no_receipt_is_reported_and_the_target_folder_exists_for_the_upload(self):
+        self.assertEqual(self.publish(), (0, ["Coverage: no receipt."]))
+        self.assertTrue(self.target.is_dir())
+        self.assertEqual(self.written(), "")
+        missing = Path(self.directory.name) / "nothing-here"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = SUMMARY.main(["--publish-from", str(missing), "--publish-to", str(self.target)])
+        self.assertEqual((code, output.getvalue()), (0, "Coverage: no receipt.\n"))
+
+    def test_only_the_newest_receipt_by_modification_time_counts(self):
+        # Names sort the other way round than the times: the newest receipt is the one named first.
+        self.receipt("b-old", {"status": "failed", "reason": "old"}, age=10)
+        self.receipt("a-new", {"status": "measured"}, age=500)
+        self.receipt("c-older", {"status": "failed", "reason": "older"}, age=-1000)
+        code, lines = self.publish()
+        self.assertEqual((code, len(lines)), (0, 1))
+        self.assertEqual((self.target / "coverage.json").read_text(), "a-new coverage.json\n")
+        self.assertEqual(self.written(), "a-new coverage.md\n\n")
+
+    def test_an_unreadable_receipt_is_reported_and_does_not_fail_the_job(self):
+        for raw in ("{not json", "[]", "null", json.dumps({"coverage": ["measured"]})):
+            with self.subTest(raw=raw):
+                folder = self.receipt("run", None, raw=raw)
+                code, lines = self.publish()
+                self.assertEqual(code, 0)
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].startswith("::warning title=Coverage report failed::the receipt "), lines)
+                self.assertIn("failed", self.written())
+                shutil.rmtree(folder)
+                self.summary.unlink(missing_ok=True)
+
+    def test_a_measured_receipt_whose_files_are_gone_is_a_warning_not_a_crash(self):
+        self.receipt("run", {"status": "measured"}, files=("coverage.json",))
+        code, lines = self.publish()
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("::warning title=Coverage report failed::the receipt says measured"), lines)
+        self.assertIn("### XCTest coverage: failed", self.written())
+
+    def test_a_summary_that_cannot_be_written_does_not_fail_the_job(self):
+        self.receipt("run", {"status": "failed", "reason": "r"})
+        code, lines = self.publish("--summary", str(Path(self.directory.name) / "no-such-folder" / "summary.md"))
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "::warning title=Coverage report failed::r")
+        self.assertTrue(lines[1].startswith("Coverage: cannot write the job summary"), lines)
+
+    def test_the_summary_file_comes_from_the_environment_unless_a_path_is_given(self):
+        self.receipt("run", {"status": "measured"})
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)}):
+            self.publish(summary=False)
+        self.assertEqual(self.written(), "run coverage.md\n\n")
+        explicit = Path(self.directory.name) / "explicit.md"
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)}):
+            self.publish("--summary", str(explicit))
+        self.assertEqual(explicit.read_text(), "run coverage.md\n\n")
+        self.assertEqual(self.written(), "run coverage.md\n\n")
+
+    def test_without_any_summary_file_the_json_is_still_published(self):
+        self.receipt("run", {"status": "measured"})
+        environment = {key: value for key, value in os.environ.items() if key != "GITHUB_STEP_SUMMARY"}
+        with patch.dict(os.environ, environment, clear=True):
+            code, _ = self.publish(summary=False)
+        self.assertEqual(code, 0)
+        self.assertTrue((self.target / "coverage.json").is_file())
+
+    def test_an_unexpected_error_in_publishing_is_a_warning_with_exit_code_0(self):
+        with patch.object(SUMMARY, "publish", side_effect=RuntimeError("boom")):
+            code, lines = self.publish()
+        self.assertEqual((code, lines), (0, ["::warning title=Coverage report failed::coverage publishing error: RuntimeError: boom"]))
+
+    def test_publish_from_without_a_target_is_a_warning_with_exit_code_0(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = SUMMARY.main(["--publish-from", str(self.verify)])
+        self.assertEqual(code, 0)
+        self.assertIn("--publish-from needs --publish-to", output.getvalue())
+
+    def test_the_script_publishes_with_python_s_and_without_xcrun(self):
+        self.receipt("run", {"status": "measured"})
+        done = subprocess.run([sys.executable, "-B", "-S", str(SCRIPT), "--publish-from", str(self.verify), "--publish-to", str(self.target)],
+                              capture_output=True, text=True, cwd=ROOT, env={**os.environ, "GITHUB_STEP_SUMMARY": str(self.summary)})
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("Coverage measured", done.stdout)
+        self.assertTrue((self.target / "coverage.json").is_file())
+        self.assertEqual(self.written(), "run coverage.md\n\n")
+
+    def test_the_receipt_keys_are_the_ones_verify_records_beside_coverage_json_and_markdown(self):
+        # verify's record_coverage writes the entry and both files; publishing must read exactly what it wrote.
+        run = Path(self.directory.name) / "run"
+        (run / "tests.xcresult").mkdir(parents=True)
+        folder = self.verify / "gate"
+        folder.mkdir()
+        receipt = VERIFY.Receipt(folder, revision="e" * 40)
+
+        def summarize_through_the_script(command, **options):
+            arguments = command[3:]
+            if arguments[0] == "--xcresult":
+                saved = Path(self.directory.name) / "xccov.json"
+                saved.write_text(json.dumps(RUN))
+                arguments = ["--xccov-json", str(saved), *arguments[2:]]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = SUMMARY.main([*arguments, "--repo-root", REPO])
+            return subprocess.CompletedProcess(command, code, stdout="", stderr="")
+
+        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(VERIFY.subprocess, "run", side_effect=summarize_through_the_script):
+            VERIFY.record_coverage(receipt, {"log": "x"})
+        entry = json.loads((folder / "receipt.json").read_text())["coverage"]
+        self.assertEqual(entry["status"], "measured")
+        self.assertEqual((Path(entry["json"]).name, Path(entry["markdown"]).name), ("coverage.json", "coverage.md"))
+        self.assertEqual((Path(entry["json"]).parent, Path(entry["markdown"]).parent), (folder, folder))
+        code, lines = self.publish()
+        self.assertEqual((code, len(lines)), (0, 1))
+        self.assertIn("Coverage measured", lines[0])
+        self.assertEqual(json.loads((self.target / "coverage.json").read_text())["revision"], "e" * 40)
+        self.assertTrue(self.written().startswith("### XCTest coverage"))
+
+    def test_a_failed_record_coverage_entry_reaches_the_warning_with_its_reason(self):
+        folder = self.verify / "gate"
+        folder.mkdir()
+        receipt = VERIFY.Receipt(folder, revision="e" * 40)
+        with patch.object(VERIFY, "artifact_directory", return_value=None):
+            VERIFY.record_coverage(receipt, {"log": "x"})
+        _, lines = self.publish()
+        self.assertEqual(lines, ["::warning title=Coverage report failed::the XCTest step left no test result bundle"])
 
 
 if __name__ == "__main__":

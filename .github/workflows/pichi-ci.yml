@@ -141,31 +141,9 @@ jobs:
         if: always() && matrix.part == 'xctest'
         working-directory: ../pichi-voice-ci
         run: |
-          # Runs on a green and a red gate alike. Without a coverage receipt entry (a pull request) it does nothing.
-          mkdir -p "$RUNNER_TEMP/coverage-report"
-          python3 -S - "$RUNNER_TEMP/coverage-report" <<'PY'
-          import glob, json, os, shutil, sys
-          target = sys.argv[1]
-          summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          for receipt_path in sorted(glob.glob(".build/verify/*/receipt.json"), key=os.path.getmtime)[-1:]:
-              coverage = json.load(open(receipt_path)).get("coverage", {})
-              status = coverage.get("status")
-              folder = os.path.dirname(receipt_path)
-              if status == "measured":
-                  shutil.copy(os.path.join(folder, "coverage.json"), os.path.join(target, "coverage.json"))
-                  if summary:
-                      with open(summary, "a") as stream, open(os.path.join(folder, "coverage.md")) as report:
-                          stream.write(report.read() + "\n")
-                  print("Coverage measured; the report is in the job summary and the coverage artifact.")
-              elif status == "failed":
-                  reason = coverage.get("reason", "no reason recorded")
-                  print(f"::warning title=Coverage report failed::{reason}")
-                  if summary:
-                      with open(summary, "a") as stream:
-                          stream.write(f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
-              else:
-                  print(f"Coverage: {status or 'no entry'}.")
-          PY
+          # Runs on a green and a red gate alike. Without a coverage receipt entry (a pull request) it only says so in one line.
+          # The logic and its tests are in scripts/dev/coverage-summary.py (--publish-from); it exits 0 in every case.
+          python3 -S scripts/dev/coverage-summary.py --publish-from .build/verify --publish-to "$RUNNER_TEMP/coverage-report"
       - name: Upload the coverage report
         if: always() && matrix.part == 'xctest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
