@@ -120,6 +120,20 @@ class FunctionTests(unittest.TestCase):
         total = row(summarize(value), "Sources (all)")
         self.assertEqual((total["linesCovered"], total["linesExecutable"]), (4, 6))
 
+    def test_equal_executable_lines_keep_the_larger_covered_count_in_either_order(self):
+        few = [source("Sources/Fluid/UI/V.swift", 2, 6, function("v()", 5, 1))]
+        many = [source("Sources/Fluid/UI/V.swift", 5, 6, function("v()", 5, 1))]
+        for targets in ((few, many), (many, few)):
+            total = row(summarize(report(*targets)), "Sources (all)")
+            self.assertEqual((total["linesCovered"], total["linesExecutable"]), (5, 6))
+
+    def test_the_larger_executable_count_wins_in_either_order_whatever_the_covered_counts(self):
+        small = [source("Sources/Fluid/UI/V.swift", 3, 3, function("v()", 5, 1))]
+        large = [source("Sources/Fluid/UI/V.swift", 2, 8, function("v()", 5, 1))]
+        for targets in ((small, large), (large, small)):
+            total = row(summarize(report(*targets)), "Sources (all)")
+            self.assertEqual((total["linesCovered"], total["linesExecutable"]), (2, 8))
+
 
 class PercentTests(unittest.TestCase):
     def test_percentages_round_to_one_decimal(self):

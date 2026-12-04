@@ -35,7 +35,7 @@ FIXED_SCOPES = ("Account", "Persistence", "UI")
 DEFINITION = ("Only files under Sources/ count. A function is identified by (file, line, name) and counts as executed "
               "when any entry with that line in any test target has executionCount > 0. Line coverage is "
               "coveredLines of executableLines as xccov reports it; when several targets report one file, the "
-              "report with more executable lines is used.")
+              "report with more executable lines is used, and with equal executable lines the one with more covered lines.")
 XCCOV_LIMIT_SECONDS = 600
 # The job summary stays compact: every fixed area, then this many of the largest service folders.
 MARKDOWN_SERVICE_ROWS = 15
@@ -130,7 +130,10 @@ def summarize(report, root, revision="unknown", collected=None, source=""):
                     executed[path].add(line)
             pair = (count(entry.get("coveredLines", 0), "coveredLines", path),
                     count(entry.get("executableLines", 0), "executableLines", path))
-            if path not in lines or pair[1] > lines[path][1]:
+            # One file can be reported by several targets. xccov gives counts, not the covered line numbers, so the
+            # reports cannot be united: keep the one with more executable lines and, when they tie, the one with more
+            # covered lines. Comparing the pairs makes the result independent of the order of the targets.
+            if path not in lines or (pair[1], pair[0]) > (lines[path][1], lines[path][0]):
                 lines[path] = pair
     if not lines and not functions:
         raise CoverageError("the report holds no file under Sources/; was code coverage enabled for the run "
