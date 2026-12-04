@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 import contextlib
@@ -457,6 +458,49 @@ class PublishTests(unittest.TestCase):
             VERIFY.record_coverage(receipt, {"log": "x"})
         _, lines = self.publish()
         self.assertEqual(lines, ["::warning title=Coverage report failed::the XCTest step left no test result bundle"])
+
+
+class WorkflowConditionTests(unittest.TestCase):
+    """The coverage steps of .github/workflows/pichi-ci.yml. The standard library reads no YAML, so the lines are read as
+    text and the one expression that decides whether coverage was requested is evaluated for every kind of run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (ROOT / ".github/workflows/pichi-ci.yml").read_text()
+        cls.macos = cls.text.split("\n  macos:\n", 1)[1]
+
+    def step(self, name):
+        block = self.macos.split(f"      - name: {name}\n", 1)[1]
+        return block.split("\n      - ", 1)[0]
+
+    def requested(self, part, event, ref, coverage):
+        found = [line for line in self.macos.splitlines() if line.startswith("      COVERAGE: ${{ ")]
+        self.assertEqual(len(found), 1, "COVERAGE is defined once, at the job level")
+        expression = found[0].split("${{ ", 1)[1].rsplit(" }}", 1)[0]
+        translated = expression.replace("&&", " and ").replace("||", " or ")
+        names = types.SimpleNamespace(matrix=types.SimpleNamespace(part=part), inputs=types.SimpleNamespace(coverage=coverage),
+                                      github=types.SimpleNamespace(event_name=event, ref=ref))
+        return eval(translated, {"__builtins__": {}}, vars(names)) == "1"  # noqa: S307 - the repository's own workflow line
+
+    def test_only_the_xctest_part_on_a_main_push_or_a_dispatch_with_coverage_requests_it(self):
+        main = "refs/heads/main"
+        cases = (("xctest", "push", main, False, True), ("xctest", "push", "refs/heads/other", False, False),
+                 ("xctest", "pull_request", "refs/pull/1/merge", True, False), ("xctest", "merge_group", "refs/heads/gh-readonly-queue/x", False, False),
+                 ("xctest", "workflow_dispatch", "refs/heads/x", True, True), ("xctest", "workflow_dispatch", "refs/heads/x", False, False),
+                 ("probes-1", "push", main, False, False), ("probes-2", "workflow_dispatch", main, True, False), ("ios", "push", main, True, False))
+        for part, event, ref, coverage, expected in cases:
+            self.assertEqual(self.requested(part, event, ref, coverage), expected, (part, event, ref, coverage))
+
+    def test_the_gate_step_reads_the_job_level_value_and_does_not_define_its_own(self):
+        gate = self.step("Run the L1 gate")
+        self.assertNotIn("COVERAGE: ", gate)
+        self.assertIn('if [ "$COVERAGE" = "1" ]', gate)
+
+    def test_publishing_and_upload_run_only_for_a_requested_measurement_and_never_gate(self):
+        for name in ("Publish the coverage report", "Upload the coverage report"):
+            step = self.step(name)
+            self.assertIn("\n        if: always() && env.COVERAGE == '1'\n", "\n" + step + "\n", name)
+            self.assertIn("\n        continue-on-error: true\n", "\n" + step + "\n", name)
 
 
 if __name__ == "__main__":
