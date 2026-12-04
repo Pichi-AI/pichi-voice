@@ -120,6 +120,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let isTrueFirstOpen = AnalyticsIdentityStore.shared.ensureFirstOpenRecorded()
         SettingsStore.shared.bootstrapOnboardingState(isTrueFirstOpen: isTrueFirstOpen)
 
+        AnalyticsService.shared.recordInstallationLaunch()
         AnalyticsService.shared.bootstrap()
 
         // Check for updates automatically if enabled (initial check on launch)
