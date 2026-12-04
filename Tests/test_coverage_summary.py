@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 import contextlib
@@ -119,6 +120,20 @@ class FunctionTests(unittest.TestCase):
         total = row(summarize(value), "Sources (all)")
         self.assertEqual((total["linesCovered"], total["linesExecutable"]), (4, 6))
 
+    def test_equal_executable_lines_keep_the_larger_covered_count_in_either_order(self):
+        few = [source("Sources/Fluid/UI/V.swift", 2, 6, function("v()", 5, 1))]
+        many = [source("Sources/Fluid/UI/V.swift", 5, 6, function("v()", 5, 1))]
+        for targets in ((few, many), (many, few)):
+            total = row(summarize(report(*targets)), "Sources (all)")
+            self.assertEqual((total["linesCovered"], total["linesExecutable"]), (5, 6))
+
+    def test_the_larger_executable_count_wins_in_either_order_whatever_the_covered_counts(self):
+        small = [source("Sources/Fluid/UI/V.swift", 3, 3, function("v()", 5, 1))]
+        large = [source("Sources/Fluid/UI/V.swift", 2, 8, function("v()", 5, 1))]
+        for targets in ((small, large), (large, small)):
+            total = row(summarize(report(*targets)), "Sources (all)")
+            self.assertEqual((total["linesCovered"], total["linesExecutable"]), (2, 8))
+
 
 class PercentTests(unittest.TestCase):
     def test_percentages_round_to_one_decimal(self):
@@ -147,6 +162,16 @@ class OutputTests(unittest.TestCase):
         text = SUMMARY.render_markdown(summarize(RUN))
         self.assertIn("no threshold", text)
         self.assertIn("`01234567`", text)
+        header = next(line for line in text.splitlines() if line.startswith("| Scope |"))
+        total = next(line for line in text.splitlines() if line.startswith("| Sources (all) |"))
+        self.assertEqual([cell.strip() for cell in header.strip("|").split("|")],
+                         ["Scope", "Functions executed", "Function coverage", "Lines covered", "Line coverage"])
+        # Each header names what its column holds: counts "N of M", then the percent of those counts.
+        values = [cell.strip() for cell in total.strip("|").split("|")]
+        self.assertRegex(values[1], r"^\d[\d,]* of \d[\d,]*$")
+        self.assertTrue(values[2].endswith("%") and values[4].endswith("%"))
+        self.assertRegex(values[3], r"^\d[\d,]* of \d[\d,]*$")
+        self.assertEqual(values[1:], ["4 of 9", "44.4%", "19 of 29", "65.5%"])
         self.assertIn("| Sources (all) | 4 of 9 | 44.4% | 19 of 29 | 65.5% |", text)
         self.assertIn("| Sources/Fluid/Account | 1 of 2 | 50.0% | 3 of 4 | 75.0% |", text)
         self.assertIn("Definition: Only files under Sources/ count.", text)
@@ -427,7 +452,7 @@ class PublishTests(unittest.TestCase):
         folder.mkdir()
         receipt = VERIFY.Receipt(folder, revision="e" * 40)
 
-        def summarize_through_the_script(command, **options):
+        def summarize_through_the_script(name, command, limit):
             arguments = command[3:]
             if arguments[0] == "--xcresult":
                 saved = Path(self.directory.name) / "xccov.json"
@@ -435,9 +460,9 @@ class PublishTests(unittest.TestCase):
                 arguments = ["--xccov-json", str(saved), *arguments[2:]]
             with contextlib.redirect_stdout(io.StringIO()):
                 code = SUMMARY.main([*arguments, "--repo-root", REPO])
-            return subprocess.CompletedProcess(command, code, stdout="", stderr="")
+            return code, False
 
-        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(VERIFY.subprocess, "run", side_effect=summarize_through_the_script):
+        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(receipt, "run_aside", side_effect=summarize_through_the_script):
             VERIFY.record_coverage(receipt, {"log": "x"})
         entry = json.loads((folder / "receipt.json").read_text())["coverage"]
         self.assertEqual(entry["status"], "measured")
@@ -457,6 +482,49 @@ class PublishTests(unittest.TestCase):
             VERIFY.record_coverage(receipt, {"log": "x"})
         _, lines = self.publish()
         self.assertEqual(lines, ["::warning title=Coverage report failed::the XCTest step left no test result bundle"])
+
+
+class WorkflowConditionTests(unittest.TestCase):
+    """The coverage steps of .github/workflows/pichi-ci.yml. The standard library reads no YAML, so the lines are read as
+    text and the one expression that decides whether coverage was requested is evaluated for every kind of run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (ROOT / ".github/workflows/pichi-ci.yml").read_text()
+        cls.macos = cls.text.split("\n  macos:\n", 1)[1]
+
+    def step(self, name):
+        block = self.macos.split(f"      - name: {name}\n", 1)[1]
+        return block.split("\n      - ", 1)[0]
+
+    def requested(self, part, event, ref, coverage):
+        found = [line for line in self.macos.splitlines() if line.startswith("      COVERAGE: ${{ ")]
+        self.assertEqual(len(found), 1, "COVERAGE is defined once, at the job level")
+        expression = found[0].split("${{ ", 1)[1].rsplit(" }}", 1)[0]
+        translated = expression.replace("&&", " and ").replace("||", " or ")
+        names = types.SimpleNamespace(matrix=types.SimpleNamespace(part=part), inputs=types.SimpleNamespace(coverage=coverage),
+                                      github=types.SimpleNamespace(event_name=event, ref=ref))
+        return eval(translated, {"__builtins__": {}}, vars(names)) == "1"  # noqa: S307 - the repository's own workflow line
+
+    def test_only_the_xctest_part_on_a_main_push_or_a_dispatch_with_coverage_requests_it(self):
+        main = "refs/heads/main"
+        cases = (("xctest", "push", main, False, True), ("xctest", "push", "refs/heads/other", False, False),
+                 ("xctest", "pull_request", "refs/pull/1/merge", True, False), ("xctest", "merge_group", "refs/heads/gh-readonly-queue/x", False, False),
+                 ("xctest", "workflow_dispatch", "refs/heads/x", True, True), ("xctest", "workflow_dispatch", "refs/heads/x", False, False),
+                 ("probes-1", "push", main, False, False), ("probes-2", "workflow_dispatch", main, True, False), ("ios", "push", main, True, False))
+        for part, event, ref, coverage, expected in cases:
+            self.assertEqual(self.requested(part, event, ref, coverage), expected, (part, event, ref, coverage))
+
+    def test_the_gate_step_reads_the_job_level_value_and_does_not_define_its_own(self):
+        gate = self.step("Run the L1 gate")
+        self.assertNotIn("COVERAGE: ", gate)
+        self.assertIn('if [ "$COVERAGE" = "1" ]', gate)
+
+    def test_publishing_and_upload_run_only_for_a_requested_measurement_and_never_gate(self):
+        for name in ("Publish the coverage report", "Upload the coverage report"):
+            step = self.step(name)
+            self.assertIn("\n        if: always() && env.COVERAGE == '1'\n", "\n" + step + "\n", name)
+            self.assertIn("\n        continue-on-error: true\n", "\n" + step + "\n", name)
 
 
 if __name__ == "__main__":
