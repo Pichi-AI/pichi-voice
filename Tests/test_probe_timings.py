@@ -82,6 +82,30 @@ class ProbeTimingsTests(unittest.TestCase):
         text = TIMINGS.TABLE.read_text()
         self.assertEqual(TIMINGS.render(json.loads(text)), text)
 
+    def test_the_prediction_applies_the_quarantine_of_the_ci_runner(self):
+        calls = []
+
+        class Verify:
+            @staticmethod
+            def read_quarantine(ci=None):
+                calls.append(ci)
+                return {"ci-only"} if ci else set()
+
+            @staticmethod
+            def probe_selection(quarantine, part, table):
+                names = sorted(name for name in table if name not in quarantine)
+                return names[0::2] if part == "probes-1" else names[1::2]
+
+        table = {"alpha": 10.0, "beta": 20.0, "ci-only": 30.0, "delta": 40.0}
+        original = TIMINGS.load_verify
+        TIMINGS.load_verify = lambda: Verify
+        try:
+            halves = TIMINGS.predicted_halves(table)
+        finally:
+            TIMINGS.load_verify = original
+        self.assertEqual(calls, [True])
+        self.assertEqual(halves, [(2, 50.0), (1, 20.0)])
+
     def test_the_predicted_half_times_are_close_under_the_checked_in_table(self):
         (first_count, first), (second_count, second) = TIMINGS.predicted_halves(json.loads(TIMINGS.TABLE.read_text())["probes"])
         self.assertGreater(first_count, 50)

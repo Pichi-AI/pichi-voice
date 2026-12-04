@@ -114,15 +114,24 @@ def render(document):
     return "\n".join(lines)
 
 
-def predicted_halves(table):
-    """Predicted wall seconds of each half under this table, from the probes the gate selects now."""
+def load_verify():
     loader = importlib.machinery.SourceFileLoader("verify", str(ROOT / "scripts/dev/verify"))
     spec = importlib.util.spec_from_loader("verify", loader)
     verify = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     loader.exec_module(verify)
+    return verify
+
+
+def predicted_halves(table):
+    """Predicted wall seconds of each half under this table, from the probes the CI gate selects now.
+
+    The table describes the CI runner, so the prediction applies the quarantine as CI does, entries with
+    "scope": "ci" included, also when this command runs on a developer Mac.
+    """
+    verify = load_verify()
     typical = statistics.median(table.values())
-    quarantine = verify.read_quarantine()
+    quarantine = verify.read_quarantine(ci=True)
     return [(len(names), sum(table.get(name, typical) for name in names))
             for names in (verify.probe_selection(quarantine, part, table) for part in ("probes-1", "probes-2"))]
 
