@@ -4,11 +4,18 @@
 Usage (from the repository root, standard library only):
   python3 -S scripts/dev/coverage-summary.py --xcresult <tests.xcresult> --revision <sha> --output-dir <folder>
   python3 -S scripts/dev/coverage-summary.py --xccov-json <saved xccov report> --output-dir <folder>
+  python3 -S scripts/dev/coverage-summary.py --publish-from <verify folder> --publish-to <folder> [--summary <file>]
 
 The first form calls `xcrun xccov view --report --json`. The second reads a report that was saved earlier, which is
 how the tests and offline analysis run without Xcode. Both write coverage.json and coverage.md to the output folder.
 There is no threshold: the report only measures. The exit code is 0 when both files were written and 1 with a
 message on stderr otherwise.
+
+The third form is the publishing step of CI. It takes the newest receipt.json below the verify folder (.build/verify),
+reads its coverage entry (status measured, failed with a reason, or not requested), copies the coverage.json next to
+the receipt into the target folder, appends the coverage.md (or a note about the failure) to the job summary file (the
+--summary file, else GITHUB_STEP_SUMMARY) and prints a ::warning line for a failure. It is a measurement and never
+fails the job: the exit code is 0 in every case, including no receipt and a receipt that is not valid JSON.
 """
 import argparse
 import collections
@@ -16,6 +23,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -176,16 +184,89 @@ def write_outputs(summary, directory):
     (directory / "coverage.md").write_text(render_markdown(summary))
 
 
+def newest_receipt(verify_folder):
+    """The receipt.json with the latest modification time below the folder, or None."""
+    def modified(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return -1.0
+    receipts = sorted(Path(verify_folder).glob("*/receipt.json"), key=lambda path: (modified(path), str(path)))
+    return receipts[-1] if receipts else None
+
+
+def append_summary(summary_path, text):
+    """Add text to the job summary file. A summary that cannot be written is not worth a red job."""
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a") as stream:
+            stream.write(text)
+    except OSError as error:
+        print(f"Coverage: cannot write the job summary {summary_path}: {error}")
+
+
+def publish(verify_folder, target_folder, summary_path=None):
+    """Publish the coverage result of the newest verify receipt. Never raises: a measurement does not decide the job."""
+    try:
+        Path(target_folder).mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        print(f"Coverage: cannot create {target_folder}: {error}")
+    receipt_path = newest_receipt(verify_folder)
+    if receipt_path is None:
+        print("Coverage: no receipt.")
+        return
+    folder = receipt_path.parent
+    try:
+        receipt = json.loads(receipt_path.read_text())
+        coverage = receipt.get("coverage", {})
+        status = coverage.get("status")
+    except (OSError, ValueError, AttributeError) as error:
+        reason = f"the receipt {receipt_path} cannot be read: {error}"[:400]
+        print(f"::warning title=Coverage report failed::{reason}")
+        append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
+        return
+    if status == "measured":
+        try:
+            shutil.copy(folder / "coverage.json", Path(target_folder) / "coverage.json")
+            report = (folder / "coverage.md").read_text()
+        except OSError as error:
+            reason = f"the receipt says measured, but its files cannot be read: {error}"[:400]
+            print(f"::warning title=Coverage report failed::{reason}")
+            append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
+            return
+        append_summary(summary_path, report + "\n")
+        print("Coverage measured; the report is in the job summary and the coverage artifact.")
+    elif status == "failed":
+        reason = coverage.get("reason", "no reason recorded")
+        print(f"::warning title=Coverage report failed::{reason}")
+        append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
+    else:
+        print(f"Coverage: {status or 'no entry'}.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--xcresult", help="A test result bundle that was recorded with code coverage")
     source.add_argument("--xccov-json", help="The output of xcrun xccov view --report --json, saved to a file")
+    source.add_argument("--publish-from", help="CI: the verify folder (.build/verify) whose newest receipt says how coverage went")
+    parser.add_argument("--publish-to", help="With --publish-from: the folder that gets coverage.json for the artifact")
+    parser.add_argument("--summary", help="With --publish-from: the job summary file to append to (default: GITHUB_STEP_SUMMARY)")
     parser.add_argument("--output-dir", default=".", help="Where coverage.json and coverage.md are written")
     parser.add_argument("--revision", default="unknown", help="The commit under test, recorded in both files")
     parser.add_argument("--collected", help="The time to record, UTC (default: now)")
     parser.add_argument("--repo-root", default=os.getcwd(), help="File paths in the report are made relative to this folder")
     arguments = parser.parse_args(argv)
+    if arguments.publish_from:
+        if not arguments.publish_to:
+            print("::warning title=Coverage report failed::--publish-from needs --publish-to")
+            return 0
+        try:
+            publish(arguments.publish_from, arguments.publish_to, arguments.summary or os.environ.get("GITHUB_STEP_SUMMARY"))
+        except Exception as error:  # noqa: BLE001 - publishing a measurement must never fail the job
+            print(f"::warning title=Coverage report failed::coverage publishing error: {type(error).__name__}: {error}"[:500])
+        return 0
     try:
         report = load_xcresult(arguments.xcresult) if arguments.xcresult else load_json_file(arguments.xccov_json)
         origin = os.path.basename(arguments.xcresult or arguments.xccov_json)
