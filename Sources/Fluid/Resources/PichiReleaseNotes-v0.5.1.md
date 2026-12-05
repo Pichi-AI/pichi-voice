@@ -6,8 +6,8 @@
 
 ### What's new
 
-- After an update, What’s New shows the changes for the version you installed, in your interface language. You can reopen the notes from Help, even when you’re offline.
-- Release history now formats headings, lists and dividers correctly. Choose English or Русский at the top of a release to jump to that language.
+- **Highlights for your version.** After an update, each card shows a change from the version you installed. Reopen What’s New from Help to read the cards offline in your interface language.
+- **Easier-to-read release history.** Headings, lists and dividers now display correctly. Choose English or Русский at the top of a release to jump to that language.
 
 ### Install
 
@@ -21,8 +21,8 @@ For Macs with Apple silicon and macOS 15 or later. Check for updates in Pichi Vo
 
 ### Что нового
 
-- После обновления окно «Что нового» показывает изменения именно в установленной версии на языке интерфейса. Его можно снова открыть из меню «Справка», даже без интернета.
-- В истории изменений теперь правильно отображаются заголовки, списки и разделители. Нажмите English или Русский в начале описания релиза, чтобы перейти к нужному языку.
+- **Карточки вашей версии.** После обновления каждая карточка рассказывает об одном изменении в установленной версии. Их можно перечитать на языке интерфейса через «Справка» → «Что нового», даже без интернета.
+- **Удобнее читать историю изменений.** Заголовки, списки и разделители теперь отображаются правильно. Нажмите English или Русский в начале описания релиза, чтобы перейти к нужному языку.
 
 ### Установка
 

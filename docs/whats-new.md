@@ -1,10 +1,10 @@
 # What’s New after a Mac update
 
-The post-update window shows the highlights from the installed release in the interface language. The app reads the bilingual Markdown file for its release tag from its signed resources, so the window also works offline. Release history renders the full GitHub descriptions, including installation instructions, both translations and their language links.
+The post-update window keeps FluidVoice’s horizontal row of vertical feature cards. Each card presents a highlight from the installed release in the interface language. The app reads the bilingual Markdown file for its release tag from its signed resources, so the window also works offline. Release history renders the full GitHub descriptions, including installation instructions, both translations and their language links.
 
 ## Preparing the text
 
-Write the highlights once when preparing the [public release notes](development/release-notes.md). Keep the English and Russian bullets together with the rest of the description in `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`. The filename includes the complete tag, for example `v0.5.0`. The same file supplies the GitHub draft. Later edits on GitHub reach the online history when it refreshes. The copy in the signed app is fixed at build time.
+Start each new highlight bullet with a short bold title followed by its detail. Write the highlights once when preparing the [public release notes](development/release-notes.md). Keep the English and Russian bullets together with the rest of the description in `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`. The filename includes the complete tag, for example `v0.5.0`. The same file supplies the GitHub draft. Later edits on GitHub reach the online history when it refreshes. The copy in the signed app is fixed at build time.
 
 ## When the window appears
 
