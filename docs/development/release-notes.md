@@ -7,7 +7,7 @@ This guide owns the public release-description convention for Pichi Voice. The p
 - Publish one release and one asset set for each version. Put both translations in that release's Markdown body. Do not create separate language tags, releases or installers.
 - Use the title `Pichi Voice VERSION`, with the public version only. Follow the existing [version and distribution policy](macos-distribution.md#public-versions-and-compatibility).
 - Start the body with links labelled `English` and `Русский`. Follow with visible `## English` and `## Русский` sections, in that order. Use version-scoped custom anchors so navigation also works on the page showing several releases.
-- Keep both language sections expanded for the normal short release. Do not hide Russian in an unlabelled second paragraph or interleave translations sentence by sentence. For unusually long notes, labelled `<details>` sections are an option, but do not change the default format without a concrete reason.
+- Keep both language sections and their highlights expanded. Place any long supplementary details below the highlights.
 - Use matching `What's new` / `Что нового` and `Install` / `Установка` subsections. Cover the same changes, requirements, limitations and installation facts in both languages. Translate meaning naturally; do not add unsupported claims to one translation.
 - Lead with user-visible outcomes in short bullets. Include relevant limitations and migration steps. Keep internal build numbers, CI logs and implementation history out of the main narrative. Link to PRs or put necessary technical details after both language sections.
 - Keep product/provider names, file names, tags, URLs and source identifiers exact. Use the same download files in both translations. Country flags are unnecessary for identifying a language.
@@ -54,11 +54,13 @@ State the supported platform and installation or update steps.
 
 ## Publication and corrections
 
-The release helper's generic draft description is a placeholder. Prepare the bilingual body in a private operator file outside the four public release assets, then apply it to the owned draft before publication, for example with `gh release edit TAG --repo Pichi-AI/pichi-voice --notes-file /absolute/path/notes.md`. Continue publishing through the existing helper and its publication lock. This convention adds no parallel release mechanism.
+Before freezing the source, commit the reviewed public Markdown as `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`, using the full tag in the filename, for example `PichiReleaseNotes-v0.5.0.md`. Use the language anchors and headings in the template and write each highlight as a bullet with a short bold title and a description. A short introduction above the bullets supplies the sheet subtitle. Use stable tag URLs for source links that refer to the release itself.
+
+The signed app reads the matching file offline for its [post-update window](../whats-new.md). The release helper compares the copy in the app with the pinned source before packaging, creates the GitHub draft with that body, and checks the body again before publication. If an editor changes the draft, review the difference. Restore the reviewed body to the draft or prepare a new candidate with the revised text.
 
 Before publication, check both translations, anchors, rendered headings and links. Separate implemented, tested, published, installed and user-confirmed states. Only claim data preservation or native acceptance to the extent actually verified.
 
-A description or translation correction alone does not require rebuilding the application, replacing assets or creating a version. When authorized to correct an existing release, back up its current metadata and body, update only `body`, read it back, and verify that release ID, tag/source, title, publication date, stable/prerelease state, Latest selection and asset IDs/sizes/digests remain unchanged. Published binary assets and tags stay immutable. Do not rewrite unrelated historical notes.
+A later GitHub description or translation correction appears in release history on refresh. The offline window retains the text included when the app was signed. When authorized to correct an existing release, back up its current metadata and body, update only `body`, read it back, and verify that release ID, tag/source, title, publication date, stable/prerelease state, Latest selection and asset IDs/sizes/digests remain unchanged. Published binary assets and tags stay immutable. Do not rewrite unrelated historical notes.
 
 ## References and examples
 
