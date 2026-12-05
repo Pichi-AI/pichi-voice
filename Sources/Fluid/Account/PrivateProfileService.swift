@@ -19,6 +19,7 @@ import Foundation
     private var prepareSources: @MainActor () async throws -> Void = {}
     private var concealSources: @MainActor () async throws -> Void = {}
     private var activateSources: @MainActor (PrivateProfileSnapshot) async throws -> Void = { _ in }
+    private var didCommitSources: @MainActor (PrivateProfileSnapshot) -> Void = { _ in }
     private var pendingWrites: [UUID: Task<Void, Never>] = [:]
     private var captureStopHandler: (id: UUID, stop: @MainActor () async -> Void)?
     private struct WeakParticipant { weak var value: (any PrivateProfileTransitionParticipant)? }
@@ -32,10 +33,12 @@ import Foundation
     func configure(isBusy: @escaping @MainActor () -> Bool,
                    prepare: @escaping @MainActor () async throws -> Void,
                    activate: @escaping @MainActor (PrivateProfileSnapshot) async throws -> Void,
-                   conceal: @escaping @MainActor () async throws -> Void = {}) throws {
+                   conceal: @escaping @MainActor () async throws -> Void = {},
+                   didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in }) throws {
         guard !installed else { throw AccountError.busy }
         self.isBusy = isBusy; self.prepareSources = prepare; self.activateSources = activate
         self.concealSources = conceal
+        self.didCommitSources = didCommit
         installed = true
     }
 
@@ -122,6 +125,7 @@ import Foundation
             try PrivateProfileStorage.persistAccessMarker(next)
             PrivateProfileStorage.select(next)
             isPrivateDataVisible = true; projectionRevision = UUID(); sourceRevision = UUID(); isTransitioning = false
+            self.didCommitSources(next)
         } catch {
             // No fallback to another account. Failed cleanup leaves private reads concealed
             // until N1 performs its explicit joined guest rollback/logout cleanup retry.
