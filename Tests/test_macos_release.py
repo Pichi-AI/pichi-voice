@@ -197,7 +197,7 @@ class ReleaseTests(unittest.TestCase):
         self.notes_name = "PichiReleaseNotes-v0.1.0.md"
         self.notes = (
             '[English](#release-0-1-0-en) · [Русский](#release-0-1-0-ru)\n\n'
-            '<a name="release-0-1-0-en"></a>\n\n## English\n\n### What\'s new\n\n- New feature.\n\n'
+            '<a name="release-0-1-0-en"></a>\n\n## English\n\n### What\'s new\n\nA short introduction.\n\n- New feature.\n\n'
             '<a name="release-0-1-0-ru"></a>\n\n## Русский\n\n### Что нового\n\n- Новая функция.\n'
         )
         self.notes_path = self.repo / "Sources/Fluid/Resources" / self.notes_name

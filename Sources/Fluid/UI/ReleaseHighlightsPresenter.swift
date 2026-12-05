@@ -29,7 +29,7 @@ private final class ReleaseHighlightsCoordinator {
 struct ReleaseHighlightsPresenter: ViewModifier {
     @Binding var requested: Bool
     let isEligible: Bool
-    let onExplore: (SidebarItem) -> Void
+    let onExplore: (ReleaseHighlightsContent.Destination) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var owner = UUID()
     @State private var host = WindowReference()
@@ -38,7 +38,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @State private var refining = false
     @State private var isPresented = false
     @State private var session: ReleaseHighlightsPolicy.Session?
-    @State private var pendingDestination: SidebarItem?
+    @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     private let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
     private let highlights = ReleaseHighlightsContent.current
@@ -110,7 +110,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             self.pendingDestination = nil
             self.isPresented = true
         case .history:
-            self.onExplore(.changelog)
+            self.onExplore(.history)
         }
     }
 
@@ -124,7 +124,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         }
     }
 
-    private func close(_ destination: SidebarItem?) {
+    private func close(_ destination: ReleaseHighlightsContent.Destination?) {
         guard let session = self.session, self.coordinator.beginDismiss(id: session.id) else { return }
         self.pendingDestination = self.canExplore ? destination : nil
         self.isPresented = false

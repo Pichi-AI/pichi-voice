@@ -54,7 +54,7 @@ State the supported platform and installation or update steps.
 
 ## Publication and corrections
 
-Before freezing the source, commit the reviewed public Markdown as `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`, using the full tag in the filename, for example `PichiReleaseNotes-v0.5.0.md`. Use the language anchors and headings in the template and begin each highlights section with a user-visible bullet. Use stable tag URLs for source links that refer to the release itself.
+Before freezing the source, commit the reviewed public Markdown as `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`, using the full tag in the filename, for example `PichiReleaseNotes-v0.5.0.md`. Use the language anchors and headings in the template and write each highlight as a bullet with a short bold title and a description. A short introduction above the bullets supplies the sheet subtitle. Use stable tag URLs for source links that refer to the release itself.
 
 The signed app reads the matching file offline for its [post-update window](../whats-new.md). The release helper compares the copy in the app with the pinned source before packaging, creates the GitHub draft with that body, and checks the body again before publication. If an editor changes the draft, review the difference. Restore the reviewed body to the draft or prepare a new candidate with the revised text.
 

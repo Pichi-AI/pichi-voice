@@ -588,7 +588,17 @@ struct ContentView: View {
                 isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
                     !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
                     !self.asr.showError && !self.showRestartPrompt,
-                onExplore: self.navigateToApp
+                onExplore: { destination in
+                    switch destination {
+                    case .history: self.navigateToApp(.changelog)
+                    case .meetingSettings: self.openSettings(.fluidMeet)
+                    case .privacy: self.openSettings(.dataAndDiagnostics)
+                    case .releasePage:
+                        if let tag = ReleaseHighlightsContent.current?.tag {
+                            NSWorkspace.shared.open(AppBrand.repositoryURL.appending(path: "releases/tag").appending(path: tag))
+                        }
+                    }
+                }
             ))
             .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(

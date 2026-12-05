@@ -270,8 +270,11 @@ class Release:
         slug = re.sub(r"[^a-zA-Z0-9]+", "-", self.tag.removeprefix("v"))
         for language, heading, title in (("en", "English", "What's new"), ("ru", "Русский", "Что нового")):
             anchor = f"release-{slug}-{language}"
-            section = rf'^<a name="{re.escape(anchor)}"></a>\s*\n## {heading}\s*\n### {re.escape(title)}[ \t]*\n\s*[-*] \S'
-            require(re.search(section, notes, re.MULTILINE), f"Missing {language} highlights for {self.tag} in {path}")
+            section = rf'^<a name="{re.escape(anchor)}"></a>\s*\n## {heading}\s*\n### {re.escape(title)}[ \t]*\n'
+            match = re.search(section, notes, re.MULTILINE)
+            require(match, f"Missing {language} highlights for {self.tag} in {path}")
+            highlights = re.split(r"^(?:#|---|<)", notes[match.end():], maxsplit=1, flags=re.MULTILINE)[0]
+            require(re.search(r"^[-*] \S", highlights, re.MULTILINE), f"Missing {language} highlights for {self.tag} in {path}")
         return notes
 
     def app(self, app):

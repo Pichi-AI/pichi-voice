@@ -3,12 +3,12 @@ import SwiftUI
 struct ReleaseHighlightsView: View {
     let canExplore: Bool
     let content: ReleaseHighlightsContent
-    let onClose: (SidebarItem?) -> Void
+    let onClose: (ReleaseHighlightsContent.Destination?) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 28) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(AppBrand.format("FLUIDVOICE %@", self.content.displayVersion))
@@ -19,6 +19,11 @@ struct ReleaseHighlightsView: View {
                         .font(.fluidSystem(size: 30, weight: .semibold, role: .title))
                         .foregroundStyle(self.theme.palette.primaryText)
                         .accessibilityAddTraits(.isHeader)
+                    if let subtitle = self.content.subtitle(for: self.locale) {
+                        Text(subtitle)
+                            .font(self.theme.typography.body)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                    }
                 }
                 Spacer()
                 Button { self.onClose(nil) } label: {
@@ -28,32 +33,55 @@ struct ReleaseHighlightsView: View {
                 .accessibilityLabel(AppLocalization.text("Close what’s new"))
                 .help(AppLocalization.text("Close (Esc)"))
             }
-
-            ViewThatFits(in: .vertical) {
-                self.notes.fixedSize(horizontal: false, vertical: true)
-                ScrollView { self.notes }
+            HStack(alignment: .top, spacing: 18) {
+                ForEach(self.content.features(for: self.locale)) { feature in
+                    self.feature(feature)
+                }
             }
-            .frame(maxHeight: 330)
-
-            FluidGlassControlGroup {
-                Button(AppLocalization.text("Change logs"), systemImage: "doc.text.magnifyingglass") { self.onClose(.changelog) }
-                    .fluidGlassAction(prominent: true)
-                    .disabled(!self.canExplore)
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            Text(AppLocalization.text("Always here in Help → What’s new."))
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.tertiaryText)
+                .frame(maxWidth: .infinity)
         }
         .padding(30)
-        .frame(width: 660)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 800)
         .background(self.theme.palette.contentBackground)
         .onExitCommand { self.onClose(nil) }
     }
 
-    private var notes: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            ForEach(Array(self.content.notes(for: self.locale).enumerated()), id: \.offset) { _, block in
-                ChangelogNoteBlock(block: block, theme: self.theme)
+    private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ReleaseFeaturePreview(kind: feature.preview, version: self.content.displayVersion)
+                .frame(height: 156)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+                .padding(.bottom, 20)
+            Text(AppLocalization.text(feature.eyebrow))
+                .font(.fluidSystem(size: 9, weight: .semibold))
+                .tracking(1)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .padding(.bottom, 8)
+            Text(feature.title)
+                .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
+                .foregroundStyle(self.theme.palette.primaryText)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 10)
+            Text(feature.detail)
+                .font(self.theme.typography.bodySmall)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 68, alignment: .topLeading)
+            Spacer(minLength: 18)
+            FluidGlassControlGroup {
+                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right") { self.onClose(feature.destination) }
+                    .fluidGlassAction(prominent: true)
+                    .disabled(!self.canExplore)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 }

@@ -2,7 +2,21 @@ import Foundation
 
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
+    enum Destination { case releasePage, history, meetingSettings, privacy }
+    enum Preview { case updates, history, meeting, privacy }
+
+    struct Feature: Identifiable {
+        let id: Int
+        let preview: Preview
+        let eyebrow: String
+        let title: AttributedString
+        let detail: AttributedString
+        let action: String
+        let destination: Destination
+    }
+
     let displayVersion: String
+    let tag: String
     private let english: [ChangelogNote]
     private let russian: [ChangelogNote]
 
@@ -18,20 +32,53 @@ nonisolated struct ReleaseHighlightsContent {
               identity.build.map({ $0 == info["CFBundleVersion"] as? String }) ?? true,
               let url = bundle.url(forResource: "PichiReleaseNotes-\(tag)", withExtension: "md"),
               let markdown = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        return Self(markdown: markdown, displayVersion: UpdateReleaseSelection.displayVersion(version: version, tag: tag))
+        return Self(markdown: markdown, displayVersion: UpdateReleaseSelection.displayVersion(version: version, tag: tag), tag: tag)
     }
 
-    init?(markdown: String, displayVersion: String) {
+    init?(markdown: String, displayVersion: String, tag: String? = nil) {
+        self.tag = tag ?? "v\(displayVersion)"
         self.displayVersion = displayVersion
         let blocks = ChangelogNote.make(from: markdown, releaseTitle: "", version: "")
         // These headings belong to the bilingual public Markdown format in release-notes.md.
         self.english = Self.subsection(in: blocks, language: "English", heading: "What's new")
         self.russian = Self.subsection(in: blocks, language: "Русский", heading: "Что нового")
-        guard !self.english.isEmpty, !self.russian.isEmpty else { return nil }
+        guard self.english.contains(where: { $0.kind == .bullet }), self.russian.contains(where: { $0.kind == .bullet }) else { return nil }
     }
 
     func notes(for locale: Locale) -> [ChangelogNote] {
         locale.language.languageCode == .russian ? self.russian : self.english
+    }
+
+    func subtitle(for locale: Locale) -> AttributedString? {
+        let first = self.notes(for: locale).first
+        return first?.kind == .paragraph ? first?.text : nil
+    }
+
+    func features(for locale: Locale) -> [Feature] {
+        let bullets = self.notes(for: locale).filter { $0.kind == .bullet }
+        return bullets.prefix(3).enumerated().map { index, bullet in
+            let style = self.presentation(for: index)
+            var title = AttributedString(AppLocalization.text(style.eyebrow, locale: locale))
+            var detail = bullet.text
+            if let lead = detail.runs.first, lead.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+                title = AttributedString(String(detail[lead.range].characters))
+                let remainder = detail[lead.range.upperBound...]
+                detail = remainder.characters.firstIndex(where: { !$0.isWhitespace }).map { AttributedString(remainder[$0...]) } ?? AttributedString()
+            }
+            return Feature(id: index, preview: style.preview, eyebrow: style.eyebrow, title: title, detail: detail,
+                           action: style.action, destination: style.destination)
+        }
+    }
+
+    // Release-specific illustrations and actions follow FluidVoice’s editorial card contract.
+    // The actual user-facing changes always come from this tag’s public Markdown.
+    private func presentation(for index: Int) -> (preview: Preview, eyebrow: String, action: String, destination: Destination) {
+        switch (self.tag, index) {
+        case ("v0.5.0", 0): (.meeting, "Automation & storage", "Open settings", .meetingSettings)
+        case ("v0.5.0", 1): (.privacy, "Privacy", "Data & Diagnostics", .privacy)
+        case ("v0.5.1", 1): (.history, "Change logs", "Change logs", .history)
+        default: (.updates, "Updates", "Open this release on GitHub", .releasePage)
+        }
     }
 
     private static func subsection(in blocks: [ChangelogNote], language: String, heading: String) -> [ChangelogNote] {

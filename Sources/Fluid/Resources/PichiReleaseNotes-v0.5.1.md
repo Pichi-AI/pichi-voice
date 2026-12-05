@@ -6,6 +6,8 @@
 
 ### What's new
 
+See what changed on your Mac and browse earlier releases in either language.
+
 - **Highlights for your version.** After an update, each card shows a change from the version you installed. Reopen What’s New from Help to read the cards offline in your interface language.
 - **Easier-to-read release history.** Headings, lists and dividers now display correctly. Choose English or Русский at the top of a release to jump to that language.
 
@@ -20,6 +22,8 @@ For Macs with Apple silicon and macOS 15 or later. Check for updates in Pichi Vo
 ## Русский
 
 ### Что нового
+
+Узнайте, что изменилось после обновления, и перечитайте прошлые выпуски на русском или английском.
 
 - **Карточки вашей версии.** После обновления каждая карточка рассказывает об одном изменении в установленной версии. Их можно перечитать на языке интерфейса через «Справка» → «Что нового», даже без интернета.
 - **Удобнее читать историю изменений.** Заголовки, списки и разделители теперь отображаются правильно. Нажмите English или Русский в начале описания релиза, чтобы перейти к нужному языку.
