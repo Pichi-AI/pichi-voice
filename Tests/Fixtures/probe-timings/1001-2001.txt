@@ -1,0 +1,39 @@
+2026-12-03T10:00:01.000Z Verify L1 (probes-1 part): requested
+2026-12-03T10:00:02.000Z ##[group]Run for receipt in .build/verify/*/receipt.json; do
+2026-12-03T10:00:03.000Z ##[endgroup]
+2026-12-03T10:00:04.000Z {
+2026-12-03T10:00:04.010Z   "version": 1,
+2026-12-03T10:00:04.020Z   "layer": "L1",
+2026-12-03T10:00:04.030Z   "reason": "requested",
+2026-12-03T10:00:04.040Z   "revision": "0f8e7c110ae78a7a648691b45b72e854d5b27d21",
+2026-12-03T10:00:04.050Z   "workingTree": "clean",
+2026-12-03T10:00:04.060Z   "part": "probes-1",
+2026-12-03T10:00:04.070Z   "startedAt": "2026-12-03T10:00:00Z",
+2026-12-03T10:00:04.080Z   "result": "passed",
+2026-12-03T10:00:04.090Z   "seconds": 115.0,
+2026-12-03T10:00:04.100Z   "stepLimitSeconds": 5400,
+2026-12-03T10:00:04.110Z   "steps": [
+2026-12-03T10:00:04.120Z     {
+2026-12-03T10:00:04.130Z       "name": "probes",
+2026-12-03T10:00:04.140Z       "status": "passed",
+2026-12-03T10:00:04.150Z       "exitCode": 0,
+2026-12-03T10:00:04.160Z       "seconds": 115.0
+2026-12-03T10:00:04.170Z     }
+2026-12-03T10:00:04.180Z   ],
+2026-12-03T10:00:04.190Z   "quarantined": [
+2026-12-03T10:00:04.200Z     "probe:private_ai_idle_unloader"
+2026-12-03T10:00:04.210Z   ],
+2026-12-03T10:00:04.220Z   "probesSelected": [
+2026-12-03T10:00:04.230Z     "account_session",
+2026-12-03T10:00:04.240Z     "admitted_history_writes",
+2026-12-03T10:00:04.250Z     "command_cancellation",
+2026-12-03T10:00:04.260Z     "publication_outbox"
+2026-12-03T10:00:04.270Z   ],
+2026-12-03T10:00:04.280Z   "probeSeconds": {
+2026-12-03T10:00:04.290Z     "account_session": 12.0,
+2026-12-03T10:00:04.300Z     "admitted_history_writes": 20.0,
+2026-12-03T10:00:04.310Z     "command_cancellation": 8.0,
+2026-12-03T10:00:04.320Z     "publication_outbox": 190.0
+2026-12-03T10:00:04.330Z   }
+2026-12-03T10:00:04.340Z }
+2026-12-03T10:00:09.000Z --- files git reports as changed or untracked in the gate worktree
