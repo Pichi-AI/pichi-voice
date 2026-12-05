@@ -109,10 +109,20 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
-    func testPressingTheReleaseHistoryActionUsesTheSheetNavigationCallbackOnlyWhenEligible() async throws {
-        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.0"))
+    func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))
+        let cards = content.features(for: Locale(identifier: "en"))
+        XCTAssertEqual(cards.map(\.destination), [.releasePage, .history])
+        XCTAssertEqual(String(cards[0].title.characters), "Call audio.")
+        XCTAssertEqual(String(cards[0].detail.characters), "Calls respect mute.")
+        XCTAssertEqual(cards[1].detail.runs.compactMap(\.link).first?.absoluteString, "https://example.com/privacy")
+    }
+
+    func testLeftAndRightCardActionsOnlyNavigateWhenEligible() async throws {
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
-            var destinations: [SidebarItem?] = []
+            var destinations: [ReleaseHighlightsContent.Destination?] = []
             let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
                 .appTheme(.light)
             let host = NSHostingView(rootView: view)
@@ -122,23 +132,26 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             window.makeKeyAndOrderFront(nil)
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
-            // Leading action in the footer above the 30 pt sheet inset.
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(
-                    with: type,
-                    location: NSPoint(x: 90, y: 42),
-                    modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber,
-                    context: nil,
-                    eventNumber: 1,
-                    clickCount: 1,
-                    pressure: 1
-                ))
-                window.sendEvent(event)
-                await Task.yield()
+            XCTAssertEqual(host.fittingSize.width, 800, accuracy: 1)
+            // Both upstream card columns align their buttons immediately above the Help footer.
+            for x in [80.0, 455.0] {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try XCTUnwrap(NSEvent.mouseEvent(
+                        with: type,
+                        location: NSPoint(x: x, y: 85),
+                        modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber,
+                        context: nil,
+                        eventNumber: 1,
+                        clickCount: 1,
+                        pressure: 1
+                    ))
+                    window.sendEvent(event)
+                    await Task.yield()
+                }
             }
-            XCTAssertEqual(destinations, eligible ? [.changelog] : [])
+            XCTAssertEqual(destinations, eligible ? [.releasePage, .history] : [])
         }
     }
 }
