@@ -11,24 +11,35 @@ struct ReleaseFeaturePreview: View {
         Group {
             switch self.kind {
             case .updates:
-                VStack(alignment: .leading, spacing: 12) {
-                    Label(AppLocalization.text("What’s new"), systemImage: "sparkles")
-                        .font(self.theme.typography.bodySmallStrong)
-                    HStack(spacing: 8) {
-                        self.tile("macwindow", label: "What’s new")
-                        self.tile("doc.text.magnifyingglass", label: "Change logs")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(AppLocalization.text("Help", locale: self.locale), systemImage: "questionmark.circle")
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
                     }
+                    .font(self.theme.typography.bodySmallStrong)
+                    Divider()
+                    Label(AppLocalization.text("Documentation", locale: self.locale), systemImage: "book")
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                    Label(AppLocalization.text("What’s new", locale: self.locale), systemImage: "gift")
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
                 }
+                .font(self.theme.typography.captionStrong)
             case .history:
-                VStack(alignment: .leading, spacing: 12) {
-                    Label(AppLocalization.text("Change logs"), systemImage: "doc.text.magnifyingglass")
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(AppBrand.format("FLUIDVOICE %@", "0.5.0"))
                         .font(self.theme.typography.bodySmallStrong)
                     Text(verbatim: "English · Русский")
                         .font(self.theme.typography.captionStrong)
                         .foregroundStyle(self.theme.palette.accentText)
                     Divider()
-                    Text(AppLocalization.text("Release Notes"))
-                        .font(self.theme.typography.caption)
+                    ForEach(["Microphone mute in calls", "Installation reporting"], id: \.self) { item in
+                        Text(verbatim: "•  " + AppLocalization.text(item, locale: self.locale))
+                            .font(self.theme.typography.caption)
+                    }
                 }
             case .meeting:
                 VStack(alignment: .leading, spacing: 10) {
@@ -53,16 +64,6 @@ struct ReleaseFeaturePreview: View {
         .foregroundStyle(self.theme.palette.primaryText)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func tile(_ symbol: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Image(systemName: symbol).foregroundStyle(self.theme.palette.accentText)
-            Text(AppLocalization.text(label)).font(self.theme.typography.captionStrong)
-        }
-        .padding(9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 7))
     }
 
     private func model(_ name: String, symbol: String) -> some View {

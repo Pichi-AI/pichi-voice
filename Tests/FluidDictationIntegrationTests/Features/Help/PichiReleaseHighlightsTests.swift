@@ -113,13 +113,13 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))
         let cards = content.features(for: Locale(identifier: "en"))
-        XCTAssertEqual(cards.map(\.destination), [.releasePage, .history])
-        XCTAssertEqual(String(cards[0].title.characters), "Call audio.")
+        XCTAssertEqual(cards.map(\.destination), [nil, .history])
+        XCTAssertEqual(String(cards[0].title.characters), "Call audio")
         XCTAssertEqual(String(cards[0].detail.characters), "Calls respect mute.")
         XCTAssertEqual(cards[1].detail.runs.compactMap(\.link).first?.absoluteString, "https://example.com/privacy")
     }
 
-    func testLeftAndRightCardActionsOnlyNavigateWhenEligible() async throws {
+    func testOnlyHistoryCardNavigatesWhenEligible() async throws {
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
             var destinations: [ReleaseHighlightsContent.Destination?] = []
@@ -133,7 +133,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(host.fittingSize.width, 800, accuracy: 1)
-            // Both upstream card columns align their buttons immediately above the Help footer.
+            // The left card explains how to reopen the sheet. Only the right column has an action.
             for x in [80.0, 455.0] {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     let event = try XCTUnwrap(NSEvent.mouseEvent(
@@ -151,7 +151,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
                     await Task.yield()
                 }
             }
-            XCTAssertEqual(destinations, eligible ? [.releasePage, .history] : [])
+            XCTAssertEqual(destinations, eligible ? [.history] : [])
         }
     }
 }

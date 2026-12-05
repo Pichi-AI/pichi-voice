@@ -5852,7 +5852,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Всегда доступно в меню «Справка» → «Что нового»."
+            "value": "Чтобы вернуться к карточкам, откройте «Помощь» → «Что нового»."
           }
         }
       }
@@ -26401,6 +26401,23 @@
         }
       }
     },
+    "Installation reporting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installation reporting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные об установке"
+          }
+        }
+      }
+    },
     "Installed model ID": {
       "extractionState": "manual",
       "localizations": {
@@ -31507,6 +31524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Уровень сигнала микрофона"
+          }
+        }
+      }
+    },
+    "Microphone mute in calls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone mute in calls"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Микрофон в звонках"
           }
         }
       }
@@ -36900,6 +36934,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открытый вопрос"
+          }
+        }
+      }
+    },
+    "Open release history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open release history"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть историю"
           }
         }
       }

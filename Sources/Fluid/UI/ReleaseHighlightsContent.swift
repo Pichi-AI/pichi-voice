@@ -12,7 +12,7 @@ nonisolated struct ReleaseHighlightsContent {
         let title: AttributedString
         let detail: AttributedString
         let action: String
-        let destination: Destination
+        let destination: Destination?
     }
 
     let displayVersion: String
@@ -61,22 +61,31 @@ nonisolated struct ReleaseHighlightsContent {
             var title = AttributedString(AppLocalization.text(style.eyebrow, locale: locale))
             var detail = bullet.text
             if let lead = detail.runs.first, lead.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
-                title = AttributedString(String(detail[lead.range].characters))
+                let heading = String(detail[lead.range].characters)
+                title = AttributedString(heading.last == "." ? String(heading.dropLast()) : heading)
                 let remainder = detail[lead.range.upperBound...]
                 detail = remainder.characters.firstIndex(where: { !$0.isWhitespace }).map { AttributedString(remainder[$0...]) } ?? AttributedString()
             }
-            return Feature(id: index, preview: style.preview, eyebrow: style.eyebrow, title: title, detail: detail,
-                           action: style.action, destination: style.destination)
+            return Feature(
+                id: index,
+                preview: style.preview,
+                eyebrow: style.eyebrow,
+                title: title,
+                detail: detail,
+                action: style.action,
+                destination: style.destination
+            )
         }
     }
 
     // Release-specific illustrations and actions follow FluidVoice’s editorial card contract.
     // The actual user-facing changes always come from this tag’s public Markdown.
-    private func presentation(for index: Int) -> (preview: Preview, eyebrow: String, action: String, destination: Destination) {
+    private func presentation(for index: Int) -> (preview: Preview, eyebrow: String, action: String, destination: Destination?) {
         switch (self.tag, index) {
         case ("v0.5.0", 0): (.meeting, "Automation & storage", "Open settings", .meetingSettings)
         case ("v0.5.0", 1): (.privacy, "Privacy", "Data & Diagnostics", .privacy)
-        case ("v0.5.1", 1): (.history, "Change logs", "Change logs", .history)
+        case ("v0.5.1", 0): (.updates, "Updates", "", nil)
+        case ("v0.5.1", 1): (.history, "Languages", "Open release history", .history)
         default: (.updates, "Updates", "Open this release on GitHub", .releasePage)
         }
     }

@@ -75,10 +75,12 @@ struct ReleaseHighlightsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 68, alignment: .topLeading)
             Spacer(minLength: 18)
-            FluidGlassControlGroup {
-                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right") { self.onClose(feature.destination) }
-                    .fluidGlassAction(prominent: true)
-                    .disabled(!self.canExplore)
+            if let destination = feature.destination {
+                FluidGlassControlGroup {
+                    Button(AppLocalization.text(feature.action), systemImage: destination == .releasePage ? "arrow.up.right" : "arrow.right") { self.onClose(destination) }
+                        .fluidGlassAction(prominent: true)
+                        .disabled(!self.canExplore)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
