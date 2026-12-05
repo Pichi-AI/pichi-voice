@@ -51,6 +51,7 @@ final class MeetingAgentLocalizationTests: XCTestCase {
     }
 
     func testReleaseNotesSheetControlsHaveRussianTranslations() {
+        XCTAssertEqual(AppLocalization.text("What’s new in this release", language: .russian, bundle: .main), "Что нового в этой версии")
         for key in ["What’s new in this release", "Close what’s new", "Change logs"] {
             let english = AppLocalization.text(key, language: .english, bundle: .main)
             let russian = AppLocalization.text(key, language: .russian, bundle: .main)
