@@ -38,8 +38,8 @@ copy = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                '                        Button { self.copyToClipboard(entry.text) } label: {',
                '                        Menu {')
 explore = snippet('Sources/Fluid/UI/ReleaseHighlightsView.swift',
-                  '                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right")',
-                  '            }\n            .padding(.top, 18)')
+                  '                Button(AppLocalization.text("Change logs"), systemImage: "doc.text.magnifyingglass")',
+                  '            }\n        }')
 toast = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                 '                Text("Copied!")', '                    .padding()\n')
 settings = 'Sources/Fluid/UI/SettingsView.swift'
@@ -120,10 +120,9 @@ Path(sys.argv[1]).write_text('import SwiftUI\n'
     '    private func copyToClipboard(_ text: String) {}\n'
     '    var body: some View {\n' + copy + '\n    }\n}\n'
     'struct ExploreReleaseActionFixture: View {\n'
-    '    private struct Feature { let action = "Explore AI providers"; let destination = 0 }\n'
-    '    private let feature = Feature()\n'
+    '    private enum Destination { case changelog }\n'
     '    private let canExplore = true\n'
-    '    private func onClose(_ destination: Int) {}\n'
+    '    private func onClose(_ destination: Destination) {}\n'
     '    var body: some View {\n' + explore + '\n    }\n}\n')
 with Path(sys.argv[1]).open('a') as output:
     output.write('struct ProductionCommandGlyphFixture: View {\n'

@@ -82,7 +82,7 @@ struct ReleaseHighlightsPolicyTests {
         precondition(updates.finishDismiss(id: recovered.id, eligible: true) == true)
         precondition(updates.request(owner: owner, version: installedVersion, build: "30", eligible: true) == nil)
         let futureVersion = try require(updates.request(owner: owner, version: "1.7.0", build: "31", eligible: true))
-        precondition(updates.finishDismiss(id: futureVersion.id, eligible: true) == true, "A future update must show even when the content release is unchanged")
+        precondition(updates.finishDismiss(id: futureVersion.id, eligible: true) == true, "A future update must be eligible for its own matching notes")
 
         // Durable round-trip uses the same standard UserDefaults array representation as production.
         let suite = "ReleaseHighlightsTests.\(UUID().uuidString)"
@@ -92,47 +92,26 @@ struct ReleaseHighlightsPolicyTests {
         let restored = ReleaseHighlightsPolicy(seenVersions: defaults.stringArray(forKey: ReleaseHighlightsPolicy.seenKey) ?? [])
         precondition(restored.seenVersions == policy.seenVersions)
 
-        let plist = try Data(contentsOf: URL(fileURLWithPath: "Info.plist"))
-        let info = try require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
-        let version = try require(info["CFBundleShortVersionString"] as? String)
-        let catalogData = try Data(contentsOf: URL(fileURLWithPath: "Sources/Fluid/Localization/Localizable.xcstrings"))
-        let catalog = try require(JSONSerialization.jsonObject(with: catalogData) as? [String: Any])
-        let entries = try require(catalog["strings"] as? [String: [String: Any]])
-        for privateAI in [false, true] {
-            let content = ReleaseHighlightsContent.current(hasPrivateAI: privateAI)
-            precondition(!version.isEmpty && !content.release.isEmpty, "The installed version and release label must be present")
-            var automaticPolicy = ReleaseHighlightsPolicy()
-            let automatic = automaticPolicy.request(owner: owner, version: version, eligible: true)
-            precondition(automatic?.version == version && automatic?.manual == false, "The shipped release must be offered automatically before acknowledgment")
-            // Help must replay the shipped notes even after their automatic offer was acknowledged.
-            var shippedVersionPolicy = ReleaseHighlightsPolicy(seenVersions: [version])
-            let manual = shippedVersionPolicy.request(owner: owner, version: version, eligible: true, manual: true)
-            precondition(manual?.version == version && manual?.manual == true, "Help must open the shipped release highlights after acknowledgment")
-            precondition((1...3).contains(content.features.count))
-            precondition(Set(content.features.map(\.id)).count == content.features.count)
-            precondition(content.release == "0.4.0")
-            precondition(content.features.contains { $0.id == "gigaam-coreml" && $0.destination == .voiceEngine })
-            precondition(content.features.allSatisfy { $0.destination != .aiProviders }, "Pichi release notes must not claim the upstream private cleanup runtime is bundled")
-            for feature in content.features {
-                precondition(!feature.title.isEmpty && !feature.detail.isEmpty && !feature.action.isEmpty)
-            }
-            // These fields are trusted interface keys, with no imported brand or user data.
-            let copy = [content.title, content.subtitle] + content.features.flatMap { [$0.eyebrow, $0.title, $0.detail, $0.action] }
-            for key in copy {
-                let entry = try require(entries[key])
-                let localizations = try require(entry["localizations"] as? [String: [String: Any]])
-                for language in ["en", "ru"] {
-                    let localization = try require(localizations[language])
-                    let unit = try require(localization["stringUnit"] as? [String: String])
-                    precondition(unit["state"] == "translated" && unit["value"]?.isEmpty == false, "Every release field needs complete English and Russian copy")
-                }
-            }
-            if !privateAI {
-                let last = try require(content.features.last)
-                precondition(!last.title.contains("Fluid models"))
-            }
+        // Without matching bundled notes automatic launch is quiet and Help opens history
+        // once, preserving deferred requests while recording or another sheet is active.
+        var missing = ReleaseHighlightsPolicy()
+        precondition(missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: true, hasNotes: false) == nil)
+        missing.requestManual(owner: owner)
+        precondition(missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: false, hasNotes: false) == nil)
+        precondition(missing.presentation(owner: other, version: "0.5.0", build: "83", eligible: true, hasNotes: false) == nil)
+        precondition(missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: true, hasNotes: false) == .history)
+        precondition(missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: true, hasNotes: false) == nil)
+        precondition(missing.seenVersions.isEmpty && missing.session == nil)
+        guard case let .notes(shipped)? = missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: true, hasNotes: true) else {
+            throw TestFailure.missingValue
         }
-        print("PASS: version ledger, persistence, multiple owners, rapid dismissal, interruption/retry, stale callbacks, bounded history, shipped automatic/manual requests, and complete English/Russian release content")
+        precondition(!shipped.manual && missing.finishDismiss(id: shipped.id, eligible: true) == true)
+        missing.requestManual(owner: owner)
+        guard case let .notes(reopened)? = missing.presentation(owner: owner, version: "0.5.0", build: "83", eligible: true, hasNotes: true) else {
+            throw TestFailure.missingValue
+        }
+        precondition(reopened.manual && missing.finishDismiss(id: reopened.id, eligible: true) == true)
+        print("PASS: release notes presentation, acknowledgement and manual history fallback")
     }
 
     private static func require<T>(_ value: T?) throws -> T {

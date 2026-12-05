@@ -38,10 +38,22 @@ struct ReleaseHighlightsPolicy {
         self.manualRequests.insert(owner)
     }
 
+    enum Presentation: Equatable {
+        case notes(Session)
+        case history
+    }
+
+    mutating func presentation(owner: UUID, version: String, build: String, eligible: Bool, hasNotes: Bool) -> Presentation? {
+        if hasNotes {
+            return self.request(owner: owner, version: version, build: build, eligible: eligible).map(Presentation.notes)
+        }
+        // A manual Help request still reaches release history, once the window is eligible.
+        guard eligible, self.session == nil, self.manualRequests.remove(owner) != nil else { return nil }
+        return .history
+    }
+
     mutating func request(owner: UUID, version: String, build: String = "", eligible: Bool, manual: Bool = false) -> Session? {
         if manual { self.requestManual(owner: owner) }
-        // Content may describe an earlier release. Every newly installed version/build
-        // still gets a presentation, without interrupting an ineligible activity.
         guard eligible, self.session == nil, !version.isEmpty,
               self.manualRequests.contains(owner) || !self.seenVersions.contains(Self.updateID(version: version, build: build)) else { return nil }
         let session = Session(owner: owner, version: version, build: build, manual: self.manualRequests.contains(owner))

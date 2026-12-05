@@ -7,8 +7,8 @@ private final class ReleaseHighlightsCoordinator {
     static let shared = ReleaseHighlightsCoordinator()
     private var policy = ReleaseHighlightsPolicy(seenVersions: UserDefaults.standard.stringArray(forKey: ReleaseHighlightsPolicy.seenKey) ?? [])
 
-    func request(owner: UUID, version: String, build: String, eligible: Bool, manual: Bool) -> ReleaseHighlightsPolicy.Session? {
-        self.policy.request(owner: owner, version: version, build: build, eligible: eligible, manual: manual)
+    func presentation(owner: UUID, version: String, build: String, eligible: Bool, hasNotes: Bool) -> ReleaseHighlightsPolicy.Presentation? {
+        self.policy.presentation(owner: owner, version: version, build: build, eligible: eligible, hasNotes: hasNotes)
     }
 
     func requestManual(owner: UUID) { self.policy.requestManual(owner: owner) }
@@ -38,10 +38,10 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @State private var refining = false
     @State private var isPresented = false
     @State private var session: ReleaseHighlightsPolicy.Session?
-    @State private var pendingDestination: ReleaseHighlightsContent.Destination?
+    @State private var pendingDestination: SidebarItem?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     private let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-    private let highlights = ReleaseHighlightsContent.current(hasPrivateAI: PrivateAIProviderFeature.shared.isAvailable)
+    private let highlights = ReleaseHighlightsContent.current
     private let coordinator = ReleaseHighlightsCoordinator.shared
 
     private final class WindowReference {
@@ -60,7 +60,9 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                 self.presentIfNeeded()
             })
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
-                ReleaseHighlightsView(canExplore: self.canExplore, version: self.version, content: self.highlights, onClose: self.close)
+                if let highlights {
+                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, onClose: self.close)
+                }
             }
             .onAppear { self.visible = true; self.presentIfNeeded() }
             .onDisappear {
@@ -92,19 +94,24 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             }
     }
 
-    private func presentIfNeeded(manual: Bool = false) {
+    private func presentIfNeeded() {
         guard self.visible, self.session == nil, let window = self.host.window,
               window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive else { return }
-        guard let session = self.coordinator.request(
+        guard let presentation = self.coordinator.presentation(
             owner: self.owner,
             version: self.version,
             build: self.build,
             eligible: self.canExplore,
-            manual: manual
+            hasNotes: self.highlights != nil
         ) else { return }
-        self.session = session
-        self.pendingDestination = nil
-        self.isPresented = true
+        switch presentation {
+        case let .notes(session):
+            self.session = session
+            self.pendingDestination = nil
+            self.isPresented = true
+        case .history:
+            self.onExplore(.changelog)
+        }
     }
 
     private func eligibilityChanged() {
@@ -117,7 +124,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         }
     }
 
-    private func close(_ destination: ReleaseHighlightsContent.Destination?) {
+    private func close(_ destination: SidebarItem?) {
         guard let session = self.session, self.coordinator.beginDismiss(id: session.id) else { return }
         self.pendingDestination = self.canExplore ? destination : nil
         self.isPresented = false
@@ -130,12 +137,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         self.session = nil
         self.pendingDestination = nil
         if result == true, self.canExplore, self.visible, let destination {
-            switch destination {
-            case .meetings: self.onExplore(.meetingTranscription)
-            case .dashboard: self.onExplore(.welcome)
-            case .aiProviders: self.onExplore(.aiEnhancements)
-            case .voiceEngine: self.onExplore(.voiceEngine)
-            }
+            self.onExplore(destination)
         } else if result == false {
             self.presentIfNeeded()
         }

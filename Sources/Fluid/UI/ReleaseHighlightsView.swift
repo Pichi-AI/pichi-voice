@@ -2,26 +2,23 @@ import SwiftUI
 
 struct ReleaseHighlightsView: View {
     let canExplore: Bool
-    let version: String
     let content: ReleaseHighlightsContent
-    let onClose: (ReleaseHighlightsContent.Destination?) -> Void
+    let onClose: (SidebarItem?) -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 24) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(AppBrand.format("FLUIDVOICE %@", self.version))
+                    Text(AppBrand.format("FLUIDVOICE %@", self.content.displayVersion))
                         .font(self.theme.typography.captionStrong)
                         .tracking(2)
                         .foregroundStyle(self.theme.palette.secondaryText)
-                    Text(AppLocalization.text(self.content.title))
+                    Text("What’s new in this release")
                         .font(.fluidSystem(size: 30, weight: .semibold, role: .title))
                         .foregroundStyle(self.theme.palette.primaryText)
                         .accessibilityAddTraits(.isHeader)
-                    Text(AppLocalization.text(self.content.subtitle))
-                        .font(self.theme.typography.body)
-                        .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 Spacer()
                 Button { self.onClose(nil) } label: {
@@ -31,60 +28,32 @@ struct ReleaseHighlightsView: View {
                 .accessibilityLabel(AppLocalization.text("Close what’s new"))
                 .help(AppLocalization.text("Close (Esc)"))
             }
-            HStack(alignment: .top, spacing: 18) {
-                ForEach(self.content.features) { feature in
-                    self.feature(feature)
-                }
+
+            ViewThatFits(in: .vertical) {
+                self.notes.fixedSize(horizontal: false, vertical: true)
+                ScrollView { self.notes }
             }
-            if let notice = self.content.officialSiteNotice {
-                Text(.init(AppLocalization.text(notice)))
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: 330)
+
+            FluidGlassControlGroup {
+                Button(AppLocalization.text("Change logs"), systemImage: "doc.text.magnifyingglass") { self.onClose(.changelog) }
+                    .fluidGlassAction(prominent: true)
+                    .disabled(!self.canExplore)
             }
-            Text(AppLocalization.text("Always here in Help → What’s new."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
-                .frame(maxWidth: .infinity)
         }
         .padding(30)
-        .frame(width: 800)
+        .frame(width: 660)
+        .fixedSize(horizontal: false, vertical: true)
         .background(self.theme.palette.contentBackground)
         .onExitCommand { self.onClose(nil) }
     }
 
-    private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ReleaseFeaturePreview(kind: feature.preview)
-                .frame(height: 156)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-                .padding(.bottom, 20)
-            Text(AppLocalization.text(feature.eyebrow))
-                .font(.fluidSystem(size: 9, weight: .semibold))
-                .tracking(1)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.bottom, 8)
-            Text(AppLocalization.text(feature.title))
-                .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
-                .foregroundStyle(self.theme.palette.primaryText)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 10)
-            Text(AppLocalization.text(feature.detail))
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 68, alignment: .topLeading)
-            FluidGlassControlGroup {
-                Button(AppLocalization.text(feature.action), systemImage: "arrow.up.right") { self.onClose(feature.destination) }
-                    .fluidGlassAction(prominent: true)
-                    .disabled(!self.canExplore)
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            ForEach(Array(self.content.notes(for: self.locale).enumerated()), id: \.offset) { _, block in
+                ChangelogNoteBlock(block: block, theme: self.theme)
             }
-            .padding(.top, 18)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
     }
 }
