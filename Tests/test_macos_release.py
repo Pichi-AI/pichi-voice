@@ -633,7 +633,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_reviewed_notes_require_both_translations_for_this_tag(self):
         for invalid in (self.notes.replace("0-1-0", "0-0-9"), self.notes.replace("Что нового", "Установка"),
-                        self.notes.replace("- New feature.", "")):
+                        self.notes.replace("## Русский", "## English"), self.notes.replace("- New feature.", "")):
             with self.subTest(invalid=invalid):
                 self.bundled_notes.write_text(invalid)
                 with patch.object(self.release.source, "git", return_value=invalid.encode()), self.assertRaisesRegex(m.ReleaseError, "highlights"):
@@ -649,6 +649,8 @@ class ReleaseTests(unittest.TestCase):
         args.tag = "v0.1.0+71-public.1"
         legacy = m.Release(args, self.boundaries)
         legacy.app(self.app)
+        with patch.object(legacy.source, "git", return_value=b"notes"), self.assertRaisesRegex(m.ReleaseError, "AppReleaseTag"):
+            legacy.reviewed_notes()
         self.info["AppReleaseTag"] = args.tag
         self.save_info()
         legacy.app(self.app)

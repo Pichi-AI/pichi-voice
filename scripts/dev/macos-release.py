@@ -259,7 +259,10 @@ class Release:
         path = f"Sources/Fluid/Resources/{name}"
         require(self.source.git("ls-tree", self.args.source, "--", path), f"Missing reviewed release notes: {path}")
         data = self.source.git("show", f"{self.args.source}:{path}")
-        bundled = Path(self.args.app) / "Contents/Resources" / name
+        contents = Path(self.args.app) / "Contents"
+        info = plistlib.loads((contents / "Info.plist").read_bytes())
+        require(info.get("AppReleaseTag") == self.tag, "Sign new release candidates with the exact AppReleaseTag")
+        bundled = contents / "Resources" / name
         require(bundled.is_file() and not bundled.is_symlink() and bundled.read_bytes() == data,
                 f"Frozen application must contain the reviewed {name}")
         notes = data.decode("utf-8")
