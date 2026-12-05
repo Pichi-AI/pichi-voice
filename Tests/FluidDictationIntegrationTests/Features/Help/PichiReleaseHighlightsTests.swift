@@ -69,8 +69,13 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(russian.map { String($0.text.characters) }, ["Звонки учитывают отключение микрофона.", "Прочтите заметки."])
         XCTAssertTrue(english[0].text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
         XCTAssertEqual(russian[1].text.runs.compactMap(\.link).map(\.absoluteString), ["https://example.com/privacy"])
+        #if DEBUG
         XCTAssertEqual(notes(nil)?.displayVersion, "0.5.0")
         XCTAssertEqual(notes("")?.displayVersion, "0.5.0")
+        #else
+        XCTAssertNil(notes(nil))
+        XCTAssertNil(notes(""))
+        #endif
         let beta = try XCTUnwrap(notes("v0.5.0-beta.1"))
         XCTAssertEqual(beta.displayVersion, "0.5.0-beta.1")
         XCTAssertEqual(String(try XCTUnwrap(beta.notes(for: .init(identifier: "en")).first).text.characters), "v0.5.0-beta.1 respects mute.")
