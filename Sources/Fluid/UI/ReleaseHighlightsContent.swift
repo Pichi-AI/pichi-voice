@@ -10,8 +10,10 @@ nonisolated struct ReleaseHighlightsContent {
 
     static func load(info: [String: Any], bundle: Bundle) -> Self? {
         guard let version = info["CFBundleShortVersionString"] as? String,
-              let stampedTag = (info["AppReleaseTag"] ?? "") as? String else { return nil }
-        let tag = stampedTag.isEmpty ? "v\(version)" : stampedTag
+              var tag = (info["AppReleaseTag"] ?? "") as? String else { return nil }
+        #if DEBUG
+        if tag.isEmpty { tag = "v\(version)" }
+        #endif
         guard let identity = UpdateReleaseSelection.pichiVersion(tag), identity.version == version,
               identity.build.map({ $0 == info["CFBundleVersion"] as? String }) ?? true,
               let url = bundle.url(forResource: "PichiReleaseNotes-\(tag)", withExtension: "md"),
