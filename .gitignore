@@ -231,6 +231,7 @@ builds/
 
 # Internal Markdown plans and reports stay local by default
 *.md
+!/Sources/Fluid/Resources/PichiReleaseNotes-v*.md
 !README.md
 !README.ru.md
 !SUPPORT.md

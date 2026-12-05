@@ -254,6 +254,23 @@ class Release:
         self.source_name = self.prefix + ".tar.gz"
         self.names = [self.dmg_name, self.source_name]
 
+    def reviewed_notes(self):
+        name = f"PichiReleaseNotes-{self.tag}.md"
+        path = f"Sources/Fluid/Resources/{name}"
+        require(self.source.git("ls-tree", self.args.source, "--", path), f"Missing reviewed release notes: {path}")
+        data = self.source.git("show", f"{self.args.source}:{path}")
+        bundled = Path(self.args.app) / "Contents/Resources" / name
+        require(bundled.is_file() and not bundled.is_symlink() and bundled.read_bytes() == data,
+                f"Frozen application must contain the reviewed {name}")
+        notes = data.decode("utf-8")
+        # The same bilingual sections supply the native sheet and the GitHub body.
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", self.tag.removeprefix("v"))
+        for language, heading, title in (("en", "English", "What's new"), ("ru", "Русский", "Что нового")):
+            anchor = f"release-{slug}-{language}"
+            section = rf'^<a name="{re.escape(anchor)}"></a>\s*\n## {heading}\s*\n### {re.escape(title)}[ \t]*\n\s*[-*] \S'
+            require(re.search(section, notes, re.MULTILINE), f"Missing {language} highlights for {self.tag} in {path}")
+        return notes
+
     def app(self, app):
         spec = importlib.util.spec_from_file_location("pichi_dmg_packaging", Path(__file__).with_name("package-macos-dmg.py"))
         packager = importlib.util.module_from_spec(spec)
@@ -346,6 +363,7 @@ class Release:
 
     def prepare(self):
         self.source.validate()
+        self.reviewed_notes()
         app = Path(self.args.app).absolute()
         frozen = self.app(app)
         output = Path(self.args.output).absolute()
@@ -496,9 +514,11 @@ class GitHub:
         return found
 
     def draft(self, directory, expected):
+        notes = self.release.reviewed_notes()
         self.repository()
         value = self.find()
         require(value is None or value["draft"] is True, "Existing public release is immutable")
+        require(value is None or value.get("body") == notes, "Existing draft differs from reviewed release notes")
         if not self.tag(allow_missing=True):
             self.reconcile(lambda: self.api("git/refs", method="POST", body={"ref": "refs/tags/" + self.release.tag, "sha": self.release.args.source}),
                            self.tag, bool)
@@ -506,9 +526,8 @@ class GitHub:
             value = self.reconcile(lambda: self.api("releases", method="POST", body={
                 "tag_name": self.release.tag, "target_commitish": self.release.args.source, "draft": True,
                 "prerelease": False, "name": f"Pichi Voice {self.release.args.version}",
-                "body": "Developer ID signed, notarized macOS app in a drag-install DMG. "
-                        "Corresponding source and license notices are included. See SHA256SUMS and release-manifest.json."}),
-                self.find, lambda result: result is not None and result["draft"] is True)
+                "body": notes}),
+                self.find, lambda result: result is not None and result["draft"] is True and result.get("body") == notes)
         found = self.assets(value, expected, complete=False)
         for name in expected:
             if name in found:
@@ -568,6 +587,7 @@ class GitHub:
                                    read, lambda value: value is None)
 
     def publish_locked(self, directory, expected):
+        notes = self.release.reviewed_notes()
         self.tag()
         value = self.find()
         require(value is not None and value["draft"] is True, "Publish requires an existing draft; public releases are immutable")
@@ -576,9 +596,11 @@ class GitHub:
         self.tag()
         current = self.find()
         require(current and current["id"] == value["id"] and current["draft"], "Draft changed before publication")
+        require(current.get("body") == notes, "Draft differs from the release notes in the signed application")
         self.require_newer_stable_release()
         self.reconcile(lambda: self.api(f"releases/{value['id']}", method="PATCH", body={"draft": False, "make_latest": "true"}),
-                       self.find, lambda result: result is not None and result["id"] == value["id"] and result["draft"] is False)
+                       self.find, lambda result: result is not None and result["id"] == value["id"]
+                       and result["draft"] is False and result.get("body") == notes)
         self.verify(expected)
 
     def require_newer_stable_release(self):

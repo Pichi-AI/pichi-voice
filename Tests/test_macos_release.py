@@ -194,6 +194,15 @@ class ReleaseTests(unittest.TestCase):
         (self.repo / "program").chmod(0o755)
         (self.repo / "link").symlink_to("program")
         (self.repo / "русский.txt").write_text("Synthetic Cyrillic path\n")
+        self.notes_name = "PichiReleaseNotes-v0.1.0.md"
+        self.notes = (
+            '[English](#release-0-1-0-en) · [Русский](#release-0-1-0-ru)\n\n'
+            '<a name="release-0-1-0-en"></a>\n\n## English\n\n### What\'s new\n\n- New feature.\n\n'
+            '<a name="release-0-1-0-ru"></a>\n\n## Русский\n\n### Что нового\n\n- Новая функция.\n'
+        )
+        self.notes_path = self.repo / "Sources/Fluid/Resources" / self.notes_name
+        self.notes_path.parent.mkdir(parents=True)
+        self.notes_path.write_text(self.notes, encoding="utf-8")
         # git archive would alter or omit these. The release helper must not.
         (self.repo / ".gitattributes").write_text("LICENSE export-ignore\nprogram export-subst\n")
         (self.repo / ".gitignore").write_text("private/\n")
@@ -205,6 +214,8 @@ class ReleaseTests(unittest.TestCase):
         (self.repo / "private/token").write_text("synthetic ignored sentinel")
         self.app = self.root / "Pichi Voice.app"
         (self.app / "Contents/Resources").mkdir(parents=True)
+        self.bundled_notes = self.app / "Contents/Resources" / self.notes_name
+        self.bundled_notes.write_bytes(self.notes_path.read_bytes())
         (self.app / "Contents/MacOS").mkdir()
         (self.app / "Contents/MacOS/Pichi Voice").write_bytes(b"synthetic executable")
         (self.app / "Contents/MacOS/Pichi Voice").chmod(0o755)
@@ -596,6 +607,39 @@ class ReleaseTests(unittest.TestCase):
         expected = self.prepared()
         self.github.draft(self.output, expected)
         self.assertEqual(self.boundaries.release["name"], "Pichi Voice 0.1.0")
+
+    def test_publish_uses_reviewed_bundled_notes_and_preserves_divergent_draft(self):
+        expected = self.prepared()
+        self.github.draft(self.output, expected)
+        self.assertEqual(self.notes, self.boundaries.release["body"])
+        self.boundaries.release["body"] = "Another editor's notes"
+        with self.assertRaisesRegex(m.ReleaseError, "draft differs"):
+            self.github.draft(self.output, expected)
+        self.evidence()
+        with self.assertRaisesRegex(m.ReleaseError, "Draft differs"):
+            self.github.publish(self.output, expected)
+        self.assertTrue(self.boundaries.release["draft"])
+        self.assertEqual("Another editor's notes", self.boundaries.release["body"])
+        self.assertIsNone(self.boundaries.lock_sha)
+
+    def test_prepare_refuses_missing_or_different_signed_notes(self):
+        self.bundled_notes.unlink()
+        with self.assertRaisesRegex(m.ReleaseError, self.notes_name):
+            self.release.prepare()
+        self.bundled_notes.write_text(self.notes.replace("New feature", "Stale feature"))
+        with self.assertRaisesRegex(m.ReleaseError, self.notes_name):
+            self.release.prepare()
+        self.assertFalse(self.output.exists())
+
+    def test_reviewed_notes_require_both_translations_for_this_tag(self):
+        for invalid in (self.notes.replace("0-1-0", "0-0-9"), self.notes.replace("Что нового", "Установка"),
+                        self.notes.replace("- New feature.", "")):
+            with self.subTest(invalid=invalid):
+                self.bundled_notes.write_text(invalid)
+                with patch.object(self.release.source, "git", return_value=invalid.encode()), self.assertRaisesRegex(m.ReleaseError, "highlights"):
+                    self.release.reviewed_notes()
+        with patch.object(self.release.source, "git", return_value=b""), self.assertRaisesRegex(m.ReleaseError, "Missing reviewed"):
+            self.release.reviewed_notes()
 
     def test_normal_tags_require_signed_tag_metadata_and_legacy_bundles_remain_verifiable(self):
         self.info.pop("AppReleaseTag")
