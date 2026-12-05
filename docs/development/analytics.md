@@ -35,10 +35,11 @@ PostHog project ingestion tokens are public client credentials for sending event
 
 ## Payload and consent
 
-- Basic collection remains the existing anonymous daily active-use signal, buffered locally and uploaded weekly. The upstream beta policy also sends aggregate timing distributions if the installed bundle version contains the beta marker. The privacy view discloses both.
-- Detailed collection defaults to off when the legacy `ShareAnonymousAnalytics` preference is absent. Existing explicit saved `true` or `false` choices keep their meaning, including settings backup restores. Enabling detailed collection uses the existing settings consent flow. Disabling it advances the consent generation, cancels uploads and securely removes queued detailed events and aggregates. Basic daily activity and beta aggregates follow the existing policy.
+- In a configured Mac distribution, the first launch of a build that supports installation analytics queues one installation event and attempts delivery immediately. Existing copies enter the same flow on the first launch after updating. Network failures retain the original event for retry. The installation ID is a random UUID stored in an installation-level SQLite database. Signing in or out keeps that ID. Installation events include a Boolean guest flag and app version, with no account or hardware details. The first event reflects the local mode at launch, which can precede automatic account restoration. A confirmed change of mode sends a separate event using the same ID.
+- Daily active-use signals remain profile-scoped and are uploaded after the local week ends. The upstream beta policy also sends aggregate timing distributions if the installed bundle version contains the beta marker.
+- Detailed collection defaults to off when the legacy `ShareAnonymousAnalytics` preference is absent. Existing explicit saved `true` or `false` choices keep their meaning, including settings backup restores. Enabling detailed collection uses the existing settings consent flow. Disabling it advances the consent generation, cancels uploads and securely removes queued detailed events and aggregates. Installation events, basic daily activity and beta aggregates continue.
 - Requests use an ephemeral session without shared cookies, credentials or cache. Redirects are refused.
-- [Anonymous events](https://posthog.com/docs/data/anonymous-vs-identified-events) carry a random ID scoped to the local app profile and `$process_person_profile: false`. There are no person updates. Geographic enrichment is disabled and no IP address is added to the payload; the destination necessarily sees the network connection's source address.
+- [Anonymous events](https://posthog.com/docs/data/anonymous-vs-identified-events) carry a random ID scoped to either the local app profile or the installation and `$process_person_profile: false`. There are no person updates. Geographic enrichment is disabled and no IP address is added to the payload; the destination necessarily sees the network connection's source address.
 - Only typed events and approved property keys are captured. Audio, transcripts, selected text, prompts, AI output, dictionaries, filenames/paths, recording URLs, window titles, customer names and email addresses have no capture API. Events carry `app_product: desktop_voice` and the trusted `app_bundle_id` so desktop usage can be separated from the existing Pichi web project without capturing imported brand names.
 - Provider/model dimensions allow only reviewed shipped public identifiers. Custom endpoint labels, models and paths become `custom_provider` / `custom_model`. Previously queued custom identifiers and person updates are sanitized before upload.
 
@@ -49,10 +50,12 @@ In the shared project scope Mac charts to `app_product = desktop_voice` and
 app profile, including across app updates. One person can appear as multiple
 profiles across devices or when switching between a guest and a signed-in
 profile. Use the measurement date below for daily charts because uploads can
-arrive later. Count distinct `distinct_id` values for active profiles.
+arrive later. Count distinct `distinct_id` values on `active_user` for active profiles, and on `installation_first_launch` for installations observed since rollout. For current guest status, use the latest installation event for each installation ID. Older builds without installation metrics are represented only after they update and launch.
 
 | Event | Measures | Date or dimensions |
 | --- | --- | --- |
+| `installation_first_launch` | First observed launch of an installation, including existing installations after update | Installation `distinct_id`, `is_guest`, `app_version` |
+| `installation_guest_status_changed` | Confirmed transitions between guest and signed-in mode | Same installation `distinct_id`, current `is_guest`, `app_version` |
 | `active_user` | Active profiles and return frequency | `activity_date`, one per local day, uploaded after the local week ends |
 | `usage_daily_summary` | Daily dictations, commands, edits, file transcriptions and live meeting starts | `usage_date`; sum the corresponding count field |
 | `model_usage_daily_summary` | Use of shipped transcription and enhancement models | `usage_date`, `mode`, `role`, `provider`, `model`; sum `use_count` |

@@ -25,6 +25,11 @@ nonisolated final class AnalyticsDatabase {
     private let systemConfiguration: AnalyticsSystemConfiguration
     private let calendar: Calendar
     private let iso8601 = ISO8601DateFormatter()
+    private lazy var installationTimestamps: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter
+    }()
 
     init(
         url: URL,
@@ -72,6 +77,38 @@ nonisolated final class AnalyticsDatabase {
 
     deinit {
         sqlite3_close(self.connection)
+    }
+
+    /// The installation UUID, its first event and later mode changes are committed
+    /// together. The singleton row outlives both the outbox and its expiring dedupe keys.
+    func recordInstallation(firstLaunchIsGuest: Bool, confirmedGuestMode: Bool?, at date: Date) throws {
+        try self.transaction {
+            let existing = try self.query("SELECT id, is_guest FROM installation_identity", bindings: []).first
+            if let existing {
+                let installationID = existing[0]
+                guard let isGuest = confirmedGuestMode, (existing[1] == "1") != isGuest else { return }
+                try self.enqueue(.installationGuestStatusChanged, at: date,
+                                 properties: ["is_guest": isGuest], installationID: installationID)
+                try self.run("UPDATE installation_identity SET is_guest = ?", bindings: [.integer(isGuest ? 1 : 0)])
+            } else {
+                let installationID = UUID().uuidString.lowercased()
+                let isGuest = confirmedGuestMode ?? firstLaunchIsGuest
+                try self.run(
+                    "INSERT INTO installation_identity (singleton, id, is_guest) VALUES (1, ?, ?)",
+                    bindings: [.text(installationID), .integer(isGuest ? 1 : 0)]
+                )
+                try self.enqueue(.installationFirstLaunch, at: date,
+                                 properties: ["is_guest": firstLaunchIsGuest], installationID: installationID)
+                if isGuest != firstLaunchIsGuest {
+                    try self.enqueue(.installationGuestStatusChanged, at: date.addingTimeInterval(0.001),
+                                     properties: ["is_guest": isGuest], installationID: installationID)
+                }
+            }
+        }
+    }
+
+    func hasPendingOutboxItems() throws -> Bool {
+        try self.integer("SELECT 1 FROM outbox LIMIT 1", bindings: []) != nil
     }
 
     func recordActivity(_ kind: AnalyticsActivityKind, at date: Date) throws {
@@ -586,7 +623,7 @@ nonisolated final class AnalyticsDatabase {
             "SELECT event_id, payload FROM outbox " +
                 "WHERE next_retry_at <= ? " +
                 "AND (event_name != ? OR created_at < ?) " +
-                "ORDER BY created_at LIMIT ?",
+                "ORDER BY created_at, rowid LIMIT ?",
             into: &statement
         )
         defer { sqlite3_finalize(statement) }
@@ -640,6 +677,21 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
+    func completeUpload(ids: [String], status: Int?, at date: Date, keepRejected: Bool = false) throws {
+        switch status {
+        case .some(200..<300):
+            try self.acknowledgeUploaded(ids: ids, at: date)
+        case nil, .some(408), .some(429), .some(500...599):
+            try self.retry(ids: ids, at: date)
+        default:
+            if keepRejected {
+                try self.retry(ids: ids, at: date)
+            } else {
+                try self.discardPermanently(ids: ids)
+            }
+        }
+    }
+
     func discardPermanently(ids: [String]) throws {
         try self.transaction {
             for id in ids {
@@ -658,6 +710,7 @@ nonisolated final class AnalyticsDatabase {
             try self.execute("DELETE FROM daily_insertion_latency")
             try self.execute("DELETE FROM daily_clipboard_toggle_latency")
             try self.execute("DELETE FROM event_dedupe")
+            try self.execute("DELETE FROM installation_identity")
             try self.execute("DELETE FROM onboarding_flows")
             try self.execute("DELETE FROM onboarding_tryout_state")
             try self.execute("DELETE FROM model_download_attempts")
@@ -700,6 +753,11 @@ nonisolated final class AnalyticsDatabase {
             created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS outbox_ready ON outbox(next_retry_at, created_at);
+        CREATE TABLE IF NOT EXISTS installation_identity (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            id TEXT NOT NULL,
+            is_guest INTEGER NOT NULL CHECK (is_guest IN (0, 1))
+        );
         CREATE TABLE IF NOT EXISTS daily_usage (
             day TEXT PRIMARY KEY,
             dictation_count INTEGER NOT NULL DEFAULT 0,
@@ -787,15 +845,19 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
-    private func enqueue(_ event: AnalyticsEvent, at date: Date, properties: [String: Any]) throws {
+    private func enqueue(
+        _ event: AnalyticsEvent, at date: Date, properties: [String: Any], installationID: String? = nil
+    ) throws {
         let eventID = UUID().uuidString.lowercased()
         var approvedProperties = properties
-        approvedProperties["distinct_id"] = self.distinctID
+        approvedProperties["distinct_id"] = installationID ?? self.distinctID
         approvedProperties["platform"] = "macos"
         approvedProperties["$os"] = "macOS"
         approvedProperties["app_version"] = self.appVersion
-        approvedProperties["ram_gb"] = self.systemConfiguration.ramGB
-        approvedProperties["chip"] = self.systemConfiguration.chip
+        if installationID == nil {
+            approvedProperties["ram_gb"] = self.systemConfiguration.ramGB
+            approvedProperties["chip"] = self.systemConfiguration.chip
+        }
         approvedProperties["$process_person_profile"] = false
         approvedProperties["$geoip_disable"] = true
         approvedProperties["$ip"] = ""
@@ -804,7 +866,7 @@ nonisolated final class AnalyticsDatabase {
         let payload: [String: Any] = [
             "uuid": eventID,
             "event": event.rawValue,
-            "timestamp": self.iso8601.string(from: date),
+            "timestamp": (installationID == nil ? self.iso8601 : self.installationTimestamps).string(from: date),
             "properties": approvedProperties,
         ]
         guard JSONSerialization.isValidJSONObject(payload) else {

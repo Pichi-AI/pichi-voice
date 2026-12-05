@@ -31,11 +31,13 @@ struct AnalyticsPrivacyView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !AnalyticsConfig.fromBundle().isConfigured {
                         self.sectionTitle("No analytics are sent")
-                        self.bullet("This app does not send daily activity, detailed metrics or beta timing summaries to an analytics service.")
+                        self.bullet("This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service.")
                         self.bullet("Speech recognition runs on this Mac. AI enhancement may use a provider you configure.")
                     } else {
                     self.bullet(AppLocalization.format("Analytics destination: %@", AnalyticsConfig.fromBundle().postHogHost))
                     self.sectionTitle("Always collected")
+                    self.bullet("A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.")
+                    self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
                     self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
                     self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
@@ -62,7 +64,7 @@ struct AnalyticsPrivacyView: View {
 
                     self.sectionTitle("Control")
                     self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics securely removes its queued and aggregated data from this Mac. Daily activity and beta timing summaries remain enabled.")
+                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled.")
                     }
                 }
                 .padding(.vertical, 6)
