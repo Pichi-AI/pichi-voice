@@ -130,7 +130,9 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         }
 
-        let notes = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let notes = self.markdown
+            .replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+            .replacingOccurrences(of: "Read the [privacy notes]", with: "**Privacy.** Read the [privacy notes]")
         let edited = notes.replacingOccurrences(of: "**Call audio.**", with: "**Meeting audio.**")
         let original = try render(notes, version: "0.5.1", language: "en")
         XCTAssertEqual(original, try render(notes, version: "0.5.2", language: "en"))
