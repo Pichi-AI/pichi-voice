@@ -52,7 +52,7 @@ struct ReleaseHighlightsView: View {
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ReleaseFeaturePreview(kind: feature.preview, version: self.content.displayVersion)
+            ReleaseFeaturePreview(kind: feature.preview, content: self.content)
                 .frame(height: 156)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
