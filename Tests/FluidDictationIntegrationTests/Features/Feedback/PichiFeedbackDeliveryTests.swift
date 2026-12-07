@@ -55,8 +55,8 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertFalse(FeedbackDelivery.support.accepts(self.apiSubmission))
     }
 
-    func testBugReportURLComesFromPackageAndFallsBackToSupport() throws {
-        let packaged = try BrandPackage.decode(Data(contentsOf: URL(fileURLWithPath: "Sources/Fluid/Branding/brand-package.json")))
+    func testBugReportURLComesFromPackageAndFallsBackToSupport() {
+        let packaged = AppBrand.packagedPackage
         XCTAssertEqual(AppBrand.issueReportURL(for: packaged).absoluteString, "https://github.com/Pichi-AI/pichi-voice/issues/new?template=bug_report.yml")
         let website = "https://help.example.org"
         let profile = BrandProfile(appName: "Example", meetingName: "Meet", assistantName: "AI", tagline: "Example",
