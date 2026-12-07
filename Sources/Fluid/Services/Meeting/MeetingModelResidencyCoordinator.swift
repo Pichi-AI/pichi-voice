@@ -168,6 +168,7 @@ final class MeetingModelResidencyCoordinator {
     private var attempt: UUID?
     private var generation = UUID()
     private var operations: Set<UUID> = []
+    private var operationOwnersDiag: [UUID: String] = [:]
     private var vetoedOwners: Set<String> = []
     private var terminating = false
     private struct IdlePreparation {
@@ -194,23 +195,31 @@ final class MeetingModelResidencyCoordinator {
 
     func beginOperation(owner: String, modelID: String) throws -> UUID {
         guard !self.terminating else { throw MeetingModelResidencyError.terminating }
-        guard self.idlePreparation == nil, self.idleDrain == nil else { throw MeetingModelResidencyError.busy }
+        guard self.idlePreparation == nil, self.idleDrain == nil else {
+            DebugLogger.shared.warning("diag busy: beginOperation owner=\(owner) model=\(modelID) idlePreparation=\(self.idlePreparation?.identity ?? "nil") idleDrain=\(self.idleDrain != nil)", source: "MeetingModelResidency")
+            throw MeetingModelResidencyError.busy
+        }
         if let attempt {
             guard self.phase == .restoring || (self.phase == .transcription && owner == "speech"),
                   let grant = MeetingModelContext.grant,
                   grant.attempt == attempt, grant.generation == self.generation, grant.owner == owner, grant.modelID == modelID,
                   !self.vetoedOwners.contains(owner)
-            else { throw MeetingModelResidencyError.busy }
+            else {
+                DebugLogger.shared.warning("diag busy: beginOperation during attempt owner=\(owner) model=\(modelID) phase=\(self.phase.rawValue) grantOwner=\(MeetingModelContext.grant?.owner ?? "nil") vetoed=\(self.vetoedOwners.sorted())", source: "MeetingModelResidency")
+                throw MeetingModelResidencyError.busy
+            }
         } else if MeetingModelContext.grant != nil {
             throw MeetingModelResidencyError.staleGrant
         }
         let token = UUID()
         self.operations.insert(token)
+        self.operationOwnersDiag[token] = "\(owner)/\(modelID)"
         ordinaryOperationEvents.send()
         return token
     }
 
     func endOperation(_ token: UUID) {
+        self.operationOwnersDiag[token] = nil
         if self.operations.remove(token) != nil { ordinaryOperationEvents.send() }
     }
 
@@ -325,7 +334,10 @@ final class MeetingModelResidencyCoordinator {
     ) async throws -> T {
         try Task.checkCancellation()
         guard !self.terminating else { throw MeetingModelResidencyError.terminating }
-        guard Set(participants.map(\.owner)).count == participants.count else { throw MeetingModelResidencyError.busy }
+        guard Set(participants.map(\.owner)).count == participants.count else {
+            DebugLogger.shared.warning("diag busy: withExclusive duplicate owners=\(participants.map(\.owner))", source: "MeetingModelResidency")
+            throw MeetingModelResidencyError.busy
+        }
         priorityAdmissions += 1
         defer { priorityAdmissions -= 1 }
         var prepared: MeetingIdlePreparedResourceClaim?
@@ -347,7 +359,10 @@ final class MeetingModelResidencyCoordinator {
         do {
             try Task.checkCancellation()
             guard !self.terminating else { throw MeetingModelResidencyError.terminating }
-            guard self.attempt == nil, self.operations.isEmpty else { throw MeetingModelResidencyError.busy }
+            guard self.attempt == nil, self.operations.isEmpty else {
+                DebugLogger.shared.warning("diag busy: withExclusive attempt=\(self.attempt?.uuidString ?? "nil") phase=\(self.phase.rawValue) operations=\(self.operationOwnersDiag.values.sorted())", source: "MeetingModelResidency")
+                throw MeetingModelResidencyError.busy
+            }
         } catch {
             await prepared?.cleanup()
             throw error

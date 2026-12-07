@@ -4674,6 +4674,7 @@ final class ASRService: ObservableObject {
         }
         guard self.meetingCaptureModelLease == nil else {
             if self.meetingCaptureModelLease == lease { return }
+            DebugLogger.shared.warning("diag busy: suspendDictationModelsForMeetingCapture foreign lease held (finish pending=\(self.meetingCaptureModelFinish != nil))", source: "MeetingModelResidency")
             throw MeetingModelResidencyError.busy
         }
         self.meetingCaptureModelLease = lease
@@ -4751,7 +4752,10 @@ final class ASRService: ObservableObject {
             snapshot: { [weak self] in
                 guard let self else { throw CancellationError() }
                 guard !self.hasActiveModelDownload, !self.hasActiveModelPreparation,
-                      self.activeExclusiveActivity == .meeting else { throw MeetingModelResidencyError.busy }
+                      self.activeExclusiveActivity == .meeting else {
+                    DebugLogger.shared.warning("diag busy: speech snapshot download=\(self.hasActiveModelDownload) downloadingModel=\(self.downloadingModelId ?? "nil") preparation=\(self.hasActiveModelPreparation) preparingKey=\(self.ensureReadyProviderKey ?? "nil") cancellingPreparation=\(self.isCancellingModelPreparation) phase=\(String(describing: self.modelPreparationPhase)) activity=\(String(describing: self.activeExclusiveActivity))", source: "MeetingModelResidency")
+                    throw MeetingModelResidencyError.busy
+                }
                 guard self.isAsrReady, let id = self.residentDictationModelID else { return nil }
                 return MeetingResidentModel(id: id, configuration: id)
             },
