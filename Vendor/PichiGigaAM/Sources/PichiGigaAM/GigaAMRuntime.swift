@@ -151,7 +151,8 @@ public actor GigaAMRuntime {
     }
 
     private static func compileDerivedGraph(from package: URL, short: Bool, frameCount: Int) throws -> GigaAMCoreMLInference {
-        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("pichi-gigaam-\(UUID().uuidString).mlpackage")
+        let store = GigaAMCompiledModelStore.process
+        let staging = store.newURL(extension: GigaAMCompiledModelStore.packageExtension)
         defer { try? FileManager.default.removeItem(at: staging) }
         if short {
             try GigaAMShortGraph.materialize(from: package, into: staging)
@@ -159,7 +160,7 @@ public actor GigaAMRuntime {
             try GigaAMEncoderGraph.materialize(from: package, into: staging)
         }
         try Task.checkCancellation()
-        return try GigaAMCoreMLInference(packageURL: staging, featureFrameCount: frameCount)
+        return try GigaAMCoreMLInference(packageURL: staging, featureFrameCount: frameCount, store: store)
     }
 
     private func loadCoreMLAccelerator(_ native: GigaAMCoreMLInference, descriptor: GigaAMModelDescriptor) throws {

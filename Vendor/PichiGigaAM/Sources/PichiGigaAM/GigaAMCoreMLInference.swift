@@ -35,12 +35,13 @@ final class GigaAMCoreMLInference {
     var isLoaded: Bool { self.model != nil }
     var capacity: Int { self.featureFrameCount }
 
-    init(packageURL: URL, featureFrameCount: Int) throws {
+    init(packageURL: URL, featureFrameCount: Int, store: GigaAMCompiledModelStore = .process) throws {
         guard featureFrameCount == 599 || (2_199...8_000).contains(featureFrameCount) else {
             throw GigaAMError.incompatibleModel
         }
         self.featureFrameCount = featureFrameCount
-        self.compiledURL = try MLModel.compileModel(at: packageURL)
+        store.sweepAbandonedEntries()
+        self.compiledURL = try store.adoptCompiled(try MLModel.compileModel(at: packageURL))
     }
 
     deinit {
