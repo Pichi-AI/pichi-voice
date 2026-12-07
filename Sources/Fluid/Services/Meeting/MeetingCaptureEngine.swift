@@ -59,7 +59,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         // new strict policy before constructing any writer until a memory consumer is wired.
         guard configuration.audioStorageMode != .memoryOnly else {
             throw MeetingCaptureError.captureStartFailed(
-                PichiLocalization.text("In-memory transcription is not available for this attempt.")
+                AppLocalization.text("In-memory transcription is not available for this attempt.")
             )
         }
         guard self.activeCapture == nil, self.startingSessionID == nil, self.stopTask == nil else {
@@ -100,16 +100,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         let microphoneControl = privacyGate.map { gate in
             MeetingMicrophoneRecordingControl(gate: gate) { eventHandler(.microphoneMuteStateChanged($0)) }
         }
-        if privacyGate != nil {
-            // Admission follows remembered transitions, not the availability of a toolbar frame.
-            var application = configuration.effectiveApplicationAudioScope == .selectedApplication
-                ? configuration.application : nil
-            // Audio follows the selected process. Discovery must find its current unique call,
-            // rather than requiring a stale home-window hint saved during setup.
-            application?.windowID = nil
-            muteMonitor = await MeetingCallObservationService.shared.makeMicrophoneObservation(application: application) { observation in
-                microphoneControl?.observe(observation)
-            }
+        if let microphoneControl {
+            muteMonitor = await Self.makeMuteMonitor(configuration: configuration, control: microphoneControl)
         } else {
             muteMonitor = nil
             eventHandler(.microphoneMuteStateChanged(.notApplicable))
@@ -288,6 +280,16 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         }
     }
 
+    @MainActor
+    static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
+                                service: MeetingCallObservationService = .shared) -> MeetingCallMicrophoneObservation? {
+        guard configuration.followCallMicrophone != false else { return nil }
+        var application = configuration.effectiveApplicationAudioScope == .selectedApplication ? configuration.application : nil
+        // The selected process can move its call away from the window saved during setup.
+        application?.windowID = nil
+        return service.makeMicrophoneObservation(application: application, handler: control.observe)
+    }
+
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {
         guard let active = self.activeCapture, self.stopTask == nil else { throw MeetingCaptureError.noActiveCapture }
         guard active.sessionID == sessionID else { throw MeetingCaptureError.wrongActiveSession }
@@ -444,7 +446,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 displayName = application.displayName
             case .systemAudio:
                 identifier = "system-audio"
-                displayName = PichiLocalization.text("System audio")
+                displayName = AppLocalization.text("System audio")
             }
             tracks.append(MeetingAudioTrack(
                 id: UUID(),
@@ -1351,7 +1353,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private func reportLiveCoverage(of committer: MeetingAECOutputCommitter) {
         guard let kind = committer.liveCoverageInterruption else { return }
         self.eventHandler(.interrupted(kind: kind, trackID: self.microphoneWriter.trackID,
-            detail: PichiLocalization.text("Transcription can be retried from the saved audio.")))
+            detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
     }
 
     /// Armed validation callbacks stay on the raw path. Only a later callback can observe active,
@@ -1600,7 +1602,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         _ = self.microphoneTranscriptGate.invalidate()
         self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred,
             trackID: self.microphoneWriter.trackID,
-            detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
     #if DEBUG
@@ -2487,7 +2489,7 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
             return true
         }
         if emit { self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.writer.trackID,
-            detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later."))) }
+            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later."))) }
     }
 
     private func observeSessionLifecycle() {
@@ -5103,7 +5105,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                     self.eventHandler(.interrupted(
                         kind: .liveTranscriptionDeferred,
                         trackID: self.microphoneWriter.trackID,
-                        detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")
+                        detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")
                     ))
                 }
             }
@@ -6909,13 +6911,13 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         guard let consumerFactory else {
             if session.audioStorageMode == .memoryOnly { throw MeetingCapturePCMError.transcriptionStopped }
             eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+                detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
             return nil
         }
         let required: Set<MeetingAudioTrackKind> = configuration.mode.capturesComputerAudio
             ? [.microphone, .applicationAudio] : [.microphone]
         guard tracks.count == required.count, Set(tracks.map(\.kind)) == required else {
-            throw MeetingCaptureError.captureStartFailed(PichiLocalization.text("In-memory transcription is not available for this attempt."))
+            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("In-memory transcription is not available for this attempt."))
         }
         var consumers: [MeetingAudioTrackKind: any MeetingMemoryAudioConsuming] = [:]
         do {
@@ -6932,7 +6934,7 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
             await MeetingCaptureEngine.finishConsumers(Array(consumers.values))
             if Task.isCancelled || session.audioStorageMode == .memoryOnly { throw error }
             eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+                detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
             return nil
         }
     }
@@ -7085,7 +7087,7 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         }
         guard emit else { return }
         self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-            detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
         // Join both attempt-scoped consumers even if the user records for hours afterwards.
         // finish() is idempotent and closes no physical capture resource.
         Task { _ = try? await self.finish() }

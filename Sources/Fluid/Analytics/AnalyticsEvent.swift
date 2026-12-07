@@ -3,6 +3,8 @@ import Foundation
 /// Allowed analytics event names.
 nonisolated enum AnalyticsEvent: String {
     case activeUser = "active_user"
+    case installationFirstLaunch = "installation_first_launch"
+    case installationGuestStatusChanged = "installation_guest_status_changed"
     case usageDailySummary = "usage_daily_summary"
     case modelUsageDailySummary = "model_usage_daily_summary"
     case insertionLatencyDailySummary = "insertion_latency_daily_summary"
@@ -14,6 +16,10 @@ nonisolated enum AnalyticsEvent: String {
     case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
+
+    var isInstallationEvent: Bool {
+        self == .installationFirstLaunch || self == .installationGuestStatusChanged
+    }
 }
 
 enum AnalyticsBuildPolicy {

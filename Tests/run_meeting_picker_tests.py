@@ -43,6 +43,7 @@ enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String;
     var fluidMeetEnabled = true
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
+    var meetingFollowCallMicrophone = true
 }
 class MeetingFloatingCaptionsPanel: NSPanel {}
 '''
@@ -62,7 +63,7 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
         swift += declaration(models, marker) + '\n'
     swift += declaration((ROOT / "Sources/Fluid/Services/Meeting/MeetingAutoDetectSignals.swift").read_text(), "nonisolated struct WindowSnapshot:") + "\n"
     swift += parakeet_metadata() + meeting_metadata() + communication_metadata()
-    swift += (ROOT / 'Sources/Fluid/Localization/PichiLocalization.swift').read_text()
+    swift += (ROOT / 'Sources/Fluid/Localization/AppLocalization.swift').read_text()
 
     swift += (ROOT / 'Sources/Fluid/Services/Meeting/MeetingAppRegistry.swift').read_text() + '\n'
     swift += source + '\n' + snapshot + '\n@MainActor\n' + controller

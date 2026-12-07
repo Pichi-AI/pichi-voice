@@ -35,7 +35,7 @@ xcrun swiftc -parse-as-library -swift-version 6 -module-cache-path "$task_test_d
 "$task_test_dir/OnboardingOwnerVoiceRestorationTests"
 xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor \
     -module-cache-path "$task_test_dir/AccountModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
+    Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Persistence/ProtectedDataAccessError.swift Sources/Fluid/Account/Account*.swift Sources/Fluid/UI/DesktopAccountGuestContinuation.swift \
     Sources/Fluid/UI/DesktopAccountProjection.swift \
@@ -113,7 +113,7 @@ PY
 xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor -D PICHI_REAL_LOCALIZATION \
     -module-cache-path "$task_test_dir/CloudModuleCache" \
     "$task_test_dir/CloudContractValues.swift" Tests/Support/StandaloneCloudPublicationUI.swift \
-    Sources/Fluid/Localization/PichiLocalization.swift Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
+    Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
     Sources/Fluid/UI/DesktopCloudPublicationPresentation.swift Sources/Fluid/UI/DesktopCloudPublicationCopy.swift \
     Tests/DesktopCloudPublicationFormatTests.swift -o "$task_test_dir/DesktopCloudPublicationFormatTests"
 "$task_test_dir/DesktopCloudPublicationFormatTests" "$task_test_dir/CloudCopy.bundle"

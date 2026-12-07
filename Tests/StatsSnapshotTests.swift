@@ -65,8 +65,8 @@ struct StatsSnapshotTests {
         precondition(snapshot.timeSavedMinutes(typingWPM: 0) == 0)
         precondition(snapshot.timeSavedMinutes(typingWPM: 200) == 0)
         precondition(abs(snapshot.timeSavedMinutes(typingWPM: 40) - (8.0 / 40 - 8.0 / 150)) < 0.000001)
-        precondition(PichiLocalization.formattedTimeSaved(minutes: snapshot.timeSavedMinutes(typingWPM: 0), language: .english, bundle: bundle) == "< 1 min")
-        precondition(PichiLocalization.formattedTimeSaved(minutes: snapshot.timeSavedMinutes(typingWPM: 200), language: .english, bundle: bundle) == "< 1 min")
+        precondition(AppLocalization.formattedTimeSaved(minutes: snapshot.timeSavedMinutes(typingWPM: 0), language: .english, bundle: bundle) == "< 1 min")
+        precondition(AppLocalization.formattedTimeSaved(minutes: snapshot.timeSavedMinutes(typingWPM: 200), language: .english, bundle: bundle) == "< 1 min")
         let empty = try StatsSnapshot.build(entries: [], now: date(7), calendar: calendar)
         precondition(empty.totalWords == 0 && empty.currentStreak == 0 && empty.bestStreak == 0 && empty.peakHourFormatted == "N/A")
         precondition(empty.topAppUsage.isEmpty && empty.hourlySessions == Array(repeating: 0, count: 24))
@@ -96,15 +96,15 @@ struct StatsSnapshotTests {
         precondition(mondayPeriod.weekdays.first?.id == 1)
         let russianUnits = [0: "дней подряд", 1: "день подряд", 2: "дня подряд", 5: "дней подряд", 11: "дней подряд", 21: "день подряд", 22: "дня подряд"]
         for (count, expected) in russianUnits {
-            precondition(PichiLocalization.formattedStreakUnit(days: count, language: .russian, bundle: bundle) == expected)
-            precondition(PichiLocalization.formattedStreakUnit(days: count, language: .english, bundle: bundle) == (count == 1 ? "day streak" : "days in a row"))
+            precondition(AppLocalization.formattedStreakUnit(days: count, language: .russian, bundle: bundle) == expected)
+            precondition(AppLocalization.formattedStreakUnit(days: count, language: .english, bundle: bundle) == (count == 1 ? "day streak" : "days in a row"))
         }
         let french = PichiInterfaceLanguage(rawValue: "fr")!
         precondition(bundle.localizations.contains("fr"))
-        precondition(PichiLocalization.formattedStreakUnit(days: 2, language: french, bundle: bundle) == "days in a row", "Missing partial-language unit must use English quantity rules")
-        precondition(PichiLocalization.formattedStreakUnit(days: 0, language: french, bundle: bundle) == "days in a row", "French zero is singular, but an English fallback must retain its own plural rule")
+        precondition(AppLocalization.formattedStreakUnit(days: 2, language: french, bundle: bundle) == "days in a row", "Missing partial-language unit must use English quantity rules")
+        precondition(AppLocalization.formattedStreakUnit(days: 0, language: french, bundle: bundle) == "days in a row", "French zero is singular, but an English fallback must retain its own plural rule")
         let emptyBundle = Bundle(path: bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("EmptyCatalog.bundle").path)!
-        precondition(PichiLocalization.formattedStreakUnit(days: 2, language: .russian, bundle: emptyBundle) == "day streak", "Missing source resource must not expose a key or repeat the prominent number")
+        precondition(AppLocalization.formattedStreakUnit(days: 2, language: .russian, bundle: emptyBundle) == "day streak", "Missing source resource must not expose a key or repeat the prominent number")
         for locale in [Locale(identifier: "en_US"), Locale(identifier: "ru")] {
             for firstWeekday in [1, 2] {
                 var injected = calendar

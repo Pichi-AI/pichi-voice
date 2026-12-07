@@ -1079,7 +1079,7 @@ final class ScreenPermissionGuideTests: XCTestCase {
         await permission.requestIfNeeded { true }
         let presentation = try XCTUnwrap(guide.presentations.last)
         XCTAssertEqual(presentation.url.absoluteString, "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-        XCTAssertEqual(presentation.instruction, PichiLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName))
+        XCTAssertEqual(presentation.instruction, AppLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName))
         XCTAssertFalse(presentation.isGranted())
         state.isAllowed = true
         XCTAssertTrue(presentation.isGranted(), "The guide must use the same live permission check")

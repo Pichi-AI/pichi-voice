@@ -12,13 +12,13 @@ nonisolated enum MeetingMemoryAudioArchiveError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidConfiguration: return PichiLocalization.text("The in-memory audio archive configuration is invalid.")
-        case .invalidPCM: return PichiLocalization.text("In-memory transcription requires finite mono 16 kHz PCM.")
-        case .unavailable: return PichiLocalization.text("The in-memory recording has already been released.")
-        case .notSealed: return PichiLocalization.text("The in-memory recording must be stopped before analysis.")
-        case .invalidRange: return PichiLocalization.text("The requested in-memory audio range is invalid.")
-        case .capacityExceeded: return PichiLocalization.text("The in-memory recording reached its audio memory limit. Completed text was preserved.")
-        case .conversionFailed: return PichiLocalization.text("The in-memory audio recording could not be converted.")
+        case .invalidConfiguration: return AppLocalization.text("The in-memory audio archive configuration is invalid.")
+        case .invalidPCM: return AppLocalization.text("In-memory transcription requires finite mono 16 kHz PCM.")
+        case .unavailable: return AppLocalization.text("The in-memory recording has already been released.")
+        case .notSealed: return AppLocalization.text("The in-memory recording must be stopped before analysis.")
+        case .invalidRange: return AppLocalization.text("The requested in-memory audio range is invalid.")
+        case .capacityExceeded: return AppLocalization.text("The in-memory recording reached its audio memory limit. Completed text was preserved.")
+        case .conversionFailed: return AppLocalization.text("The in-memory audio recording could not be converted.")
         }
     }
 }

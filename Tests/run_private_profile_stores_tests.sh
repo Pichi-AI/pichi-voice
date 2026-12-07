@@ -9,7 +9,7 @@ sed '/^final class AutomaticDictionaryCorrectionTracker/,$d' \
     Sources/Fluid/Services/AutomaticDictionaryCorrectionTracker.swift | sed '$ { /^@MainActor$/d; }' > "$task_test_dir/CorrectionPolicy.swift"
 xcrun swiftc -target x86_64-apple-macosx15.0 -parse-as-library -swift-version 5 \
     -module-cache-path "$task_test_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
+    Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Account/AccountDomain.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileDefaults.swift \

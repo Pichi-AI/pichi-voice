@@ -6,7 +6,7 @@ import Foundation
 @MainActor final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
 }
-@MainActor enum PichiBrandMark {
+@MainActor enum BrandMarkView {
     static var appIcon: NSImage { NSImage(size: NSSize(width: 16, height: 16)) }
 }
 
@@ -70,7 +70,7 @@ struct BrandOwnedNativeMenuTests {
             precondition(hide.title == "Скрыть " + name && quit.title == "Завершить " + name)
             precondition(applicationItem.title == name && application.title == name)
             precondition(nestedAbout.title == "About File Template" && document.title == "File Settings Old Brand %lld draft.txt")
-            precondition(PichiLocalization.format("About %@", language: .russian, bundle: bundle, arguments: [name]) == "О модели " + name,
+            precondition(AppLocalization.format("About %@", language: .russian, bundle: bundle, arguments: [name]) == "О модели " + name,
                          "The model showcase About context must remain unchanged")
         }
         precondition(BrandAppearanceController.nativeAppearance(for: .light)?.name == .aqua)

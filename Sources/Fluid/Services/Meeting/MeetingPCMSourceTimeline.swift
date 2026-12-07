@@ -363,7 +363,7 @@ extension MeetingAudioClockMapping {
 nonisolated enum MeetingCaptureClockMetadata {
     enum Failure: LocalizedError, Equatable {
         case invalidBuffer, contextMismatch
-        var errorDescription: String? { PichiLocalization.text("Audio timing could not be verified.") }
+        var errorDescription: String? { AppLocalization.text("Audio timing could not be verified.") }
     }
     struct Packet: Codable, Sendable, Equatable {
         let mapping: MeetingAudioClockMapping

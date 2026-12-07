@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-@MainActor enum PichiLocalization { static func text(_ value: String) -> String { value } }
+@MainActor enum AppLocalization { static func text(_ value: String) -> String { value } }
 @MainActor enum DictionaryCorrectionEditPolicy { static func isTerm(_ value: String) -> Bool { !value.isEmpty } }
 
 @MainActor final class InlineFocusState: ObservableObject {

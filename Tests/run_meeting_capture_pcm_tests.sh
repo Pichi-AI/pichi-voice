@@ -95,7 +95,7 @@ root.joinpath('CaptureStop.swift').write_text(stop_probe)
 PY
 xcrun swiftc -parse-as-library -swift-version 6 \
     -module-cache-path "$task_test_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPCMFormatContract.swift \
     Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift \
     Sources/Fluid/Services/Meeting/Platform/MeetingCapturePCMTransport.swift \

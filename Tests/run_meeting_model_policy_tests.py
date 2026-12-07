@@ -39,7 +39,7 @@ enum MeetingProcessingCheckpoint { static let currentDiarizationFingerprint = "f
     checkpoint = declaration((ROOT / "Sources/Fluid/Services/Meeting/MeetingModels.swift").read_text(), "nonisolated struct MeetingProcessingCheckpoint:")
     fingerprint = checkpoint.split("static let currentDiarizationFingerprint =", 1)[1].split("\n\n", 1)[0].strip()
     swift = swift.replace('static let currentDiarizationFingerprint = "fixture"', 'static let currentDiarizationFingerprint = ' + fingerprint)
-    swift += (ROOT / "Sources/Fluid/Localization/PichiLocalization.swift").read_text() + brand_text()
+    swift += (ROOT / "Sources/Fluid/Localization/AppLocalization.swift").read_text() + brand_text()
     swift += parakeet_metadata() + meeting_metadata()
     models = (ROOT / "Sources/Fluid/Services/Meeting/MeetingModels.swift").read_text()
     for marker in ["nonisolated enum MeetingSpeakerProcessingMode:", "nonisolated enum MeetingRecordingTimePolicy:"]:

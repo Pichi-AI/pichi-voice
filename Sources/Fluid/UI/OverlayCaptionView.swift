@@ -260,7 +260,7 @@ final class OverlayCaptionNSView: NSView {
         self.layer?.addSublayer(self.revealLayer)
         self.setAccessibilityElement(true)
         self.setAccessibilityRole(.staticText)
-        self.setAccessibilityLabel(PichiLocalization.text("Live transcript"))
+        self.setAccessibilityLabel(AppLocalization.text("Live transcript"))
     }
 
     @available(*, unavailable)
@@ -299,7 +299,7 @@ final class OverlayCaptionNSView: NSView {
         }
         let update = Update(caption: caption, context: context)
         let styleChanged = self.fontSize != fontSize || self.opacity != opacity || self.typographyStyle != typographyStyle
-        self.setAccessibilityLabel(PichiLocalization.text("Live transcript"))
+        self.setAccessibilityLabel(AppLocalization.text("Live transcript"))
         let motionChanged = self.reduceMotion != reduceMotion
         guard update != self.latestUpdate || styleChanged || motionChanged else { return }
         self.latestUpdate = update

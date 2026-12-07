@@ -56,6 +56,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var titleWasEdited = false
     var autoDetectEnabled: Bool
     var browserDetectionEnabled: Bool
+    var followCallMicrophone = true
 
     init(settings: SettingsStore = .shared) {
         self.init(
@@ -64,6 +65,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
             browserDetectionEnabled: settings.meetingAutoDetectBrowserEnabled,
             fallbackLanguageCode: PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "ru"
         )
+        self.followCallMicrophone = settings.meetingFollowCallMicrophone
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
@@ -184,10 +186,10 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     }
 
     static func defaultTitle(mode: MeetingCaptureMode, applicationDisplayName: String?) -> String {
-        if mode == .systemAudio { return PichiLocalization.text("Meeting") }
-        guard mode == .onlineCall else { return PichiLocalization.text("In-room meeting") }
-        guard let applicationDisplayName, !applicationDisplayName.isEmpty else { return PichiLocalization.text("Meeting") }
-        return PichiLocalization.format("%@ call", applicationDisplayName)
+        if mode == .systemAudio { return AppLocalization.text("Meeting") }
+        guard mode == .onlineCall else { return AppLocalization.text("In-room meeting") }
+        guard let applicationDisplayName, !applicationDisplayName.isEmpty else { return AppLocalization.text("Meeting") }
+        return AppLocalization.format("%@ call", applicationDisplayName)
     }
 
     func applyingSource(to previous: MeetingRecordingDefaults, application: MeetingApplicationIdentity?) -> MeetingRecordingDefaults {
@@ -287,7 +289,7 @@ final class MeetingCorrectionUndoRegistration: ObservableObject {
         guard self.isEnabled else { return }
         manager.beginUndoGrouping()
         manager.registerUndo(withTarget: self) { $0.performUndo() }
-        manager.setActionName(PichiLocalization.text("Meeting Correction"))
+        manager.setActionName(AppLocalization.text("Meeting Correction"))
         manager.endUndoGrouping()
     }
 
@@ -623,7 +625,7 @@ struct MeetingTranscriptionView: View {
                         self.meetingHistoryInspector(projection: projection, geometry: geometry)
                         .frame(width: min(272, geometry.size.width))
                         .disabled(self.summaryActivity.selectionLock != nil)
-                        .help(self.summaryActivity.selectionLock == nil ? PichiLocalization.text("Meeting history") : PichiLocalization.text("Finish or cancel the summary before switching meetings."))
+                        .help(self.summaryActivity.selectionLock == nil ? AppLocalization.text("Meeting history") : AppLocalization.text("Finish or cancel the summary before switching meetings."))
                         .overlay(alignment: .leading) {
                             Rectangle()
                                 .fill(self.theme.palette.separator)
@@ -899,62 +901,62 @@ struct MeetingTranscriptionView: View {
         let microphoneStatusText: String
         switch microphoneStatus {
         case .authorized:
-            microphoneStatusText = self.microphones.isEmpty ? PichiLocalization.text("No microphone found") : PichiLocalization.text("Ready")
+            microphoneStatusText = self.microphones.isEmpty ? AppLocalization.text("No microphone found") : AppLocalization.text("Ready")
         case .notDetermined:
-            microphoneStatusText = PichiLocalization.text("Access required")
+            microphoneStatusText = AppLocalization.text("Access required")
         case .denied:
-            microphoneStatusText = PichiLocalization.text("Access denied")
+            microphoneStatusText = AppLocalization.text("Access denied")
         case .restricted:
-            microphoneStatusText = PichiLocalization.text("Access restricted")
+            microphoneStatusText = AppLocalization.text("Access restricted")
         @unknown default:
-            microphoneStatusText = PichiLocalization.text("Access unavailable")
+            microphoneStatusText = AppLocalization.text("Access unavailable")
         }
 
         let blockingMessage: String?
         if self.isRefreshingSources {
-            blockingMessage = PichiLocalization.text("Checking recording access and sources.")
+            blockingMessage = AppLocalization.text("Checking recording access and sources.")
         } else if let conflictingActivity {
-            blockingMessage = PichiLocalization.format("Wait for the active %@ to finish.", PichiLocalization.text(conflictingActivity.displayName))
+            blockingMessage = AppLocalization.format("Wait for the active %@ to finish.", AppLocalization.text(conflictingActivity.displayName))
         } else if microphoneStatus == .restricted {
-            blockingMessage = PichiLocalization.text("Microphone access is restricted by system policy.")
+            blockingMessage = AppLocalization.text("Microphone access is restricted by system policy.")
         } else if !microphoneReady {
-            blockingMessage = PichiLocalization.text("Allow microphone access, then refresh sources.")
+            blockingMessage = AppLocalization.text("Allow microphone access, then refresh sources.")
         } else if self.microphones.isEmpty {
-            blockingMessage = PichiLocalization.text("Connect a microphone, then refresh sources.")
+            blockingMessage = AppLocalization.text("Connect a microphone, then refresh sources.")
         } else if self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess {
-            blockingMessage = PichiLocalization.text("Allow Screen & System Audio access, then refresh sources.")
+            blockingMessage = AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
         } else if self.privateState.setupDraft.mode == .onlineCall && !applicationResolved {
             blockingMessage = self.privateState.setupDraft.usesAutomaticApplication
-                ? PichiLocalization.text("No call was detected. Choose its app under Change, or choose In person for microphone-only recording.")
-                : PichiLocalization.text("The selected meeting app is unavailable. Open it and refresh sources, or choose another app under Change.")
+                ? AppLocalization.text("No call was detected. Choose its app under Change, or choose In person for microphone-only recording.")
+                : AppLocalization.text("The selected meeting app is unavailable. Open it and refresh sources, or choose another app under Change.")
         } else if !self.cachedStorageReady {
             let trackCount = MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode)
-            blockingMessage = PichiLocalization.format("Free at least %@ of storage before recording.", MeetingPCMStoragePolicy.requiredFreeSpaceDescription(trackCount: trackCount))
+            blockingMessage = AppLocalization.format("Free at least %@ of storage before recording.", MeetingPCMStoragePolicy.requiredFreeSpaceDescription(trackCount: trackCount))
         } else if !CPUArchitecture.isAppleSilicon
             && (!self.isRegisteredMeetingProviderSelected || self.settings.selectedSpeechModel.requiresAppleSilicon) {
-            blockingMessage = PichiLocalization.text("Select a compatible meeting model for Intel.")
+            blockingMessage = AppLocalization.text("Select a compatible meeting model for Intel.")
         } else {
             blockingMessage = nil
         }
 
         return MeetingSetupReadiness(
             isCheckingSources: self.isRefreshingSources,
-            meetingAudioStatus: meetingAudioReady ? PichiLocalization.text("Ready")
-                : (self.cachedScreenCaptureAccess ? PichiLocalization.text("Source unavailable") : PichiLocalization.text("Access required")),
+            meetingAudioStatus: meetingAudioReady ? AppLocalization.text("Ready")
+                : (self.cachedScreenCaptureAccess ? AppLocalization.text("Source unavailable") : AppLocalization.text("Access required")),
             meetingAudioReady: meetingAudioReady,
             microphoneStatus: microphoneStatusText,
             microphoneReady: microphoneReady && !self.microphones.isEmpty,
             modelStatus: self.isRegisteredMeetingProviderSelected
                 ? (modelReady
                     ? (self.cachedSpeakerModelReady
-                        ? PichiLocalization.format("%@ and speaker model installed", self.settings.selectedSpeechModel.displayName)
-                        : PichiLocalization.format("%@ installed · automatic speaker separation unavailable", self.settings.selectedSpeechModel.displayName))
-                    : PichiLocalization.format("Import %@ in Voice Engine before transcription", self.settings.selectedSpeechModel.displayName))
-                : (modelReady ? PichiLocalization.text("Speaker model installed · transcription prepares after Stop") : PichiLocalization.text("Speaker model downloads before transcription")),
+                        ? AppLocalization.format("%@ and speaker model installed", self.settings.selectedSpeechModel.displayName)
+                        : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.settings.selectedSpeechModel.displayName))
+                    : AppLocalization.format("Import %@ in Voice Engine before transcription", self.settings.selectedSpeechModel.displayName))
+                : (modelReady ? AppLocalization.text("Speaker model installed · transcription prepares after Stop") : AppLocalization.text("Speaker model downloads before transcription")),
             modelReady: modelReady,
             storageStatus: self.cachedStorageStatus.text(language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian),
             storageReady: self.cachedStorageReady,
-            activityStatus: conflictingActivity.map { PichiLocalization.format("Wait for %@", PichiLocalization.text($0.displayName)) } ?? PichiLocalization.text("Ready"),
+            activityStatus: conflictingActivity.map { AppLocalization.format("Wait for %@", AppLocalization.text($0.displayName)) } ?? AppLocalization.text("Ready"),
             activityReady: activityReady,
             showMicrophoneSettingsAction: microphoneStatus == .denied,
             showScreenRecordingSettingsAction: self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess,
@@ -1112,7 +1114,7 @@ struct MeetingTranscriptionView: View {
                   applications: self.applications.map(\.identity)
               )
         else {
-            self.privateState.actionErrorMessage = readiness.blockingMessage.map(PichiLocalization.text) ?? PichiLocalization.text("Finish meeting setup before recording.")
+            self.privateState.actionErrorMessage = readiness.blockingMessage.map(AppLocalization.text) ?? AppLocalization.text("Finish meeting setup before recording.")
             return
         }
         self.isStarting = true
@@ -1378,7 +1380,7 @@ struct MeetingTranscriptionView: View {
 
     private func recordAgainConfiguration(from session: MeetingSession) -> MeetingCaptureConfiguration? {
         guard let microphone = self.resolvedMicrophone(for: session) else {
-            self.privateState.actionErrorMessage = PichiLocalization.text("microphone unavailable")
+            self.privateState.actionErrorMessage = AppLocalization.text("microphone unavailable")
             return nil
         }
         var application: MeetingApplicationIdentity?
@@ -1386,7 +1388,7 @@ struct MeetingTranscriptionView: View {
             guard let bundleIdentifier = session.capturedApplication?.bundleIdentifier,
                   let resolved = self.applications.first(where: { $0.identity.bundleIdentifier == bundleIdentifier })
             else {
-                self.privateState.actionErrorMessage = PichiLocalization.text("app not running")
+                self.privateState.actionErrorMessage = AppLocalization.text("app not running")
                 return nil
             }
             application = resolved.identity
@@ -1429,7 +1431,7 @@ struct MeetingTranscriptionView: View {
                     expectedOwnership: session.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
-                    self.privateState.actionErrorMessage = PichiLocalization.text("Captured audio could not be revealed: recording no longer on disk.")
+                    self.privateState.actionErrorMessage = AppLocalization.text("Captured audio could not be revealed: recording no longer on disk.")
                     return
                 }
                 let freshSession = source.session
@@ -1437,7 +1439,7 @@ struct MeetingTranscriptionView: View {
                       freshSession.retention.audioDeletedAt == nil,
                       freshSession.hasFinalizedAudio
                 else {
-                    self.privateState.actionErrorMessage = PichiLocalization.text("Captured audio could not be revealed: audio for this recording has been deleted.")
+                    self.privateState.actionErrorMessage = AppLocalization.text("Captured audio could not be revealed: audio for this recording has been deleted.")
                     return
                 }
                 let directory = source.directory
@@ -1445,13 +1447,13 @@ struct MeetingTranscriptionView: View {
                     in: freshSession,
                     directory: directory
                 ) else {
-                    self.privateState.actionErrorMessage = PichiLocalization.text("Captured audio is still preparing or is no longer available on disk.")
+                    self.privateState.actionErrorMessage = AppLocalization.text("Captured audio is still preparing or is no longer available on disk.")
                     return
                 }
                 NSWorkspace.shared.activateFileViewerSelecting([firstAudioURL])
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = PichiLocalization.format("Captured audio could not be revealed: %@", error.localizedDescription)
+                self.privateState.actionErrorMessage = AppLocalization.format("Captured audio could not be revealed: %@", error.localizedDescription)
             }
         }
     }
@@ -1463,7 +1465,7 @@ struct MeetingTranscriptionView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = PichiLocalization.text("Choose")
+        panel.prompt = AppLocalization.text("Choose")
         self.privateState.retainPanel(panel)
         defer { self.privateState.releasePanel() }
         guard panel.runModal() == .OK, self.privateState.accepts(projection), let destinationFolder = panel.url else { return }
@@ -1476,7 +1478,7 @@ struct MeetingTranscriptionView: View {
                     expectedOwnership: session.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
-                    self.privateState.actionErrorMessage = PichiLocalization.text("Export failed: recording no longer on disk.")
+                    self.privateState.actionErrorMessage = AppLocalization.text("Export failed: recording no longer on disk.")
                     return
                 }
                 let freshSession = source.session
@@ -1484,7 +1486,7 @@ struct MeetingTranscriptionView: View {
                       freshSession.retention.audioDeletedAt == nil,
                       freshSession.hasFinalizedAudio
                 else {
-                    self.privateState.actionErrorMessage = PichiLocalization.text("Export failed: audio for this recording has been deleted.")
+                    self.privateState.actionErrorMessage = AppLocalization.text("Export failed: audio for this recording has been deleted.")
                     return
                 }
                 let sourceDirectory = source.directory
@@ -1503,7 +1505,7 @@ struct MeetingTranscriptionView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([exported])
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = PichiLocalization.format("Export failed: %@", error.localizedDescription)
+                self.privateState.actionErrorMessage = AppLocalization.format("Export failed: %@", error.localizedDescription)
             }
         }
     }
@@ -1626,6 +1628,7 @@ struct MeetingTranscriptionView: View {
         self.meetingSettingsInitialSection = section
         self.privateState.setupDraft.autoDetectEnabled = SettingsStore.shared.meetingAutoDetectEnabled
         self.privateState.setupDraft.browserDetectionEnabled = SettingsStore.shared.meetingAutoDetectBrowserEnabled
+        self.privateState.setupDraft.followCallMicrophone = SettingsStore.shared.meetingFollowCallMicrophone
         self.privateState.setupDraft.applicationSelectionWasEdited = false
         self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
         self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
@@ -1654,7 +1657,7 @@ struct MeetingTranscriptionView: View {
     private func saveMeetingSettings() {
         if self.finishRestoredMeetingSettingsIfPending() { return }
         guard let microphone = self.microphones.first(where: { $0.id == self.privateState.setupDraft.selectedMicrophoneID }) else {
-            self.privateState.actionErrorMessage = PichiLocalization.text("Choose an available microphone before saving.")
+            self.privateState.actionErrorMessage = AppLocalization.text("Choose an available microphone before saving.")
             return
         }
 
@@ -1666,7 +1669,7 @@ struct MeetingTranscriptionView: View {
            self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
            !self.privateState.setupDraft.usesAutomaticApplication, application == nil {
-            self.privateState.actionErrorMessage = PichiLocalization.text("Choose an available audio source or Automatic before saving.")
+            self.privateState.actionErrorMessage = AppLocalization.text("Choose an available audio source or Automatic before saving.")
             return
         }
         // Preserve a source chosen elsewhere unless this sheet explicitly edited it.
@@ -1691,6 +1694,9 @@ struct MeetingTranscriptionView: View {
         }
         if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
+        }
+        if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
+            settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
         }
         settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
         if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {
@@ -1735,7 +1741,7 @@ struct MeetingTranscriptionView: View {
             }
             try data.write(to: url, options: .atomic)
         } catch {
-            self.privateState.actionErrorMessage = PichiLocalization.format("Export failed: %@", error.localizedDescription)
+            self.privateState.actionErrorMessage = AppLocalization.format("Export failed: %@", error.localizedDescription)
         }
     }
 
@@ -1757,7 +1763,7 @@ struct MeetingTranscriptionView: View {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         else { return }
         self.screenPermissionGuideID = PermissionDragGuideController.shared.present(
-            instruction: PichiLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName),
+            instruction: AppLocalization.format("Drag %@ into the Screen & System Audio Recording list as shown", Bundle.main.fluidAppDisplayName),
             settingsPaneURL: url,
             isGranted: { CGPreflightScreenCaptureAccess() },
             onGranted: { [self] in
@@ -1797,13 +1803,13 @@ nonisolated enum MeetingStorageStatus: Equatable, Sendable {
     case checking, unavailable
     case available(bytes: Int64)
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         switch self {
-        case .checking: return PichiLocalization.text("Checking…", language: language, bundle: bundle)
-        case .unavailable: return PichiLocalization.text("Storage availability unavailable", language: language, bundle: bundle)
+        case .checking: return AppLocalization.text("Checking…", language: language, bundle: bundle)
+        case .unavailable: return AppLocalization.text("Storage availability unavailable", language: language, bundle: bundle)
         case let .available(bytes):
             let size = bytes.formatted(.byteCount(style: .file).locale(language.locale))
-            return PichiLocalization.format("%@ available", language: language, bundle: bundle, arguments: [size])
+            return AppLocalization.format("%@ available", language: language, bundle: bundle, arguments: [size])
         }
     }
 }
@@ -1881,7 +1887,7 @@ struct MeetingTranscriptionCanvas: View {
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: (MeetingSession, [MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
-    var onEditTranscriptSegment: (MeetingSession, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in PichiLocalization.text("Transcript editing is unavailable.") }
+    var onEditTranscriptSegment: (MeetingSession, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
     let onNameUnknownSegment: (MeetingSession, MeetingTranscriptSegmentID, String) -> Void
     let onUndoCorrection: (MeetingSession) async -> Bool
     let onRenameSession: (MeetingSession, String) -> Void
@@ -1990,7 +1996,7 @@ struct MeetingTranscriptionCanvas: View {
                             publication: AppServices.shared.cloudPublication,
                             account: AppServices.shared.accountSession, profiles: .shared)
                         if let errorMessage, !errorMessage.isEmpty {
-                            Label(PichiLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
+                            Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.warning)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2091,7 +2097,7 @@ private struct MeetingTranscriptionHeader: View {
                     .fluidGlassAction()
                     .disabled(!availability.canStartNewMeeting)
                     .keyboardShortcut("n", modifiers: .command)
-                    .help(self.isSummaryRunning ? PichiLocalization.text("Finish or cancel the summary before returning to Meeting Home") : PichiLocalization.text("Return to Meeting Home"))
+                    .help(self.isSummaryRunning ? AppLocalization.text("Finish or cancel the summary before returning to Meeting Home") : AppLocalization.text("Return to Meeting Home"))
                     .accessibilityHint("Return to Meeting Home; the current meeting stays saved")
                 }
                 Spacer(minLength: 8)
@@ -2107,7 +2113,7 @@ private struct MeetingTranscriptionHeader: View {
                     systemImage: self.isMeetingHistoryVisible
                         ? "rectangle.righthalf.inset.filled"
                         : "sidebar.right",
-                    label: self.isMeetingHistoryVisible ? PichiLocalization.text("Hide meeting history") : PichiLocalization.text("Show meeting history"),
+                    label: self.isMeetingHistoryVisible ? AppLocalization.text("Hide meeting history") : AppLocalization.text("Show meeting history"),
                     isSelected: self.isMeetingHistoryVisible,
                     action: self.onToggleMeetingHistory
                 )
@@ -2187,9 +2193,9 @@ private struct MeetingHistoryInspector: View {
     }
 
     private static func dayLabel(for date: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return PichiLocalization.text("Today") }
-        if calendar.isDateInYesterday(date) { return PichiLocalization.text("Yesterday") }
-        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(PichiLocalization.locale))
+        if calendar.isDateInToday(date) { return AppLocalization.text("Today") }
+        if calendar.isDateInYesterday(date) { return AppLocalization.text("Yesterday") }
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(AppLocalization.locale))
     }
 
     var body: some View {
@@ -2234,7 +2240,7 @@ private struct MeetingHistoryInspector: View {
             Divider()
 
             if let errorMessage, !self.sessions.isEmpty {
-                Text(PichiLocalization.text(errorMessage))
+                Text(AppLocalization.text(errorMessage))
                     .font(.fluidSystem(.caption))
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .padding(self.theme.metrics.spacing.md)
@@ -2244,18 +2250,18 @@ private struct MeetingHistoryInspector: View {
                 ContentUnavailableView(
                     "History unavailable",
                     systemImage: "exclamationmark.triangle",
-                    description: Text(PichiLocalization.text(errorMessage))
+                    description: Text(AppLocalization.text(errorMessage))
                 )
             } else if self.isLoading, self.sessions.isEmpty {
                 ProgressView("Loading meetings…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if self.filteredSessions.isEmpty {
                 ContentUnavailableView(
-                    self.privateState.searchText.isEmpty ? PichiLocalization.text("No meetings yet") : PichiLocalization.text("No matching meetings"),
+                    self.privateState.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
                     systemImage: self.privateState.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
                     description: Text(self.privateState.searchText.isEmpty
-                        ? PichiLocalization.text("Completed meetings will appear here.")
-                        : PichiLocalization.text("Try a different title, app, or speaker."))
+                        ? AppLocalization.text("Completed meetings will appear here.")
+                        : AppLocalization.text("Try a different title, app, or speaker."))
                 )
             } else {
                 // Rows draw their own selection/hover fill (never the saturated system blue),
@@ -2446,7 +2452,7 @@ private struct MeetingHistoryRow: View {
                             .multilineTextAlignment(.leading)
                             .padding(.trailing, self.theme.metrics.spacing.xxl)
                         self.secondaryLine
-                        if let place = self.session.savedLocationLabel(language: PichiLocalization.language) {
+                        if let place = self.session.savedLocationLabel(language: AppLocalization.language) {
                             Text(verbatim: place)
                                 .accessibilityLabel(place)
                                 .font(self.theme.typography.caption)
@@ -2465,7 +2471,7 @@ private struct MeetingHistoryRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel([self.session.displayTitle, self.statusText, self.sourceName,
-                self.session.savedLocationLabel(language: PichiLocalization.language)].compactMap { $0 }.joined(separator: ", "))
+                self.session.savedLocationLabel(language: AppLocalization.language)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(self.isSelected ? .isSelected : [])
             .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
@@ -2525,7 +2531,7 @@ private struct MeetingHistoryRow: View {
     }
 
     private var timeText: String {
-        self.session.startedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(PichiLocalization.locale))
+        self.session.startedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.locale))
     }
 
     private var secondaryTextParts: [String] {
@@ -2533,24 +2539,24 @@ private struct MeetingHistoryRow: View {
         case .completed:
             var parts = [self.timeText, Self.durationText(self.session.duration)]
             if !self.session.readableSpeakers.isEmpty {
-                parts.append(self.session.readableSpeakers.count == 1 ? PichiLocalization.text("1 speaker") : PichiLocalization.format("%lld speakers", self.session.readableSpeakers.count))
+                parts.append(self.session.readableSpeakers.count == 1 ? AppLocalization.text("1 speaker") : AppLocalization.format("%lld speakers", self.session.readableSpeakers.count))
             }
             return parts
         case .interrupted:
-            return [self.timeText, PichiLocalization.text("Interrupted")]
+            return [self.timeText, AppLocalization.text("Interrupted")]
         case .failed:
-            return [self.timeText, PichiLocalization.text("Failed")]
+            return [self.timeText, AppLocalization.text("Failed")]
         case .processing:
-            return [self.timeText, PichiLocalization.text("Processing")]
+            return [self.timeText, AppLocalization.text("Processing")]
         case .recording, .recordingDegraded, .preparing, .stopping:
-            return [self.timeText, PichiLocalization.text("Recording")]
+            return [self.timeText, AppLocalization.text("Recording")]
         }
     }
 
     private var actionLabel: String? {
         switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? PichiLocalization.text("Retry") : nil
-        case .failed: return PichiLocalization.text("Record again")
+        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry") : nil
+        case .failed: return AppLocalization.text("Record again")
         default: return nil
         }
     }
@@ -2558,8 +2564,8 @@ private struct MeetingHistoryRow: View {
     /// The row shows "Retry" to fit a narrow sidebar; spoken output keeps the full sentence.
     private var actionAccessibilityLabel: String? {
         switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? PichiLocalization.text("Retry transcription") : nil
-        case .failed: return PichiLocalization.text("Record again")
+        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry transcription") : nil
+        case .failed: return AppLocalization.text("Record again")
         default: return nil
         }
     }
@@ -2575,16 +2581,16 @@ private struct MeetingHistoryRow: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? PichiLocalization.text(self.session.audioSourceDisplayName)
+        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
     }
 
     private var statusText: String {
         switch self.session.state {
-        case .completed: PichiLocalization.text("Completed")
-        case .failed: PichiLocalization.text("Failed")
-        case .interrupted: PichiLocalization.text("Interrupted")
-        case .processing: PichiLocalization.text("Processing")
-        case .recording, .recordingDegraded, .preparing, .stopping: PichiLocalization.text("Recording")
+        case .completed: AppLocalization.text("Completed")
+        case .failed: AppLocalization.text("Failed")
+        case .interrupted: AppLocalization.text("Interrupted")
+        case .processing: AppLocalization.text("Processing")
+        case .recording, .recordingDegraded, .preparing, .stopping: AppLocalization.text("Recording")
         }
     }
 
@@ -2607,9 +2613,9 @@ private struct MeetingHistoryRow: View {
     private static func durationText(_ duration: TimeInterval) -> String {
         let totalMinutes = max(0, Int(duration / 60))
         if totalMinutes >= 60 {
-            return PichiLocalization.format("%lldh %lldm", totalMinutes / 60, totalMinutes % 60)
+            return AppLocalization.format("%lldh %lldm", totalMinutes / 60, totalMinutes % 60)
         }
-        return PichiLocalization.format("%lldm", max(1, totalMinutes))
+        return AppLocalization.format("%lldm", max(1, totalMinutes))
     }
 }
 
@@ -2650,32 +2656,32 @@ private struct MeetingSetupCanvas: View {
     }
 
     private var blockedHelp: String {
-        if let blockingMessage = readiness.blockingMessage { return PichiLocalization.text(blockingMessage) }
-        if self.draft.selectedMicrophoneID == nil { return PichiLocalization.text("Choose a microphone in Settings to continue.") }
-        return PichiLocalization.text("Check the recording setup.")
+        if let blockingMessage = readiness.blockingMessage { return AppLocalization.text(blockingMessage) }
+        if self.draft.selectedMicrophoneID == nil { return AppLocalization.text("Choose a microphone in Settings to continue.") }
+        return AppLocalization.text("Check the recording setup.")
     }
 
     private var planHeadline: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return PichiLocalization.text("Record audio from all apps.") }
-        if let app = resolvedApplication { return PichiLocalization.format("%@ is open.", app.identity.displayName) }
-        return PichiLocalization.text(self.draft.mode == .inRoom ? "In-person meeting." : "Choose an app to record.")
+        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("Record audio from all apps.") }
+        if let app = resolvedApplication { return AppLocalization.format("%@ is open.", app.identity.displayName) }
+        return AppLocalization.text(self.draft.mode == .inRoom ? "In-person meeting." : "Choose an app to record.")
     }
 
     private var planDetail: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return PichiLocalization.text("System audio and your mic will be recorded, including apps opened during the meeting.") }
-        if let app = resolvedApplication { return PichiLocalization.format("%@ and your mic will be recorded.", app.identity.displayName) }
-        if self.draft.mode == .inRoom { return PichiLocalization.text("Your mic will record the room.") }
+        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("System audio and your mic will be recorded, including apps opened during the meeting.") }
+        if let app = resolvedApplication { return AppLocalization.format("%@ and your mic will be recorded.", app.identity.displayName) }
+        if self.draft.mode == .inRoom { return AppLocalization.text("Your mic will record the room.") }
         if self.readiness.showScreenRecordingSettingsAction {
-            return PichiLocalization.text("Allow Screen & System Audio access, then refresh sources.")
+            return AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
         }
-        return PichiLocalization.text("No call detected. Choose an app, or select In person for mic only.")
+        return AppLocalization.text("No call detected. Choose an app, or select In person for mic only.")
     }
 
     private var sourceLabel: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return PichiLocalization.text("System audio") }
+        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("System audio") }
         if let app = resolvedApplication { return app.identity.displayName }
-        if self.draft.mode == .inRoom { return PichiLocalization.text("In person") }
-        return PichiLocalization.text(self.draft.usesAutomaticApplication ? "Automatic" : "Source unavailable")
+        if self.draft.mode == .inRoom { return AppLocalization.text("In person") }
+        return AppLocalization.text(self.draft.usesAutomaticApplication ? "Automatic" : "Source unavailable")
     }
 
     private var meetingApplications: [MeetingApplicationOption] {
@@ -2689,7 +2695,7 @@ private struct MeetingSetupCanvas: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: PichiLocalization.text("Be in the conversation."))
+                MeetingDocumentTitle(title: AppLocalization.text("Be in the conversation."))
                 Text("Record your meeting. Come back to every word.")
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -2720,9 +2726,9 @@ private struct MeetingSetupCanvas: View {
 
     @ViewBuilder private var plan: some View {
         if self.readiness.isCheckingSources {
-            MeetingHomeStatus(kind: .checking, title: PichiLocalization.text("Checking your setup…"), detail: PichiLocalization.text("This only takes a moment."))
+            MeetingHomeStatus(kind: .checking, title: AppLocalization.text("Checking your setup…"), detail: AppLocalization.text("This only takes a moment."))
         } else if !self.canStart {
-            MeetingHomeStatus(kind: .blocked, title: PichiLocalization.text("One thing before recording"), detail: self.blockedHelp)
+            MeetingHomeStatus(kind: .blocked, title: AppLocalization.text("One thing before recording"), detail: self.blockedHelp)
         } else {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 Text(self.planHeadline)
@@ -2745,18 +2751,18 @@ private struct MeetingSetupCanvas: View {
 
     private var sourceMenu: some View {
         Menu {
-            self.sourceEntry(PichiLocalization.text("In person · mic only"), systemImage: "person.2", selected: self.draft.mode == .inRoom) {
+            self.sourceEntry(AppLocalization.text("In person · mic only"), systemImage: "person.2", selected: self.draft.mode == .inRoom) {
                 self.draft.mode = .inRoom
                 self.draft.applicationSelectionWasEdited = true
                 self.persistSourceChoice()
             }
-            self.sourceEntry(PichiLocalization.text("System audio · all apps"), systemImage: "speaker.wave.2", selected: self.draft.mode == .onlineCall && self.draft.applicationAudioScope == .systemAudio) {
+            self.sourceEntry(AppLocalization.text("System audio · all apps"), systemImage: "speaker.wave.2", selected: self.draft.mode == .onlineCall && self.draft.applicationAudioScope == .systemAudio) {
                 self.draft.mode = .onlineCall
                 self.draft.chooseSystemAudio()
                 self.persistSourceChoice()
             }
             self.sourceEntry(
-                PichiLocalization.text("Automatic · follows a detected call"),
+                AppLocalization.text("Automatic · follows a detected call"),
                 systemImage: "wand.and.stars",
                 selected: self.draft.mode == .onlineCall && self.draft.applicationAudioScope == .selectedApplication && self.draft.usesAutomaticApplication
             ) {
@@ -2822,8 +2828,8 @@ private struct MeetingSetupCanvas: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             Label(
                 self.draft.mode == .onlineCall
-                    ? PichiLocalization.text("Source saved for future recordings. Use headphones for clearer speaker separation.")
-                    : PichiLocalization.text("Stays on this Mac. Place it where everyone can be heard."),
+                    ? AppLocalization.text("Source saved for future recordings. Use headphones for clearer speaker separation.")
+                    : AppLocalization.text("Stays on this Mac. Place it where everyone can be heard."),
                 systemImage: "lock"
             )
             .font(self.theme.typography.caption)
@@ -2831,7 +2837,7 @@ private struct MeetingSetupCanvas: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if let errorMessage, !errorMessage.isEmpty {
-                Label(PichiLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
+                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2862,9 +2868,9 @@ private struct MeetingSetupCanvas: View {
                    !self.readiness.microphoneReady || self.draft.selectedMicrophoneID == nil))
         {
             Button(
-                self.readiness.showMicrophoneSettingsAction ? PichiLocalization.text("Allow microphone access") :
-                    (self.readiness.showScreenRecordingSettingsAction ? PichiLocalization.text("Allow meeting audio access") :
-                        PichiLocalization.text("Set up microphone…")),
+                self.readiness.showMicrophoneSettingsAction ? AppLocalization.text("Allow microphone access") :
+                    (self.readiness.showScreenRecordingSettingsAction ? AppLocalization.text("Allow meeting audio access") :
+                        AppLocalization.text("Set up microphone…")),
                 systemImage: self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction ? "arrow.up.right" : "gearshape",
                 action: self.onRepairSetup
             )
@@ -2875,7 +2881,7 @@ private struct MeetingSetupCanvas: View {
 
     private var startAction: some View {
         Button(action: self.onStart) {
-            Label(self.isStarting ? PichiLocalization.text("Starting…") : PichiLocalization.text(self.needsApplicationSelection ? "Choose app…" : "Start recording"), systemImage: self.isStarting ? "hourglass" : "record.circle")
+            Label(self.isStarting ? AppLocalization.text("Starting…") : AppLocalization.text(self.needsApplicationSelection ? "Choose app…" : "Start recording"), systemImage: self.isStarting ? "hourglass" : "record.circle")
         }
         .meetingGlassAction(prominent: true, spacious: true)
         .disabled(!self.canStart || self.isStarting)

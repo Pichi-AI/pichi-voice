@@ -514,7 +514,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
         self.conversationHistory.append(Message(
             role: .assistant,
-            content: PichiLocalization.text("Command cancelled."),
+            content: AppLocalization.text("Command cancelled."),
             stepType: .failure
         ))
         // Persist before releasing approval ownership or allowing a chat switch.
@@ -736,9 +736,9 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
     private func stepDescription(for stepType: Message.StepType) -> String {
         switch stepType {
-        case .checking: return PichiLocalization.text("Checking prerequisites...")
-        case .verifying: return PichiLocalization.text("Verifying the result...")
-        case .executing: return PichiLocalization.text("Executing command...")
+        case .checking: return AppLocalization.text("Checking prerequisites...")
+        case .verifying: return AppLocalization.text("Verifying the result...")
+        case .executing: return AppLocalization.text("Executing command...")
         default: return ""
         }
     }
@@ -898,7 +898,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             providerID: settings.effectiveCommandModeProviderID,
             modelID: settings.effectiveCommandModeSelectedModel
         ) else {
-            throw LLMError.invalidRequest(settings.commandModeReadinessIssue ?? PichiLocalization.text("Command Mode needs a verified chat provider."))
+            throw LLMError.invalidRequest(settings.commandModeReadinessIssue ?? AppLocalization.text("Command Mode needs a verified chat provider."))
         }
         let providerID = verified.option.providerID
         let model = verified.option.modelID

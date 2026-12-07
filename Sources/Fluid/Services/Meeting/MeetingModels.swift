@@ -342,6 +342,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable, Sendable {
     /// Optional so existing capture snapshots retain after-recording behavior.
     var speakerProcessingMode: MeetingSpeakerProcessingMode? = nil
     var piiRedactionEnabled: Bool? = nil
+    /// Frozen at macOS capture admission. Missing from older configurations, which followed the call.
+    var followCallMicrophone: Bool?
     /// A frozen local data-handling requirement, independent of the inference backend.
     var requiresEncryptedPersistence: Bool? = nil
     /// An explicit request override, separate from ambient saved-backend preferences.
@@ -422,7 +424,7 @@ nonisolated enum MeetingRecordingTimePolicy: String, Codable, Sendable {
 nonisolated enum MeetingRecordingTimePolicyError: LocalizedError, Equatable {
     case legacyProcessingUnsupported(MeetingRecordingTimePolicy)
     var errorDescription: String? {
-        PichiLocalization.text("Choose a transcription engine that supports recording time alignment.")
+        AppLocalization.text("Choose a transcription engine that supports recording time alignment.")
     }
 }
 
@@ -1425,7 +1427,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
         self.mode == .systemAudio ? .systemAudio : (self.applicationAudioScope ?? .selectedApplication)
     }
 
-    var displayTitle: String { self.displayTitle(language: PichiLocalization.language) }
+    var displayTitle: String { self.displayTitle(language: AppLocalization.language) }
 
     func displayTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         if let automaticTitle = self.automaticTitle {
@@ -1438,11 +1440,11 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
                 if let separator = self.title.range(of: " · ") { return String(self.title[..<separator.lowerBound]) }
                 return self.title
             }
-            return PichiLocalization.text(automaticTitle.localizationKey, language: titleLanguage, bundle: bundle)
+            return AppLocalization.text(automaticTitle.localizationKey, language: titleLanguage, bundle: bundle)
         }
         guard let defaultBase = self.defaultTitleBase else { return self.title }
         guard self.mode == .inRoom else { return defaultBase }
-        return PichiLocalization.text("In-room meeting", language: language, bundle: bundle)
+        return AppLocalization.text("In-room meeting", language: language, bundle: bundle)
     }
 
     /// Only this recording's saved localized address, never another record's place or a geocoder request.
@@ -1725,25 +1727,25 @@ nonisolated enum MeetingDomainError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .emptySpeakerName:
-            return PichiLocalization.text("Speaker name cannot be empty.")
+            return AppLocalization.text("Speaker name cannot be empty.")
         case .speakerNotFound:
-            return PichiLocalization.text("The speaker is no longer part of this meeting.")
+            return AppLocalization.text("The speaker is no longer part of this meeting.")
         case .segmentNotFound:
-            return PichiLocalization.text("This transcript line is no longer part of the meeting.")
+            return AppLocalization.text("This transcript line is no longer part of the meeting.")
         case .segmentAlreadyAssigned:
-            return PichiLocalization.text("This transcript line already has a speaker.")
+            return AppLocalization.text("This transcript line already has a speaker.")
         case .segmentTrackNotFound:
-            return PichiLocalization.text("The transcript line's audio track is no longer available.")
+            return AppLocalization.text("The transcript line's audio track is no longer available.")
         case .cannotMergeSpeakerWithItself:
-            return PichiLocalization.text("A speaker can't be merged into itself.")
+            return AppLocalization.text("A speaker can't be merged into itself.")
         case .cannotMergeSpeakers:
-            return PichiLocalization.text("These speakers can't be merged.")
+            return AppLocalization.text("These speakers can't be merged.")
         case .emptyTranscriptText:
-            return PichiLocalization.text("Transcript text cannot be empty.")
+            return AppLocalization.text("Transcript text cannot be empty.")
         case .staleTranscriptEdit:
-            return PichiLocalization.text("This paragraph changed while you were editing. Reopen it and try again.")
+            return AppLocalization.text("This paragraph changed while you were editing. Reopen it and try again.")
         case .emptyMeetingTitle:
-            return PichiLocalization.text("Meeting title cannot be empty.")
+            return AppLocalization.text("Meeting title cannot be empty.")
         }
     }
 }
@@ -1775,26 +1777,26 @@ nonisolated enum MeetingModelValidationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidSpeakerAttribution:
-            return PichiLocalization.text("The transcript contains inconsistent speaker attribution metadata.")
+            return AppLocalization.text("The transcript contains inconsistent speaker attribution metadata.")
         case let .unsupportedSchema(version):
-            return PichiLocalization.format("Unsupported meeting schema version %@.", String(describing: version))
+            return AppLocalization.format("Unsupported meeting schema version %@.", String(describing: version))
         case .unsupportedLanguage:
-            return PichiLocalization.text("Choose a supported meeting language from Recording settings.")
+            return AppLocalization.text("Choose a supported meeting language from Recording settings.")
         case .missingMicrophone:
-            return PichiLocalization.text("A microphone must be selected.")
+            return AppLocalization.text("A microphone must be selected.")
         case .missingOnlineApplication:
-            return PichiLocalization.text("An online meeting application must be selected.")
+            return AppLocalization.text("An online meeting application must be selected.")
         case .unexpectedSystemAudioApplication:
-            return PichiLocalization.text("System audio cannot be restricted to an application.")
+            return AppLocalization.text("System audio cannot be restricted to an application.")
         case .unexpectedInRoomApplication:
-            return PichiLocalization.text("In-room meetings cannot include an application-audio source.")
+            return AppLocalization.text("In-room meetings cannot include an application-audio source.")
         case .duplicateTrackID, .duplicateTrackKind, .invalidTrackSet:
-            return PichiLocalization.text("The meeting has an invalid audio track manifest.")
+            return AppLocalization.text("The meeting has an invalid audio track manifest.")
         case .invalidChunkSequence, .duplicateChunkID, .invalidTimeRange, .invalidMediaTimescale,
              .invalidTimebase, .invalidAudioFormat, .invalidRelativePath, .incompleteFinalizedChunk:
-            return PichiLocalization.text("The meeting has an invalid audio chunk manifest.")
+            return AppLocalization.text("The meeting has an invalid audio chunk manifest.")
         case .duplicateSpeakerID, .duplicateSegmentID, .missingSegmentTrack, .missingSegmentSpeaker:
-            return PichiLocalization.text("The meeting transcript contains invalid references.")
+            return AppLocalization.text("The meeting transcript contains invalid references.")
         }
     }
 }

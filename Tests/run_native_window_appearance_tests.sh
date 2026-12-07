@@ -17,7 +17,7 @@ getter = 'static var package: BrandPackage { BrandPackageStore.shared.current() 
 assert source.count(getter) == 1
 (out / 'AppBrand.swift').write_text(source.replace(getter,
     'static var package: BrandPackage { NativeWindowAppearanceTests.package }'))
-mark = Path('Sources/Fluid/Branding/PichiBrandMark.swift').read_text()
+mark = Path('Sources/Fluid/Branding/BrandMarkView.swift').read_text()
 selector = 'let variant = self.theme.variant ?? self.colorScheme'
 assert mark.count(selector) == 1
 (out / 'LogoVariantProbe.swift').write_text('import SwiftUI\n'
@@ -29,7 +29,7 @@ assert mark.count(selector) == 1
     '  return Color.clear.frame(width: 1, height: 1)\n }\n}\n')
 PY
 xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
-    Sources/Fluid/Localization/PichiLocalization.swift "$task_test_dir/AppBrand.swift" \
+    Sources/Fluid/Localization/AppLocalization.swift "$task_test_dir/AppBrand.swift" \
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Branding/BrandAppearanceController.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \

@@ -13,7 +13,7 @@ struct StatsHighlightsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            self.sectionHeading("Your next chapter", subtitle: PichiLocalization.format("%lld of 18 milestones reached", self.snapshot.totalMilestonesAchieved))
+            self.sectionHeading("Your next chapter", subtitle: AppLocalization.format("%lld of 18 milestones reached", self.snapshot.totalMilestonesAchieved))
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 16) {
                     self.wordMilestone.frame(minWidth: 220)
@@ -57,8 +57,8 @@ struct StatsHighlightsView: View {
 
     private func sectionHeading(_ title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(PichiLocalization.text(title)).font(self.theme.typography.sectionTitle)
-            Text(PichiLocalization.text(subtitle)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).font(self.theme.typography.sectionTitle)
+            Text(AppLocalization.text(subtitle)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 
@@ -109,7 +109,7 @@ struct StatsHighlightsView: View {
         return ThemedCard(style: .standard, padding: 20, hoverEffect: false) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Label(PichiLocalization.text(title), systemImage: icon)
+                    Label(AppLocalization.text(title), systemImage: icon)
                         .font(self.theme.typography.bodySmallStrong)
                     Spacer(minLength: 4)
                     Text("\(milestones.filter(\.achieved).count)/\(milestones.count)")
@@ -124,16 +124,16 @@ struct StatsHighlightsView: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text(PichiLocalization.text(unit))
+                        Text(AppLocalization.text(unit))
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(next.map { PichiLocalization.format("Next stop: %@", PichiLocalization.text($0.label)) } ?? PichiLocalization.text("Every milestone reached"))
+                    Text(next.map { AppLocalization.format("Next stop: %@", AppLocalization.text($0.label)) } ?? AppLocalization.text("Every milestone reached"))
                         .font(self.theme.typography.bodySmallStrong)
-                    Text(next == nil ? PichiLocalization.text("Look how far your voice has taken you.") : PichiLocalization.format("%@ to go · %lld%% there", (target - value).formatted(), Int(fraction * 100)))
+                    Text(next == nil ? AppLocalization.text("Look how far your voice has taken you.") : AppLocalization.format("%@ to go · %lld%% there", (target - value).formatted(), Int(fraction * 100)))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(2)
@@ -145,8 +145,8 @@ struct StatsHighlightsView: View {
                         Capsule()
                             .fill(milestone.achieved ? color : self.theme.palette.primaryText.opacity(0.09))
                             .frame(height: 5)
-                            .help("\(PichiLocalization.text(milestone.label)): \(PichiLocalization.text(milestone.achieved ? "reached" : "not reached yet"))")
-                            .accessibilityLabel("\(PichiLocalization.text(milestone.label)), \(PichiLocalization.text(milestone.achieved ? "reached" : "not reached"))")
+                            .help("\(AppLocalization.text(milestone.label)): \(AppLocalization.text(milestone.achieved ? "reached" : "not reached yet"))")
+                            .accessibilityLabel("\(AppLocalization.text(milestone.label)), \(AppLocalization.text(milestone.achieved ? "reached" : "not reached"))")
                     }
                 }
             }
@@ -231,16 +231,16 @@ struct StatsHighlightsView: View {
 
     private var appCaption: String {
         guard let app = self.snapshot.topAppUsage.first(where: { $0.name == (self.hoveredApp ?? self.pinnedApp) }) else {
-            return PichiLocalization.text("Hover an app to explore · click to pin")
+            return AppLocalization.text("Hover an app to explore · click to pin")
         }
-        return PichiLocalization.format("%@ · %@ of %@ dictations", app.name, app.sessions.formatted(), self.snapshot.totalTranscriptions.formatted())
+        return AppLocalization.format("%@ · %@ of %@ dictations", app.name, app.sessions.formatted(), self.snapshot.totalTranscriptions.formatted())
     }
 
     private var hourCaption: String {
         guard let hour = self.hoveredHour ?? self.pinnedHour, self.snapshot.hourlySessions.indices.contains(hour) else {
-            return PichiLocalization.text("Hover an hour to explore · click to pin")
+            return AppLocalization.text("Hover an hour to explore · click to pin")
         }
-        return String(format: "%02d:00-%02d:00", hour, hour + 1) + " · " + PichiLocalization.format("%@ dictations", self.snapshot.hourlySessions[hour].formatted())
+        return String(format: "%02d:00-%02d:00", hour, hour + 1) + " · " + AppLocalization.format("%@ dictations", self.snapshot.hourlySessions[hour].formatted())
     }
 
     private var hoursCard: some View {
@@ -248,11 +248,11 @@ struct StatsHighlightsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 self.sectionHeading("Your golden hour", subtitle: self.hourCaption)
                 Chart(Array(self.snapshot.hourlySessions.enumerated()), id: \.offset) { hour, count in
-                    BarMark(x: .value(PichiLocalization.text("Hour"), hour), y: .value(PichiLocalization.text("Dictations"), count))
+                    BarMark(x: .value(AppLocalization.text("Hour"), hour), y: .value(AppLocalization.text("Dictations"), count))
                         .foregroundStyle(count > 0 && count == self.snapshot.hourlySessions.max() ? self.theme.palette.warning : self.theme.palette.accentText)
                         .cornerRadius(3)
                         .accessibilityLabel("\(hour):00")
-                        .accessibilityValue(PichiLocalization.format("%lld dictations", count))
+                        .accessibilityValue(AppLocalization.format("%lld dictations", count))
                 }
                 .statsChartInteraction(onInspect: { x, proxy, pin in
                     guard let value: Double = proxy.value(atX: x) else { return }
@@ -298,7 +298,7 @@ struct StatsHighlightsView: View {
     private func smallMetric(value: String, title: String, icon: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(value, systemImage: icon).font(self.theme.typography.bodyStrong)
-            Text(PichiLocalization.text(title)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 
@@ -346,8 +346,8 @@ struct StatsHighlightsView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(PichiLocalization.text(title)).font(self.theme.typography.bodySmallStrong)
-                    Text(PichiLocalization.text(unit)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(title)).font(self.theme.typography.bodySmallStrong)
+                    Text(AppLocalization.text(unit)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

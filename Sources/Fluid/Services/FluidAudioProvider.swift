@@ -123,11 +123,11 @@ nonisolated enum MeetingProviderOptionsError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unsupportedASRModel(model):
-            return PichiLocalization.format("The meeting backend cannot use the requested speech model (%@).", String(describing: model))
+            return AppLocalization.format("The meeting backend cannot use the requested speech model (%@).", String(describing: model))
         case let .unsupportedLanguageCode(language):
-            return PichiLocalization.format("The selected speech model does not support meeting language %@. Choose a compatible model or change the meeting language.", String(describing: language))
+            return AppLocalization.format("The selected speech model does not support meeting language %@. Choose a compatible model or change the meeting language.", String(describing: language))
         case let .unsupportedFeature(feature):
-            return PichiLocalization.format("Meeting transcription does not support %@.", String(describing: feature))
+            return AppLocalization.format("Meeting transcription does not support %@.", String(describing: feature))
         case .unsupportedArchitecture:
             return AppBrand.text("The selected meeting model requires Apple Silicon.")
         }
@@ -691,8 +691,8 @@ final class FluidAudioProvider: TranscriptionProvider {
         let progressRelay = ModelPreparationProgressRelay(progressHandler)
         progressRelay.report(.preparingDownload)
         if self.updateCompactWeights {
-            guard descriptor.variant == .mini || descriptor.variant == .pico else {
-                throw NSError(domain: "FluidAudioProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: "Only Mini and Pico support weight updates."])
+            guard descriptor.supportsWeightUpdates else {
+                throw NSError(domain: "FluidAudioProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: AppLocalization.text("This model does not support weight updates.")])
             }
             let release = descriptor
             _ = try await ParakeetArchiveDownloader.ensurePresent(
@@ -729,7 +729,7 @@ final class FluidAudioProvider: TranscriptionProvider {
             inspection.cancel()
         }
         try Task.checkCancellation()
-        if self.dictationCaptureOptions == nil, installedHash == nil, descriptor.variant == .mini || descriptor.variant == .pico {
+        if self.dictationCaptureOptions == nil, installedHash == nil, descriptor.supportsWeightUpdates {
             // Keep an installed checkpoint usable without a network wait. Only a
             // first download needs the bounded signed-catalog freshness check.
             await CompactSpeechModelReleaseCatalog.shared.refreshIfNeeded()

@@ -93,10 +93,10 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
     ) async throws -> MeetingCaptureStartResult {
         try Task.checkCancellation()
         try configuration.validate()
-        guard !self.terminating else { throw MeetingCaptureError.captureStartFailed(PichiLocalization.text("The app is shutting down.")) }
+        guard !self.terminating else { throw MeetingCaptureError.captureStartFailed(AppLocalization.text("The app is shutting down.")) }
         guard self.active == nil, !self.starting, self.stopTask == nil else { throw MeetingCaptureError.captureAlreadyActive }
         guard configuration.mode == .inRoom, configuration.application == nil else {
-            throw MeetingCaptureError.captureStartFailed(PichiLocalization.text("Only in-room microphone capture is available on this platform."))
+            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("Only in-room microphone capture is available on this platform."))
         }
 #if DEBUG
         let debugInput = try self.debugFileInput.get()
@@ -120,7 +120,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         let requiresConsumer = configuration.audioStorageMode == .memoryOnly
             || configuration.effectiveSpeakerProcessingMode == .streaming
         if requiresConsumer, self.memoryConsumerFactory == nil {
-            throw MeetingCaptureError.captureStartFailed(PichiLocalization.text("In-memory transcription is not available for this attempt."))
+            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("In-memory transcription is not available for this attempt."))
         }
         switch configuration.audioStorageMode ?? .retainedFiles {
         case .retainedFiles:
@@ -139,7 +139,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             } else { memoryConsumer = nil }
         case .memoryOnly:
             guard let memoryConsumerFactory else {
-                throw MeetingCaptureError.captureStartFailed(PichiLocalization.text("In-memory transcription is not available for this attempt."))
+                throw MeetingCaptureError.captureStartFailed(AppLocalization.text("In-memory transcription is not available for this attempt."))
             }
             writer = nil
             memoryConsumer = try await memoryConsumerFactory(session, configuration, track, eventHandler)
@@ -567,7 +567,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         self.afterAdmission?()
         guard let reservation = self.gate.reserve(frames: Int(buffer.frameLength),
                                                    channels: Int(buffer.format.channelCount), sampleRate: buffer.format.sampleRate) else {
-            self.fail(MeetingCapturePCMError.conversionFailed(PichiLocalization.text("The bounded microphone queue is full.")), kind: .writerBackpressure)
+            self.fail(MeetingCapturePCMError.conversionFailed(AppLocalization.text("The bounded microphone queue is full.")), kind: .writerBackpressure)
             return
         }
         do {
@@ -593,7 +593,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         let firstPCM = self.lock.withLock { self.health.lastSampleAt == nil }
 #endif
         if let writer, !writer.enqueue(sample) {
-            self.fail(MeetingCaptureError.writerFailed(PichiLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
+            self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
             return
         }
         if let memoryConsumer, !memoryConsumer.enqueue(sample) {
@@ -640,12 +640,12 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                 if notification.name == AVAudioSession.interruptionNotification {
                     guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                           AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-                    self.fail(MeetingCaptureError.captureStartFailed(PichiLocalization.text("The audio session was interrupted by the operating system.")), kind: .sourceLost)
+                    self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The audio session was interrupted by the operating system.")), kind: .sourceLost)
                 } else if notification.name == AVAudioSession.routeChangeNotification {
                     guard !AVAudioSession.sharedInstance().currentRoute.inputs.contains(where: { $0.uid == self.microphone.captureDeviceID }) else { return }
                     self.fail(MeetingCaptureError.microphoneUnavailable, kind: .microphoneDisconnected)
                 } else {
-                    self.fail(MeetingCaptureError.captureStartFailed(PichiLocalization.text("The microphone audio configuration changed.")), kind: .sourceLost)
+                    self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The microphone audio configuration changed.")), kind: .sourceLost)
                 }
             }
         }

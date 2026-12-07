@@ -66,8 +66,8 @@ struct MobileOnboarding: View {
                 FluidOnboardingCompactProgress(value: Double(step + 1) / Double(titles.count))
                     .accessibilityRepresentation {
                         ProgressView(value: Double(step + 1), total: Double(titles.count))
-                            .accessibilityLabel(PichiLocalization.text("Setup progress"))
-                            .accessibilityValue(PichiLocalization.format("Step %lld of %lld", step + 1, titles.count))
+                            .accessibilityLabel(AppLocalization.text("Setup progress"))
+                            .accessibilityValue(AppLocalization.format("Step %lld of %lld", step + 1, titles.count))
                     }
                     .accessibilityHidden(step == 0)
                     .opacity(step == 0 ? 0 : 1)
@@ -105,13 +105,13 @@ struct MobileOnboarding: View {
                         VStack(spacing: 0) {
                             FluidOnboardingCompactAppIconMark()
                                 .padding(.bottom, 22)
-                            Text(PichiLocalization.text(titles[step]))
+                            Text(AppLocalization.text(titles[step]))
                                 .font(.fluidSystem(size: titleSize, weight: .semibold, role: .title))
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("onboarding.step.\(step)")
                             if let subtitle {
-                                Text(PichiLocalization.text(subtitle))
+                                Text(AppLocalization.text(subtitle))
                                     .font(.fluidSystem(size: subtitleSize, weight: .medium))
                                     .foregroundStyle(theme.palette.secondaryText)
                                     .multilineTextAlignment(.center)
@@ -121,7 +121,7 @@ struct MobileOnboarding: View {
                             VStack(alignment: .leading, spacing: 16) {
                                 content
                                 if let error {
-                                    Text(PichiLocalization.text(error)).font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
+                                    Text(AppLocalization.text(error)).font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
                                         .accessibilityIdentifier("onboarding.error")
                                 }
                             }
@@ -177,7 +177,7 @@ struct MobileOnboarding: View {
                 eyebrow: AppBrand.appName,
                 title: "Just speak.",
                 accentTitle: "We'll handle the rest.",
-                firstDetail: PichiLocalization.text("Record anything. Come back to every word."),
+                firstDetail: AppLocalization.text("Record anything. Come back to every word."),
                 secondDetail: "Speech is transcribed on this device.",
                 actions: actions
             )
@@ -187,7 +187,7 @@ struct MobileOnboarding: View {
 
     private var welcomeHighlights: some View {
         VStack(spacing: 14) {
-            Text(PichiLocalization.text("cloud.onboarding.localRecognition"))
+            Text(AppLocalization.text("cloud.onboarding.localRecognition"))
                 .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -197,7 +197,7 @@ struct MobileOnboarding: View {
                 highlight("Optional local data cleanup", systemImage: "lock.shield")
             }
             .fluidOnboardingStepCard()
-            Text(PichiLocalization.text("An internet connection is needed once to download your selected voice model and the resources for speaker labels."))
+            Text(AppLocalization.text("An internet connection is needed once to download your selected voice model and the resources for speaker labels."))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -207,7 +207,7 @@ struct MobileOnboarding: View {
 
     private func highlight(_ title: String, systemImage: String) -> some View {
         Label {
-            Text(PichiLocalization.text(title)).font(.fluidSystem(size: highlightSize, weight: .medium))
+            Text(AppLocalization.text(title)).font(.fluidSystem(size: highlightSize, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: systemImage).foregroundStyle(theme.palette.accentText).frame(width: 24)
@@ -238,8 +238,8 @@ struct MobileOnboarding: View {
                                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(isSelected ? theme.palette.accentText : theme.palette.secondaryText)
                             }
-                            Text(PichiLocalization.text(model.cardDescription)).font(theme.typography.bodySmall)
-                            Text(PichiLocalization.text(model.languageSupport)).font(theme.typography.caption)
+                            Text(AppLocalization.text(model.cardDescription)).font(theme.typography.bodySmall)
+                            Text(AppLocalization.text(model.languageSupport)).font(theme.typography.caption)
                                 .foregroundStyle(theme.palette.secondaryText)
                             Text(model.downloadSize).font(theme.typography.caption).monospacedDigit()
                                 .foregroundStyle(theme.palette.secondaryText)
@@ -261,9 +261,9 @@ struct MobileOnboarding: View {
         case 2:
             VStack(alignment: .leading, spacing: 12) {
                 MobileRequiredResourcesStatus(resources: required)
-                Text(PichiLocalization.text("Text and participant labels update in fragments. A delay is normal while enough speech is collected."))
+                Text(AppLocalization.text("Text and participant labels update in fragments. A delay is normal while enough speech is collected."))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                Text(PichiLocalization.text("Speech detection and speaker resources prepare automatically. This installs files without loading every speech model into memory."))
+                Text(AppLocalization.text("Speech detection and speaker resources prepare automatically. This installs files without loading every speech model into memory."))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             }
             .fluidOnboardingStepCard()
@@ -275,7 +275,7 @@ struct MobileOnboarding: View {
         case 5:
             MeetingLocationSettingsContent().fluidOnboardingStepCard()
         default:
-            Label(PichiLocalization.text("Your setup is ready"), systemImage: "checkmark.circle.fill")
+            Label(AppLocalization.text("Your setup is ready"), systemImage: "checkmark.circle.fill")
                 .font(theme.typography.sectionTitle).foregroundStyle(theme.palette.success)
                 .frame(maxWidth: .infinity)
             if accountSession.isConfigured {
@@ -283,7 +283,7 @@ struct MobileOnboarding: View {
                     actionChanged: { accountActionIsActive = $0 }, cloudPublication: cloudPublication)
             }
             if advancing && asr.modelPreparationPhase == nil {
-                ProgressView(PichiLocalization.text("Checking setup…")).frame(maxWidth: .infinity)
+                ProgressView(AppLocalization.text("Checking setup…")).frame(maxWidth: .infinity)
             }
         }
     }
@@ -379,7 +379,7 @@ struct MobileOnboarding: View {
     /// The desktop footer actions: capsules of one size, with the accent only on the way forward.
     @ViewBuilder private func pill(_ title: String, prominent: Bool, minWidth: CGFloat? = nil,
                                    action: @escaping () -> Void) -> some View {
-        let label = Text(PichiLocalization.text(title))
+        let label = Text(AppLocalization.text(title))
             .font(.fluidSystem(size: min(actionSize, Metrics.maximumActionFontSize), weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -457,7 +457,7 @@ struct MobileASRPreparationStatus: View {
     @ObservedObject var asr: ASRService
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(PichiLocalization.text(status))
+            Text(AppLocalization.text(status))
             if asr.modelPreparationPhase == .downloading, let fraction = asr.downloadProgress {
                 ProgressView(value: fraction)
             } else { ProgressView() }
@@ -479,15 +479,15 @@ struct MobileRequiredResourcesStatus: View {
         VStack(alignment: .leading, spacing: 8) {
             switch resources.phase {
             case .ready:
-                Label(PichiLocalization.text("Speech detection and speaker labels are ready"), systemImage: "checkmark.circle.fill")
+                Label(AppLocalization.text("Speech detection and speaker labels are ready"), systemImage: "checkmark.circle.fill")
             case .failed(let message):
-                Text(PichiLocalization.text(message))
-                Button(PichiLocalization.text("Try again")) {
+                Text(AppLocalization.text(message))
+                Button(AppLocalization.text("Try again")) {
                     guard let modelID = resources.modelID else { return }
                     Task { try? await resources.prepare(modelID: modelID) }
                 }
             default:
-                Text(PichiLocalization.text((resources.phase == .speakers || resources.phase == .speakerVoice) ? "Preparing speaker resources…" : "Preparing speech detection…"))
+                Text(AppLocalization.text((resources.phase == .speakers || resources.phase == .speakerVoice) ? "Preparing speaker resources…" : "Preparing speech detection…"))
                 if let progress = resources.progress { ProgressView(value: progress) }
                 else { ProgressView() }
             }
@@ -503,13 +503,13 @@ struct MobileAudioPrivacyControls: View {
     @Environment(\.theme) private var theme
 
     static var memoryOnlyExplanation: String {
-        PichiLocalization.text("With audio saving off, only the transcript is saved. No audio files are created, even temporarily.")
+        AppLocalization.text("With audio saving off, only the transcript is saved. No audio files are created, even temporarily.")
     }
     static func retainedAudioExplanation(maskSavedVoices: Bool) -> String {
         if maskSavedVoices {
-            return PichiLocalization.text("All voices are changed before new audio is saved. Names and other details can still be heard.")
+            return AppLocalization.text("All voices are changed before new audio is saved. Names and other details can still be heard.")
         }
-        return PichiLocalization.text("Audio recordings retain the original voices and sensitive information. Text redaction does not change audio.")
+        return AppLocalization.text("Audio recordings retain the original voices and sensitive information. Text redaction does not change audio.")
     }
 
     var body: some View {
@@ -530,9 +530,9 @@ struct MobileAudioPrivacyControls: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Toggle(PichiLocalization.text("Save audio recordings"), isOn: $settings.meetingSaveAudio)
+        Toggle(AppLocalization.text("Save audio recordings"), isOn: $settings.meetingSaveAudio)
             .accessibilityIdentifier("privacy.saveAudio")
-        Toggle(PichiLocalization.text("Change voices"), isOn: $settings.meetingMaskSavedVoices)
+        Toggle(AppLocalization.text("Change voices"), isOn: $settings.meetingMaskSavedVoices)
             .accessibilityIdentifier("privacy.maskSavedVoices")
     }
 }
@@ -544,7 +544,7 @@ struct MobilePrivacyActivationControls: View {
     @Environment(\.theme) private var theme
 
     static var explanation: String {
-        PichiLocalization.text("Locally cleans Russian names, phone numbers, email, card and account numbers, passport details, SNILS, INN, dates of birth, addresses, logins and secrets from text. Detection can miss data. Review before sharing.")
+        AppLocalization.text("Locally cleans Russian names, phone numbers, email, card and account numbers, passport details, SNILS, INN, dates of birth, addresses, logins and secrets from text. Detection can miss data. Review before sharing.")
     }
 
     var body: some View {
@@ -558,13 +558,13 @@ struct MobilePrivacyActivationControls: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Toggle(PichiLocalization.text("Redact sensitive data"), isOn: Binding(
+        Toggle(AppLocalization.text("Redact sensitive data"), isOn: Binding(
             get: { activation.isRequested }, set: { activation.setEnabled($0) }))
             .accessibilityIdentifier("privacy.pii")
         switch activation.state {
         case .enabling:
             VStack(alignment: .leading, spacing: asFormRows ? 8 : 10) {
-                Text(PichiLocalization.text(activation.downloadProgress == 1
+                Text(AppLocalization.text(activation.downloadProgress == 1
                     ? "Loading data cleanup model…" : "Enabling data cleanup…"))
                     .font(theme.typography.caption)
                 Group {
@@ -572,17 +572,17 @@ struct MobilePrivacyActivationControls: View {
                     else { ProgressView() }
                 }.accessibilityIdentifier("privacy.pii.progress")
             }
-            Button(PichiLocalization.text("Cancel")) { activation.setEnabled(false) }
+            Button(AppLocalization.text("Cancel")) { activation.setEnabled(false) }
                 .accessibilityIdentifier("privacy.pii.cancel")
         case .active:
-            Label(PichiLocalization.text("Data cleanup is active"), systemImage: "checkmark.shield")
+            Label(AppLocalization.text("Data cleanup is active"), systemImage: "checkmark.shield")
                 .font(theme.typography.caption).accessibilityIdentifier("privacy.pii.active")
         case .failed(let message):
             VStack(alignment: .leading, spacing: asFormRows ? 4 : 10) {
-                Text(PichiLocalization.text("Data cleanup is not active")).font(theme.typography.bodyStrong)
-                Text(PichiLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
+                Text(AppLocalization.text("Data cleanup is not active")).font(theme.typography.bodyStrong)
+                Text(AppLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
             }
-            Button(PichiLocalization.text("Try again")) { activation.setEnabled(true) }
+            Button(AppLocalization.text("Try again")) { activation.setEnabled(true) }
                 .accessibilityIdentifier("privacy.pii.retry")
         case .off: EmptyView()
         }
@@ -595,9 +595,9 @@ struct MobileModelDetails: View {
     @Environment(\.theme) private var theme
     var body: some View {
         if let descriptor = PichiMeetingProviderFactory.registeredBackendDescriptor(for: modelID) {
-            DisclosureGroup(PichiLocalization.text("About the model")) {
+            DisclosureGroup(AppLocalization.text("About the model")) {
                 ForEach(descriptor.knownLimits, id: \.self) { limitation in
-                    Text(PichiLocalization.text(limitation)).font(theme.typography.caption)
+                    Text(AppLocalization.text(limitation)).font(theme.typography.caption)
                         .foregroundStyle(theme.palette.secondaryText)
                 }
             }.font(theme.typography.captionStrong)

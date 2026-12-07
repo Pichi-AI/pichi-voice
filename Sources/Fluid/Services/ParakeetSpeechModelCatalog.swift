@@ -37,6 +37,8 @@ nonisolated enum ParakeetSpeechModelCatalog {
         let performanceRatings: PerformanceRatings?
         var manifestSHA256: String? = nil
 
+        var supportsWeightUpdates: Bool { self.variant == .mini || self.variant == .pico }
+
         var isEnglishOnly: Bool { self.supportedLanguageCodes == ["en"] }
 
         /// Downloaded as one tar from our own host, with an archive marker and manifest.

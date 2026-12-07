@@ -14,7 +14,7 @@ struct MeetingPendingSpeechView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.text("Audio captured, waiting for transcription"))
+        .accessibilityLabel(AppLocalization.text("Audio captured, waiting for transcription"))
         .accessibilityIdentifier("meeting.liveTranscript.pendingSpeech")
     }
 }

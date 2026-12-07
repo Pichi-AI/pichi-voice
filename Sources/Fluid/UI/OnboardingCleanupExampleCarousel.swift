@@ -78,7 +78,7 @@ struct OnboardingCleanupExampleCarousel: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(PichiLocalization.format("Show %@", PichiLocalization.text(example.title)))
+                            .accessibilityLabel(AppLocalization.format("Show %@", AppLocalization.text(example.title)))
                             .accessibilityValue(self.selectedID == example.id ? "Current page" : "")
                         }
                     }
@@ -92,7 +92,7 @@ struct OnboardingCleanupExampleCarousel: View {
     private func card(_ example: Example, compact: Bool, contentWidth: CGFloat, visibleWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Group {
-                Text(PichiLocalization.text(example.title))
+                Text(AppLocalization.text(example.title))
                     .font(.fluidSystem(size: 25, weight: .regular, design: .serif))
                     .tracking(-0.5)
                     .foregroundStyle(self.theme.palette.primaryText)
@@ -124,7 +124,7 @@ struct OnboardingCleanupExampleCarousel: View {
                     Color.clear.contentShape(RoundedRectangle(cornerRadius: AppTheme.Metrics.Showcase.cardRadius))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(PichiLocalization.format("Show %@", PichiLocalization.text(example.title)))
+                .accessibilityLabel(AppLocalization.format("Show %@", AppLocalization.text(example.title)))
             }
         }
     }
@@ -135,7 +135,7 @@ struct OnboardingCleanupExampleCarousel: View {
                 .font(.fluidSystem(size: 18, weight: .regular, design: .serif))
                 .tracking(-0.5)
                 .foregroundStyle(enhanced ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(size: 13, weight: .regular))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineSpacing(4)

@@ -32,13 +32,13 @@ nonisolated enum PichiMeetingSummaryValidationIssue: Error, LocalizedError, Equa
 nonisolated enum PichiMeetingSummaryActionStatus: String, Codable, CaseIterable, Sendable {
     case requested, proposed, agreed, completed, cancelled
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         switch self {
-        case .requested: PichiLocalization.text("Requested", language: language, bundle: bundle)
-        case .proposed: PichiLocalization.text("Proposed", language: language, bundle: bundle)
-        case .agreed: PichiLocalization.text("Agreed", language: language, bundle: bundle)
-        case .completed: PichiLocalization.text("task.status.completed", language: language, bundle: bundle, defaultValue: "Completed")
-        case .cancelled: PichiLocalization.text("Cancelled", language: language, bundle: bundle)
+        case .requested: AppLocalization.text("Requested", language: language, bundle: bundle)
+        case .proposed: AppLocalization.text("Proposed", language: language, bundle: bundle)
+        case .agreed: AppLocalization.text("Agreed", language: language, bundle: bundle)
+        case .completed: AppLocalization.text("task.status.completed", language: language, bundle: bundle, defaultValue: "Completed")
+        case .cancelled: AppLocalization.text("Cancelled", language: language, bundle: bundle)
         }
     }
 }
@@ -46,11 +46,11 @@ nonisolated enum PichiMeetingSummaryActionStatus: String, Codable, CaseIterable,
 nonisolated enum PichiMeetingSummaryActionUrgency: String, Codable, CaseIterable, Sendable {
     case urgent, normal, unspecified
 
-    func text(language: PichiInterfaceLanguage = PichiLocalization.language, bundle: Bundle = .main) -> String {
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         switch self {
-        case .urgent: PichiLocalization.text("Urgent", language: language, bundle: bundle)
-        case .normal: PichiLocalization.text("Not urgent", language: language, bundle: bundle)
-        case .unspecified: PichiLocalization.text("Urgency not specified", language: language, bundle: bundle)
+        case .urgent: AppLocalization.text("Urgent", language: language, bundle: bundle)
+        case .normal: AppLocalization.text("Not urgent", language: language, bundle: bundle)
+        case .unspecified: AppLocalization.text("Urgency not specified", language: language, bundle: bundle)
         }
     }
 }
@@ -331,16 +331,16 @@ nonisolated enum PichiMeetingSummaryError: LocalizedError {
     case notConfigured, localEndpointRequired, insecureEndpoint, unsupportedProvider, emptyTranscript, invalidOutput, invalidEvidence, tooManyChunks, outputLimit, timeLimit
     var errorDescription: String? {
         switch self {
-        case .notConfigured: PichiLocalization.text("Choose an installed model and configure its API endpoint before generating a summary.")
-        case .localEndpointRequired: PichiLocalization.text("Local mode requires a localhost endpoint. To use a server, select the configured AI provider.")
-        case .insecureEndpoint: PichiLocalization.text("Remote summaries require an HTTPS endpoint.")
-        case .unsupportedProvider: PichiLocalization.text("Choose an OpenAI-compatible provider in AI Enhancement settings, such as Ollama, LM Studio or OpenRouter.")
-        case .emptyTranscript: PichiLocalization.text("This meeting has no completed transcript to summarize.")
-        case .invalidOutput: PichiLocalization.text("The model did not return a valid structured summary. Try a different model. The transcript is safe.")
-        case .outputLimit: PichiLocalization.text("The model reached the output limit before completing the structured summary. Try turning off thinking or choosing the extended processing budget. The transcript and previous summary are safe.")
-        case .invalidEvidence: PichiLocalization.text("The model returned an unsupported source, owner or date. The result was rejected. The transcript is safe.")
-        case .timeLimit: PichiLocalization.text("The summary time limit was reached. The transcript and previous summary are safe.")
-        case .tooManyChunks: PichiLocalization.text("This transcript is too large to summarize in one operation.")
+        case .notConfigured: AppLocalization.text("Choose an installed model and configure its API endpoint before generating a summary.")
+        case .localEndpointRequired: AppLocalization.text("Local mode requires a localhost endpoint. To use a server, select the configured AI provider.")
+        case .insecureEndpoint: AppLocalization.text("Remote summaries require an HTTPS endpoint.")
+        case .unsupportedProvider: AppLocalization.text("Choose an OpenAI-compatible provider in AI Enhancement settings, such as Ollama, LM Studio or OpenRouter.")
+        case .emptyTranscript: AppLocalization.text("This meeting has no completed transcript to summarize.")
+        case .invalidOutput: AppLocalization.text("The model did not return a valid structured summary. Try a different model. The transcript is safe.")
+        case .outputLimit: AppLocalization.text("The model reached the output limit before completing the structured summary. Try turning off thinking or choosing the extended processing budget. The transcript and previous summary are safe.")
+        case .invalidEvidence: AppLocalization.text("The model returned an unsupported source, owner or date. The result was rejected. The transcript is safe.")
+        case .timeLimit: AppLocalization.text("The summary time limit was reached. The transcript and previous summary are safe.")
+        case .tooManyChunks: AppLocalization.text("This transcript is too large to summarize in one operation.")
         }
     }
 }
@@ -388,27 +388,27 @@ extension PichiMeetingSummaryDocument {
         if let changes = self.changes, !changes.isEmpty { sections.append(("Corrections", changes, false)) }
         if let answers = self.answers, !answers.isEmpty { sections.append(("Answers", answers, false)) }
         return sections.map { key, items, actions in
-            "## " + literal(PichiLocalization.text(key, language: language, bundle: bundle)) + "\n\n" + items.map { item in
+            "## " + literal(AppLocalization.text(key, language: language, bundle: bundle)) + "\n\n" + items.map { item in
                 var lines: [String] = []
                 if actions, let title = item.title { lines.append("### " + literal(title)) }
-                let marker = (item.superseded == true ? PichiLocalization.text(item.status == .completed ? "[Completed later] " : "[Superseded] ", language: language, bundle: bundle) : "")
-                    + (item.resolved == true ? PichiLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
+                let marker = (item.superseded == true ? AppLocalization.text(item.status == .completed ? "[Completed later] " : "[Superseded] ", language: language, bundle: bundle) : "")
+                    + (item.resolved == true ? AppLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
                 lines.append(literal(marker + item.text))
                 if actions {
                     if item.superseded != true {
-                        let status = item.status.map { PichiLocalization.format("Status: %@", language: language, bundle: bundle,
+                        let status = item.status.map { AppLocalization.format("Status: %@", language: language, bundle: bundle,
                             arguments: [$0.text(language: language, bundle: bundle)]) }
-                            ?? PichiLocalization.text("Task status not specified", language: language, bundle: bundle)
+                            ?? AppLocalization.text("Task status not specified", language: language, bundle: bundle)
                         lines.append("- " + literal(status))
                     }
                     let urgency = item.urgency.flatMap { urgency in urgency == .unspecified ? nil
-                        : PichiLocalization.format("Urgency: %@", language: language, bundle: bundle,
+                        : AppLocalization.format("Urgency: %@", language: language, bundle: bundle,
                             arguments: [urgency.text(language: language, bundle: bundle)]) }
                         ?? PichiMeetingSummaryActionUrgency.unspecified.text(language: language, bundle: bundle)
                     lines.append("- " + literal(urgency))
                 }
-                if let owner = item.owner { lines.append("- " + literal(PichiLocalization.text("Owner: ", language: language, bundle: bundle) + owner)) }
-                if let deadline = item.deadline { lines.append("- " + literal(PichiLocalization.text("Due: ", language: language, bundle: bundle) + deadline)) }
+                if let owner = item.owner { lines.append("- " + literal(AppLocalization.text("Owner: ", language: language, bundle: bundle) + owner)) }
+                if let deadline = item.deadline { lines.append("- " + literal(AppLocalization.text("Due: ", language: language, bundle: bundle) + deadline)) }
                 for evidence in item.evidence {
                     if let turn = sources.first(where: { $0.id == evidence.segmentID }), turn.seconds.isFinite, turn.seconds < Double(Int.max) {
                         let seconds = Int(max(0, turn.seconds))
@@ -430,9 +430,9 @@ extension PichiMeetingSummaryDocument {
         if let changes = self.changes, !changes.isEmpty { sections.append(("Corrections", changes)) }
         if let answers = self.answers, !answers.isEmpty { sections.append(("Answers", answers)) }
         return sections.map { key, items in
-            PichiLocalization.text(key, language: language, bundle: bundle) + "\n" + items.map { item in
-                "- " + (item.superseded == true ? PichiLocalization.text("[Superseded] ", language: language, bundle: bundle) : "")
-                    + (item.resolved == true ? PichiLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
+            AppLocalization.text(key, language: language, bundle: bundle) + "\n" + items.map { item in
+                "- " + (item.superseded == true ? AppLocalization.text("[Superseded] ", language: language, bundle: bundle) : "")
+                    + (item.resolved == true ? AppLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
                     + item.text + (item.owner.map { " (\($0))" } ?? "") + (item.deadline.map { " [\($0)]" } ?? "")
                     + "\n" + item.evidence.map { "  > \($0.quote)" }.joined(separator: "\n")
             }.joined(separator: "\n")

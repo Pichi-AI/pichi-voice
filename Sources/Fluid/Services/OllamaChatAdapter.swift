@@ -57,7 +57,7 @@ nonisolated enum OllamaChatAdapter {
         guard let version = try? JSONDecoder().decode(Version.self, from: versionData).version else { throw LLMError.invalidResponse }
         let parts = version.split(separator: ".").prefix(2).compactMap { Int($0) }
         guard parts.count == 2, parts[0] > 0 || (parts[0] == 0 && parts[1] >= 16) else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Update Ollama to version 0.16 or later for bounded local processing."))
+            throw LLMError.invalidRequest(AppLocalization.text("Update Ollama to version 0.16 or later for bounded local processing."))
         }
     }
 
@@ -68,7 +68,7 @@ nonisolated enum OllamaChatAdapter {
         guard let url = components.url else { throw LLMError.invalidURL }
         var request = URLRequest(url: url)
         let timeout = config.timeoutSeconds ?? 5
-        guard timeout.isFinite, timeout > 0 else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model timeout.")) }
+        guard timeout.isFinite, timeout > 0 else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model timeout.")) }
         request.timeoutInterval = min(timeout, 5)
         if let body {
             request.httpMethod = "POST"
@@ -87,7 +87,7 @@ nonisolated enum OllamaChatAdapter {
         }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw LLMError.invalidResponse }
-        guard http.statusCode == 200 else { throw LLMError.httpError(http.statusCode, PichiLocalization.text("Local model metadata request failed.")) }
+        guard http.statusCode == 200 else { throw LLMError.httpError(http.statusCode, AppLocalization.text("Local model metadata request failed.")) }
         guard data.count <= 1_048_576 else { throw LLMError.invalidResponse }
         return data
     }
@@ -104,7 +104,7 @@ nonisolated enum OllamaChatAdapter {
 
     static func timeout(_ config: LLMClient.Config) throws -> TimeInterval {
         let value = config.timeoutSeconds ?? self.maximumTimeoutSeconds
-        guard value.isFinite, value > 0 else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model timeout.")) }
+        guard value.isFinite, value > 0 else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model timeout.")) }
         return min(value, self.maximumTimeoutSeconds)
     }
 
@@ -115,16 +115,16 @@ nonisolated enum OllamaChatAdapter {
         components.path = "/api/chat"
         guard let url = components.url else { throw LLMError.invalidURL }
         if config.extraParameters["num_ctx"] != nil {
-            throw LLMError.invalidRequest(PichiLocalization.text("Set local context in options.num_ctx."))
+            throw LLMError.invalidRequest(AppLocalization.text("Set local context in options.num_ctx."))
         }
         var options: [String: Any] = [:]
         if let supplied = config.extraParameters["options"] {
-            guard let values = supplied as? [String: Any] else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model options.")) }
+            guard let values = supplied as? [String: Any] else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model options.")) }
             options = values
         }
         let context = try self.positiveInteger(options["num_ctx"] ?? self.defaultContextTokens)
         guard (512...self.maximumContextTokens).contains(context) else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Local model context must be between 512 and 16384 tokens."))
+            throw LLMError.invalidRequest(AppLocalization.text("Local model context must be between 512 and 16384 tokens."))
         }
         let requestedOutput = try self.positiveInteger((config.maxTokens as Any?) ?? config.extraParameters["max_tokens"]
             ?? config.extraParameters["max_completion_tokens"] ?? options["num_predict"] ?? self.defaultOutputTokens)
@@ -137,7 +137,7 @@ nonisolated enum OllamaChatAdapter {
             if let value = config.extraParameters[key] { options[key] = value }
         }
         if let stop = options["stop"] as? String { options["stop"] = [stop] }
-        if let stop = options["stop"], !(stop is [String]) { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model stop sequences.")) }
+        if let stop = options["stop"], !(stop is [String]) { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model stop sequences.")) }
         // The app pins its selected enhancement artifact for its lifetime. A
         // command or rewrite using that artifact must not shorten the lease.
         // Unselected artifacts retain the finite caller policy. Meeting aliases
@@ -145,7 +145,7 @@ nonisolated enum OllamaChatAdapter {
         var keepAlive: Any = "60s"
         if let requested = config.extraParameters["keep_alive"] {
             let seconds = try self.positiveInteger(requested)
-            guard seconds <= 3600 else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model options.")) }
+            guard seconds <= 3600 else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model options.")) }
             keepAlive = seconds
         }
         if LocalAIModelResidencyPolicy.shared.isPinned(baseURL: config.baseURL, model: config.model) {
@@ -157,7 +157,7 @@ nonisolated enum OllamaChatAdapter {
             "truncate": false, "shift": false,
         ]
         if let choice = config.extraParameters["tool_choice"], !["auto", "none"].contains(choice as? String ?? "") {
-            throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model options."))
+            throw LLMError.invalidRequest(AppLocalization.text("Invalid local model options."))
         }
         if !config.tools.isEmpty, config.extraParameters["tool_choice"] as? String != "none" { body["tools"] = config.tools }
         if let thinking = try self.thinking(config.extraParameters, metadata: metadata) { body["think"] = thinking }
@@ -197,7 +197,7 @@ nonisolated enum OllamaChatAdapter {
     static func message(_ payload: [String: Any], completed: Bool) throws -> [String: Any] {
         if let error = payload["error"] as? String, !error.isEmpty { throw LLMError.invalidRequest(error) }
         if payload["done_reason"] as? String == "length" {
-            throw LLMError.invalidRequest(PichiLocalization.text("The local model reached its output token limit."))
+            throw LLMError.invalidRequest(AppLocalization.text("The local model reached its output token limit."))
         }
         if completed, payload["done"] as? Bool != true { throw LLMError.invalidResponse }
         guard var message = payload["message"] as? [String: Any] else { throw LLMError.invalidResponse }
@@ -224,10 +224,10 @@ nonisolated enum OllamaChatAdapter {
 
     private static func positiveInteger(_ value: Any) throws -> Int {
         if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
-            throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model token budget."))
+            throw LLMError.invalidRequest(AppLocalization.text("Invalid local model token budget."))
         }
         guard let value = value as? Int, value > 0 else {
-            throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model token budget."))
+            throw LLMError.invalidRequest(AppLocalization.text("Invalid local model token budget."))
         }
         return value
     }
@@ -241,30 +241,30 @@ nonisolated enum OllamaChatAdapter {
                     if let boolean = Bool(value.lowercased()) { return boolean }
                     if key == "think", !value.isEmpty {
                         if let metadata {
-                            guard metadata.values.contains(.level(value)) else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model thinking setting.")) }
+                            guard metadata.values.contains(.level(value)) else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model thinking setting.")) }
                             return value
                         }
                         if ["low", "medium", "high", "max"].contains(value) { return value }
                     }
                 }
-                throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model thinking setting."))
+                throw LLMError.invalidRequest(AppLocalization.text("Invalid local model thinking setting."))
             }
         }
         if let value = (parameters["reasoning"] as? [String: Any])?["effort"] ?? parameters["reasoning_effort"] {
-            guard let value = value as? String else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model thinking setting.")) }
+            guard let value = value as? String else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model thinking setting.")) }
             if value.isEmpty { return nil }
             if value == "none" { return false }
             let recognized = ["minimal", "low", "medium", "high", "xhigh", "ultra", "max"].contains(value)
             if let metadata {
                 if recognized, metadata.values.contains(.boolean(true)), !metadata.hasNamedLevels { return true }
-                guard metadata.values.contains(.level(value)) else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model thinking setting.")) }
+                guard metadata.values.contains(.level(value)) else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model thinking setting.")) }
                 return value
             }
             switch value {
             case "low", "medium", "high", "max": return value
             case "minimal": return "low"
             case "xhigh", "ultra": return "max"
-            default: throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model thinking setting."))
+            default: throw LLMError.invalidRequest(AppLocalization.text("Invalid local model thinking setting."))
             }
         }
         // Preserve the selected artifact's default, rather than infer capability
@@ -280,13 +280,13 @@ nonisolated enum OllamaChatAdapter {
                 message["tool_calls"] = try calls.map { originalCall in
                     var call = originalCall
                     guard var function = call["function"] as? [String: Any], let name = function["name"] as? String else {
-                        throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model tool message."))
+                        throw LLMError.invalidRequest(AppLocalization.text("Invalid local model tool message."))
                     }
                     if let id = call["id"] as? String { toolNames[id] = name }
                     if let text = function["arguments"] as? String {
                         guard let data = text.data(using: .utf8),
                               let arguments = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                        else { throw LLMError.invalidRequest(PichiLocalization.text("Invalid local model tool arguments.")) }
+                        else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model tool arguments.")) }
                         function["arguments"] = arguments
                     }
                     call["function"] = function

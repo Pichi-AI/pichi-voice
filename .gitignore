@@ -231,6 +231,7 @@ builds/
 
 # Internal Markdown plans and reports stay local by default
 *.md
+!/Sources/Fluid/Resources/PichiReleaseNotes-v*.md
 !README.md
 !README.ru.md
 !SUPPORT.md
@@ -318,7 +319,10 @@ builds/
 !/scripts/dev/macos-regression.py
 !/scripts/dev/asr-baseline-inputs.py
 !/scripts/dev/standalone-regression.py
+!/scripts/dev/probe-timings.py
+!/scripts/dev/probe-timings.json
 !/scripts/dev/verify
+!/scripts/dev/coverage-summary.py
 !/scripts/dev/local-api-live.py
 !/scripts/dev/verify-published-upstream-release.py
 !/scripts/dev/package-macos-dmg.py

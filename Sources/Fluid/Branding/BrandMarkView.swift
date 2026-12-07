@@ -5,7 +5,7 @@ import UIKit
 #endif
 import SwiftUI
 
-struct PichiBrandMark: View {
+struct BrandMarkView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.theme) private var theme
     let size: CGFloat

@@ -563,7 +563,7 @@ with tempfile.TemporaryDirectory(prefix="dictionary-regression-", dir=repo / ".b
         subprocess.run([
             'xcrun', 'swiftc', '-parse-as-library', '-swift-version', '5',
             *isolation, '-module-cache-path', str(root / 'ModuleCache'),
-            str(repo/'Sources/Fluid/Localization/PichiLocalization.swift'),
+            str(repo/'Sources/Fluid/Localization/AppLocalization.swift'),
             str(root/'dictionary-proof.swift'), '-o', str(executable),
         ], check=True, timeout=60)
         subprocess.run([str(executable)], check=True, timeout=60)

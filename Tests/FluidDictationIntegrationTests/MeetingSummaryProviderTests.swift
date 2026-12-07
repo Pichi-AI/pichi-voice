@@ -240,14 +240,14 @@ final class MeetingSummaryProviderTests: XCTestCase {
     func testRouteRequiresProviderAndVerifiedModel() {
         let settings = SettingsStore.shared
         XCTAssertThrowsError(try MeetingSummaryRoute.resolve(.init(), settings: settings)) { error in
-            XCTAssertEqual(error.localizedDescription, PichiLocalization.text("Choose a provider to summarize with, or add one in AI Providers."))
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text("Choose a provider to summarize with, or add one in AI Providers."))
         }
         XCTAssertThrowsError(try MeetingSummaryRoute.resolve(.init(providerID: "openai"), settings: settings)) { error in
-            XCTAssertEqual(error.localizedDescription, PichiLocalization.text("Choose a summary model."))
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text("Choose a summary model."))
         }
         let unverified = MeetingSummarySelection(providerID: "openai", modelsByProvider: ["openai": "model-\(UUID().uuidString)"])
         XCTAssertThrowsError(try MeetingSummaryRoute.resolve(unverified, settings: settings)) { error in
-            XCTAssertEqual(error.localizedDescription, PichiLocalization.text("This model is unavailable or its provider needs verification. Update it in AI Providers."))
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text("This model is unavailable or its provider needs verification. Update it in AI Providers."))
         }
     }
 

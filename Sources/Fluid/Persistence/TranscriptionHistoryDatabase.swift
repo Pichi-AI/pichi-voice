@@ -413,7 +413,7 @@ nonisolated final class TranscriptionHistoryWriter: @unchecked Sendable {
     private func archiveUnreadableLegacyHistoryOnQueue() throws -> URL {
         guard self.canAccess else { throw CancellationError() }
         guard self.admissionsLock.withLock({ self.activeAdmissions.isEmpty }) else {
-            throw NSError(domain: "HistoryRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: PichiLocalization.text("Finish pending recordings before saving a recovery copy.")])
+            throw NSError(domain: "HistoryRecovery", code: 5, userInfo: [NSLocalizedDescriptionKey: AppLocalization.text("Finish pending recordings before saving a recovery copy.")])
         }
         let snapshots = ([self.defaults] + self.otherInstallDefaults).compactMap { source in
             source.data(forKey: self.legacyKey).map { (source, $0) }

@@ -47,10 +47,10 @@ final nonisolated class UpdateAppReplacement: @unchecked Sendable {
 
         var localizedTitle: String {
             switch self {
-            case .preparation: return PichiLocalization.text("Preparing app replacement")
-            case .commit: return PichiLocalization.text("Replacing app")
-            case .recovery: return PichiLocalization.text("Restoring previous app")
-            case .cleanup: return PichiLocalization.text("Removing temporary update files")
+            case .preparation: return AppLocalization.text("Preparing app replacement")
+            case .commit: return AppLocalization.text("Replacing app")
+            case .recovery: return AppLocalization.text("Restoring previous app")
+            case .cleanup: return AppLocalization.text("Removing temporary update files")
             }
         }
     }
@@ -61,8 +61,8 @@ final nonisolated class UpdateAppReplacement: @unchecked Sendable {
         let underlyingError: Error
 
         var errorDescription: String? {
-            let recovery = self.recoveryDirectoryURL.map { PichiLocalization.format(" Recovery files: %@.", $0.path) } ?? ""
-            return PichiLocalization.format("App replacement failed (%@): %@.%@", self.operation.localizedTitle, self.underlyingError.localizedDescription, recovery)
+            let recovery = self.recoveryDirectoryURL.map { AppLocalization.format(" Recovery files: %@.", $0.path) } ?? ""
+            return AppLocalization.format("App replacement failed (%@): %@.%@", self.operation.localizedTitle, self.underlyingError.localizedDescription, recovery)
         }
     }
 

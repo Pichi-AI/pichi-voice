@@ -20,13 +20,15 @@ Optional location or other protected capabilities have their own product setting
 
 ## Usage analytics on Mac
 
-A Mac distribution configured for Pichi analytics sends one daily activity
+A Mac distribution configured for Pichi analytics sends an event to PostHog at the first launch of a version that supports installation analytics, including the first launch after an update from an older version. It sends a random installation ID, app version and whether the app is in guest mode. The installation ID stays the same when you sign in or out. A confirmed change between guest and signed-in mode sends the updated flag with the same ID.
+
+The app also sends one daily activity
 signal to PostHog with a random local app profile ID, the app version and
 basic system information, buffered until the local week ends. An analytics-enabled app whose bundle version is marked beta also sends
 daily performance summaries. To share usage counts for dictation, files and live recording
 starts, setup progress, model usage and timing, enable **Share Detailed
 Anonymous Analytics** in Settings. Turning it off removes pending detailed
-metrics from this Mac. The daily activity signal and any enabled beta signal continue.
+metrics from this Mac. Installation events, the daily activity signal and any enabled beta signal continue.
 
 Usage analytics contains no audio, transcripts, prompts, file names, account
 IDs or meeting details. The in-app analytics privacy panel shows whether the
@@ -34,7 +36,7 @@ distribution sends analytics and identifies its configured destination.
 
 ## Meeting microphones
 
-Mac microphone and computer audio are separate sources. Pichi Voice's microphone control governs its local microphone admission. A conferencing app's mute state is a separate control unless a verified observer connects them. Client changes and observation delay can affect automatic mute handling; services do not share a universal timing guarantee.
+Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.
 
 ## Export and support
 

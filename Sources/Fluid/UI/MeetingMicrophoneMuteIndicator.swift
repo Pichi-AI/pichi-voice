@@ -13,24 +13,24 @@ nonisolated struct MeetingMicrophoneMutePresentation {
     var symbolName: String { self.blocksMicrophone ? "mic.slash.fill" : "mic.fill" }
 
     func actionTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
-        PichiLocalization.text(self.state == .manuallyMuted ? "Enable microphone recording" : "Pause microphone recording", language: language, bundle: bundle)
+        AppLocalization.text(self.state == .manuallyMuted ? "Enable microphone recording" : "Pause microphone recording", language: language, bundle: bundle)
     }
 
     func title(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         switch self.state {
-        case .notApplicable: PichiLocalization.text("Microphone", language: language, bundle: bundle)
-        case .unmuted: PichiLocalization.text("Microphone recording enabled", language: language, bundle: bundle)
-        case .muted: PichiLocalization.text("Mute detected in meeting", language: language, bundle: bundle)
-        case .manuallyMuted: PichiLocalization.text("Microphone recording paused manually", language: language, bundle: bundle)
+        case .notApplicable: AppLocalization.text("Microphone", language: language, bundle: bundle)
+        case .unmuted: AppLocalization.text("Microphone recording enabled", language: language, bundle: bundle)
+        case .muted: AppLocalization.text("Mute detected in meeting", language: language, bundle: bundle)
+        case .manuallyMuted: AppLocalization.text("Microphone recording paused manually", language: language, bundle: bundle)
         }
     }
 
     func detail(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         switch self.state {
-        case .notApplicable: PichiLocalization.text("Microphone", language: language, bundle: bundle)
-        case .unmuted: PichiLocalization.text("Pause recording your voice in Pichi. Other participants continue to be recorded.", language: language, bundle: bundle)
-        case .muted: PichiLocalization.text("Mute detected. Microphone recording stays paused until an unmute transition is detected.", language: language, bundle: bundle)
-        case .manuallyMuted: PichiLocalization.text("Your voice stays paused until you enable it here. Meeting unmute does not resume it.", language: language, bundle: bundle)
+        case .notApplicable: AppLocalization.text("Microphone", language: language, bundle: bundle)
+        case .unmuted: AppLocalization.text("Pause recording your voice in Pichi. Other participants continue to be recorded.", language: language, bundle: bundle)
+        case .muted: AppLocalization.text("Mute detected. Microphone recording stays paused until an unmute transition is detected.", language: language, bundle: bundle)
+        case .manuallyMuted: AppLocalization.text("Your voice stays paused until you enable it here. Meeting unmute does not resume it.", language: language, bundle: bundle)
         }
     }
 }
@@ -43,7 +43,7 @@ struct MeetingMicrophoneMuteIndicator: View {
 
     private var presentation: MeetingMicrophoneMutePresentation { .init(state: self.state) }
     private var language: PichiInterfaceLanguage {
-        PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? PichiLocalization.language
+        PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language
     }
     private var tone: Color {
         switch self.state {

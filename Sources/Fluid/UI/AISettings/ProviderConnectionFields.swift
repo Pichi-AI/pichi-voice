@@ -9,15 +9,15 @@ struct ProviderConnectionFields: View {
     var body: some View {
         ForEach(self.provider.fields) { field in
             VStack(alignment: .leading, spacing: 6) {
-                Text(PichiLocalization.text(field.title)).font(self.theme.typography.bodyStrong)
+                Text(AppLocalization.text(field.title)).font(self.theme.typography.bodyStrong)
                 let binding = Binding(get: { self.options[field.id] ?? field.defaultValue }, set: { self.options[field.id] = $0 })
                 if field.choices.isEmpty {
-                    TextField(PichiLocalization.text(field.title), text: binding)
+                    TextField(AppLocalization.text(field.title), text: binding)
                         .textFieldStyle(.roundedBorder)
                         .font(self.theme.typography.body)
-                        .accessibilityLabel(PichiLocalization.text(field.title))
+                        .accessibilityLabel(AppLocalization.text(field.title))
                 } else {
-                    Picker(PichiLocalization.text(field.title), selection: binding) {
+                    Picker(AppLocalization.text(field.title), selection: binding) {
                         ForEach(field.choices, id: \.self) { choice in Text(verbatim: choice).tag(choice) }
                     }.labelsHidden()
                 }

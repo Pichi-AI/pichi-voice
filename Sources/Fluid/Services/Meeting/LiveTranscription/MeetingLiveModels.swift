@@ -303,7 +303,7 @@ final nonisolated class MeetingLiveOriginBox: @unchecked Sendable {
 final nonisolated class MeetingRecordingClock: @unchecked Sendable {
     enum Failure: LocalizedError {
         case invalidTimebase, invalidPacket, retiredProducer, unprovenClock
-        var errorDescription: String? { PichiLocalization.text("Audio timing could not be verified.") }
+        var errorDescription: String? { AppLocalization.text("Audio timing could not be verified.") }
     }
     let id: UUID
     let origin: CMTime

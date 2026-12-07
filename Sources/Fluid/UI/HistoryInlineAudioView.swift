@@ -12,7 +12,7 @@ struct HistoryInlineAudioView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Recording").font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
             if let errorMessage = self.playback.errorMessage {
-                Label(PichiLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
+                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                     .font(.fluidSystem(.callout)).foregroundStyle(self.theme.palette.secondaryText)
             } else if self.playback.hasPlayer {
                 HStack(spacing: 12) {
@@ -20,14 +20,14 @@ struct HistoryInlineAudioView: View {
                         Image(systemName: self.playback.isPlaying ? "pause.fill" : "play.fill")
                     }
                     .fluidGlassAction(circular: true)
-                    .accessibilityLabel(PichiLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
+                    .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
                     Text(Self.timeLabel(self.playback.elapsed)).monospacedDigit().frame(width: 42)
                     Slider(value: Binding(get: { self.playback.elapsed }, set: { self.playback.setPosition($0) }),
                            in: 0...max(self.playback.duration, 0.01)) { editing in
                         self.playback.seek(editing: editing)
                     }
                     .tint(self.theme.palette.accent)
-                    .accessibilityLabel(PichiLocalization.text("Recording position"))
+                    .accessibilityLabel(AppLocalization.text("Recording position"))
                     Text(Self.timeLabel(self.playback.duration)).monospacedDigit().frame(width: 42)
                 }
                 .font(self.theme.typography.caption)

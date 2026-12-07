@@ -23,7 +23,7 @@ struct DictionarySavedAudioSummaryView: View {
     var body: some View {
         if self.summary.count > 0 {
             Button(action: self.onManage ?? {}) {
-                Label(PichiLocalization.format("Recordings (%lld)", self.summary.count), systemImage: "waveform")
+                Label(AppLocalization.format("Recordings (%lld)", self.summary.count), systemImage: "waveform")
             }
             .fluidGlassAction()
             .font(self.theme.typography.caption)
@@ -149,7 +149,7 @@ struct DictionarySavedSpellingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if !self.entry.triggers.isEmpty {
-                Text(PichiLocalization.format("Auto-replace: %@", self.entry.triggers.joined(separator: ", ")))
+                Text(AppLocalization.format("Auto-replace: %@", self.entry.triggers.joined(separator: ", ")))
                     .lineLimit(2)
             }
             let heard = self.heardVariants.filter { value in
@@ -157,7 +157,7 @@ struct DictionarySavedSpellingsView: View {
                     !self.entry.triggers.contains { $0.caseInsensitiveCompare(value) == .orderedSame }
             }
             if !heard.isEmpty {
-                Text(PichiLocalization.format("Recognized as: %@", heard.joined(separator: ", ")))
+                Text(AppLocalization.format("Recognized as: %@", heard.joined(separator: ", ")))
                     .lineLimit(2)
             }
         }

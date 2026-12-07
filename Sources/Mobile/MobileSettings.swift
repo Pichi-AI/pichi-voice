@@ -32,7 +32,7 @@ struct MobileSettingsRoot: View {
             if accountSession.isConfigured {
                 Section {
                     NavigationLink(value: MobileSettingsDestination.account) {
-                        MobileSettingsRowLabel(PichiLocalization.text("account.title", defaultValue: "Account"),
+                        MobileSettingsRowLabel(AppLocalization.text("account.title", defaultValue: "Account"),
                                                systemImage: "person.crop.circle.fill")
                     }.accessibilityIdentifier("settings.account")
                 }
@@ -40,23 +40,23 @@ struct MobileSettingsRoot: View {
             if privateProfile.isPrivateDataVisible {
                 Section {
                     NavigationLink(value: MobileSettingsDestination.recording) {
-                        MobileSettingsRowLabel(PichiLocalization.text("Recording"),
-                            summary: PichiLocalization.text("Microphone, language and location"), systemImage: "mic.fill")
+                        MobileSettingsRowLabel(AppLocalization.text("Recording"),
+                            summary: AppLocalization.text("Microphone, language and location"), systemImage: "mic.fill")
                     }.accessibilityIdentifier("settings.recording")
                     NavigationLink(value: MobileSettingsDestination.participants) {
-                        MobileSettingsRowLabel(PichiLocalization.text("Participants"),
-                            summary: PichiLocalization.text("Speaker labels and your voice"), systemImage: "person.wave.2.fill")
+                        MobileSettingsRowLabel(AppLocalization.text("Participants"),
+                            summary: AppLocalization.text("Speaker labels and your voice"), systemImage: "person.wave.2.fill")
                     }.accessibilityIdentifier("settings.participants")
                     NavigationLink(value: MobileSettingsDestination.models) {
-                        MobileSettingsRowLabel(PichiLocalization.text("Voice Engine"),
+                        MobileSettingsRowLabel(AppLocalization.text("Voice Engine"),
                             summary: settings.selectedSpeechModel.displayName, systemImage: "waveform")
                     }.accessibilityIdentifier("settings.models")
                     NavigationLink(value: MobileSettingsDestination.privacy) {
                         LabeledContent {
                             privacyAttention
                         } label: {
-                            MobileSettingsRowLabel(PichiLocalization.text("Privacy"),
-                                summary: PichiLocalization.text("Audio storage, cleanup and encryption"), systemImage: "hand.raised.fill")
+                            MobileSettingsRowLabel(AppLocalization.text("Privacy"),
+                                summary: AppLocalization.text("Audio storage, cleanup and encryption"), systemImage: "hand.raised.fill")
                         }
                     }.accessibilityIdentifier("settings.privacy")
                 }
@@ -64,20 +64,20 @@ struct MobileSettingsRoot: View {
                     Picker(selection: $settings.interfaceLanguage) {
                         ForEach(PichiInterfaceLanguage.allCases) { Text($0.displayName).tag($0) }
                     } label: {
-                        MobileSettingsRowLabel(PichiLocalization.text("Interface language"), systemImage: "globe")
+                        MobileSettingsRowLabel(AppLocalization.text("Interface language"), systemImage: "globe")
                     }.accessibilityIdentifier("settings.interfaceLanguage")
                     Picker(selection: $settings.themePreference) {
                         ForEach(SettingsStore.ThemePreference.allCases) { item in
-                            Text(PichiLocalization.text(item.displayName)).tag(item)
+                            Text(AppLocalization.text(item.displayName)).tag(item)
                         }
                     } label: {
-                        MobileSettingsRowLabel(PichiLocalization.text("Appearance"), systemImage: "circle.lefthalf.filled")
+                        MobileSettingsRowLabel(AppLocalization.text("Appearance"), systemImage: "circle.lefthalf.filled")
                     }.accessibilityIdentifier("settings.appearance")
                 }
                 Section {
                     NavigationLink(value: MobileSettingsDestination.kiosk) {
-                        MobileSettingsRowLabel(PichiLocalization.text("Restricted mode"),
-                            summary: PichiLocalization.text("Recording only, full access with a password"), systemImage: "lock.fill")
+                        MobileSettingsRowLabel(AppLocalization.text("Restricted mode"),
+                            summary: AppLocalization.text("Recording only, full access with a password"), systemImage: "lock.fill")
                     }.accessibilityIdentifier("settings.kiosk")
                 }
                 Section {
@@ -86,25 +86,25 @@ struct MobileSettingsRoot: View {
                               !privateProfile.isTransitioning else { return }
                         settings.resetMobileSetupProgress()
                     } label: {
-                        MobileSettingsRowLabel(PichiLocalization.text("Replay onboarding"), systemImage: "arrow.counterclockwise")
+                        MobileSettingsRowLabel(AppLocalization.text("Replay onboarding"), systemImage: "arrow.counterclockwise")
                     }
                     // A native row like the ones above: full-row touch and highlight, no box inside it.
                     .buttonStyle(.automatic)
                     .disabled(!canReplaySetup || privateProfile.isTransitioning)
                     .accessibilityIdentifier("settings.replaySetup")
                 } footer: {
-                    MobileSettingsFooter(PichiLocalization.text("Your recordings, models and voice profile are kept."))
+                    MobileSettingsFooter(AppLocalization.text("Your recordings, models and voice profile are kept."))
                 }
             }
             Section {
                 NavigationLink(value: MobileSettingsDestination.licenses) {
-                    MobileSettingsRowLabel(PichiLocalization.text("Licenses"),
-                        summary: PichiLocalization.text("Components and model notices"), systemImage: "doc.text.magnifyingglass")
+                    MobileSettingsRowLabel(AppLocalization.text("Licenses"),
+                        summary: AppLocalization.text("Components and model notices"), systemImage: "doc.text.magnifyingglass")
                 }
                 .accessibilityIdentifier("settings.licenses")
                 if let privacyPolicyURL = AppBrand.privacyPolicyURL {
                     Link(destination: privacyPolicyURL) {
-                        MobileSettingsRowLabel(PichiLocalization.text("Privacy Policy"), systemImage: "doc.text.fill")
+                        MobileSettingsRowLabel(AppLocalization.text("Privacy Policy"), systemImage: "doc.text.fill")
                     }
                     .buttonStyle(.automatic)
                     .accessibilityIdentifier("settings.privacyPolicy")
@@ -118,7 +118,7 @@ struct MobileSettingsRoot: View {
                 } else if destination == .licenses {
                     MobileLicensesSettings()
                 } else if !privateProfile.isPrivateDataVisible {
-                    Text(PichiLocalization.text("account.profile.unavailable"))
+                    Text(AppLocalization.text("account.profile.unavailable"))
                 } else {
                     switch destination {
                     case .account, .licenses: EmptyView()
@@ -146,7 +146,7 @@ struct MobileSettingsRoot: View {
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.palette.warning)
-                .accessibilityLabel(PichiLocalization.text("Data cleanup is not active"))
+                .accessibilityLabel(AppLocalization.text("Data cleanup is not active"))
         case .active, .off: EmptyView()
         }
     }
@@ -295,21 +295,21 @@ struct MobileRecordingSettings: View {
 
     /// Language names start with a capital letter, like the interface language on the root.
     private static func languageName(_ code: String) -> String {
-        guard code != "auto" else { return PichiLocalization.text("Automatic") }
-        let name = PichiLocalization.locale.localizedString(forLanguageCode: code) ?? code
-        return name.prefix(1).uppercased(with: PichiLocalization.locale) + name.dropFirst()
+        guard code != "auto" else { return AppLocalization.text("Automatic") }
+        let name = AppLocalization.locale.localizedString(forLanguageCode: code) ?? code
+        return name.prefix(1).uppercased(with: AppLocalization.locale) + name.dropFirst()
     }
 
     var body: some View {
         Form {
             Section {
-                Picker(PichiLocalization.text("Microphone"), selection: selectedMicrophone) {
-                    Text(PichiLocalization.text("System Default")).tag("")
+                Picker(AppLocalization.text("Microphone"), selection: selectedMicrophone) {
+                    Text(AppLocalization.text("System Default")).tag("")
                     ForEach(microphones, id: \.captureDeviceID) { microphone in
                         Text(microphone.displayName).tag(microphone.coreAudioUID ?? microphone.captureDeviceID)
                     }
                 }.accessibilityIdentifier("recording.microphone")
-                Picker(PichiLocalization.text("Transcript language"), selection: selectedLanguage) {
+                Picker(AppLocalization.text("Transcript language"), selection: selectedLanguage) {
                     ForEach(supportedLanguages, id: \.self) { code in
                         Text(Self.languageName(code)).tag(code)
                     }
@@ -318,11 +318,11 @@ struct MobileRecordingSettings: View {
             Section {
                 MeetingLocationSettingsContent(asFormRows: true)
             } header: {
-                Text(PichiLocalization.text("Recording location"))
+                Text(AppLocalization.text("Recording location"))
             } footer: {
                 MobileSettingsFooter(MeetingLocationExplanation.paragraphs)
             }
-        }.mobileSettingsPage().navigationTitle(PichiLocalization.text("Recording"))
+        }.mobileSettingsPage().navigationTitle(AppLocalization.text("Recording"))
             .accessibilityIdentifier("settings.recording.detail")
     }
 }
@@ -337,16 +337,16 @@ private struct MobileParticipantSettings: View {
             Section {
                 MobileRequiredResourcesStatus(resources: required)
             } header: {
-                Text(PichiLocalization.text("Speaker labels"))
+                Text(AppLocalization.text("Speaker labels"))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("Speaker labels appear automatically while you record. Short or overlapping speech can be uncertain. You can correct participant names later."),
-                    PichiLocalization.text("Text and participant labels update in fragments. A delay is normal while enough speech is collected."))
+                MobileSettingsFooter(AppLocalization.text("Speaker labels appear automatically while you record. Short or overlapping speech can be uncertain. You can correct participant names later."),
+                    AppLocalization.text("Text and participant labels update in fragments. A delay is normal while enough speech is collected."))
             }
-            Section(PichiLocalization.text("My voice")) {
+            Section(AppLocalization.text("My voice")) {
                 MeetingOwnerVoiceSettingsContent(audioArbiter: AppServices.shared.meetingAudioActivityArbiter,
                     microphone: microphone)
             }
-        }.mobileSettingsPage().navigationTitle(PichiLocalization.text("Participants"))
+        }.mobileSettingsPage().navigationTitle(AppLocalization.text("Participants"))
             .accessibilityIdentifier("settings.participants.detail")
     }
 }
@@ -372,7 +372,7 @@ private struct MobileVoiceEngineSettings: View {
                     actions(for: model)
                 }
             }
-        }.mobileSettingsPage().navigationTitle(PichiLocalization.text("Voice Engine"))
+        }.mobileSettingsPage().navigationTitle(AppLocalization.text("Voice Engine"))
             .fileImporter(isPresented: $fileImporter, allowedContentTypes: [.folder]) { result in
                 guard let model = importing else { return }
                 switch result {
@@ -395,27 +395,27 @@ private struct MobileVoiceEngineSettings: View {
                 Spacer()
                 if settings.selectedSpeechModel == model {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.palette.accentText)
-                        .accessibilityLabel(PichiLocalization.text("Selected"))
+                        .accessibilityLabel(AppLocalization.text("Selected"))
                 }
             }
-            Text(PichiLocalization.text(model.cardDescription)).font(theme.typography.bodySmall)
+            Text(AppLocalization.text(model.cardDescription)).font(theme.typography.bodySmall)
             if let creditLine = model.creditLine {
-                Text(PichiLocalization.text(creditLine)).font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                Text(AppLocalization.text(creditLine)).font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             }
-            Text(verbatim: PichiLocalization.text(model.languageSupport) + " · " + model.downloadSize)
+            Text(verbatim: AppLocalization.text(model.languageSupport) + " · " + model.downloadSize)
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             if let processor = model.libraryMetadata?.processor {
-                Text(PichiLocalization.text(processor))
+                Text(AppLocalization.text(processor))
                     .font(theme.typography.captionStrong).foregroundStyle(theme.palette.accentText)
                     .accessibilityIdentifier("model.computePreference.\(model.id)")
             }
             if let execution = asr.executionStatus(for: model) {
-                Label(PichiLocalization.format("Configured execution: %@", PichiLocalization.text(execution.backend.label)), systemImage: "cpu")
+                Label(AppLocalization.format("Configured execution: %@", AppLocalization.text(execution.backend.label)), systemImage: "cpu")
                     .font(theme.typography.captionStrong).foregroundStyle(theme.palette.secondaryText)
-                    .accessibilityHint(PichiLocalization.text("The configured execution device is not a live utilization measurement."))
+                    .accessibilityHint(AppLocalization.text("The configured execution device is not a live utilization measurement."))
                     .accessibilityIdentifier("model.executionStatus.\(model.id)")
                 if let reason = execution.fallbackReason {
-                    Text(PichiLocalization.text(reason)).font(theme.typography.caption)
+                    Text(AppLocalization.text(reason)).font(theme.typography.caption)
                         .foregroundStyle(theme.palette.readableText(theme.palette.warning))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("model.executionFallback.\(model.id)")
@@ -429,11 +429,11 @@ private struct MobileVoiceEngineSettings: View {
             Group {
                 if let progress = asr.downloadProgress { ProgressView(value: progress) } else { ProgressView() }
             }.padding(.vertical, theme.metrics.spacing.xs)
-            Button(PichiLocalization.text("Cancel")) { asr.cancelModelDownload() }
+            Button(AppLocalization.text("Cancel")) { asr.cancelModelDownload() }
         } else {
             if installed.contains(model.id) {
                 if settings.selectedSpeechModel == model {
-                    Label(PichiLocalization.text("Selected for new recordings. Text and speaker labels update during recording."),
+                    Label(AppLocalization.text("Selected for new recordings. Text and speaker labels update during recording."),
                           systemImage: "checkmark.circle.fill")
                         .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                         .accessibilityIdentifier("model.selected.\(model.id)")
@@ -447,25 +447,25 @@ private struct MobileVoiceEngineSettings: View {
                         }
                     } label: {
                         if activatingModelID == model.id { ProgressView() }
-                        else { Text(PichiLocalization.text("Use Model")) }
+                        else { Text(AppLocalization.text("Use Model")) }
                     }.disabled(asr.activeExclusiveActivity != nil || activatingModelID != nil)
                         .accessibilityIdentifier("model.activate.\(model.id)")
                 }
-                Button(PichiLocalization.text("Delete"), role: .destructive) { pendingDeletion = model }
+                Button(AppLocalization.text("Delete"), role: .destructive) { pendingDeletion = model }
                     .disabled(asr.activeExclusiveActivity != nil).accessibilityIdentifier("model.delete.\(model.id)")
                     // Attached to its own row, so an iPad popover points at the Delete row.
                     .confirmationDialog(model.displayName, isPresented: Binding(
                         get: { pendingDeletion == model }, set: { if !$0 { pendingDeletion = nil } }
                     ), titleVisibility: .visible) {
-                        Button(PichiLocalization.text("Delete model"), role: .destructive) {
+                        Button(AppLocalization.text("Delete model"), role: .destructive) {
                             pendingDeletion = nil
                             Task { do { try await asr.clearModelCache(for: model); await refresh() } catch { reportError(error) } }
                         }.accessibilityIdentifier("model.delete.confirm")
                     } message: {
-                        Text(PichiLocalization.text("The model will be removed from this device. Recordings and transcripts stay."))
+                        Text(AppLocalization.text("The model will be removed from this device. Recordings and transcripts stay."))
                     }
             } else if model.supportsAutomaticDownload {
-                Button(PichiLocalization.text("Download")) {
+                Button(AppLocalization.text("Download")) {
                     Task {
                         do { try await asr.downloadModel(model, progressHandler: nil); await refresh() }
                         catch { reportError(error) }
@@ -474,7 +474,7 @@ private struct MobileVoiceEngineSettings: View {
                     .accessibilityIdentifier("model.download.\(model.id)")
             }
             if model.supportsFolderImport {
-                Button(PichiLocalization.text("Import")) { importing = model; fileImporter = true }
+                Button(AppLocalization.text("Import")) { importing = model; fileImporter = true }
                     .disabled(asr.activeExclusiveActivity != nil)
             }
         }
@@ -506,17 +506,17 @@ private struct MobilePrivacySettings: View {
             Section {
                 MobileAudioPrivacyControls(asFormRows: true)
                 if settings.meetingSaveAudio {
-                    Picker(PichiLocalization.text("Keep recordings"), selection: $settings.meetingAudioRetentionPolicy) {
+                    Picker(AppLocalization.text("Keep recordings"), selection: $settings.meetingAudioRetentionPolicy) {
                         ForEach(MeetingAudioRetentionPolicy.allCases, id: \.rawValue) { policy in
-                            Text(PichiLocalization.text(policy.displayName)).tag(policy)
+                            Text(AppLocalization.text(policy.displayName)).tag(policy)
                         }
                     }.accessibilityIdentifier("privacy.retention")
                 }
             } header: {
-                Text(PichiLocalization.text("Audio storage"))
+                Text(AppLocalization.text("Audio storage"))
             } footer: {
                 if settings.meetingSaveAudio {
-                    MobileSettingsFooter(PichiLocalization.text("The retention period also applies to past recordings. Transcripts are always kept."),
+                    MobileSettingsFooter(AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept."),
                         MobileAudioPrivacyControls.retainedAudioExplanation(maskSavedVoices: settings.meetingMaskSavedVoices))
                 } else {
                     MobileSettingsFooter(MobileAudioPrivacyControls.memoryOnlyExplanation)
@@ -525,7 +525,7 @@ private struct MobilePrivacySettings: View {
             Section {
                 MobilePrivacyActivationControls(activation: activation, asFormRows: true)
             } header: {
-                Text(PichiLocalization.text("Data cleanup"))
+                Text(AppLocalization.text("Data cleanup"))
             } footer: {
                 MobileSettingsFooter(MobilePrivacyActivationControls.explanation)
             }
@@ -538,11 +538,11 @@ private struct MobilePrivacySettings: View {
                 MobileRecordingDataControls(session: accountSession, service: cloudPublication,
                     interaction: cloudInteraction)
             } header: {
-                Text(PichiLocalization.text("recording.protection.section"))
+                Text(AppLocalization.text("recording.protection.section"))
             } footer: {
-                MobileSettingsFooter(PichiLocalization.text("recording.settings.scope"))
+                MobileSettingsFooter(AppLocalization.text("recording.settings.scope"))
             }
-        }.mobileSettingsPage().navigationTitle(PichiLocalization.text("Privacy")).accessibilityIdentifier("settings.privacy.detail")
+        }.mobileSettingsPage().navigationTitle(AppLocalization.text("Privacy")).accessibilityIdentifier("settings.privacy.detail")
             .onReceive(NotificationCenter.default.publisher(for: SettingsStore.privateProfileWillChange)) { _ in
                 dictionaryEdit = nil
             }

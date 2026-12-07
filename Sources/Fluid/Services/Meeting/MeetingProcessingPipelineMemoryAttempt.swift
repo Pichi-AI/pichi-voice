@@ -660,7 +660,7 @@ extension MeetingProcessingPipeline {
             batch = try MeetingStreamingProtectedWordTail.finalizingProtectedTranscript(batch,
                 attemptID: attempt.request.attemptID,
                 policy: attempt.request.configuration.speakerAttributionPolicy,
-                speakerNameFormat: batch.speakerNameFormat ?? PichiLocalization.text("Speaker %lld"),
+                speakerNameFormat: batch.speakerNameFormat ?? AppLocalization.text("Speaker %lld"),
                 trackKinds: Dictionary(session.audioTracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first }),
                 barriersByTrack: readingBarriers,
                 epochForSegment: { scopes[$0.id] })

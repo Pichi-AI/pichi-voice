@@ -71,7 +71,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                 } catch {
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
-                    self.errorMessage = PichiLocalization.text("Meeting history could not be loaded.")
+                    self.errorMessage = AppLocalization.text("Meeting history could not be loaded.")
                     self.hasLoaded = true
                 }
             }

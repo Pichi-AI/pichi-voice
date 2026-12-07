@@ -31,7 +31,7 @@ nonisolated struct BrandProfile: Codable, Equatable, Sendable {
         for (label, value) in [("App name", self.appName), ("Meeting name", self.meetingName), ("AI name", self.assistantName), ("Tagline", self.tagline)] {
             guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   value.count <= 120, value.rangeOfCharacter(from: .controlCharacters) == nil
-            else { throw ValidationError.invalid(PichiLocalization.format("%@ must contain 1 to 120 printable characters.", PichiLocalization.text(label))) }
+            else { throw ValidationError.invalid(AppLocalization.format("%@ must contain 1 to 120 printable characters.", AppLocalization.text(label))) }
         }
         for color in [self.accentLight, self.accentDark] {
             try Self.validateColor(color)
@@ -126,7 +126,7 @@ nonisolated enum AppBrand {
     static var tagline: String {
         // Imported copy is user data, even when it matches a String Catalog key.
         !BrandPackageStore.shared.hasOverride && self.distribution.localizePackagedTagline
-            ? PichiLocalization.text(self.profile.tagline) : self.profile.tagline
+            ? AppLocalization.text(self.profile.tagline) : self.profile.tagline
     }
     static var supportURL: URL { URL(string: self.profile.support)! }
     static var websiteURL: URL { URL(string: self.profile.website)! }
@@ -141,21 +141,21 @@ nonisolated enum AppBrand {
 
     static func text(_ source: String) -> String {
         let profile = self.profile
-        return self.text(source, profile: profile, language: PichiLocalization.language)
+        return self.text(source, profile: profile, language: AppLocalization.language)
     }
 
     static func text(_ source: String, profile: BrandProfile, language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
-        self.substitutingProductNames(in: PichiLocalization.text(source, language: language, bundle: bundle), profile: profile)
+        self.substitutingProductNames(in: AppLocalization.text(source, language: language, bundle: bundle), profile: profile)
     }
 
     /// Localize a trusted template before inserting brand data. Only inserted names are escaped;
     /// format arguments remain verbatim data and never pass through brand substitution.
     static func format(_ source: String, _ arguments: CVarArg...) -> String {
-        self.format(source, profile: self.profile, language: PichiLocalization.language, arguments: arguments)
+        self.format(source, profile: self.profile, language: AppLocalization.language, arguments: arguments)
     }
 
     static func format(_ source: String, profile: BrandProfile, language: PichiInterfaceLanguage, bundle: Bundle = .main, arguments: [CVarArg]) -> String {
-        let localized = PichiLocalization.text(source, language: language, bundle: bundle)
+        let localized = AppLocalization.text(source, language: language, bundle: bundle)
         let template = self.substitutingProductNames(in: localized, profile: profile, escapingFormatSpecifiers: true)
         return String(format: template, locale: language.locale, arguments: arguments)
     }

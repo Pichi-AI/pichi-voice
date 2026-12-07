@@ -19,7 +19,7 @@ nonisolated final class PrivateProfileDefaults: UserDefaults, @unchecked Sendabl
 }
 SWIFT
 set -- "$task_test_dir/ProfileDefaultsSupport.swift" Sources/Fluid/Services/ModelTemperatureSupport.swift \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \

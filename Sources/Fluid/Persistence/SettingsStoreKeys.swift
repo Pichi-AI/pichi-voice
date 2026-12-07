@@ -48,6 +48,7 @@ extension SettingsStore {
         static let meetingAudioRetentionPolicy = "MeetingAudioRetentionPolicy"
         static let meetingTranscriptionBackendID = "MeetingTranscriptionBackendID"
         static let fluidMeetEnabled = "FluidMeetEnabled"
+        static let meetingFollowCallMicrophone = "MeetingFollowCallMicrophone"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
         static let localAPIEnabled = "LocalAPIEnabled"

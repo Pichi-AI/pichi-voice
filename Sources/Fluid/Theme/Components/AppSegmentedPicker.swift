@@ -43,7 +43,7 @@ struct AppSegmentedPicker<Selection: Hashable>: NSViewRepresentable {
         if control.isEnabled != self.isEnabled { control.isEnabled = self.isEnabled }
         let accent = NSColor(self.theme.palette.accent)
         if control.selectedSegmentBezelColor != accent { control.selectedSegmentBezelColor = accent }
-        control.setAccessibilityLabel(PichiLocalization.text(self.title, locale: self.interfaceLocale))
+        control.setAccessibilityLabel(AppLocalization.text(self.title, locale: self.interfaceLocale))
         for (index, option) in self.options.enumerated() {
             if control.label(forSegment: index) != option.title { control.setLabel(option.title, forSegment: index) }
             if control.width(forSegment: index) != 0 { control.setWidth(0, forSegment: index) }

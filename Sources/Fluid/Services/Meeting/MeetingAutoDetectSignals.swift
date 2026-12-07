@@ -165,6 +165,20 @@ nonisolated struct BrowserTabURL: Sendable, Equatable {
     var communicationModuleID: String? = nil
 }
 
+extension BrowserTabURL {
+    /// Call controls can prove connection on a single-page app's home URL (Teams Live /v2/).
+    /// A bare URL still has to match the existing meeting-path rules.
+    nonisolated func hasLiveMeetingEvidence(bundleIdentifier: String) -> Bool {
+        guard self.callState != .ended else { return false }
+        if self.communicationCallState == .inCall, let moduleID = self.communicationModuleID,
+           let registration = MeetingCommunicationModuleHost.snapshot.registration(id: moduleID),
+           registration.module.matches(bundleIdentifier: bundleIdentifier, documentURL: "https://" + self.host + self.path) {
+            return true
+        }
+        return MeetingInCallURLMatcher.isInCallURL(host: self.host, path: self.path)
+    }
+}
+
 @MainActor
 protocol BrowserTabReading: AnyObject {
     /// nil = unreadable or the circuit breaker tripped — callers must fail closed (no prompt).
@@ -681,7 +695,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return await AudioTopologyListenerExecution.perform { readActivity(owners) }
     }
 
-    private nonisolated static func runningOwners() -> [MeetingProcessOwner] {
+    nonisolated static func runningOwners() -> [MeetingProcessOwner] {
         // AppKit documents runningApplications and these properties as thread safe.
         // The returned value contains no NSRunningApplication instances.
         NSWorkspace.shared.runningApplications.compactMap { app -> MeetingProcessOwner? in
@@ -913,7 +927,7 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
             let application = MeetingApplicationIdentity(bundleIdentifier: bundle, processID: pid, displayName: app.localizedName ?? bundle)
             let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
                 MeetingCommunicationAXProbe.shared.request(application: application, modules: MeetingCommunicationModuleHost.snapshot) {
-                    continuation.resume(returning: $0)
+                    continuation.resume(returning: $0 ?? [])
                 }
             }
             guard !Task.isCancelled else { return [] }

@@ -15,7 +15,7 @@ struct FileTranscriptTextView: NSViewRepresentable {
 
     func updateNSView(_ view: FileTranscriptScrollView, context: Context) {
         // Only the UI label changes with locale; display() retains document selection and scroll.
-        view.documentView?.setAccessibilityLabel(PichiLocalization.text("Transcript", locale: self.interfaceLocale))
+        view.documentView?.setAccessibilityLabel(AppLocalization.text("Transcript", locale: self.interfaceLocale))
         view.display(
             entryID: self.entryID,
             text: self.text,

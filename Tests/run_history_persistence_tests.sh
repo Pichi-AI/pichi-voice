@@ -19,7 +19,7 @@ sed '/^extension FileTranscriptionEntry/,$d' \
 sed '/^nonisolated struct DictationAudioMetadata:/,$d' \
     Sources/Fluid/Persistence/DictationAudioHistoryStore.swift > "$task_test_dir/DictationAudioSnapshot.swift"
 xcrun swiftc -O -parse-as-library \
-    Sources/Fluid/Localization/PichiLocalization.swift \
+    Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift \

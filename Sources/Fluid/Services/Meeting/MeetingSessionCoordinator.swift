@@ -592,6 +592,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             DebugLogger.shared.info("captureID=\(reservation) phase=start_admitted uptimeMs=\(Int64(ProcessInfo.processInfo.systemUptime * 1000))", source: "MeetingCaptureStartup")
         }
         defer { if self.startReservation == reservation { self.startReservation = nil } }
+        #if os(macOS)
+        var configuration = configuration
+        configuration.followCallMicrophone = self.settings.meetingFollowCallMicrophone
+        #endif
         await self.ensureRestored()
         let passiveOffer = passiveOffer ?? self.activeSession.flatMap { offer in
             (offer.state == .interrupted || offer.state == .failed) ? offer : nil
@@ -620,7 +624,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         if persistencePolicy.requiresPIIRedaction {
             guard configuration.piiRedactionEnabled == true else {
                 throw NSError(domain: "ProtectedRecording", code: 1, userInfo: [NSLocalizedDescriptionKey:
-                    PichiLocalization.text("cloud.automatic.requiresPrivacy", defaultValue: "Turn on Data cleanup before recording with automatic protected delivery.")])
+                    AppLocalization.text("cloud.automatic.requiresPrivacy", defaultValue: "Turn on Data cleanup before recording with automatic protected delivery.")])
             }
         }
         if persistencePolicy.requiresEncryptedPersistence {
@@ -1055,7 +1059,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if speechDeferredAtStart {
                 self.handleCaptureEvent(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                    detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
+                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
                 session = self.activeSession ?? session
             }
             guard self.startReservation == reservation, self.operationGeneration == generation,
@@ -1127,7 +1131,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             do { try await self.store.save(session) }
             catch {
                 self.handleCaptureEvent(.interrupted(kind: .metadataPersistenceDelayed, trackID: nil,
-                    detail: PichiLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
+                    detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
                 session = self.activeSession ?? session
             }
             guard self.startReservation == reservation,
@@ -1755,7 +1759,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) async throws -> MeetingSession {
         // This explicit user operation deliberately renumbers generated labels using its
         // own interface snapshot, independently of background attempts' frozen templates.
-        let speakerNameFormat = PichiLocalization.text("Speaker %lld")
+        let speakerNameFormat = AppLocalization.text("Speaker %lld")
         return try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
             let previous = session.speakers.map { speaker in
                 (speakerID: speaker.id, previousIsLocalUser: speaker.isLocalUser,
@@ -2762,7 +2766,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }, failed: { [weak self] generation in
                 guard let self, self.captureGeneration == generation else { return }
                 self.handleCaptureEvent(.interrupted(kind: self.activeSession?.audioStorageMode == .memoryOnly ? .captureStoppedUnexpectedly : .liveTranscriptionDeferred,
-                    trackID: nil, detail: PichiLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
+                    trackID: nil, detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
             })
     }
 
@@ -3108,7 +3112,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     kind: .transcriptCoverageIncomplete,
                     trackID: nil,
                     detail: liveCoverageIncomplete
-                        ? PichiLocalization.text("Transcription can be retried from the saved audio.")
+                        ? AppLocalization.text("Transcription can be retried from the saved audio.")
                         : "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
@@ -3363,7 +3367,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     await live?.stop()
                     await processing.cancelMemoryAudio(sessionID: id)
                 }
-                self.liveTranscript.availability = .unavailable(reason: PichiLocalization.text("Audio recording continues. Live transcription will be retried later."))
+                self.liveTranscript.availability = .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later."))
                 self.liveTranscript.partials.removeAll()
                 session.transcriptIsComplete = false
                 self.memoryCheckpointGeneration = nil
@@ -3601,7 +3605,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // Session creation precedes native/model startup and can be much earlier than
         // actual capture. Freshness is measured from this newly admitted location request.
         let requestedAt = Date()
-        let selected = PichiLocalization.language
+        let selected = AppLocalization.language
         let languages = [selected] + PichiInterfaceLanguage.allCases.filter { $0 != selected }
         let previous = self.locationTask
         previous?.cancel()
@@ -3711,7 +3715,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.transcriptIsComplete = false
             if !session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) {
                 session.events.append(.init(id: UUID(), occurredAt: stopResult.stoppedAt, kind: .liveTranscriptionDeferred,
-                    trackID: nil, detail: PichiLocalization.text("Transcription can be retried from the saved audio.")))
+                    trackID: nil, detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
             }
         }
         if session.timebase.recordingTimePolicy == .hostMonotonicV1 {
@@ -3850,23 +3854,23 @@ enum MeetingCoordinatorError: LocalizedError {
         case .featureDisabled:
             return AppBrand.text("Enable FluidMeet in Settings to record a meeting.")
         case .recordingAlreadyActive:
-            return PichiLocalization.text("Another meeting recording is already active.")
+            return AppLocalization.text("Another meeting recording is already active.")
         case .noActiveMeeting:
-            return PichiLocalization.text("There is no active meeting.")
+            return AppLocalization.text("There is no active meeting.")
         case .noRecoverableAudio:
-            return PichiLocalization.text("This meeting has no finalized audio to retry.")
+            return AppLocalization.text("This meeting has no finalized audio to retry.")
         case .activityInProgress:
-            return PichiLocalization.text("Stop the active meeting activity first.")
+            return AppLocalization.text("Stop the active meeting activity first.")
         case .dictationActive:
-            return PichiLocalization.text("Stop dictation before starting a meeting recording.")
+            return AppLocalization.text("Stop dictation before starting a meeting recording.")
         case .noCorrectionToUndo:
-            return PichiLocalization.text("There is nothing to undo.")
+            return AppLocalization.text("There is nothing to undo.")
         case .maintenanceInProgress:
             return AppBrand.text("FluidVoice is tidying up meeting storage. Try again in a moment.")
         case .unsupportedRetranscriptionLanguage:
             return String(localized: "Choose a language the meeting transcription model supports.")
         case .retainedTranscriptionDeferred:
-            return PichiLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
+            return AppLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
         }
     }
 }

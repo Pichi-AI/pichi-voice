@@ -11,11 +11,11 @@ enum SpeechModelImportFolderPicker {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = PichiLocalization.format(model.importFolderPrompt, model.displayName)
+        panel.message = AppLocalization.format(model.importFolderPrompt, model.displayName)
         if let instructions = model.importFolderInstructions {
-            panel.message += "\n\n" + PichiLocalization.text(instructions)
+            panel.message += "\n\n" + AppLocalization.text(instructions)
         }
-        panel.prompt = PichiLocalization.text("Import")
+        panel.prompt = AppLocalization.text("Import")
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
@@ -267,7 +267,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
                 DebugLogger.shared.info("Model import cancelled: \(model.displayName)", source: "VoiceEngineVM")
             } catch {
                 guard !Task.isCancelled else { return }
-                self.asr.errorTitle = PichiLocalization.text(restoringDefault ? "Model Source Change Failed" : "Model Import Failed")
+                self.asr.errorTitle = AppLocalization.text(restoringDefault ? "Model Source Change Failed" : "Model Import Failed")
                 self.asr.errorMessage = error.localizedDescription
                 self.asr.showError = true
             }

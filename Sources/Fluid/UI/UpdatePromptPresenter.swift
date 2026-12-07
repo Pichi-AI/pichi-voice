@@ -10,9 +10,9 @@ final class UpdatePromptPresenter {
     private let language: () -> PichiInterfaceLanguage
     private var languageObserver: NSObjectProtocol?
 
-    init(language: @escaping () -> PichiInterfaceLanguage = { PichiLocalization.language }) {
+    init(language: @escaping () -> PichiInterfaceLanguage = { AppLocalization.language }) {
         self.language = language
-        self.languageObserver = NotificationCenter.default.addObserver(forName: PichiLocalization.languageChanged,
+        self.languageObserver = NotificationCenter.default.addObserver(forName: AppLocalization.languageChanged,
                                                                        object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshVisiblePrompt() }
         }
@@ -79,7 +79,7 @@ final class UpdatePromptPresenter {
         // Retain source keys in the queue for deduplication and dismissal.
         // Only trusted display copy crosses the localization boundary here.
         let language = self.language()
-        let title = PichiLocalization.text(prompt.title, language: language, bundle: .main)
+        let title = AppLocalization.text(prompt.title, language: language, bundle: .main)
         let message = prompt.message()
         let actions = prompt.actions
         let margin: CGFloat = 22
@@ -88,7 +88,7 @@ final class UpdatePromptPresenter {
         let buttonSpacing: CGFloat = 10
 
         let buttons = actions.enumerated().map { index, action in
-            let button = FloatingPromptButton(title: PichiLocalization.text(action.title, language: language, bundle: .main)) { [weak self] in
+            let button = FloatingPromptButton(title: AppLocalization.text(action.title, language: language, bundle: .main)) { [weak self] in
                 guard let self, self.floatingPromptQueue.first?.id == prompt.id else { return }
                 self.finishVisibleFloatingPrompt()
                 action.handler()

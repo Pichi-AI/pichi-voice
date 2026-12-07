@@ -18,7 +18,7 @@ struct OnboardingPolishPracticeView: View {
 
     private var blue: Color { self.theme.palette.accent }
     private var status: String {
-        if !self.hasActivated { return PichiLocalization.format("Press %@ to begin.", self.shortcutDisplay) }
+        if !self.hasActivated { return AppLocalization.format("Press %@ to begin.", self.shortcutDisplay) }
         if self.isRunning { return "Listening" }
         if self.isProcessing { return "Polishing…" }
         return ""
@@ -39,7 +39,7 @@ struct OnboardingPolishPracticeView: View {
                         Label("Say this", systemImage: "quote.opening")
                             .font(.fluidSystem(size: 13, weight: .semibold))
                             .foregroundStyle(self.theme.palette.primaryText)
-                        Text(PichiLocalization.text(self.practice.example.spoken))
+                        Text(AppLocalization.text(self.practice.example.spoken))
                             .font(.fluidSystem(size: 17))
                             .foregroundStyle(self.theme.palette.primaryText)
                             .lineSpacing(5)
@@ -88,7 +88,7 @@ struct OnboardingPolishPracticeView: View {
                     .foregroundStyle(self.theme.palette.accentText)
                     .symbolEffect(.variableColor, options: .repeating, isActive: self.isRunning && self.isActive && self.scenePhase == .active && !self.reduceMotion)
                     .accessibilityHidden(true)
-                Text(PichiLocalization.text(self.status))
+                Text(AppLocalization.text(self.status))
                     .font(.fluidSystem(size: 14, weight: .medium))
                     .foregroundStyle(self.theme.palette.primaryText)
             }
@@ -98,7 +98,7 @@ struct OnboardingPolishPracticeView: View {
             .overlay(Capsule().stroke(self.blue.opacity(0.09), lineWidth: 1))
             .accessibilityElement(children: .combine)
         } else if !self.hasActivated {
-            Text(PichiLocalization.text(self.status))
+            Text(AppLocalization.text(self.status))
                 .font(.fluidSystem(size: 14, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
         }

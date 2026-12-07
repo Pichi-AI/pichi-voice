@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "This model does not support weight updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This model does not support weight updates."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этой модели обновление весов недоступно."
+          }
+        }
+      }
+    },
+    "On-device Russian dictation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device Russian dictation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диктовка на русском на устройстве"
+          }
+        }
+      }
+    },
+    "GigaAM uses one Core ML package for live dictation and pronunciation matching.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM uses one Core ML package for live dictation and pronunciation matching."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM использует один пакет Core ML для диктовки и учёта произношения слов."
+          }
+        }
+      }
+    },
+    "ON-DEVICE DICTATION": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ON-DEVICE DICTATION"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЛОКАЛЬНАЯ ДИКТОВКА"
+          }
+        }
+      }
+    },
+    "One speech model package": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One speech model package"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Один пакет речевой модели"
+          }
+        }
+      }
+    },
+    "GigaAM uses the same weights for live previews, final word timings and pronunciation examples.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM uses the same weights for live previews, final word timings and pronunciation examples."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GigaAM использует одни и те же веса для промежуточного текста, временных меток слов и примеров произношения."
+          }
+        }
+      }
+    },
     "Transcription can be retried from the saved audio.": {
       "extractionState": "manual",
       "localizations": {
@@ -3281,6 +3383,23 @@
         }
       }
     },
+    "A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При первом запуске после установки или обновления до версии с этой аналитикой отправляется сигнал со случайным идентификатором установки и признаком гостевого режима."
+          }
+        }
+      }
+    },
     "A speaker can't be merged into itself.": {
       "extractionState": "manual",
       "localizations": {
@@ -5733,7 +5852,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Всегда доступно в меню «Справка» → «Что нового»."
+            "value": "Чтобы вернуться к карточкам, откройте «Помощь» → «Что нового»."
           }
         }
       }
@@ -17748,19 +17867,19 @@
         }
       }
     },
-    "Disabling detailed analytics securely removes its queued and aggregated data from this Mac. Daily activity and beta timing summaries remain enabled.": {
+    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disabling detailed analytics securely removes its queued and aggregated data from this Mac. Daily activity and beta timing summaries remain enabled."
+            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отключение подробной аналитики безопасно удаляет её накопленные и сводные данные с Mac. Ежедневная активность и сводки времени бета-версий остаются включёнными."
+            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность и сводки времени бета-версий остаются включёнными."
           }
         }
       }
@@ -18097,6 +18216,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Больше не показывать"
+          }
+        }
+      }
+    },
+    "Dictation guide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation guide"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Справка по диктовке"
+          }
+        }
+      }
+    },
+    "Meeting audio guide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting audio guide"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как выбрать звук встречи"
           }
         }
       }
@@ -22978,6 +23131,23 @@
         }
       }
     },
+    "Sync microphone with call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync microphone with call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Синхронизировать микрофон с ВКС"
+          }
+        }
+      }
+    },
     "Follow these steps to enable Accessibility:": {
       "extractionState": "manual",
       "localizations": {
@@ -25739,6 +25909,23 @@
         }
       }
     },
+    "In supported calls, muting or unmuting your microphone also pauses or resumes recording your voice. Applies to new recordings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In supported calls, muting or unmuting your microphone also pauses or resumes recording your voice. Applies to new recordings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В поддерживаемых звонках запись вашего голоса приостанавливается при выключении микрофона и возобновляется при включении. Действует со следующей записи."
+          }
+        }
+      }
+    },
     "In the Accessibility window, click the **+ button**": {
       "extractionState": "manual",
       "localizations": {
@@ -26210,6 +26397,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Установка не подтверждает качество результата"
+          }
+        }
+      }
+    },
+    "Installation reporting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installation reporting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные об установке"
           }
         }
       }
@@ -31320,6 +31524,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Уровень сигнала микрофона"
+          }
+        }
+      }
+    },
+    "Microphone mute in calls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone mute in calls"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Микрофон в звонках"
           }
         }
       }
@@ -36713,6 +36934,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открытый вопрос"
+          }
+        }
+      }
+    },
+    "Open release history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open release history"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть историю"
           }
         }
       }
@@ -54672,19 +54910,36 @@
         }
       }
     },
-    "This app does not send daily activity, detailed metrics or beta timing summaries to an analytics service.": {
+    "The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This app does not send daily activity, detailed metrics or beta timing summaries to an analytics service."
+            "value": "The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение не отправляет в сервис аналитики ежедневную активность, подробные метрики или сводки времени бета-версий."
+            "value": "При входе в аккаунт и выходе из него идентификатор установки сохраняется. С этим же идентификатором отправляется изменение гостевого режима."
+          }
+        }
+      }
+    },
+    "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение не отправляет в сервис аналитики сигналы установки, ежедневную активность, подробные метрики или сводки времени бета-версий."
           }
         }
       }
@@ -60086,7 +60341,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Что нового в этом выпуске"
+            "value": "Что нового в этой версии"
           }
         }
       }

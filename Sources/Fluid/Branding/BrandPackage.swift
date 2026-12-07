@@ -46,6 +46,16 @@ nonisolated struct BrandPackage: Codable, Equatable, Sendable {
         try self.links?.validate()
     }
 
+    /// Previously exported profiles use their own website as the help destination.
+    func documentationURL(for locale: Locale, topic: DocumentationTopic? = nil) -> URL? {
+        let routes = self.links?.documentation
+        let exact = routes?[locale.identifier.replacingOccurrences(of: "_", with: "-")]
+        let base = locale.language.languageCode.flatMap { routes?[$0.identifier] }
+        let target = exact ?? base ?? routes?["default"]
+        guard let target, let root = URL(string: target) else { return URL(string: self.profile.website) }
+        return topic.map { root.appendingPathComponent($0.rawValue, isDirectory: true) } ?? root
+    }
+
     func encoded() throws -> Data {
         try self.validate()
         let encoder = JSONEncoder()
@@ -56,11 +66,18 @@ nonisolated struct BrandPackage: Codable, Equatable, Sendable {
     }
 }
 
+nonisolated enum DocumentationTopic: String {
+    case meetingAudio = "meeting-audio"
+    case dictation
+}
+
 nonisolated struct BrandLinks: Codable, Equatable, Sendable {
     var repository: String?
+    var documentation: [String: String]?
 
     func validate() throws {
         if let repository { try BrandProfile.validateHTTPS(repository) }
+        for url in documentation?.values ?? [:].values { try BrandProfile.validateHTTPS(url) }
     }
 }
 

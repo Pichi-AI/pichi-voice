@@ -84,7 +84,7 @@ struct DictionaryWordWizard: View {
             }
             .frame(minHeight: 32)
             .overlay {
-                Text(self.step == .saved ? PichiLocalization.text("Word saved") : PichiLocalization.format("Step %lld of 3", self.step.position))
+                Text(self.step == .saved ? AppLocalization.text("Word saved") : AppLocalization.format("Step %lld of 3", self.step.position))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .allowsHitTesting(false)
@@ -186,7 +186,7 @@ struct DictionaryWordWizard: View {
 
     private var captureStage: some View {
         VStack(spacing: self.theme.metrics.spacing.lg) {
-            Text(PichiLocalization.text(self.step == .review ? (self.pronunciationIncomplete ? "Your spellings are ready" : "Your word is ready") : (self.voiceSupported ? "Learn your pronunciation" : "Learn the spelling of")))
+            Text(AppLocalization.text(self.step == .review ? (self.pronunciationIncomplete ? "Your spellings are ready" : "Your word is ready") : (self.voiceSupported ? "Learn your pronunciation" : "Learn the spelling of")))
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.accentText)
             Text("“\(self.word)”")
@@ -199,7 +199,7 @@ struct DictionaryWordWizard: View {
             )
             DictionaryCaptureSlots(word: self.word, attempts: self.attempts, pendingStatus: self.pendingSlotStatus)
             if self.voiceSupported && self.savedPronunciationCount > 0 {
-                Text(PichiLocalization.format("Saved voice examples: %lld. New examples: %lld.", self.savedPronunciationCount, self.count))
+                Text(AppLocalization.format("Saved voice examples: %lld. New examples: %lld.", self.savedPronunciationCount, self.count))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -227,11 +227,11 @@ struct DictionaryWordWizard: View {
     }
 
     private var captureInstruction: String {
-        if self.waiting { return PichiLocalization.text("Get ready to say it again") }
-        if self.starting { return PichiLocalization.text("Wait for recording to start") }
-        if self.processing { return PichiLocalization.text("Checking what we heard") }
-        if self.isListening { return PichiLocalization.format("Say “%@” now", self.word) }
-        return PichiLocalization.text("Say only the word, then pause.")
+        if self.waiting { return AppLocalization.text("Get ready to say it again") }
+        if self.starting { return AppLocalization.text("Wait for recording to start") }
+        if self.processing { return AppLocalization.text("Checking what we heard") }
+        if self.isListening { return AppLocalization.format("Say “%@” now", self.word) }
+        return AppLocalization.text("Say only the word, then pause.")
     }
 
     private var guidanceButton: some View {
@@ -250,7 +250,7 @@ struct DictionaryWordWizard: View {
             }
         }
         .fluidGlassAction(prominent: !self.hasViewedTips || self.showingRecordingTips, tone: self.theme.palette.accent)
-        .accessibilityValue(PichiLocalization.text(self.showingRecordingTips ? "Expanded" : "Collapsed"))
+        .accessibilityValue(AppLocalization.text(self.showingRecordingTips ? "Expanded" : "Collapsed"))
         .accessibilityHint("Shows or hides guidance beside the learning area")
     }
 
@@ -268,10 +268,10 @@ struct DictionaryWordWizard: View {
 
     private var captureGuidance: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-            Text(PichiLocalization.text(self.step == .review ? "Your word, your way" : "For best results"))
+            Text(AppLocalization.text(self.step == .review ? "Your word, your way" : "For best results"))
                 .font(self.theme.typography.title)
             if self.step == .review {
-                Text(self.alreadyCorrect ? AppBrand.text("FluidVoice recognised your word in each recording.") : PichiLocalization.text("Your recordings are ready. Save this word to use it in future dictations."))
+                Text(self.alreadyCorrect ? AppBrand.text("FluidVoice recognised your word in each recording.") : AppLocalization.text("Your recordings are ready. Save this word to use it in future dictations."))
                     .font(self.theme.typography.statement)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Divider()
@@ -304,8 +304,8 @@ struct DictionaryWordWizard: View {
                 .background(self.theme.palette.elevatedCardBackground, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                Text(PichiLocalization.text(title)).font(self.theme.typography.sectionTitle)
-                Text(PichiLocalization.text(detail)).font(self.theme.typography.body)
+                Text(AppLocalization.text(title)).font(self.theme.typography.sectionTitle)
+                Text(AppLocalization.text(detail)).font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
         }
@@ -313,7 +313,7 @@ struct DictionaryWordWizard: View {
 
     @ViewBuilder private var captureError: some View {
         if let error {
-            Text(PichiLocalization.text(error))
+            Text(AppLocalization.text(error))
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                 .frame(maxWidth: .infinity)
@@ -359,7 +359,7 @@ struct DictionaryWordWizard: View {
                         guard !self.busy, !self.captureActive else { return }
                         self.onRecord()
                     } label: {
-                        Label(PichiLocalization.text(DictionaryCaptureAction.title(failed: self.error != nil, count: self.count)), systemImage: "mic.fill")
+                        Label(AppLocalization.text(DictionaryCaptureAction.title(failed: self.error != nil, count: self.count)), systemImage: "mic.fill")
                     }
                     .buttonStyle(FluidRecordInvitationStyle(inviting: self.count < 1, recording: false))
                     .disabled(self.busy)
@@ -406,8 +406,8 @@ struct DictionaryWordWizard: View {
             .disabled(self.busy)
         Button(action: self.onSave) {
             ZStack {
-                Text(PichiLocalization.text(self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary")).hidden().accessibilityHidden(true)
-                Text(PichiLocalization.text(self.busy ? "Saving…" : (self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary")))
+                Text(AppLocalization.text(self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary")).hidden().accessibilityHidden(true)
+                Text(AppLocalization.text(self.busy ? "Saving…" : (self.pronunciationIncomplete ? "Save spelling corrections" : "Add to dictionary")))
             }
         }
         .buttonStyle(FluidRecordInvitationStyle(inviting: self.step == .review && !self.busy, recording: false, fillsWidth: true))
@@ -465,7 +465,7 @@ struct DictionaryWordWizard: View {
                 }
             }
             if self.capturedSpellings.isEmpty {
-                Text(self.heard.caseInsensitiveCompare(self.word) == .orderedSame ? PichiLocalization.format("“%@” was recognised correctly.", self.word) : PichiLocalization.text("No spelling corrections yet."))
+                Text(self.heard.caseInsensitiveCompare(self.word) == .orderedSame ? AppLocalization.format("“%@” was recognised correctly.", self.word) : AppLocalization.text("No spelling corrections yet."))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
             } else {
@@ -479,7 +479,7 @@ struct DictionaryWordWizard: View {
                                 }
                                 .fluidGlassAction(circular: true, quiet: true)
                                 .disabled(self.busy || self.captureActive)
-                                .accessibilityLabel(PichiLocalization.format("Remove spelling %@", variant))
+                                .accessibilityLabel(AppLocalization.format("Remove spelling %@", variant))
                                 .help("Remove this spelling correction; keep the voice examples")
                             }
                         }
@@ -500,11 +500,11 @@ struct DictionaryWordWizard: View {
     private var addSpellingPopover: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             Text("Add a spelling correction").font(self.theme.typography.sectionTitle)
-            TextField(PichiLocalization.format("What %@ types instead", AppBrand.appName), text: self.$newSpelling)
+            TextField(AppLocalization.format("What %@ types instead", AppBrand.appName), text: self.$newSpelling)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { self.addSpelling() }
             if let spellingError {
-                Text(PichiLocalization.text(spellingError))
+                Text(AppLocalization.text(spellingError))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
             }
@@ -531,8 +531,8 @@ struct DictionaryWordWizard: View {
 
     private func heading(_ title: String, detail: String) -> some View {
         VStack(spacing: self.theme.metrics.spacing.sm) {
-            Text(PichiLocalization.text(title)).font(self.theme.typography.sectionTitle)
-            Text(PichiLocalization.text(detail)).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).font(self.theme.typography.sectionTitle)
+            Text(AppLocalization.text(detail)).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -540,7 +540,7 @@ struct DictionaryWordWizard: View {
 
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(PichiLocalization.text(title))
+            Text(AppLocalization.text(title))
         }
         .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
     }
@@ -710,9 +710,9 @@ private enum DictionaryCapturePendingStatus {
 
     var text: String {
         switch self {
-        case .listening: PichiLocalization.text("Listening…")
-        case .checking: PichiLocalization.text("Checking…")
-        case .gettingReady: PichiLocalization.text("Getting ready…")
+        case .listening: AppLocalization.text("Listening…")
+        case .checking: AppLocalization.text("Checking…")
+        case .gettingReady: AppLocalization.text("Getting ready…")
         }
     }
 }
@@ -743,7 +743,7 @@ private struct DictionaryCaptureSlots: View {
         let matches = heard.map { $0.caseInsensitiveCompare(self.word.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame } ?? false
         let pending = heard == nil && index == self.attempts.count ? self.pendingStatus : nil
         return VStack(spacing: 2) {
-            Text(PichiLocalization.format("Try %lld", index + 1))
+            Text(AppLocalization.format("Try %lld", index + 1))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
             HStack(spacing: 4) {
@@ -772,8 +772,8 @@ private struct DictionaryCaptureSlots: View {
                 .allowsHitTesting(false)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PichiLocalization.format("Try %lld", index + 1))
-        .accessibilityValue(heard.map { PichiLocalization.format(matches ? "Heard correctly: %@" : "Heard: %@", $0) } ?? pending?.text ?? PichiLocalization.text("Not recorded yet"))
+        .accessibilityLabel(AppLocalization.format("Try %lld", index + 1))
+        .accessibilityValue(heard.map { AppLocalization.format(matches ? "Heard correctly: %@" : "Heard: %@", $0) } ?? pending?.text ?? AppLocalization.text("Not recorded yet"))
     }
 }
 
@@ -798,7 +798,7 @@ struct DictionaryWordPlayground: View {
 
     private var shortcut: String {
         let value = SettingsStore.shared.primaryDictationShortcutDisplayString
-        return value.isEmpty ? PichiLocalization.text("your dictation shortcut") : value
+        return value.isEmpty ? AppLocalization.text("your dictation shortcut") : value
     }
 
     var body: some View {
@@ -813,7 +813,7 @@ struct DictionaryWordPlayground: View {
                     .padding(10)
                     .accessibilityLabel("Dictionary test text")
                 if self.test.text.isEmpty {
-                    Text(self.test.phase == .recording ? PichiLocalization.text("Listening…") : (self.test.phase == .processing ? PichiLocalization.text("Checking…") : PichiLocalization.format("Use %@ and say something with “%@”.", self.shortcut, self.word)))
+                    Text(self.test.phase == .recording ? AppLocalization.text("Listening…") : (self.test.phase == .processing ? AppLocalization.text("Checking…") : AppLocalization.format("Use %@ and say something with “%@”.", self.shortcut, self.word)))
                         .font(self.theme.typography.body)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .padding(15)
@@ -829,11 +829,11 @@ struct DictionaryWordPlayground: View {
             }
             switch self.test.result {
             case .recognized:
-                Text(PichiLocalization.format("“%@” recognized", self.word) + (self.test.successes > 1 ? PichiLocalization.format(" · %lld times", self.test.successes) : ""))
+                Text(AppLocalization.format("“%@” recognized", self.word) + (self.test.successes > 1 ? AppLocalization.format(" · %lld times", self.test.successes) : ""))
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(self.theme.palette.accentText)
             case .missed:
-                Text(PichiLocalization.format("We didn’t catch “%@”. Try your shortcut again.", self.word))
+                Text(AppLocalization.format("We didn’t catch “%@”. Try your shortcut again.", self.word))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 if let onPracticeMore {

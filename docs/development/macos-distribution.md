@@ -108,7 +108,7 @@ owned image detach, mount-state reconciliation and lock cleanup.
 
 ### Release descriptions
 
-Use the bilingual [GitHub release-notes guide](release-notes.md) and its template. The helper's generic draft body is a placeholder; apply the reviewed English/Russian notes before publication. Description-only corrections preserve published assets, tags and Latest selection.
+Use the bilingual [GitHub release-notes guide](release-notes.md) and its template. Commit the tag's reviewed Markdown before building. The release helper checks the signed copy, creates the draft with the same text and verifies it before publication. Description-only corrections preserve published assets, tags and Latest selection.
 
 ### Freeze the reviewed source and archive once
 

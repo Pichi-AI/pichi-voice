@@ -151,26 +151,26 @@ struct DashboardView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(self.greetingName.isEmpty
-                ? PichiLocalization.text(self.greeting) + "."
-                : PichiLocalization.text(self.greeting) + ", " + self.greetingName + ".")
+                ? AppLocalization.text(self.greeting) + "."
+                : AppLocalization.text(self.greeting) + ", " + self.greetingName + ".")
                 .font(.fluidSystem(size: 34, weight: .regular, design: .serif))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
                 self.selectedSidebarItem = .voiceEngine
             } label: {
-                Label(PichiLocalization.format("Transcript language: %@", self.transcriptLanguageName), systemImage: "globe")
+                Label(AppLocalization.format("Transcript language: %@", self.transcriptLanguageName), systemImage: "globe")
                     .font(self.theme.typography.captionStrong)
             }
             .fluidGlassAction(quiet: true)
             .disabled(self.busy)
-            .help(PichiLocalization.text("Open speech recognition settings"))
+            .help(AppLocalization.text("Open speech recognition settings"))
         }
     }
 
     private var transcriptLanguageName: String {
         VoiceEngineLanguageCatalog.currentLanguage(settings: self.settings)?.localizedDisplayName(locale: self.locale)
-            ?? PichiLocalization.text("Auto Detect")
+            ?? AppLocalization.text("Auto Detect")
     }
 
     private func mainColumn(layout: DashboardLayout) -> some View {
@@ -194,8 +194,8 @@ struct DashboardView: View {
         return Button { self.selectedSidebarItem = .stats } label: {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: layout.statisticColumns(count: fixed > 0 ? 4 : 3)), alignment: .leading, spacing: 20) {
                 self.stat("Today", value: today.words.formatted(), detail: "words dictated")
-                self.stat("Time saved", value: today.words == 0 ? PichiLocalization.text("0m") : today.formattedTimeSaved(typingWPM: self.settings.userTypingWPM), detail: "estimated today")
-                self.stat("Streak", value: streak.map { PichiLocalization.format($0 == 1 ? "%lld day" : "%lld days", $0) } ?? "—", detail: "keep it going")
+                self.stat("Time saved", value: today.words == 0 ? AppLocalization.text("0m") : today.formattedTimeSaved(typingWPM: self.settings.userTypingWPM), detail: "estimated today")
+                self.stat("Streak", value: streak.map { AppLocalization.format($0 == 1 ? "%lld day" : "%lld days", $0) } ?? "—", detail: "keep it going")
                 // Quiet proof that Smart mode earns its keep; absent until it has fixed something.
                 if fixed > 0 {
                     self.stat(AppBrand.text("Fluid Intelligence"), value: fixed.formatted(), detail: "words fixed for you")
@@ -212,16 +212,16 @@ struct DashboardView: View {
         .disabled(self.busy)
         .onHover { self.statisticsHovered = $0 && !self.busy }
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.statisticsHovered)
-        .help(PichiLocalization.text("Open your full stats"))
-        .accessibilityHint(PichiLocalization.text("Opens the Stats page"))
+        .help(AppLocalization.text("Open your full stats"))
+        .accessibilityHint(AppLocalization.text("Opens the Stats page"))
     }
 
     private func stat(_ title: String, value: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(PichiLocalization.text(title)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(title)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
             Text(value).font(.fluidSystem(size: 27, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
-            Text(PichiLocalization.text(detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -408,7 +408,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppBrand.text("Dismiss Fluid Intelligence invitation"))
-                .help(PichiLocalization.text("Hide this invitation. You can still try it from Help."))
+                .help(AppLocalization.text("Hide this invitation. You can still try it from Help."))
             }
             Button("Try it", systemImage: "arrow.up.right", action: self.openFluidIntelligenceDemo)
                 .fluidGlassAction(prominent: true)
@@ -423,7 +423,7 @@ struct DashboardView: View {
     @ViewBuilder
     private var shortcutKey: some View {
         Button(action: self.openShortcutSettings) {
-            Text(self.settings.primaryDictationShortcuts.first?.displayString ?? PichiLocalization.text("Off"))
+            Text(self.settings.primaryDictationShortcuts.first?.displayString ?? AppLocalization.text("Off"))
                 .font(.fluidSystem(size: 25, weight: .medium))
                 .lineLimit(2).minimumScaleFactor(0.5)
                 .multilineTextAlignment(.center)
@@ -431,8 +431,8 @@ struct DashboardView: View {
         }
         .buttonStyle(FluidOutlinedButtonStyle(height: 64, fillsWidth: true))
         .frame(width: 126, height: 64)
-        .help(PichiLocalization.format("%@ — Change your dictation shortcuts", self.shortcut))
-        .accessibilityLabel(PichiLocalization.format("Dictation shortcuts: %@", self.shortcut))
+        .help(AppLocalization.format("%@ — Change your dictation shortcuts", self.shortcut))
+        .accessibilityLabel(AppLocalization.format("Dictation shortcuts: %@", self.shortcut))
     }
 }
 
@@ -457,7 +457,7 @@ private struct DashboardRecentRow: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(self.entry.previewText).font(self.theme.typography.bodySmall).lineLimit(2)
                     HStack(spacing: 6) {
-                        Text(self.entry.appName.isEmpty ? PichiLocalization.text("Unknown app") : self.entry.appName)
+                        Text(self.entry.appName.isEmpty ? AppLocalization.text("Unknown app") : self.entry.appName)
                         Text("·")
                         Text(self.entry.timestamp, style: .date)
                     }
@@ -478,8 +478,8 @@ private struct DashboardRecentRow: View {
         .buttonStyle(.plain)
         .disabled(self.entry.clipboardText == nil)
         .onHover { self.hovered = $0 && self.entry.clipboardText != nil }
-        .help(PichiLocalization.text(self.copied ? "Copied" : "Click anywhere to copy dictation"))
-        .accessibilityLabel(PichiLocalization.text(self.copied ? "Copied dictation" : "Copy dictation"))
+        .help(AppLocalization.text(self.copied ? "Copied" : "Click anywhere to copy dictation"))
+        .accessibilityLabel(AppLocalization.text(self.copied ? "Copied dictation" : "Copy dictation"))
         .accessibilityValue(self.entry.previewText)
         .task(id: self.copyRevision) {
             guard self.copyRevision > 0 else { return }
@@ -504,8 +504,8 @@ private struct DashboardQuickAction: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(PichiLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
-                    Text(PichiLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
+                    Text(AppLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -536,13 +536,13 @@ private struct DashboardSetupCard: View {
             HStack(spacing: 12) {
                 FluidIconTile(icon: self.icon, tint: self.theme.palette.accent)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(PichiLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
-                    Text(PichiLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                    Text(AppLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
+                    Text(AppLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Text(PichiLocalization.text(self.actionTitle))
+                Text(AppLocalization.text(self.actionTitle))
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.accentText)
                     .fixedSize()
@@ -553,7 +553,7 @@ private struct DashboardSetupCard: View {
         .buttonStyle(.plain)
         .onHover { self.hovered = $0 && self.isEnabled }
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.hovered)
-        .accessibilityLabel("\(PichiLocalization.text(self.title)), \(PichiLocalization.text(self.detail))")
+        .accessibilityLabel("\(AppLocalization.text(self.title)), \(AppLocalization.text(self.detail))")
     }
 }
 

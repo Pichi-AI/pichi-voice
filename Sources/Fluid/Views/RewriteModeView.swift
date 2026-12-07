@@ -81,7 +81,7 @@ struct RewriteModeView: View {
                                     .foregroundStyle(self.theme.palette.secondaryText)
                                 Spacer()
                                 if !self.service.rewrittenText.isEmpty {
-                                    Button(PichiLocalization.text(self.showOriginal ? "Hide" : "Show")) {
+                                    Button(AppLocalization.text(self.showOriginal ? "Hide" : "Show")) {
                                         withAnimation { self.showOriginal.toggle() }
                                     }
                                     .font(.fluidSystem(.caption))
@@ -216,7 +216,7 @@ struct RewriteModeView: View {
 
                 // Input field (flexible)
                 TextField(
-                    PichiLocalization.text(self.service.originalText.isEmpty
+                    AppLocalization.text(self.service.originalText.isEmpty
                         ? "Ask me to write or edit..."
                         : "How should I edit this?"),
                     text: self.$inputText
@@ -299,8 +299,8 @@ struct RewriteModeView: View {
             } else if case let .recoverableFailure(failure) = result,
                       let message = failure.userFacingMessage
             {
-                self.asr.errorTitle = PichiLocalization.text(message)
-                self.asr.errorMessage = TextDeliveryFailure.userFacingDetail(forMessage: message).map(PichiLocalization.text) ?? ""
+                self.asr.errorTitle = AppLocalization.text(message)
+                self.asr.errorMessage = TextDeliveryFailure.userFacingDetail(forMessage: message).map(AppLocalization.text) ?? ""
                 self.asr.showError = true
             }
         }
@@ -488,7 +488,7 @@ struct RewriteModeView: View {
             // Header with shimmer effect - tap to expand/collapse
             Button(action: { withAnimation(.easeInOut(duration: 0.2)) { self.isThinkingExpanded.toggle() } }) {
                 HStack(spacing: 8) {
-                    CommandShimmerText(text: PichiLocalization.text("Thinking"))
+                    CommandShimmerText(text: AppLocalization.text("Thinking"))
 
                     Spacer()
 

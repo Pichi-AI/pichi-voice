@@ -170,6 +170,7 @@ def main() -> None:
     detection_save = "\n".join(declaration(source, marker) for marker in (
         "if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled",
         "if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled",
+        "if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone",
     ))
     swift = r'''
 import AppKit
@@ -193,6 +194,7 @@ final class SettingsStore {
     var meetingRecentApplication: MeetingApplicationIdentity?
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
+    var meetingFollowCallMicrophone = true
     var meetingAudioRetentionPolicy = 7
 }
 struct Identity { let id: String; var bundleIdentifier: String { id }; var displayName: String { id } }
@@ -324,6 +326,7 @@ func fresh() -> Harness {
     restored("en", .onlineCall)
     SettingsStore.shared.meetingAutoDetectEnabled = true
     SettingsStore.shared.meetingAutoDetectBrowserEnabled = true
+    SettingsStore.shared.meetingFollowCallMicrophone = true
     SettingsStore.shared.meetingAudioRetentionPolicy = 7
     SettingsStore.shared.meetingRecentApplication = nil
     SettingsStore.shared.selectedSpeechModel = .init(rawValue: PichiMeetingProviderFactory.gigaamModelID)
@@ -370,13 +373,17 @@ struct StartReadiness {
     let stale = fresh()
     SettingsStore.shared.meetingAutoDetectEnabled = false
     SettingsStore.shared.meetingAutoDetectBrowserEnabled = false
+    SettingsStore.shared.meetingFollowCallMicrophone = false
     stale.saveDetection()
+    check(!SettingsStore.shared.meetingFollowCallMicrophone, "an unchanged sheet preserves a newer call microphone preference")
     check(!SettingsStore.shared.meetingAutoDetectEnabled && !SettingsStore.shared.meetingAutoDetectBrowserEnabled,
           "saving an unchanged sheet preserves newer detection choices")
     let edited = fresh()
     edited.setupDraft.autoDetectEnabled = false
     edited.setupDraft.browserDetectionEnabled = false
+    edited.setupDraft.followCallMicrophone = false
     edited.saveDetection()
+    check(!SettingsStore.shared.meetingFollowCallMicrophone, "saving an explicit call microphone switch edit persists it")
     check(!SettingsStore.shared.meetingAutoDetectEnabled && !SettingsStore.shared.meetingAutoDetectBrowserEnabled,
           "explicit switch edits are saved")
     let mixed = fresh()
@@ -581,7 +588,7 @@ struct StartReadiness {
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-default-isolation", "MainActor",
                         "-module-cache-path", str(directory / "ModuleCache"),
                         str(profile_types), str(ROOT / "Sources/Fluid/Account/PrivateProfileStorage.swift"),
-                        str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+                        str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
                         str(ROOT / "Sources/Fluid/Services/ParakeetSpeechModelCatalog.swift"), str(downloader),
                         str(swift_file), "-o", str(executable)],
                        env=env, check=True, timeout=60)

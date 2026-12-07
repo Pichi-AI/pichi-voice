@@ -75,14 +75,14 @@ nonisolated enum MeetingCapturePCMError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidBuffer: return PichiLocalization.text("The microphone supplied an invalid PCM buffer.")
-        case .nonFiniteSample: return PichiLocalization.text("The microphone supplied a non-finite PCM sample.")
-        case .invalidPresentationTime: return PichiLocalization.text("The microphone supplied an invalid presentation timestamp.")
-        case .timelineDiscontinuity: return PichiLocalization.text("The microphone PCM timeline changed unexpectedly.")
-        case let .conversionFailed(detail): return PichiLocalization.format("Microphone PCM conversion failed. %@", detail)
-        case .transcriptionStopped: return PichiLocalization.text("In-memory transcription stopped. Completed text was preserved.")
+        case .invalidBuffer: return AppLocalization.text("The microphone supplied an invalid PCM buffer.")
+        case .nonFiniteSample: return AppLocalization.text("The microphone supplied a non-finite PCM sample.")
+        case .invalidPresentationTime: return AppLocalization.text("The microphone supplied an invalid presentation timestamp.")
+        case .timelineDiscontinuity: return AppLocalization.text("The microphone PCM timeline changed unexpectedly.")
+        case let .conversionFailed(detail): return AppLocalization.format("Microphone PCM conversion failed. %@", detail)
+        case .transcriptionStopped: return AppLocalization.text("In-memory transcription stopped. Completed text was preserved.")
         case .transcriptionRejected(let reason): return reason
-        case let .sampleBufferFailed(status): return PichiLocalization.format("Microphone sample-buffer construction failed (%d).", status)
+        case let .sampleBufferFailed(status): return AppLocalization.format("Microphone sample-buffer construction failed (%d).", status)
         }
     }
 }
@@ -176,7 +176,7 @@ final nonisolated class MeetingCapturePCMConverter {
         }
         if self.converter == nil {
             guard let converter = AVAudioConverter(from: buffer.format, to: self.targetFormat) else {
-                throw MeetingCapturePCMError.conversionFailed(PichiLocalization.text("Unsupported source format."))
+                throw MeetingCapturePCMError.conversionFailed(AppLocalization.text("Unsupported source format."))
             }
             self.sourceFormat = buffer.format
             self.converter = converter
@@ -211,7 +211,7 @@ final nonisolated class MeetingCapturePCMConverter {
             return nil
         }
         guard status != .error, failure == nil else {
-            throw MeetingCapturePCMError.conversionFailed(failure?.localizedDescription ?? PichiLocalization.text("Unknown converter error."))
+            throw MeetingCapturePCMError.conversionFailed(failure?.localizedDescription ?? AppLocalization.text("Unknown converter error."))
         }
         guard output.frameLength > 0 else {
             if finishing { self.clockSpans.removeAll() }

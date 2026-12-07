@@ -22,12 +22,12 @@ struct StatsShareContent {
     var headline: String {
         if self.pagesEquivalent >= 300 {
             let novels = Double(self.pagesEquivalent) / 300
-            return PichiLocalization.format("That's about %.1f novels, spoken instead of typed.", novels)
+            return AppLocalization.format("That's about %.1f novels, spoken instead of typed.", novels)
         }
         if self.pagesEquivalent >= 2 {
-            return PichiLocalization.format("That's about %lld book pages, spoken instead of typed.", self.pagesEquivalent)
+            return AppLocalization.format("That's about %lld book pages, spoken instead of typed.", self.pagesEquivalent)
         }
-        return PichiLocalization.text("Spoken instead of typed.")
+        return AppLocalization.text("Spoken instead of typed.")
     }
 }
 
@@ -63,7 +63,7 @@ enum StatsShareStat: String, CaseIterable, Identifiable {
         case .keystrokes: return Self.compact(content.keystrokesSaved)
         case .timeSaved:
             // Once it is hours, the minutes are noise on a share card.
-            return PichiLocalization.formattedTimeSaved(minutes: content.timeSavedMinutes, hoursOnly: true)
+            return AppLocalization.formattedTimeSaved(minutes: content.timeSavedMinutes, hoursOnly: true)
         case .streak: return "\(content.currentStreak)"
         case .dictations: return content.totalTranscriptions.formatted()
         case .aiPolish: return "\(content.aiPolishRate)%"
@@ -104,7 +104,7 @@ struct StatsShareCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(nsImage: PichiBrandMark.appIcon)
+                Image(nsImage: BrandMarkView.appIcon)
                     .resizable()
                     .frame(width: 22, height: 22)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -171,7 +171,7 @@ struct StatsShareCard: View {
                         .foregroundStyle(flame.color)
                 }
             }
-            Text(stat == .streak ? PichiLocalization.formattedStreakUnit(days: self.content.currentStreak) : PichiLocalization.text(stat.label))
+            Text(stat == .streak ? AppLocalization.formattedStreakUnit(days: self.content.currentStreak) : AppLocalization.text(stat.label))
                 .font(.fluidSystem(size: 11, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -228,7 +228,7 @@ struct StatsShareSheet: View {
         let renderer = ImageRenderer(content: self.card
             .appTheme(self.theme)
             .environment(\.colorScheme, self.colorScheme)
-            .environment(\.locale, PichiLocalization.locale))
+            .environment(\.locale, AppLocalization.locale))
         renderer.scale = 2
         return renderer.nsImage
     }
@@ -275,7 +275,7 @@ struct StatsShareSheet: View {
                     }
                     .fluidGlassAction(prominent: true)
                 }
-                Button(PichiLocalization.text(self.copied ? "Copied" : "Copy image"), systemImage: self.copied ? "checkmark" : "doc.on.doc", action: self.copy)
+                Button(AppLocalization.text(self.copied ? "Copied" : "Copy image"), systemImage: self.copied ? "checkmark" : "doc.on.doc", action: self.copy)
                     .fluidGlassAction()
                 Button("Save…", systemImage: "arrow.down.to.line", action: self.save)
                     .fluidGlassAction()
@@ -295,7 +295,7 @@ struct StatsShareSheet: View {
             HStack(spacing: 5) {
                 Image(systemName: isOn ? "checkmark" : "plus")
                     .font(.fluidSystem(size: 9, weight: .bold))
-                Text(PichiLocalization.text(title)).font(self.theme.typography.captionStrong)
+                Text(AppLocalization.text(title)).font(self.theme.typography.captionStrong)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

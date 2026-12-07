@@ -136,12 +136,12 @@ struct FluidDropdownPicker<Selection: Hashable, Options: View>: View {
 
     var body: some View {
         Menu {
-            Picker(PichiLocalization.text(self.title), selection: self.$selection, content: self.options)
+            Picker(AppLocalization.text(self.title), selection: self.$selection, content: self.options)
                 .pickerStyle(.inline)
         } label: {
             Text(self.selectedTitle)
         }
-        .accessibilityLabel(self.title.isEmpty ? self.selectedTitle : PichiLocalization.text(self.title))
+        .accessibilityLabel(self.title.isEmpty ? self.selectedTitle : AppLocalization.text(self.title))
         .accessibilityValue(self.selectedTitle)
     }
 }

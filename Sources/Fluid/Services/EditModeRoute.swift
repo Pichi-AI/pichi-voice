@@ -16,9 +16,9 @@ enum EditModeRoute: Equatable {
     var failureMessage: String? {
         switch self {
         case .provider, .local: nil
-        case .modelMissing: PichiLocalization.text("Edit Mode needs its model")
-        case .notOffered: PichiLocalization.text("Choose an AI provider to use Edit Mode.")
-        case .unsupportedHardware: PichiLocalization.text("On-device Edit Mode needs Apple Silicon. Choose an AI provider.")
+        case .modelMissing: AppLocalization.text("Edit Mode needs its model")
+        case .notOffered: AppLocalization.text("Choose an AI provider to use Edit Mode.")
+        case .unsupportedHardware: AppLocalization.text("On-device Edit Mode needs Apple Silicon. Choose an AI provider.")
         }
     }
 

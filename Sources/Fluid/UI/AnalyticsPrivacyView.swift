@@ -10,7 +10,7 @@ struct AnalyticsPrivacyView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Anonymous Analytics")
                         .font(.fluidSystem(size: 18, weight: .semibold))
-                    Text(PichiLocalization.text(AnalyticsConfig.fromBundle().isConfigured ? "Daily activity and optional detailed analytics" : "Telemetry is disabled in this distribution"))
+                    Text(AppLocalization.text(AnalyticsConfig.fromBundle().isConfigured ? "Daily activity and optional detailed analytics" : "Telemetry is disabled in this distribution"))
                         .font(.fluidSystem(size: 12))
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -31,11 +31,13 @@ struct AnalyticsPrivacyView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !AnalyticsConfig.fromBundle().isConfigured {
                         self.sectionTitle("No analytics are sent")
-                        self.bullet("This app does not send daily activity, detailed metrics or beta timing summaries to an analytics service.")
+                        self.bullet("This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service.")
                         self.bullet("Speech recognition runs on this Mac. AI enhancement may use a provider you configure.")
                     } else {
-                    self.bullet(PichiLocalization.format("Analytics destination: %@", AnalyticsConfig.fromBundle().postHogHost))
+                    self.bullet(AppLocalization.format("Analytics destination: %@", AnalyticsConfig.fromBundle().postHogHost))
                     self.sectionTitle("Always collected")
+                    self.bullet("A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.")
+                    self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
                     self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
                     self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
@@ -62,7 +64,7 @@ struct AnalyticsPrivacyView: View {
 
                     self.sectionTitle("Control")
                     self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics securely removes its queued and aggregated data from this Mac. Daily activity and beta timing summaries remain enabled.")
+                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled.")
                     }
                 }
                 .padding(.vertical, 6)
@@ -89,8 +91,8 @@ struct AnalyticsPrivacyView: View {
     }
 
     private var contactInfoText: AttributedString {
-        var text = AttributedString(PichiLocalization.text("For privacy questions, contact our support team."))
-        if let range = text.range(of: PichiLocalization.text("support team")) {
+        var text = AttributedString(AppLocalization.text("For privacy questions, contact our support team."))
+        if let range = text.range(of: AppLocalization.text("support team")) {
             text[range].link = AppBrand.supportURL
             text[range].foregroundColor = self.theme.palette.accentText
         }
@@ -99,7 +101,7 @@ struct AnalyticsPrivacyView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(PichiLocalization.text(text))
+        Text(AppLocalization.text(text))
             .font(.fluidSystem(size: 12, weight: .semibold))
             .foregroundStyle(self.theme.palette.accentText)
             .padding(.top, 4)
@@ -109,7 +111,7 @@ struct AnalyticsPrivacyView: View {
         HStack(alignment: .top, spacing: 8) {
             Text("•")
                 .foregroundStyle(self.theme.palette.secondaryText)
-            Text(PichiLocalization.text(text))
+            Text(AppLocalization.text(text))
                 .font(.fluidSystem(size: 13))
                 .foregroundStyle(self.theme.palette.primaryText)
             Spacer(minLength: 0)

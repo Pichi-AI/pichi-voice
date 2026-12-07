@@ -258,7 +258,10 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
     }
 
     static func waitFor(_ predicate: () -> Bool) async {
-        for _ in 0..<10_000 {
+        // A count of yields is no time bound: next to XCTest on a three-core CI runner 10_000 yields could pass before
+        // the fake dependency ran. Keep yielding between checks, but give the dependency up to 5 s of wall time.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
             if predicate() { return }
             await Task.yield()
         }
@@ -663,7 +666,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         // Reconstruct directly from persisted defaults before any switch or new request.
         let persisted = ChatHistoryStore(defaults: .standard)
         self.check(persisted.currentChatID == chatID, "Cancellation must retain the exact active chat")
-        self.check(persisted.currentSession?.messages.last?.content == PichiLocalization.text("Command cancelled.") &&
+        self.check(persisted.currentSession?.messages.last?.content == AppLocalization.text("Command cancelled.") &&
                    persisted.currentSession?.messages.last?.stepType == .failure,
                    "Explicit cancellation must survive immediate restart without a chat switch or new request")
 

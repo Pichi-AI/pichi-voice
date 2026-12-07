@@ -106,12 +106,12 @@ nonisolated enum MeetingLiveCaptionParagraphs {
 
 extension MeetingLiveBubbleComposer.Row {
     var captionLabel: String {
-        self.captionLabel(language: PichiLocalization.language)
+        self.captionLabel(language: AppLocalization.language)
     }
 
     func captionLabel(language: PichiInterfaceLanguage) -> String {
         // Capture provenance is available even when no participant has been identified.
-        let source = PichiLocalization.text(self.speaker == .you ? "Microphone" : "Meeting audio",
+        let source = AppLocalization.text(self.speaker == .you ? "Microphone" : "Meeting audio",
             language: language, bundle: .main)
         guard self.hasReadableParticipant, let participant else { return source }
         return MeetingTranscriptExporter.timestampText(self.readingTurnStart) + " "
@@ -237,8 +237,8 @@ struct MeetingLiveBubbleScrollList: View {
                 .background(self.theme.palette.contentBackground, in: Circle())
         }
         .buttonStyle(.plain)
-        .help(PichiLocalization.text("Jump to latest captions"))
-        .accessibilityLabel(PichiLocalization.text("Jump to latest captions"))
+        .help(AppLocalization.text("Jump to latest captions"))
+        .accessibilityLabel(AppLocalization.text("Jump to latest captions"))
         .accessibilityIdentifier("meeting.liveTranscript.latest")
         .padding(6)
     }
@@ -1031,7 +1031,7 @@ private struct MeetingLiveParagraphRow: View, Equatable {
         .accessibilityLabel([
             self.paragraph.showsLabel ? self.paragraph.captionLabel : nil,
             self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
-            self.pending.tokens.isEmpty ? nil : PichiLocalization.text("Audio captured, waiting for transcription"),
+            self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
         ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHidden(self.hidesPartialFromAccessibility && self.paragraph.rows.allSatisfy(\.isPartial)
             && self.pending.tokens.isEmpty)
@@ -1043,7 +1043,7 @@ struct MeetingLiveBubbleRow: View, Equatable {
     let row: MeetingLiveBubbleComposer.Row
     var hidesPartialFromAccessibility: Bool = true
     var documentStyle = false
-    var interfaceLanguageID = PichiLocalization.language.rawValue
+    var interfaceLanguageID = AppLocalization.language.rawValue
     var isTail = false
     var pending: MeetingPendingSpeechSnapshot = .empty
 
@@ -1096,7 +1096,7 @@ struct MeetingLiveBubbleRow: View, Equatable {
         .accessibilityLabel([
             self.row.showsLabel ? self.sourceLabel : nil,
             self.hidesPartialFromAccessibility && self.row.isPartial ? nil : self.row.text,
-            self.pending.tokens.isEmpty ? nil : PichiLocalization.text("Audio captured, waiting for transcription"),
+            self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
         ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHidden(self.hidesPartialFromAccessibility && self.row.isPartial && self.pending.tokens.isEmpty)
     }

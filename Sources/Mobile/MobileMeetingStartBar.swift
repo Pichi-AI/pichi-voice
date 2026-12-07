@@ -45,7 +45,7 @@ struct MobileMeetingStartBar: View {
 
     private var startButton: some View {
         Button(action: start) {
-            Label(PichiLocalization.text(preparing ? "Preparing recording…" : "Start Recording"), systemImage: "record.circle")
+            Label(AppLocalization.text(preparing ? "Preparing recording…" : "Start Recording"), systemImage: "record.circle")
                 .foregroundStyle(theme.palette.accentForeground)
                 .frame(maxWidth: floating ? nil : .infinity, minHeight: floating ? 30 : 48)
                 .animation(nil, value: preparing)

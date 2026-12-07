@@ -60,7 +60,7 @@ pcm += assembler[start:]
 subprocess.run([
     "xcrun", "swiftc", "-O", "-swift-version", "6", "-strict-concurrency=complete",
     "-default-isolation", "MainActor", "-parse-as-library", "-module-cache-path", str(BUILD / "ModuleCache"),
-    str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+    str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
     str(BUILD / "ValueContracts.swift"), str(meeting / "Backend/MeetingCanonicalEvidenceTypes.swift"),
     str(meeting / "Backend/MeetingSpeakerAttribution.swift"), str(meeting / "Backend/MeetingReadingSpeakerResolver.swift"), str(meeting / "MeetingPCMTranscriptBatch.swift"),
     str(BUILD / "PCMAssembly.swift"), str(meeting / "Backend/MeetingStreamingProtectedWordTail.swift"),
@@ -70,7 +70,7 @@ subprocess.run([str(BUILD / "tests")], cwd=ROOT, check=True)
 subprocess.run([
     "xcrun", "swiftc", "-O", "-swift-version", "6", "-strict-concurrency=complete",
     "-default-isolation", "MainActor", "-parse-as-library", "-module-cache-path", str(BUILD / "ModuleCache"),
-    str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+    str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
     str(BUILD / "ValueContracts.swift"), str(meeting / "Backend/MeetingCanonicalEvidenceTypes.swift"),
     str(meeting / "Backend/MeetingSpeakerAttribution.swift"), str(meeting / "Backend/MeetingReadingSpeakerResolver.swift"), str(meeting / "MeetingPCMTranscriptBatch.swift"),
     str(BUILD / "PCMAssembly.swift"), str(meeting / "Backend/MeetingStreamingProtectedWordTail.swift"),
@@ -81,7 +81,7 @@ subprocess.run([str(BUILD / "registry-tests")], cwd=ROOT, check=True)
 subprocess.run([
     "xcrun", "swiftc", "-O", "-swift-version", "6", "-strict-concurrency=complete",
     "-default-isolation", "MainActor", "-parse-as-library", "-module-cache-path", str(BUILD / "ModuleCache"),
-    str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+    str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
     str(BUILD / "ValueContracts.swift"), str(meeting / "Backend/MeetingCanonicalEvidenceTypes.swift"),
     str(meeting / "Backend/MeetingSpeakerAttribution.swift"), str(meeting / "Backend/MeetingReadingSpeakerResolver.swift"), str(meeting / "MeetingPCMTranscriptBatch.swift"),
     str(BUILD / "PCMAssembly.swift"), str(meeting / "Backend/MeetingStreamingProtectedWordTail.swift"),
@@ -149,7 +149,7 @@ state_command = [
     "-I", str(products), "-L", str(products), "-lPichiRussianMorphology", "-lc++",
     "-Xcc", "-fmodule-map-file=" + str(modulemap),
     "-Xcc", "-I" + str(ROOT / "Vendor/RussianMorphology/Sources/CRussianMorphology/include"),
-    str(BUILD / "StreamingStateContracts.swift"), str(ROOT / "Sources/Fluid/Localization/PichiLocalization.swift"),
+    str(BUILD / "StreamingStateContracts.swift"), str(ROOT / "Sources/Fluid/Localization/AppLocalization.swift"),
     str(meeting / "MeetingModels.swift"), str(meeting / "MeetingSpeakerPresentation.swift"),
     str(meeting / "MeetingAudioAsset.swift"), str(meeting / "MeetingPersistedMetadata.swift"),
     str(meeting / "Backend/MeetingCanonicalEvidenceTypes.swift"), str(meeting / "Backend/MeetingSpeakerAttribution.swift"), str(meeting / "Backend/MeetingReadingSpeakerResolver.swift"),
