@@ -29,7 +29,7 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
-    // MARK: Name parsing
+    // MARK: - Name parsing
 
     func testParsesOwnerTaggedNamesForBothExtensions() {
         XCTAssertEqual(GigaAMCompiledModelStore.ownerPID(ofEntryNamed: "pichi-gigaam-4242-\(self.uuid).mlmodelc"), 4242)
@@ -68,19 +68,21 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
         XCTAssertNotEqual(store.newURL(extension: "mlmodelc"), store.newURL(extension: "mlmodelc"))
     }
 
-    // MARK: Liveness
+    // MARK: - Liveness
 
     func testSystemLivenessSeesCurrentProcessAndAnUnusedPID() {
         XCTAssertTrue(GigaAMCompiledModelStore.systemProcessIsAlive(ProcessInfo.processInfo.processIdentifier))
         XCTAssertTrue(GigaAMCompiledModelStore.systemProcessIsAlive(1), "EPERM or success both mean alive")
+        #if os(macOS)
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         XCTAssertNoThrow(try child.run())
         child.waitUntilExit()
         XCTAssertFalse(GigaAMCompiledModelStore.systemProcessIsAlive(child.processIdentifier))
+        #endif
     }
 
-    // MARK: Sweep
+    // MARK: - Sweep
 
     func testSweepRemovesDeadOwnersOfBothKindsAndKeepsEverythingElse() throws {
         let deadPackage = try self.plant("pichi-gigaam-200-\(self.uuid).mlpackage")
@@ -115,15 +117,15 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
 
         let locked = try self.plant("pichi-gigaam-200-\(self.uuid).mlmodelc")
         let removable = try self.plant("pichi-gigaam-201-\(self.uuid).mlmodelc")
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: self.root.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.root.path) }
+        // A non-writable directory cannot have its child unlinked, so removing `locked` fails.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
         self.store().sweepAbandonedEntries()
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.root.path)
-        XCTAssertTrue(self.exists(locked))
-        XCTAssertTrue(self.exists(removable))
+        XCTAssertTrue(self.exists(locked), "the failed removal leaves the entry")
+        XCTAssertFalse(self.exists(removable), "the sweep continues after one removal fails")
     }
 
-    // MARK: Adoption
+    // MARK: - Adoption
 
     func testAdoptMovesCompiledResultToOwnerTaggedPath() throws {
         let compiled = try self.plant("compiler-output.mlmodelc")
@@ -143,7 +145,7 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
         XCTAssertFalse(self.exists(compiled))
     }
 
-    // MARK: End to end with a real tiny Core ML model
+    // MARK: - End to end with a real tiny Core ML model
 
     func testCompiledModelSitsAtOwnerPathIsSweptAroundAndRemovedOnDeinit() throws {
         let source = self.root.appendingPathComponent("tiny.mlmodel")
@@ -160,8 +162,12 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
         let owned = try FileManager.default.contentsOfDirectory(atPath: self.root.path)
             .filter { GigaAMCompiledModelStore.ownerPID(ofEntryNamed: $0) == 100 }
         XCTAssertEqual(owned.count, 1)
-        XCTAssertTrue(owned[0].hasSuffix(".mlmodelc"))
-        XCTAssertNotNil(inference)
+        let name = try XCTUnwrap(owned.first)
+        XCTAssertTrue(name.hasSuffix(".mlmodelc"))
+        // The moved directory opens: only the shape check after MLModel(contentsOf:) throws this.
+        XCTAssertThrowsError(try inference?.load(gpu: false)) { error in
+            guard case GigaAMError.incompatibleModel = error else { return XCTFail("unexpected \(error)") }
+        }
 
         inference = nil
         let after = try FileManager.default.contentsOfDirectory(atPath: self.root.path)
@@ -169,7 +175,27 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
         XCTAssertTrue(after.contains(legacy.lastPathComponent))
     }
 
-    /// Smallest valid neural-network specification: one float32 input, one linear layer.
+    /// Opt-in: the real load path compiles the main graph and the six-second preview
+    /// graph, each at an owner-tagged path, and leaves nothing after unload.
+    func testRealCoreMLLoadCompilesOnlyOwnerTaggedGraphsAndCleansUp() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PICHI_GIGAAM_COMPILE_TEST_MODEL_DIR"] else {
+            throw XCTSkip("Set PICHI_GIGAAM_COMPILE_TEST_MODEL_DIR to the verified Core ML package directory")
+        }
+        let installed = try XCTUnwrap(GigaAMModelCatalog.discover(in: URL(fileURLWithPath: path, isDirectory: true)))
+        let runtime = try GigaAMRuntime()
+        let pid = ProcessInfo.processInfo.processIdentifier
+        await runtime.setCompiledModelStore(self.store(pid: pid, alive: [pid]))
+        try await runtime.load(descriptor: installed.descriptor, directory: installed.directory)
+        let prepared = try await runtime.prepareAdaptivePreview()
+        let names = try FileManager.default.contentsOfDirectory(atPath: self.root.path)
+        XCTAssertTrue(names.allSatisfy { GigaAMCompiledModelStore.ownerPID(ofEntryNamed: $0) == pid }, "\(names)")
+        XCTAssertTrue(names.allSatisfy { $0.hasSuffix(".mlmodelc") }, "staging packages are removed: \(names)")
+        XCTAssertEqual(names.count, prepared ? 2 : 1)
+        await runtime.unload()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: self.root.path), [])
+    }
+
+    /// Smallest valid neural-network specification: one float32 input, one activation layer.
     private static func tinyModelData() -> Data {
         func varint(_ value: Int) -> [UInt8] {
             var v = UInt64(value), out = [UInt8]()
