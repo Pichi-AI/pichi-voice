@@ -41971,6 +41971,23 @@
         }
       }
     },
+    "Recording was interrupted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording was interrupted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись прервана."
+          }
+        }
+      }
+    },
     "Recording was interrupted. Captured audio has been preserved on this Mac.": {
       "extractionState": "manual",
       "localizations": {

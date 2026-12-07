@@ -2697,6 +2697,69 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         }
     }
 
+    /// Drives the real coordinator through its terminal states and checks what the transcription
+    /// view derives from each: the canvas it selects and whether it reloads history.
+    func testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates() async throws {
+        func canvas(_ harness: MeetingCoordinatorHarness) -> MeetingTranscriptionCanvasState {
+            MeetingTranscriptionCanvasState.coordinatorCanvas(
+                state: harness.coordinator.state, activeSession: harness.coordinator.activeSession,
+                latestCompletedSession: harness.coordinator.latestCompletedSession,
+                trackHealth: harness.coordinator.trackHealth, liveTranscript: harness.coordinator.liveTranscript,
+                isStarting: false, isStopping: false)
+        }
+        let harness = self.makeHarness()
+        guard case .setup = canvas(harness) else { return XCTFail("Idle shows setup") }
+        XCTAssertFalse(MeetingTranscriptionCanvasState.reloadsHistory(on: harness.coordinator.state))
+
+        let started = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())
+        guard case let .recording(session, _, _) = canvas(harness) else { return XCTFail("Recording shows the live canvas") }
+        XCTAssertEqual(session.id, started.id)
+        XCTAssertFalse(MeetingTranscriptionCanvasState.reloadsHistory(on: harness.coordinator.state))
+
+        // A deferred transcription ends interrupted with retryable audio: the view reloads history
+        // and shows the recovery canvas, not an empty setup screen.
+        await harness.capture.deferTranscriptionOnStop()
+        do { _ = try await harness.coordinator.stopAndTranscribe(); XCTFail("Deferred transcription must stay explicit") }
+        catch MeetingCoordinatorError.retainedTranscriptionDeferred { }
+        XCTAssertTrue(MeetingTranscriptionCanvasState.reloadsHistory(on: harness.coordinator.state))
+        guard case let .failed(recovering, message) = canvas(harness) else { return XCTFail("Interrupted shows recovery") }
+        XCTAssertEqual(recovering?.id, started.id)
+        XCTAssertEqual(recovering?.hasRetryableAudio, true)
+        XCTAssertEqual(message, MeetingTranscriptionCanvasState.interruptedMessage(for: recovering))
+
+        let restored = try await harness.coordinator.retryProcessing()
+        XCTAssertTrue(MeetingTranscriptionCanvasState.reloadsHistory(on: harness.coordinator.state))
+        guard case let .result(result) = canvas(harness) else { return XCTFail("Completed shows the result canvas") }
+        XCTAssertEqual(result.id, restored.id)
+    }
+
+    func testCaptureContinuityStateMapsDeferralAndCoverageReceipts() {
+        let none = MeetingCaptureContinuityState()
+        XCTAssertFalse(none.transcriptionDeferred)
+        XCTAssertFalse(none.liveCoverageIncomplete)
+        none.observe(.interrupted(kind: .writerBackpressure, trackID: nil, detail: nil))
+        XCTAssertFalse(none.transcriptionDeferred)
+        XCTAssertFalse(none.liveCoverageIncomplete)
+
+        let deferred = MeetingCaptureContinuityState()
+        deferred.observe(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: nil))
+        XCTAssertTrue(deferred.transcriptionDeferred)
+        XCTAssertFalse(deferred.liveCoverageIncomplete)
+
+        let coverage = MeetingCaptureContinuityState()
+        coverage.observe(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil, detail: nil))
+        XCTAssertFalse(coverage.transcriptionDeferred)
+        XCTAssertTrue(coverage.liveCoverageIncomplete)
+
+        let both = MeetingCaptureContinuityState()
+        for _ in 0..<2 {
+            both.observe(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: nil))
+            both.observe(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil, detail: nil))
+        }
+        XCTAssertTrue(both.transcriptionDeferred)
+        XCTAssertTrue(both.liveCoverageIncomplete)
+    }
+
     func testStopReceiptPreservesDeferredTranscriptionWhenNotificationHasNotArrived() async throws {
         let harness = self.makeHarness()
         let started = try await harness.coordinator.startRecording(configuration: MeetingModelFixture.makeOnlineConfiguration())

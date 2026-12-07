@@ -2446,7 +2446,23 @@ final class MeetingRecoveryTests: XCTestCase {
         guard case let .failed(_, message) = MeetingTranscriptionCanvasState.interrupted(session) else {
             return XCTFail("An interrupted meeting remains on the recovery screen")
         }
-        XCTAssertEqual(message, "Transcription was interrupted.", "A no-file meeting must not claim to have retryable audio")
+        XCTAssertEqual(message, "Recording was interrupted.", "A no-file recording interruption must not claim transcription or retryable audio")
+
+        // Wording follows the title predicate: transcription only once a processing attempt exists.
+        var transcribing = session
+        transcribing.endedAt = Date()
+        transcribing.processingAttempts = [MeetingProcessingAttempt(
+            id: UUID(), startedAt: Date(), completedAt: nil, stage: .transcribing,
+            pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
+            diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil
+        )]
+        XCTAssertEqual(MeetingTranscriptionCanvasState.interruptedMessage(for: transcribing), "Transcription was interrupted.")
+        XCTAssertEqual(MeetingTranscriptionCanvasState.interruptedMessage(for: nil), "Transcription was interrupted.")
+        var emptyRows = session
+        var blank = emptyRows.transcriptSegments[0]
+        blank.text = "   "
+        emptyRows.transcriptSegments = [blank]
+        XCTAssertNil(MeetingRecoveryTranscript(session: emptyRows), "Blank segments must not show a saved-transcript header with no rows")
     }
 
     func testCompletedPartialHistoryShowsStoredWordsBeforeSpeakerGrouping() throws {
@@ -8429,6 +8445,61 @@ final class MeetingRecoveryTests: XCTestCase {
                     XCTAssertNil(reloaded?.retention.audioDeletedAt, "\(policy) should keep a 10-day-old session")
                 }
             }
+        }
+    }
+
+    func testAfterTranscriptionKeepsAudioOfCompletedSessionWithIncompleteCoverageUntilRetrySucceeds() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeSession(
+            state: .completed,
+            startedAt: Date(),
+            endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        session.transcriptIsComplete = false
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+
+        try await self.withRetentionPolicy(.afterTranscription) {
+            let coordinator = MeetingSessionCoordinator(
+                store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            )
+            await coordinator.sweepExpiredAudio()
+            let kept = try await store.load(id: session.id)
+            XCTAssertNil(kept?.retention.audioDeletedAt, "The retry promise needs the saved audio of an incomplete transcript")
+
+            // A successful retry settles the transcript; only then does the policy delete the audio.
+            var retried = try XCTUnwrap(kept)
+            retried.transcriptIsComplete = true
+            try await store.save(retried)
+            await coordinator.sweepExpiredAudio()
+            let swept = try await store.load(id: session.id)
+            XCTAssertNotNil(swept?.retention.audioDeletedAt)
+        }
+    }
+
+    func testDatedRetentionStillExpiresCompletedSessionWithIncompleteCoverage() async throws {
+        let endedAt = Date().addingTimeInterval(-10 * 24 * 60 * 60)
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeSession(
+            state: .completed,
+            startedAt: endedAt,
+            endedAt: endedAt,
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        session.transcriptIsComplete = false
+        try await store.create(session)
+        try await self.withRetentionPolicy(.days7) {
+            let coordinator = MeetingSessionCoordinator(
+                store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            )
+            await coordinator.sweepExpiredAudio()
+            let reloaded = try await store.load(id: session.id)
+            XCTAssertNotNil(reloaded?.retention.audioDeletedAt, "Only delete-after-transcription holds audio for an incomplete transcript")
         }
     }
 

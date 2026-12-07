@@ -2077,7 +2077,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let now = Date()
         var nextDeadline: Date?
         var expiredIDs: [MeetingSessionID] = []
-        for session in sessions where session.retention.audioDeletedAt == nil && Self.isSweepEligible(session) {
+        for session in sessions where session.retention.audioDeletedAt == nil && Self.isSweepEligible(session, policy: policy) {
             guard let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
             if deadline <= now {
                 expiredIDs.append(session.id)
@@ -2127,7 +2127,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             let currentPolicy = self.settings.meetingAudioRetentionPolicy
             guard let session = try? await self.resolveSession(id),
                   maintenanceOwners[id].map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
-                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session),
+                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: currentPolicy),
                   let deadline = currentPolicy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
             else { continue }
             guard deadline <= Date() else {
@@ -2196,9 +2196,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
 
-    private static func isSweepEligible(_ session: MeetingSession) -> Bool {
+    static func isSweepEligible(_ session: MeetingSession, policy: MeetingAudioRetentionPolicy) -> Bool {
         switch session.state {
         case .completed:
+            // Delete-after-transcription must not cost the audio of a transcript that is known to be
+            // incomplete: the saved audio is the only way to retry the missing interval. Dated
+            // policies still expire it at their deadline.
+            if policy == .afterTranscription, session.transcriptIsComplete == false { return false }
             return true
         case .failed, .interrupted:
             // Dismissed wrecks don't keep audio forever; unresolved ones are never swept.
@@ -2688,6 +2692,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             generation: generation,
             retainedLanguage: session.languageCode,
             hadVisibleTranscript: false,
+            // Only streaming reuses the live attempt, so only it can inherit a live coverage gap.
             liveCoverageIncomplete: session.effectiveSpeakerProcessingMode == .streaming &&
                 (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
             deferFailedLiveTranscription: session.audioStorageMode != .memoryOnly && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
@@ -3398,7 +3403,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     self.degradeReason = self.degradeReason ?? .sourceLoss
                 case .sourceRecovered:
                     if self.degradeReason == .sourceLoss { self.degradeReason = nil }
-                case .voiceProcessingDeclined:
+                case .voiceProcessingDeclined, .transcriptCoverageIncomplete:
                     break
                 default:
                     self.degradeReason = .sticky

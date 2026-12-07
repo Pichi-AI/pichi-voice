@@ -267,11 +267,9 @@ final nonisolated class FileLogger: @unchecked Sendable {
         }
 
         // Move current log to backup and create a fresh file
-        do {
-            try self.fileManager.moveItem(at: self.logFileURL, to: self.backupLogURL)
-        } catch {
-            return
-        }
+        // A failed move still falls through: creating the file below truncates the oversized log,
+        // so a locked backup destination can never let the log grow without bound.
+        try? self.fileManager.moveItem(at: self.logFileURL, to: self.backupLogURL)
         let revision = RuntimeBuildProvenance.sanitizedSourceRevision(Bundle.main.object(forInfoDictionaryKey: "AppSourceRevision"))
         let header = "[ROTATION] \(Self.versionFields) SourceRevision=\(revision)\n"
         self.fileManager.createFile(atPath: self.logFileURL.path, contents: Data(header.utf8), attributes: [.posixPermissions: 0o600])

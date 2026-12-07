@@ -1299,7 +1299,7 @@ struct MeetingRecoveryTranscript: View {
 
     init?(session: MeetingSession) {
         guard !session.isLocalContentConcealed,
-              session.transcriptSegments.contains(where: { !$0.isEcho }) else { return nil }
+              session.transcriptSegments.contains(where: { !$0.isEcho && $0.hasReadableContent }) else { return nil }
         self.session = session
     }
 
