@@ -32,6 +32,20 @@ enum FeedbackDelivery: Equatable {
 
     enum Outcome: Equatable { case received, handedToMail }
 
+    /// Failures owned by the mail handoff; endpoint and validation failures keep the upstream client's errors.
+    enum Failure: LocalizedError, Equatable {
+        case mailUnavailable
+
+        var errorDescription: String? {
+            AppLocalization.text("Couldn’t open your mail app. Your draft is still here.")
+        }
+    }
+
+    /// The draft subject: the app name and the category in the interface language.
+    static func subject(for category: FeedbackCategory, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        "\(AppBrand.appName): \(AppLocalization.text(category.rawValue, language: language, bundle: .main))"
+    }
+
     /// A mail draft: recipient, subject and body. Returns false when no mail app can take it.
     typealias MailComposer = @MainActor (_ recipient: String, _ subject: String, _ body: String) -> Bool
 
@@ -39,6 +53,7 @@ enum FeedbackDelivery: Equatable {
     func submit(
         _ submission: FeedbackSubmission,
         session: URLSession = .shared,
+        language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft
     ) async throws -> Outcome {
         switch self {
@@ -47,10 +62,9 @@ enum FeedbackDelivery: Equatable {
             return .received
         case let .email(recipient):
             guard submission.hasValidMessage else { throw FeedbackClient.Failure.invalid }
-            let category = AppLocalization.text(submission.category.rawValue)
             let body = [submission.trimmedMessage, submission.appDetails].compactMap { $0 }.joined(separator: "\n\n")
-            guard composeEmail(recipient, "\(AppBrand.appName): \(category)", body) else {
-                throw FeedbackClient.Failure.mailUnavailable
+            guard composeEmail(recipient, Self.subject(for: submission.category, language: language), body) else {
+                throw Failure.mailUnavailable
             }
             return .handedToMail
         case .support:
@@ -59,16 +73,17 @@ enum FeedbackDelivery: Equatable {
     }
 
     /// What the form shows after a send attempt.
-    enum Result: Equatable { case received, handedToMail, failed(String) }
+    enum FormResult: Equatable { case received, handedToMail, failed(String) }
 
     @MainActor
     func perform(
         _ submission: FeedbackSubmission,
         session: URLSession = .shared,
+        language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft
-    ) async -> Result {
+    ) async -> FormResult {
         do {
-            switch try await self.submit(submission, session: session, composeEmail: composeEmail) {
+            switch try await self.submit(submission, session: session, language: language, composeEmail: composeEmail) {
             case .received: return .received
             case .handedToMail: return .handedToMail
             }
@@ -77,28 +92,33 @@ enum FeedbackDelivery: Equatable {
         }
     }
 
+    /// Opens the system mail composer. When it is unavailable (for example a webmail default handler),
+    /// falls back to the default `mailto:` handler.
     @MainActor
     static func openMailDraft(recipient: String, subject: String, body: String) -> Bool {
-        guard let mail = NSSharingService(named: .composeEmail), mail.canPerform(withItems: [body]) else { return false }
-        mail.recipients = [recipient]
-        mail.subject = subject
-        mail.perform(withItems: [body])
-        return true
+        if let mail = NSSharingService(named: .composeEmail), mail.canPerform(withItems: [body]) {
+            mail.recipients = [recipient]
+            mail.subject = subject
+            mail.perform(withItems: [body])
+            return true
+        }
+        guard let url = Self.mailtoURL(recipient: recipient, subject: subject, body: body),
+              NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
+        return NSWorkspace.shared.open(url)
+    }
+
+    static func mailtoURL(recipient: String, subject: String, body: String) -> URL? {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        func escape(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
+        return URL(string: "mailto:\(escape(recipient).replacingOccurrences(of: "%40", with: "@"))?subject=\(escape(subject))&body=\(escape(body))")
     }
 }
 
-/// Opens the public bug form without preparing any dictation text or private data.
-struct FeedbackBugReportLink: View {
-    @Environment(\.openURL) private var openURL
-    var destination: URL = AppBrand.issueReportURL
+extension FeedbackSubmission {
+    var trimmedMessage: String { self.message.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var body: some View {
-        Button("Open bug report form") { Self.open(self.destination, using: self.openURL) }
-            .buttonStyle(.link)
-    }
-
-    /// The button action, separate from the view so it can be driven without a window.
-    static func open(_ destination: URL, using openURL: OpenURLAction) {
-        openURL(destination)
+    /// A message the mail draft can carry: not blank, within the same limits as the HTTPS form.
+    var hasValidMessage: Bool {
+        !self.trimmedMessage.isEmpty && self.message.utf16.count <= Self.messageLimit && self.content.utf16.count <= 5000
     }
 }
