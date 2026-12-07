@@ -116,6 +116,77 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(components.queryItems?.first { $0.name == "body" }?.value, "a&b=c\n\nline #2")
     }
 
+    // MARK: - Mail handoff routes
+
+    /// Records what the handoff asked AppKit to do.
+    private final class MailRouteProbe {
+        var composed: [(recipient: String, subject: String, body: String)] = []
+        var checked: [URL] = []
+        var opened: [URL] = []
+    }
+
+    private func routes(_ probe: MailRouteProbe, composes: Bool, handlerExists: Bool, opens: Bool) -> FeedbackDelivery.MailRoutes {
+        FeedbackDelivery.MailRoutes(
+            compose: { recipient, subject, body in
+                probe.composed.append((recipient, subject, body))
+                return composes
+            },
+            canOpen: { probe.checked.append($0); return handlerExists },
+            open: { probe.opened.append($0); return opens }
+        )
+    }
+
+    /// Hands the draft "App: Идея" / "a&b" to hello@pichi.ai through the probed routes.
+    private func handoff(_ probe: MailRouteProbe, composes: Bool, handlerExists: Bool, opens: Bool) -> Bool {
+        let routes = self.routes(probe, composes: composes, handlerExists: handlerExists, opens: opens)
+        return FeedbackDelivery.openMailDraft(recipient: "hello@pichi.ai", subject: "App: Идея", body: "a&b", routes: routes)
+    }
+
+    func testMailHandoffPrefersTheComposeServiceAndOpensNoURL() {
+        let probe = MailRouteProbe()
+        XCTAssertTrue(self.handoff(probe, composes: true, handlerExists: true, opens: true))
+        XCTAssertEqual(probe.composed.map { $0.recipient }, ["hello@pichi.ai"])
+        XCTAssertEqual(probe.composed.map { $0.subject }, ["App: Идея"])
+        XCTAssertEqual(probe.composed.map { $0.body }, ["a&b"])
+        XCTAssertTrue(probe.checked.isEmpty)
+        XCTAssertTrue(probe.opened.isEmpty)
+    }
+
+    func testMailHandoffFallsBackToTheDefaultMailtoHandler() throws {
+        let probe = MailRouteProbe()
+        XCTAssertTrue(self.handoff(probe, composes: false, handlerExists: true, opens: true))
+        let expected = try XCTUnwrap(FeedbackDelivery.mailtoURL(recipient: "hello@pichi.ai", subject: "App: Идея", body: "a&b"))
+        XCTAssertEqual(probe.composed.count, 1)
+        XCTAssertEqual(probe.checked, [expected])
+        XCTAssertEqual(probe.opened, [expected])
+    }
+
+    func testMailHandoffFailsWithoutAHandlerOrWhenOpeningFails() {
+        let missing = MailRouteProbe()
+        XCTAssertFalse(self.handoff(missing, composes: false, handlerExists: false, opens: true))
+        XCTAssertEqual(missing.checked.count, 1)
+        XCTAssertTrue(missing.opened.isEmpty, "No mailto URL is opened without a registered handler")
+
+        let refused = MailRouteProbe()
+        XCTAssertFalse(self.handoff(refused, composes: false, handlerExists: true, opens: false))
+        XCTAssertEqual(refused.opened.count, 1)
+    }
+
+    func testFormShowsTheMailErrorWhenNeitherRouteCanTakeTheDraft() async {
+        let probe = MailRouteProbe()
+        let routes = self.routes(probe, composes: false, handlerExists: false, opens: false)
+        let model = FeedbackFormModel(delivery: .email("hello@pichi.ai"), session: self.isolatedSession()) { recipient, subject, body in
+            FeedbackDelivery.openMailDraft(recipient: recipient, subject: subject, body: body, routes: routes)
+        }
+        model.message = "Draft"
+        await model.submit()
+        XCTAssertEqual(model.error, FeedbackDelivery.Failure.mailUnavailable.errorDescription)
+        XCTAssertEqual(model.message, "Draft")
+        XCTAssertFalse(model.sent)
+        XCTAssertEqual(probe.composed.count, 1)
+        XCTAssertEqual(probe.checked.count, 1)
+    }
+
     // MARK: - Failure mapping
 
     func testUnavailableMailAndBlankDraftDoNotReportDelivery() async {

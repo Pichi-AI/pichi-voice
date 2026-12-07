@@ -96,15 +96,36 @@ enum FeedbackDelivery: Equatable {
     /// falls back to the default `mailto:` handler.
     @MainActor
     static func openMailDraft(recipient: String, subject: String, body: String) -> Bool {
-        if let mail = NSSharingService(named: .composeEmail), mail.canPerform(withItems: [body]) {
-            mail.recipients = [recipient]
-            mail.subject = subject
-            mail.perform(withItems: [body])
-            return true
-        }
+        self.openMailDraft(recipient: recipient, subject: subject, body: body, routes: .system)
+    }
+
+    /// The AppKit operations behind a mail handoff, replaceable in tests.
+    struct MailRoutes {
+        /// Hands the draft to the system compose service; false when no service can take it.
+        var compose: @MainActor (_ recipient: String, _ subject: String, _ body: String) -> Bool
+        /// Whether an application is registered for the URL.
+        var canOpen: @MainActor (URL) -> Bool
+        var open: @MainActor (URL) -> Bool
+
+        @MainActor static let system = MailRoutes(
+            compose: { recipient, subject, body in
+                guard let mail = NSSharingService(named: .composeEmail), mail.canPerform(withItems: [body]) else { return false }
+                mail.recipients = [recipient]
+                mail.subject = subject
+                mail.perform(withItems: [body])
+                return true
+            },
+            canOpen: { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil },
+            open: { NSWorkspace.shared.open($0) }
+        )
+    }
+
+    @MainActor
+    static func openMailDraft(recipient: String, subject: String, body: String, routes: MailRoutes) -> Bool {
+        if routes.compose(recipient, subject, body) { return true }
         guard let url = Self.mailtoURL(recipient: recipient, subject: subject, body: body),
-              NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
-        return NSWorkspace.shared.open(url)
+              routes.canOpen(url) else { return false }
+        return routes.open(url)
     }
 
     static func mailtoURL(recipient: String, subject: String, body: String) -> URL? {
