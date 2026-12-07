@@ -93,7 +93,12 @@ struct FeedbackBugReportLink: View {
     var destination: URL = AppBrand.issueReportURL
 
     var body: some View {
-        Button("Open bug report form") { self.openURL(self.destination) }
+        Button("Open bug report form") { Self.open(self.destination, using: self.openURL) }
             .buttonStyle(.link)
+    }
+
+    /// The button action, separate from the view so it can be driven without a window.
+    static func open(_ destination: URL, using openURL: OpenURLAction) {
+        openURL(destination)
     }
 }
