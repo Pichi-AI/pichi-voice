@@ -1,6 +1,6 @@
 import AppKit
-import SwiftUI
 import Foundation
+import SwiftUI
 
 /// Chooses how the native feedback form reaches the team. A distribution with an HTTPS collector keeps
 /// the upstream POST. One with only a support address hands a mail draft to the user, who sends it.

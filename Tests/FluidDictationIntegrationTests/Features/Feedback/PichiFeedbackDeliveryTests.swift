@@ -1,7 +1,7 @@
+@testable import FluidVoice_Debug
 import AppKit
 import SwiftUI
 import XCTest
-@testable import FluidVoice_Debug
 
 final class PichiFeedbackDeliveryTests: XCTestCase {
     private var apiSubmission: FeedbackSubmission {
@@ -14,7 +14,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         return URLSession(configuration: configuration)
     }
 
-    // MARK: Delivery selection and brand validation
+    // MARK: - Delivery selection and brand validation
 
     func testDeliveryFollowsDistributionConfigurationAndEndpointWins() throws {
         var distribution = BrandDistribution.unconfigured
@@ -71,7 +71,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         }
     }
 
-    // MARK: Mail draft composition
+    // MARK: - Mail draft composition
 
     @MainActor
     func testPackagedFormHandsUserDraftToMailWithoutPostingOrClaimingReceipt() async throws {
@@ -104,7 +104,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         }
     }
 
-    // MARK: Failure mapping
+    // MARK: - Failure mapping
 
     @MainActor
     func testUnavailableMailAndBlankDraftDoNotReportDelivery() async {
@@ -146,7 +146,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(outcome, .received)
     }
 
-    // MARK: Form flow (what the send button drives)
+    // MARK: - Form flow (what the send button drives)
 
     @MainActor
     func testFormFlowMapsEveryOutcomeToWhatTheFormShows() async throws {
@@ -180,7 +180,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(opened, [AppBrand.issueReportURL])
     }
 
-    // MARK: Native control
+    // MARK: - Native control
 
     @MainActor
     func testPressingBugReportLinkOpensTheConfiguredIssueFormThroughTheSystemURLAction() async throws {

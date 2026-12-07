@@ -132,7 +132,7 @@ nonisolated enum AppBrand {
     /// The public bug form, or the support page for a brand that has none.
     static var issueReportURL: URL { self.issueReportURL(for: self.package) }
     static func issueReportURL(for package: BrandPackage) -> URL {
-        URL(string: package.links?.issueReport ?? package.profile.support)!
+        URL(string: package.links?.issueReport ?? package.profile.support) ?? self.supportURL
     }
     static var websiteURL: URL { URL(string: self.profile.website)! }
     static let distribution = BrandDistribution.load(bundle: .main)
