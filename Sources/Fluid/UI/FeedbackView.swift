@@ -13,6 +13,8 @@ struct FeedbackView: View {
     @State private var error: String?
     @FocusState private var messageFocused: Bool
 
+    var delivery = FeedbackDelivery.configured
+
     private static let starURL: URL? = AppBrand.repositoryURL
     private static let sponsorURL: URL? = nil
 
@@ -42,7 +44,7 @@ struct FeedbackView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
 
-                if AppBrand.feedbackEndpoint == nil {
+                if self.delivery == .support {
                     ThemedCard {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Share feedback through the support page for this brand.")
@@ -54,6 +56,7 @@ struct FeedbackView: View {
                 } else {
                     self.categories
                     self.form
+                    if case .email = self.delivery { FeedbackBugReportLink() }
                 }
 
                 self.footer
@@ -104,7 +107,7 @@ struct FeedbackView: View {
                 self.messageField
 
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    self.emailRow
+                    if case .endpoint = self.delivery { self.emailRow }
                     self.detailsRow
                 }
             }
@@ -224,7 +227,12 @@ struct FeedbackView: View {
     }
 
     @ViewBuilder private var deliveryNote: some View {
-        if let error {
+        if case let .email(recipient) = self.delivery, self.error == nil {
+            Text(AppLocalization.format("Review and send the draft to %@ in your mail app.", recipient))
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.tertiaryText)
+                .textSelection(.enabled)
+        } else if let error {
             Label(error, systemImage: "exclamationmark.circle")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.warning)
@@ -240,11 +248,15 @@ struct FeedbackView: View {
         Button { Task { await self.submit() } } label: {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 if self.sending { ProgressView().controlSize(.small) }
-                Text(AppLocalization.text(self.error == nil ? "Send feedback" : "Try again"))
+                if case .email = self.delivery {
+                    Text("Open email draft")
+                } else {
+                    Text(AppLocalization.text(self.error == nil ? "Send feedback" : "Try again"))
+                }
             }
         }
         .fluidGlassAction(prominent: true)
-        .disabled(!self.draft.isValid || self.sending)
+        .disabled(!self.delivery.accepts(self.draft) || self.sending)
         .keyboardShortcut(.return, modifiers: .command)
     }
 
@@ -312,19 +324,21 @@ struct FeedbackView: View {
     // MARK: - Submit
 
     @MainActor private func submit() async {
-        guard !self.sending, self.draft.isValid else { return }
+        guard !self.sending, self.delivery.accepts(self.draft) else { return }
         let submission = self.draft
         self.sending = true
         self.error = nil
         defer { self.sending = false }
-        do {
-            try await FeedbackClient().send(submission)
+        switch await self.delivery.perform(submission) {
+        case .received:
             self.sent = true
             self.message = ""
             self.email = ""
             self.includeDetails = false
-        } catch {
-            self.error = error.localizedDescription
+        case .handedToMail:
+            break
+        case let .failed(message):
+            self.error = message
         }
     }
 }

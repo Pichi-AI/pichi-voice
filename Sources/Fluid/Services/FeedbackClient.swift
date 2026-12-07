@@ -57,9 +57,12 @@ struct FeedbackSubmission: Encodable {
         return text
     }
 
-    var isValid: Bool {
-        Self.isValidEmail(self.email)
-            && !self.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    var isValid: Bool { Self.isValidEmail(self.email) && self.hasValidMessage }
+
+    var trimmedMessage: String { self.message.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var hasValidMessage: Bool {
+        !self.trimmedMessage.isEmpty
             && self.message.utf16.count <= Self.messageLimit
             && self.content.utf16.count <= 5000
     }
@@ -116,10 +119,11 @@ struct FeedbackClient {
     private struct Receipt: Decodable { let message: String }
 
     enum Failure: LocalizedError {
-        case notConfigured, invalid, rateLimited, rejected, server, connection, unconfirmed
+        case notConfigured, mailUnavailable, invalid, rateLimited, rejected, server, connection, unconfirmed
 
         var errorDescription: String? {
             switch self {
+            case .mailUnavailable: AppLocalization.text("Couldn’t open your mail app. Your draft is still here.")
             case .notConfigured: AppLocalization.text("Use the support link for this distribution.")
             case .invalid: AppLocalization.text("Add a valid email and a message within the character limit.")
             case .rateLimited: AppLocalization.text("Too many messages at once. Please wait a minute, then try again. Your draft is still here.")
