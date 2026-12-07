@@ -3,7 +3,7 @@ import SwiftUI
 /// Static product illustrations: no live user data, model loading, or recording work.
 struct ReleaseFeaturePreview: View {
     let kind: ReleaseHighlightsContent.Preview
-    let version: String
+    let content: ReleaseHighlightsContent
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
 
@@ -30,14 +30,14 @@ struct ReleaseFeaturePreview: View {
                 .font(self.theme.typography.captionStrong)
             case .history:
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(AppBrand.format("FLUIDVOICE %@", "0.5.0"))
+                    Text(AppLocalization.text("Change logs", locale: self.locale))
                         .font(self.theme.typography.bodySmallStrong)
                     Text(verbatim: "English · Русский")
                         .font(self.theme.typography.captionStrong)
                         .foregroundStyle(self.theme.palette.accentText)
                     Divider()
-                    ForEach(["Microphone mute in calls", "Installation reporting"], id: \.self) { item in
-                        Text(verbatim: "•  " + AppLocalization.text(item, locale: self.locale))
+                    ForEach(self.content.features(for: self.locale).prefix(2)) { feature in
+                        Text(verbatim: "•  " + String(feature.title.characters))
                             .font(self.theme.typography.caption)
                     }
                 }
@@ -49,7 +49,7 @@ struct ReleaseFeaturePreview: View {
             case .privacy:
                 VStack(alignment: .leading, spacing: 10) {
                     self.model("Application", symbol: "app")
-                    Label(String(format: AppLocalization.text("Version %@", locale: self.locale), self.version), systemImage: "info.circle")
+                    Label(String(format: AppLocalization.text("Version %@", locale: self.locale), self.content.displayVersion), systemImage: "info.circle")
                         .font(self.theme.typography.captionStrong)
                 }
             }

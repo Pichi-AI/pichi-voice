@@ -119,6 +119,27 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(cards[1].detail.runs.compactMap(\.link).first?.absoluteString, "https://example.com/privacy")
     }
 
+    func testHistoryPreviewIllustratesTheSelectedNotesWithoutRepeatingTheVersion() throws {
+        func render(_ markdown: String, version: String, language: String) throws -> Data {
+            let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: version))
+            let preview = ReleaseFeaturePreview(kind: .history, content: content)
+                .frame(width: 360, height: 156)
+                .appTheme(.light)
+                .environment(\.locale, Locale(identifier: language))
+            let image = try XCTUnwrap(ImageRenderer(content: preview).cgImage)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+
+        let notes = self.markdown
+            .replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+            .replacingOccurrences(of: "Read the [privacy notes]", with: "**Privacy.** Read the [privacy notes]")
+        let edited = notes.replacingOccurrences(of: "**Call audio.**", with: "**Meeting audio.**")
+        let original = try render(notes, version: "0.5.1", language: "en")
+        XCTAssertEqual(original, try render(notes, version: "0.5.2", language: "en"))
+        XCTAssertNotEqual(original, try render(edited, version: "0.5.1", language: "en"))
+        XCTAssertEqual(try render(notes, version: "0.5.1", language: "ru"), try render(edited, version: "0.5.1", language: "ru"))
+    }
+
     func testOnlyHistoryCardNavigatesWhenEligible() async throws {
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
