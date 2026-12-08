@@ -391,7 +391,7 @@ struct PichiPublicationOutboxTests {
         print("Pichi legacy facade: \(legacyChecks) synthetic integration checks passed; no live transport")
         _ = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("free-draft"), draftsOnly: true)
         let migrationRoot = root.appendingPathComponent("upgrade-frozen")
-        try manager.createDirectory(at: migrationRoot, withIntermediateDirectories: true)
+        try manager.createDirectory(at: migrationRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let migrationProfile = PrivateProfileSnapshot(id: "upgrade", context: legacyContext, generation: UUID(),
             rootDirectory: migrationRoot, legacyRootDirectory: root, isReadable: true)
         let migrationStore = PichiPublicationOutboxStore(profile: migrationProfile, destination: .legacy(legacyConfiguration))
