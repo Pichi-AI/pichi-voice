@@ -1,0 +1,178 @@
+import AppKit
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+@MainActor
+final class PichiReleaseHighlightsTests: XCTestCase {
+    private let markdown = """
+    [English](#release-0-5-0-en) · [Русский](#release-0-5-0-ru)
+
+    <a name="release-0-5-0-en"></a>
+
+    ## English
+
+    ### What's new
+
+    - Calls respect **mute**.
+    - Read the [privacy notes](https://example.com/privacy).
+
+    ### Install
+
+    Download the disk image.
+
+    ---
+
+    <a name="release-0-5-0-ru"></a>
+
+    ## Русский
+
+    ### Что нового
+
+    - Звонки учитывают **отключение микрофона**.
+    - Прочтите [заметки](https://example.com/privacy).
+
+    ### Установка
+
+    Скачайте образ диска.
+
+    ---
+
+    **Source** abc123
+    """
+
+    func testOfflineSheetPicksOnlyInstalledReleaseAndLocalizedChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).bundle")
+        let resources = directory.appendingPathComponent("Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "test.\(UUID().uuidString)", "CFBundlePackageType": "BNDL"], format: .xml, options: 0)
+        try plist.write(to: directory.appendingPathComponent("Contents/Info.plist"))
+        let versions = ["v0.5.0", "v0.5.0-beta.1", "v0.5.0+82-public.1"]
+        for tag in versions {
+            try self.markdown.replacingOccurrences(of: "Calls respect", with: "\(tag) respects")
+                .write(to: resources.appendingPathComponent("PichiReleaseNotes-\(tag).md"), atomically: true, encoding: .utf8)
+        }
+        let bundle = try XCTUnwrap(Bundle(url: directory))
+        func notes(_ tag: Any?, version: String = "0.5.0", build: String = "83") -> ReleaseHighlightsContent? {
+            var info: [String: Any] = ["CFBundleShortVersionString": version, "CFBundleVersion": build]
+            info["AppReleaseTag"] = tag
+            return ReleaseHighlightsContent.load(info: info, bundle: bundle)
+        }
+
+        let release = try XCTUnwrap(notes("v0.5.0"))
+        let english = release.notes(for: Locale(identifier: "en-US"))
+        let russian = release.notes(for: Locale(identifier: "ru-RU"))
+        XCTAssertEqual(english.map(\.kind), [.bullet, .bullet])
+        XCTAssertEqual(russian.map(\.kind), [.bullet, .bullet])
+        XCTAssertEqual(english.map { String($0.text.characters) }, ["v0.5.0 respects mute.", "Read the privacy notes."])
+        XCTAssertEqual(russian.map { String($0.text.characters) }, ["Звонки учитывают отключение микрофона.", "Прочтите заметки."])
+        XCTAssertTrue(english[0].text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertEqual(russian[1].text.runs.compactMap(\.link).map(\.absoluteString), ["https://example.com/privacy"])
+        #if DEBUG
+        XCTAssertEqual(notes(nil)?.displayVersion, "0.5.0")
+        XCTAssertEqual(notes("")?.displayVersion, "0.5.0")
+        #else
+        XCTAssertNil(notes(nil))
+        XCTAssertNil(notes(""))
+        #endif
+        let beta = try XCTUnwrap(notes("v0.5.0-beta.1"))
+        XCTAssertEqual(beta.displayVersion, "0.5.0-beta.1")
+        XCTAssertEqual(String(try XCTUnwrap(beta.notes(for: .init(identifier: "en")).first).text.characters), "v0.5.0-beta.1 respects mute.")
+        XCTAssertNotNil(notes("v0.5.0+82-public.1", build: "82"))
+        XCTAssertNil(notes("v0.5.0+82-public.1", build: "83"))
+        XCTAssertNil(notes("v0.5.0", version: "0.6.0"))
+        XCTAssertNil(notes("v0.5.0-beta.2"))
+        XCTAssertNil(notes("../v0.5.0"))
+        XCTAssertNil(notes(5))
+    }
+
+    func testMissingChangesNeverShowsInstallInstructionsOrTheOtherLanguage() {
+        for title in ["### What's new", "### Что нового", "## Русский"] {
+            let incomplete = self.markdown.replacingOccurrences(of: title, with: "### Install")
+            XCTAssertNil(ReleaseHighlightsContent(markdown: incomplete, displayVersion: "0.5.0"))
+        }
+    }
+
+    func testShippedReleaseNotesReachTheSheetFromTheAppBundle() throws {
+        let urls = Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: nil) ?? []
+        let prefix = "PichiReleaseNotes-"
+        let tags = urls.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        XCTAssertFalse(tags.isEmpty, "A release build needs bundled notes")
+        for tag in tags {
+            let identity = try XCTUnwrap(UpdateReleaseSelection.pichiVersion(tag))
+            let info = ["CFBundleShortVersionString": identity.version, "CFBundleVersion": identity.build ?? "1", "AppReleaseTag": tag]
+            let release = try XCTUnwrap(ReleaseHighlightsContent.load(info: info, bundle: .main), tag)
+            for language in ["en", "ru"] {
+                XCTAssertFalse(release.notes(for: Locale(identifier: language)).isEmpty)
+            }
+        }
+    }
+
+    func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))
+        let cards = content.features(for: Locale(identifier: "en"))
+        XCTAssertEqual(cards.map(\.destination), [nil, .history])
+        XCTAssertEqual(String(cards[0].title.characters), "Call audio")
+        XCTAssertEqual(String(cards[0].detail.characters), "Calls respect mute.")
+        XCTAssertEqual(cards[1].detail.runs.compactMap(\.link).first?.absoluteString, "https://example.com/privacy")
+    }
+
+    func testHistoryPreviewIllustratesTheSelectedNotesWithoutRepeatingTheVersion() throws {
+        func render(_ markdown: String, version: String, language: String) throws -> Data {
+            let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: version))
+            let preview = ReleaseFeaturePreview(kind: .history, content: content)
+                .frame(width: 360, height: 156)
+                .appTheme(.light)
+                .environment(\.locale, Locale(identifier: language))
+            let image = try XCTUnwrap(ImageRenderer(content: preview).cgImage)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+
+        let notes = self.markdown
+            .replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+            .replacingOccurrences(of: "Read the [privacy notes]", with: "**Privacy.** Read the [privacy notes]")
+        let edited = notes.replacingOccurrences(of: "**Call audio.**", with: "**Meeting audio.**")
+        let original = try render(notes, version: "0.5.1", language: "en")
+        XCTAssertEqual(original, try render(notes, version: "0.5.2", language: "en"))
+        XCTAssertNotEqual(original, try render(edited, version: "0.5.1", language: "en"))
+        XCTAssertEqual(try render(notes, version: "0.5.1", language: "ru"), try render(edited, version: "0.5.1", language: "ru"))
+    }
+
+    func testOnlyHistoryCardNavigatesWhenEligible() async throws {
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
+        for eligible in [false, true] {
+            var destinations: [ReleaseHighlightsContent.Destination?] = []
+            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+                .appTheme(.light)
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.fittingSize.width, 800, accuracy: 1)
+            // The left card explains how to reopen the sheet. Only the right column has an action.
+            for x in [80.0, 455.0] {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try XCTUnwrap(NSEvent.mouseEvent(
+                        with: type,
+                        location: NSPoint(x: x, y: 85),
+                        modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber,
+                        context: nil,
+                        eventNumber: 1,
+                        clickCount: 1,
+                        pressure: 1
+                    ))
+                    window.sendEvent(event)
+                    await Task.yield()
+                }
+            }
+            XCTAssertEqual(destinations, eligible ? [.history] : [])
+        }
+    }
+}

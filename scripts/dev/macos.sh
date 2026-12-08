@@ -48,6 +48,13 @@ if [[ "$pichi_action" == "regression" ]]; then
     pichi_run="$pichi_root/.build/regression/$pichi_run_id"
     mkdir -p "$pichi_run"
     printf 'Revision: %s\n' "$pichi_revision" > "$pichi_run/run.txt"
+    # PICHI_REGRESSION_COVERAGE=1 records code coverage in both result bundles. scripts/dev/verify --coverage sets it
+    # and summarizes the bundle afterwards with scripts/dev/coverage-summary.py. Without it the run is unchanged.
+    pichi_coverage_args=()
+    if [[ "${PICHI_REGRESSION_COVERAGE:-}" == "1" ]]; then
+        pichi_coverage_args=(-enableCodeCoverage YES ENABLE_CODE_COVERAGE=YES CLANG_COVERAGE_MAPPING=YES)
+        printf '%s\n' 'Code coverage: on' >> "$pichi_run/run.txt"
+    fi
     if [[ -n "$(git status --porcelain)" ]]; then
         printf '%s\n' 'Working tree: dirty' >> "$pichi_run/run.txt"
     else
@@ -141,6 +148,7 @@ if [[ "$pichi_action" == "regression" ]]; then
     pichi_build_status=0
     # Tests write settings and caches under their bundle identity. Keep them away from manual Debug builds.
     xcodebuild "${pichi_args[@]}" -configuration Debug PICHI_BUNDLE_IDENTIFIER=ai.pichi.voice.regression \
+        ${pichi_coverage_args[@]+"${pichi_coverage_args[@]}"} \
         -resultBundlePath "$pichi_run/build.xcresult" build-for-testing \
         2>&1 | tee "$pichi_run/build.log" || pichi_build_status=$?
     if [[ "$pichi_build_status" -ne 0 ]]; then
@@ -211,6 +219,7 @@ if [[ "$pichi_action" == "regression" ]]; then
     xcodebuild -xctestrun "$pichi_xctestrun" -destination "$pichi_destination" \
         -derivedDataPath "$pichi_derived_data" \
         -resultBundlePath "$pichi_run/tests.xcresult" -parallel-testing-enabled NO \
+        ${pichi_coverage_args[@]+"${pichi_coverage_args[@]}"} \
         "${pichi_test_args[@]}" test-without-building 2>&1 | tee "$pichi_run/test.log" \
         || pichi_test_status=$?
     rm -rf "$pichi_lock"

@@ -24,6 +24,10 @@ public actor GigaAMRuntime {
     private var gguf: GigaAMGGUFInference?
     private var loadedIdentity: String?
     private let resources: @Sendable () -> GigaAMResourcePolicy
+    /// Where derived graphs are staged and compiled; tests inject a private directory.
+    var compiledModelStore: GigaAMCompiledModelStore = .process
+
+    func setCompiledModelStore(_ store: GigaAMCompiledModelStore) { self.compiledModelStore = store }
     public private(set) var executionStatus: GigaAMExecutionStatus?
     public private(set) var lastTranscriptionWork = GigaAMTranscriptionWork()
     private var windowReuse = GigaAMWindowReuse()
@@ -111,7 +115,7 @@ public actor GigaAMRuntime {
                     let native: GigaAMCoreMLInference
                     #if os(macOS)
                     if descriptor == GigaAMModelCatalog.coreMLModel {
-                        native = try Self.compileDerivedGraph(from: modelURL, short: false, frameCount: configuration.featureFrameCount)
+                        native = try Self.compileDerivedGraph(from: modelURL, short: false, frameCount: configuration.featureFrameCount, store: self.compiledModelStore)
                     } else {
                         native = try GigaAMCoreMLInference(packageURL: modelURL, featureFrameCount: configuration.featureFrameCount)
                     }
@@ -150,8 +154,8 @@ public actor GigaAMRuntime {
         }
     }
 
-    private static func compileDerivedGraph(from package: URL, short: Bool, frameCount: Int) throws -> GigaAMCoreMLInference {
-        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("pichi-gigaam-\(UUID().uuidString).mlpackage")
+    private static func compileDerivedGraph(from package: URL, short: Bool, frameCount: Int, store: GigaAMCompiledModelStore) throws -> GigaAMCoreMLInference {
+        let staging = store.newURL(extension: GigaAMCompiledModelStore.packageExtension)
         defer { try? FileManager.default.removeItem(at: staging) }
         if short {
             try GigaAMShortGraph.materialize(from: package, into: staging)
@@ -159,7 +163,7 @@ public actor GigaAMRuntime {
             try GigaAMEncoderGraph.materialize(from: package, into: staging)
         }
         try Task.checkCancellation()
-        return try GigaAMCoreMLInference(packageURL: staging, featureFrameCount: frameCount)
+        return try GigaAMCoreMLInference(packageURL: staging, featureFrameCount: frameCount, store: store)
     }
 
     private func loadCoreMLAccelerator(_ native: GigaAMCoreMLInference, descriptor: GigaAMModelDescriptor) throws {
@@ -178,7 +182,7 @@ public actor GigaAMRuntime {
               self.executionStatus?.backend == .neuralEngine else { return false }
         if self.shortCoreML != nil { return true }
         do {
-            let short = try Self.compileDerivedGraph(from: package, short: true, frameCount: GigaAMShortGraph.frameCount)
+            let short = try Self.compileDerivedGraph(from: package, short: true, frameCount: GigaAMShortGraph.frameCount, store: self.compiledModelStore)
             try short.load(computeUnits: .cpuAndNeuralEngine)
             try Task.checkCancellation()
             self.shortCoreML = short

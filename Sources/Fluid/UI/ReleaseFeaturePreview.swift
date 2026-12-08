@@ -3,17 +3,55 @@ import SwiftUI
 /// Static product illustrations: no live user data, model loading, or recording work.
 struct ReleaseFeaturePreview: View {
     let kind: ReleaseHighlightsContent.Preview
+    let content: ReleaseHighlightsContent
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
 
     var body: some View {
         Group {
             switch self.kind {
-            case .meeting: self.meeting
-            case .dashboard: self.dashboard
-            case .ripple: self.cleanupModel("Fluid 1.1 Ripple", detail: "Fast & capable", symbol: "bolt")
-            case .splash: self.cleanupModel("Fluid 1.1 Splash", detail: "Higher quality", symbol: "sparkles")
-            case .speech: self.speech
+            case .updates:
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(AppLocalization.text("Help", locale: self.locale), systemImage: "questionmark.circle")
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .font(self.theme.typography.bodySmallStrong)
+                    Divider()
+                    Label(AppLocalization.text("Documentation", locale: self.locale), systemImage: "book")
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                    Label(AppLocalization.text("What’s new", locale: self.locale), systemImage: "gift")
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .font(self.theme.typography.captionStrong)
+            case .history:
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(AppLocalization.text("Change logs", locale: self.locale))
+                        .font(self.theme.typography.bodySmallStrong)
+                    Text(verbatim: "English · Русский")
+                        .font(self.theme.typography.captionStrong)
+                        .foregroundStyle(self.theme.palette.accentText)
+                    Divider()
+                    ForEach(self.content.features(for: self.locale).prefix(2)) { feature in
+                        Text(verbatim: "•  " + String(feature.title.characters))
+                            .font(self.theme.typography.caption)
+                    }
+                }
+            case .meeting:
+                VStack(alignment: .leading, spacing: 10) {
+                    self.model("Microphone", symbol: "mic.slash")
+                    self.model("System audio", symbol: "speaker.wave.2")
+                }
+            case .privacy:
+                VStack(alignment: .leading, spacing: 10) {
+                    self.model("Application", symbol: "app")
+                    Label(String(format: AppLocalization.text("Version %@", locale: self.locale), self.content.displayVersion), systemImage: "info.circle")
+                        .font(self.theme.typography.captionStrong)
+                }
             }
         }
         .padding(16)
@@ -28,87 +66,7 @@ struct ReleaseFeaturePreview: View {
         .accessibilityHidden(true)
     }
 
-    private var meeting: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) {
-                Image(systemName: "waveform").foregroundStyle(self.theme.palette.accentText)
-                Text("Product catch-up").font(.fluidSystem(size: 11, weight: .semibold))
-                Spacer(minLength: 0)
-                Text("12:48").font(.fluidSystem(size: 9, design: .monospaced))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-            HStack(alignment: .top, spacing: 8) {
-                Circle().fill(self.theme.palette.cardBackground)
-                    .overlay(Circle().stroke(self.theme.palette.accent.opacity(0.18), lineWidth: 1))
-                    .frame(width: 19, height: 19)
-                    .overlay(Text("A").font(.fluidSystem(size: 9, weight: .medium)).foregroundStyle(self.theme.palette.accentText))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Let’s get the next release ready.")
-                        .font(.fluidSystem(size: 10))
-                    Text("We’ll start with the new features.")
-                        .font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
-                }
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Label("Summary", systemImage: "sparkles")
-                    .font(.fluidSystem(size: 9, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.accentText)
-                Text("Review features. Prepare the release.")
-                    .font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.secondaryText)
-            }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 7))
-        }
-    }
-
-    private var dashboard: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text("Good morning.").font(.fluidSystem(size: 16, weight: .semibold, role: .title))
-            HStack(spacing: 8) {
-                self.stat(1240.formatted(.number.locale(self.locale)), label: "WORDS DICTATED", symbol: "waveform")
-                self.stat(String(format: AppLocalization.text("%lld min", locale: self.locale), locale: self.locale, arguments: [Int64(24)]), label: "TIME SAVED", symbol: "clock")
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                Text(AppBrand.text("Search across FluidVoice"))
-                Spacer(minLength: 0)
-            }
-            .font(.fluidSystem(size: 9))
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .padding(8)
-            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 7))
-        }
-    }
-
-    private func stat(_ value: String, label: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Image(systemName: symbol).font(.fluidSystem(size: 10)).foregroundStyle(self.theme.palette.accentText)
-            Text(value).font(.fluidSystem(size: 16, weight: .semibold, design: .rounded))
-            Text(AppLocalization.text(label)).font(.fluidSystem(size: 6, weight: .medium)).foregroundStyle(self.theme.palette.secondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func cleanupModel(_ name: String, detail: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(PrivateAIProviderFeature.shared.isAvailable ? AppBrand.text("Fluid Intelligence") : AppLocalization.text("AI Settings"), systemImage: "sparkles")
-                .font(.fluidSystem(size: 11, weight: .semibold))
-            self.model(name, detail: detail, symbol: symbol)
-            self.model("On-device", detail: "Private", symbol: "lock")
-            self.model("Research preview", detail: "Review text", symbol: "text.magnifyingglass")
-        }
-    }
-
-    private var speech: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Voice Engine", systemImage: "waveform")
-                .font(.fluidSystem(size: 11, weight: .semibold))
-            self.model("GigaAM", detail: "Core ML", symbol: "waveform")
-        }
-    }
-
-    private func model(_ name: String, detail: String, symbol: String) -> some View {
+    private func model(_ name: String, symbol: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
@@ -117,7 +75,6 @@ struct ReleaseFeaturePreview: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(self.theme.palette.accent.opacity(0.1), lineWidth: 1))
             Text(AppLocalization.text(name)).font(.fluidSystem(size: 10, weight: .medium))
             Spacer(minLength: 0)
-            Text(AppLocalization.text(detail)).font(.fluidSystem(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 }

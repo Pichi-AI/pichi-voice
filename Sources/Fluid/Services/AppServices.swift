@@ -59,6 +59,8 @@ final class AppServices: ObservableObject {
                 MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector); self._meetingAutoDetector = nil
                 MeetingRecordingPillController.shared.deactivate()
                 await PrivateProfileSources.conceal()
+            }, didCommit: { profile in
+                AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
             })
         } catch {
             DebugLogger.shared.warning("Private profile composition unavailable", source: "AppServices")
@@ -102,7 +104,10 @@ final class AppServices: ObservableObject {
                 await session.restore()
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
-                if current.isReadable { PrivateProfileStorage.select(current) }
+                if current.isReadable {
+                    PrivateProfileStorage.select(current)
+                    AnalyticsService.shared.recordInstallationMode(isGuest: current.isGuest)
+                }
                 await publication.activateAfterAccountCommand()
                 guard !Task.isCancelled, !isTerminating else { return }
                 hasRestoredAccount = true

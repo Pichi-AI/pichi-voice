@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Direct typed batch ingestion avoids SDK autocapture, session replay and
@@ -45,10 +46,21 @@ nonisolated enum AnalyticsUploadTransport {
         guard let url = config.batchURL else { throw URLError(.badURL) }
         let batch = try items.map { item -> Any in
             let stored = try JSONSerialization.jsonObject(with: item.payload) as? [String: Any] ?? [:]
-            guard let name = stored["event"] as? String, AnalyticsEvent(rawValue: name) != nil,
+            guard let name = stored["event"] as? String, let eventType = AnalyticsEvent(rawValue: name),
                   let storedProperties = stored["properties"] as? [String: Any]
             else { throw URLError(.cannotParseResponse) }
-            var properties = storedProperties.filter { self.approvedPropertyKeys.contains($0.key) }
+            var properties: [String: Any]
+            if eventType.isInstallationEvent {
+                guard let id = storedProperties["distinct_id"] as? String, UUID(uuidString: id) != nil,
+                      let guest = storedProperties["is_guest"] as? NSNumber,
+                      CFGetTypeID(guest) == CFBooleanGetTypeID()
+                else { throw URLError(.cannotParseResponse) }
+                properties = storedProperties.filter {
+                    ["distinct_id", "is_guest", "platform", "$os", "app_version", "schema_version"].contains($0.key)
+                }
+            } else {
+                properties = storedProperties.filter { self.approvedPropertyKeys.contains($0.key) }
+            }
             // Also sanitize older outbox payloads created before this policy.
             properties.removeValue(forKey: "$set")
             properties["$process_person_profile"] = false
