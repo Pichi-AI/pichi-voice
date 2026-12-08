@@ -261,7 +261,8 @@ nonisolated struct MeetingTranscriptAssembler {
     func assemble(_ input: MeetingAssemblyInput) throws -> MeetingAssemblyResult {
         try Task.checkCancellation()
         let manifest = try input.manifest.validated(against: input.plan)
-        let evidence = try input.evidence.validatedForAssembly(against: input.plan, manifest: manifest)
+        let spanIndex = MeetingEvidenceSpanIndex(manifest)
+        let evidence = try input.evidence.validatedForAssembly(against: input.plan, spanIndex: spanIndex)
         let unitIDs = Set(evidence.units.map(\.id))
         let unitsByID = Dictionary(
             evidence.units.map { ($0.id, $0) },
@@ -272,7 +273,6 @@ nonisolated struct MeetingTranscriptAssembler {
         }
 
         let receipts = try self.reconcileCoverage(manifest: manifest, receipts: input.coverageReceipts)
-        let spanIndex = MeetingEvidenceSpanIndex(manifest)
         let spansByID = spanIndex.spansByID
         let receiptsBySpanID = Dictionary(grouping: receipts, by: \.spanID)
         let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
