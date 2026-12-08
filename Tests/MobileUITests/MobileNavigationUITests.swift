@@ -650,6 +650,7 @@ final class MobileNavigationUITests: XCTestCase {
             openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings")
             XCTAssertTrue(app.buttons["meeting.start"].waitForExistence(timeout: 5), "The visible Meetings control must actually leave the Account screen")
             XCTAssertEqual(app.keyboards.count, 0, "Leaving Account must dismiss its secure input keyboard")
+            declineSystemPasswordSaveOffer()
             openNavigation("settings", title: language == "ru" ? "Настройки" : "Settings")
             if app.buttons["settings.account"].exists { app.buttons["settings.account"].tap() }
             XCTAssertTrue(app.secureTextFields["account.legacy.password"].waitForExistence(timeout: 5))
@@ -734,6 +735,8 @@ final class MobileNavigationUITests: XCTestCase {
         #else
         defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
         app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        // Without the fixture the list cannot tell a missing file from one that failed to load.
+        let savedRecordingStaged = ProcessInfo.processInfo.environment["PICHI_NAVIGATION_FIXTURE_STAGED"] == "1"
         for (language, appearance) in [("en", "light"), ("ru", "dark")] {
             app.terminate()
             app.launchArguments = Self.completedSetup + ["-PichiInterfaceLanguage", language,
@@ -771,19 +774,23 @@ final class MobileNavigationUITests: XCTestCase {
                     XCTAssertTrue(start.frame.intersection(app.tabBars.firstMatch.frame).isEmpty)
                 }
             }
-            let last = app.buttons["history.session.DDD86147-F0B9-4B13-88B5-099B1E0D8BA5"]
-            let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
-            for _ in 0..<8 where !last.isHittable || last.frame.maxY > start.frame.minY - 8 {
-                scroll.swipeUp()
+            if savedRecordingStaged {
+                let last = app.buttons["history.session.DDD86147-F0B9-4B13-88B5-099B1E0D8BA5"]
+                let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+                for _ in 0..<8 where !last.isHittable || last.frame.maxY > start.frame.minY - 8 {
+                    scroll.swipeUp()
+                }
+                XCTAssertTrue(last.isHittable, "The final synthetic recording can be reached")
+                XCTAssertLessThanOrEqual(last.frame.maxY, start.frame.minY - 8,
+                    "Scrolling can expose the complete last row above the recording action")
+                capture("tabrow-\(language)-\(appearance)-landscape")
+                last.tap()
+                XCTAssertTrue(app.buttons["transcript.more"].waitForExistence(timeout: 5))
+                XCTAssertFalse(start.exists, "The floating action must not cover a saved recording")
+                openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings", captureStep: false)
+            } else {
+                capture("tabrow-\(language)-\(appearance)-landscape")
             }
-            XCTAssertTrue(last.isHittable, "The final synthetic recording can be reached")
-            XCTAssertLessThanOrEqual(last.frame.maxY, start.frame.minY - 8,
-                "Scrolling can expose the complete last row above the recording action")
-            capture("tabrow-\(language)-\(appearance)-landscape")
-            last.tap()
-            XCTAssertTrue(app.buttons["transcript.more"].waitForExistence(timeout: 5))
-            XCTAssertFalse(start.exists, "The floating action must not cover a saved recording")
-            openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings", captureStep: false)
             openNavigation("settings", title: language == "ru" ? "Настройки" : "Settings", captureStep: false)
             XCTAssertFalse(start.exists, "Recording actions belong only on the history root")
             let recording = app.buttons["settings.recording"]
@@ -810,6 +817,10 @@ final class MobileNavigationUITests: XCTestCase {
                     "The portrait recording action has a modest gap above native navigation")
             }
             capture("tabrow-\(language)-\(appearance)-portrait")
+        }
+        if !savedRecordingStaged {
+            throw XCTSkip("Navigation and Settings passed; the saved-recording part needs NavigationMeeting.json staged "
+                + "and TEST_RUNNER_PICHI_NAVIGATION_FIXTURE_STAGED=1")
         }
         #endif
     }
@@ -1587,7 +1598,7 @@ final class MobileNavigationUITests: XCTestCase {
         ] {
             func openFixture() throws {
                 app.launchArguments = ["-PichiInterfaceLanguage", language, "-ThemePreference", appearance,
-                                       "-MeetingPIIRedactionEnabled", "YES"]
+                                       "-MeetingPIIRedactionEnabled", "YES"] + Self.completedSetup
                 app.launch()
                 capture("explicit-alias-\(language)-ready")
                 openNavigation("meetings", title: meetingsTitle)
@@ -2342,6 +2353,18 @@ final class MobileNavigationUITests: XCTestCase {
         } else {
             throw XCTSkip(stage)
         }
+    }
+
+    /// iOS offers to save a typed password after its field leaves the screen. The offer's window covers
+    /// the navigation at once, while its sheet took up to 13 s on a busy machine. The review stores no
+    /// credentials, so it declines the offer.
+    private func declineSystemPasswordSaveOffer(timeout: TimeInterval = 20) {
+        let offer = app.sheets.matching(NSPredicate(format: "label IN %@", ["Save Password?", "Сохранить пароль?"])).firstMatch
+        guard offer.waitForExistence(timeout: timeout) else { return }
+        let notNow = offer.buttons.matching(NSPredicate(format: "label IN %@", ["Not Now", "Не сейчас"])).firstMatch
+        XCTAssertTrue(notNow.waitForExistence(timeout: 2), "The system password offer must offer Not Now")
+        notNow.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5), "Declining must close the system password offer")
     }
 
     private func openNavigation(_ identifier: String, title: String, captureStep: Bool = true) {
