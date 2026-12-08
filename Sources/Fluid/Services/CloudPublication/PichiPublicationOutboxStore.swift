@@ -8,12 +8,12 @@ nonisolated enum PichiPublicationOutboxFailure: String, Error, Sendable {
 }
 
 nonisolated enum PichiPublicationDeliveryState: String, Codable, Sendable {
-    case waitingForSource, queued, sending, retryScheduled, paused, acceptedCleanupPending, accepted, withheld, conflict
+    case waitingForSource, queued, sending, retryScheduled, paused, acceptedCleanupPending, accepted, withheld, conflict, retired
 }
 
 nonisolated enum PichiPublicationPauseReason: String, Codable, Sendable {
     case userRequested, profileTransition, uncertainDelivery, authenticationRequired
-    case accountReview, permissionReview, receiptReview, validationRejected, sourceConflict
+    case previousDelivery, accountReview, permissionReview, receiptReview, validationRejected, sourceConflict
     case retryBudgetExhausted, retryAfterBeyondBudget, transportUnavailable, storageUnavailable
 }
 
@@ -43,6 +43,7 @@ nonisolated struct PichiPublicationOutboxRecord: Codable, Equatable, Sendable {
     var legacyBodySHA256: String?
     // Additive fields leave old explicit-send admissions unchanged.
     var automaticAccountContext: Bool?
+    var mobileDraft: Bool?
     var requiresEncryptedPersistence: Bool?
     var deleteLocalAfterAcceptance: Bool?
     var canonicalSourceSHA256: String?
@@ -174,7 +175,7 @@ actor PichiPublicationOutboxStore {
     /// A durable false-consent marker prevents a repeated callback or later opt-in from
     /// converting this capture into historical publication. Capacity failures throw before
     /// admission; a later source cannot manufacture the missing capture record.
-    func capture(id: MeetingSessionID, automaticConsent: Bool, automaticAccountContext: Bool = false,
+    func capture(id: MeetingSessionID, automaticConsent: Bool, automaticAccountContext: Bool = false, mobileDraft: Bool = false,
                  requiresEncryptedPersistence: Bool = false, deleteLocalAfterAcceptance: Bool = false) throws -> PichiPublicationOutboxRecord {
         try self.withDirectories { directories in
             if let existing = try self.lookup(id, directories) { return existing }
@@ -188,6 +189,7 @@ actor PichiPublicationOutboxStore {
                 sourceRevision: 1, automaticConsent: automaticConsent, attemptCount: 0,
                 state: automaticConsent ? .waitingForSource : .withheld)
             record.automaticAccountContext = automaticAccountContext ? true : nil
+            record.mobileDraft = mobileDraft ? true : nil
             record.requiresEncryptedPersistence = requiresEncryptedPersistence ? true : nil
             record.deleteLocalAfterAcceptance = deleteLocalAfterAcceptance ? true : nil
             try self.commit(record, directories)
@@ -209,6 +211,22 @@ actor PichiPublicationOutboxStore {
 
     func record(id: MeetingSessionID) throws -> PichiPublicationOutboxRecord? {
         try self.withDirectories { try self.lookup(id, $0) }
+    }
+
+    /// Keep the old immutable payload and operation ID without letting retired paid
+    /// deliveries consume draft queue capacity or authorize removal of local audio.
+    func retirePreviousDeliveriesForDrafts() throws {
+        try withDirectories { directories in
+            for var record in try readPending(directories) where record.mobileDraft != true {
+                record.state = record.receipt == nil ? .retired : .accepted
+                record.nextAttemptAt = nil
+                record.retryNotBefore = nil
+                record.serverRetryNotBefore = nil
+                record.retryAfterRequiresReview = nil
+                record.pauseReason = nil
+                try commit(record, directories)
+            }
+        }
     }
 
     func pendingRecords() throws -> [PichiPublicationOutboxRecord] {
@@ -286,7 +304,10 @@ actor PichiPublicationOutboxStore {
             record.sourceSHA256 = source.sourceSHA256
             record.localSourceSHA256 = source.localSourceSHA256
             record.canonicalSourceSHA256 = try PichiLegacyPublicationRequest.canonicalSourceSHA256(source.transcriptBytes)
-            if record.automaticAccountContext == true {
+            if record.mobileDraft == true {
+                let body = try PichiLegacyPublicationRequest.draftBody(context: self.context(), transcriptBytes: source.transcriptBytes)
+                record.legacyBodySHA256 = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+            } else if record.automaticAccountContext == true {
                 record.managerSpeakerHint = try PichiLegacyPublicationRequest.confirmedLocalUserHint(in: source.transcriptBytes)
                 let body = try PichiLegacyPublicationRequest.accountContextBody(context: self.context(),
                     transcriptBytes: source.transcriptBytes, managerSpeakerID: record.managerSpeakerHint)
@@ -565,6 +586,9 @@ actor PichiPublicationOutboxStore {
         if let localDigest = record.localSourceSHA256, !Self.validDigest(localDigest) { throw PichiPublicationOutboxFailure.corruptRecord }
         if let canonical = record.canonicalSourceSHA256, !Self.validDigest(canonical) { throw PichiPublicationOutboxFailure.corruptRecord }
         let automatic = record.automaticAccountContext == true
+        if record.mobileDraft == true, !automatic || record.managerSpeakerHint != nil { throw PichiPublicationOutboxFailure.corruptRecord }
+        if let receipt = record.receipt, (record.mobileDraft == true) != (receipt.analysisState == .draft) { throw PichiPublicationOutboxFailure.corruptRecord }
+        let hasAcceptanceBinding = record.mobileDraft == true ? record.receipt?.analysisState == .draft : record.receipt?.accountContextPolicyCriteriaIDs != nil
         if automatic, record.transcriptBytes != nil, !Self.validDigest(record.localSourceSHA256) { throw PichiPublicationOutboxFailure.corruptRecord }
         let purged = record.sourcePurged == true
         if automatic {
@@ -586,7 +610,7 @@ actor PichiPublicationOutboxStore {
                 }
             case .legacy:
                 guard Self.validDigest(record.legacyBodySHA256),
-                      (automatic ? record.receipt?.accountContextPolicyCriteriaIDs != nil && Self.validDigest(record.canonicalSourceSHA256)
+                      (automatic ? hasAcceptanceBinding && Self.validDigest(record.canonicalSourceSHA256)
                         : record.legacySelection != nil) else {
                     throw PichiPublicationOutboxFailure.corruptRecord
                 }
@@ -613,8 +637,9 @@ actor PichiPublicationOutboxStore {
                 case .legacy:
                     _ = try PichiProtectedPublicationPayload.validate(bytes)
                     if automatic {
-                        let body = try PichiLegacyPublicationRequest.accountContextBody(context: self.context(),
-                            transcriptBytes: bytes, managerSpeakerID: record.managerSpeakerHint)
+                        let body = try record.mobileDraft == true
+                            ? PichiLegacyPublicationRequest.draftBody(context: self.context(), transcriptBytes: bytes)
+                            : PichiLegacyPublicationRequest.accountContextBody(context: self.context(), transcriptBytes: bytes, managerSpeakerID: record.managerSpeakerHint)
                         guard record.legacyBodySHA256 == SHA256.hash(data: body).map({ String(format: "%02x", $0) }).joined() else {
                             throw PichiPublicationOutboxFailure.corruptRecord
                         }
@@ -635,6 +660,8 @@ actor PichiPublicationOutboxStore {
         let hasSource = record.transcriptBytes != nil
         let validState: Bool
         switch record.state {
+        case .retired:
+            validState = !purged && record.mobileDraft != true && record.receipt == nil && record.pauseReason == nil
         case .waitingForSource:
             validState = record.automaticConsent && !hasSource && record.attemptCount == 0 && record.pauseReason == nil
         case .queued:
@@ -651,7 +678,7 @@ actor PichiPublicationOutboxStore {
                 && (record.pauseReason != .retryBudgetExhausted || record.attemptCount >= PichiPublicationRetryPolicy.maximumAutomaticAttempts)
         case .acceptedCleanupPending:
             validState = automatic && record.deleteLocalAfterAcceptance == true && hasSource
-                && record.receipt?.accountContextPolicyCriteriaIDs != nil && record.pauseReason == nil
+                && hasAcceptanceBinding && record.pauseReason == nil
         case .accepted:
             validState = record.automaticConsent && (hasSource || purged) && record.receipt != nil && record.pauseReason == nil
         case .withheld:
@@ -798,7 +825,7 @@ actor PichiPublicationOutboxStore {
 
     private func lookup(_ id: UUID, _ directories: Directories) throws -> PichiPublicationOutboxRecord? {
         if let settled = try self.read(id, directory: directories.settled) {
-            guard [.accepted, .withheld, .conflict].contains(settled.state) else { throw PichiPublicationOutboxFailure.corruptRecord }
+            guard [.accepted, .withheld, .conflict, .retired].contains(settled.state) else { throw PichiPublicationOutboxFailure.corruptRecord }
             // Validate any interrupted pending copy too; preserve either copy on damage.
             if let pending = try self.read(id, directory: directories.pending) {
                 guard self.sameSource(pending, settled) else { throw PichiPublicationOutboxFailure.corruptRecord }
@@ -818,6 +845,7 @@ actor PichiPublicationOutboxStore {
             && lhs.canonicalSourceSHA256 == rhs.canonicalSourceSHA256
             && lhs.legacySelection == rhs.legacySelection && lhs.legacyBodySHA256 == rhs.legacyBodySHA256
             && lhs.automaticAccountContext == rhs.automaticAccountContext
+            && lhs.mobileDraft == rhs.mobileDraft
             && lhs.requiresEncryptedPersistence == rhs.requiresEncryptedPersistence
             && (lhs.deleteLocalAfterAcceptance == rhs.deleteLocalAfterAcceptance || rhs.sourcePurged == true)
             && lhs.managerSpeakerHint == rhs.managerSpeakerHint
@@ -844,14 +872,14 @@ actor PichiPublicationOutboxStore {
                   let id = UUID(uuidString: String(name.dropLast(5))), self.name(id) == name,
                   let pending = try self.read(id, directory: directories.pending) else { throw PichiPublicationOutboxFailure.corruptRecord }
             if let settled = try self.read(id, directory: directories.settled) {
-                guard [.accepted, .withheld, .conflict].contains(settled.state), self.sameSource(pending, settled) else {
+                guard [.accepted, .withheld, .conflict, .retired].contains(settled.state), self.sameSource(pending, settled) else {
                     throw PichiPublicationOutboxFailure.corruptRecord
                 }
                 guard unlinkat(directories.pending, name, 0) == 0, fsync(directories.pending) == 0 else {
                     throw PichiPublicationOutboxFailure.unavailable
                 }
             } else {
-                guard ![.accepted, .withheld, .conflict].contains(pending.state) else { throw PichiPublicationOutboxFailure.corruptRecord }
+                guard ![.accepted, .withheld, .conflict, .retired].contains(pending.state) else { throw PichiPublicationOutboxFailure.corruptRecord }
                 bytes += pending.transcriptBytes?.count ?? 0
                 guard bytes <= Self.maximumPendingBytes else { throw PichiPublicationOutboxFailure.corruptRecord }
                 records.append(pending)
@@ -910,7 +938,7 @@ actor PichiPublicationOutboxStore {
             bytes = try cipher.seal(bytes, sessionID: record.sessionID, artifactKind: .publicationOutbox,
                 maximumPlaintextBytes: Self.maximumRecordBytes)
         }
-        let terminal = [.accepted, .withheld, .conflict].contains(record.state)
+        let terminal = [.accepted, .withheld, .conflict, .retired].contains(record.state)
         let destination = terminal ? directories.settled : directories.pending
         let temporary = ".write-" + UUID().uuidString + ".tmp"
         let fd = openat(directories.root, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)

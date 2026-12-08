@@ -941,7 +941,7 @@ extension AccountSessionService {
               request.value(forHTTPHeaderField: "Authorization") == nil, request.value(forHTTPHeaderField: "Cookie") == nil,
               request.value(forHTTPHeaderField: "Origin") == nil, request.value(forHTTPHeaderField: "Referer") == nil else { return false }
         let method = request.httpMethod ?? "GET", path = url.path
-        if method == "POST" { return path == "/api/recordings/transcript" }
+        if method == "POST" { return path == "/api/recordings/transcript" || path == "/api/recordings/transcript-drafts" }
         guard method == "GET", request.httpBody == nil else { return false }
         if path == "/api/workspaces/" + workspace + "/users" || path == "/api/evaluation-criteria/names" { return true }
         let prefix = "/api/recordings/"

@@ -37,6 +37,7 @@ nonisolated enum DesktopCloudPublicationCopy {
         case .profileTransition: AppLocalization.text("cloud.pause.profileTransition", defaultValue: "Uploads paused after an account change")
         case .uncertainDelivery: AppLocalization.text("cloud.pause.uncertainDelivery", defaultValue: "Upload confirmation needed")
         case .authenticationRequired: AppLocalization.text("cloud.pause.authenticationRequired", defaultValue: "Sign in again to resume cloud uploads")
+        case .previousDelivery: AppLocalization.text("cloud.pause.previousDelivery", defaultValue: "Previous upload stopped. Recording retained.")
         case .accountReview: AppLocalization.text("cloud.pause.accountReview", defaultValue: "Review account balance")
         case .permissionReview: AppLocalization.text("cloud.pause.permissionReview", defaultValue: "Review workspace access")
         case .receiptReview: AppLocalization.text("cloud.pause.receiptReview", defaultValue: "Review cloud upload status")
@@ -68,6 +69,7 @@ nonisolated enum DesktopCloudPublicationCopy {
         case .succeeded: AppLocalization.text("cloud.analysis.succeeded", defaultValue: "Analysis completed")
         case .failed: AppLocalization.text("cloud.analysis.failed", defaultValue: "Analysis failed. Upload retained.")
         case .needsParticipant: AppLocalization.text("cloud.analysis.needsParticipant", defaultValue: "Choose the represented participant")
+        case .draft: AppLocalization.text("cloud.analysis.draft", defaultValue: "Draft saved")
         case .needsCriteria: AppLocalization.text("cloud.analysis.needsCriteria", defaultValue: "Choose assessment criteria")
         }
     }

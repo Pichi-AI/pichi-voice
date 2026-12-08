@@ -94,7 +94,7 @@ struct MobileAutomaticSettingsReview: View {
                     credentials: SettingsReviewCredentials(), lifecycle: profiles,
                     legacyConfiguration: config, legacyTransport: SettingsReviewLegacy(configuration: config))
                 self.account = account
-                let cloud = PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles,
+                let cloud = PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: true,
                     recordingCipher: { try MeetingRecordingCipher(profileID: $0.id, key: Data(repeating: 0x52, count: 32)) })
                 self.cloud = cloud
                 try await cloud.install()
