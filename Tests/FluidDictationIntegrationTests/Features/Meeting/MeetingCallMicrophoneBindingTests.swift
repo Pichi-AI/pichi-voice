@@ -87,6 +87,13 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         observer.requestPoll()
         await fulfillment(of: [unrelated], timeout: 2)
 
+        // A false unmute from the replaced document would produce an extra mute here.
+        let stillMuted = expectation(description: "Read the original call while it is still muted")
+        probe.onRead = { _ in stillMuted.fulfill() }
+        probe.configure([42: ("Turn on microphone", 1)])
+        observer.requestPoll()
+        await fulfillment(of: [stillMuted], timeout: 2)
+
         probe.onRead = nil
         probe.configure([42: ("Turn off microphone", 1)])
         observer.requestPoll()
