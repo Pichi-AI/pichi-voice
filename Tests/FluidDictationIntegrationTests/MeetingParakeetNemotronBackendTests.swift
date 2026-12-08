@@ -326,6 +326,11 @@ final class MeetingParakeetNemotronBackendTests: XCTestCase {
         let activity = try XCTUnwrap(bundle.evidence.speakerActivity.first)
         XCTAssertEqual(activity.start, leftWord.analysisStart, accuracy: 1e-8)
         XCTAssertEqual(activity.end, rightWord.analysisEnd, accuracy: 1e-8)
+        let assembled = try MeetingTranscriptAssembler().assemble(.init(plan: plan, manifest: manifest,
+            evidence: bundle.evidence, coverageReceipts: bundle.coverageReceipts, echoVerdicts: [:]))
+        XCTAssertEqual(assembled.segments.map(\.text), ["left", "right"])
+        XCTAssertTrue(assembled.isComplete)
+
     }
 
     func testOverlappingASRContextKeepsOneBoundaryWordWithNativeTimes() async throws {

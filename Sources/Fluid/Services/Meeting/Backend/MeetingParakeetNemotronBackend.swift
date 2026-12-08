@@ -234,7 +234,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             self.inputFingerprint = SHA256.hash(data: try encoder.encode(stable)).map { String(format: "%02x", $0) }.joined()
             self.ownerVoiceIdentity = ownerVoiceIdentity
             self.runtimeFingerprint = runtimeFingerprint
-            if let saved = try self.store.read(session: request.session) {
+            if let saved = try self.store.read(session: request.session,
+                                               availableDictionary: request.configuration.customDictionaryEntries) {
                 guard saved.pin == self.pin, saved.ownerVoiceIdentity == ownerVoiceIdentity,
                       saved.runtimeFingerprint == runtimeFingerprint else {
                     throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration

@@ -183,7 +183,7 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         XCTAssertThrowsError(try store.write(value, session: session))
     }
 
-    func testCheckpointDoesNotPersistDictionaryAndRequiresExplicitRestart() throws {
+    func testCheckpointReusesOnlyExactDictionaryWithoutPersistingRules() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dictionary-checkpoint-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -206,6 +206,17 @@ final class MeetingAnalysisManifestTests: XCTestCase {
                 return XCTFail("Expected a safe restart, got \(error)")
             }
         }
+        let restored = try XCTUnwrap(store.read(session: session, availableDictionary: config.customDictionaryEntries))
+        XCTAssertEqual(restored.pin, pin)
+        XCTAssertEqual(restored.payload, Data([1, 2, 3]))
+        var changed = config.customDictionaryEntries
+        changed[0].replacement = "Changed Synthetic Name"
+        XCTAssertThrowsError(try store.read(session: session, availableDictionary: changed)) { error in
+            guard case .changedConfiguration? = error as? MeetingRetainedProcessingCheckpoint.Failure else {
+                return XCTFail("Expected changed configuration, got \(error)")
+            }
+        }
+
     }
 
     func testFullClockAnchorShapeParticipatesInFrozenSourceIdentity() throws {
