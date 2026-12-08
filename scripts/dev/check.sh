@@ -50,6 +50,7 @@ python3 -S Tests/test_xcode_build_settings.py
 python3 -B -S Tests/test_macos_release.py
 python3 -B -S Tests/test_sensitive_topic_packaging.py
 python3 -B -S Tests/test_mobile_framework_metadata.py
+python3 -B -S Tests/test_stage_mobile_ui_fixtures.py
 python3 -S Tests/test_macos_regression.py
 python3 -S Tests/test_signed_build_product_path.py
 python3 -S Tests/test_asr_baseline_inputs.py
