@@ -172,6 +172,38 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(refused.opened.count, 1)
     }
 
+    /// A sharing service that records the draft instead of opening Mail.
+    private final class RecordingSharingService: NSSharingService {
+        var accepts = true
+        var performedItems: [[Any]] = []
+
+        init() {
+            super.init(title: "Test mail", image: NSImage(), alternateImage: nil) {}
+        }
+
+        override func canPerform(withItems items: [Any]?) -> Bool { self.accepts }
+        override func perform(withItems items: [Any]) { self.performedItems.append(items) }
+    }
+
+    func testSharingRouteAddressesTheDraftThroughTheService() {
+        let service = RecordingSharingService()
+        let routes = FeedbackDelivery.MailRoutes.sharing(through: { service })
+        XCTAssertTrue(routes.compose("hello@pichi.ai", "App: Идея", "a&b"))
+        XCTAssertEqual(service.recipients, ["hello@pichi.ai"])
+        XCTAssertEqual(service.subject, "App: Идея")
+        XCTAssertEqual(service.performedItems.count, 1)
+        XCTAssertEqual(service.performedItems.first?.compactMap { $0 as? String }, ["a&b"])
+    }
+
+    func testSharingRouteLeavesTheDraftToTheFallbackWhenNoServiceCanTakeIt() {
+        XCTAssertFalse(FeedbackDelivery.MailRoutes.sharing(through: { nil }).compose("hello@pichi.ai", "App: Идея", "a&b"))
+        let refusing = RecordingSharingService()
+        refusing.accepts = false
+        XCTAssertFalse(FeedbackDelivery.MailRoutes.sharing(through: { refusing }).compose("hello@pichi.ai", "App: Идея", "a&b"))
+        XCTAssertTrue(refusing.performedItems.isEmpty, "A service that cannot take the draft is never performed")
+        XCTAssertNil(refusing.recipients)
+    }
+
     func testFormShowsTheMailErrorWhenNeitherRouteCanTakeTheDraft() async {
         let probe = MailRouteProbe()
         let routes = self.routes(probe, composes: false, handlerExists: false, opens: false)

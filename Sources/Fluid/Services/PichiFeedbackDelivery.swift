@@ -107,17 +107,22 @@ enum FeedbackDelivery: Equatable {
         var canOpen: @MainActor (URL) -> Bool
         var open: @MainActor (URL) -> Bool
 
-        @MainActor static let system = MailRoutes(
-            compose: { recipient, subject, body in
-                guard let mail = NSSharingService(named: .composeEmail), mail.canPerform(withItems: [body]) else { return false }
-                mail.recipients = [recipient]
-                mail.subject = subject
-                mail.perform(withItems: [body])
-                return true
-            },
-            canOpen: { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil },
-            open: { NSWorkspace.shared.open($0) }
-        )
+        @MainActor static let system = MailRoutes.sharing(through: { NSSharingService(named: .composeEmail) })
+
+        /// Composes through the given sharing service and falls back to the default `mailto:` handler.
+        @MainActor static func sharing(through service: @escaping @MainActor () -> NSSharingService?) -> MailRoutes {
+            MailRoutes(
+                compose: { recipient, subject, body in
+                    guard let mail = service(), mail.canPerform(withItems: [body]) else { return false }
+                    mail.recipients = [recipient]
+                    mail.subject = subject
+                    mail.perform(withItems: [body])
+                    return true
+                },
+                canOpen: { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil },
+                open: { NSWorkspace.shared.open($0) }
+            )
+        }
     }
 
     @MainActor
