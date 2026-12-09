@@ -28,14 +28,16 @@ final nonisolated class MeetingMacCaptureTeeProbe: @unchecked Sendable {
     /// The production callback only reaches its measured-clock branch through a started AVCaptureSession.
     struct SessionClock { var synchronizationClock: CMClock? { nil } }
     enum Track { case microphone }
-    enum Interruption: Equatable { case liveTranscriptionDeferred, captureStoppedUnexpectedly }
+    enum Interruption: Equatable { case liveTranscriptionDeferred, captureStoppedUnexpectedly, transcriptCoverageIncomplete }
     enum Event { case interrupted(kind: Interruption, trackID: UUID?, detail: String) }
 
     private let writer: MeetingMacCaptureWriterProbe
     private let microphonePCMNormalizer = MeetingMicrophonePCMNormalizer()
     private let session = SessionClock()
     // A recording without a clock context (legacy sample-clock capture) delivers each buffer directly.
-    private let sourceClock: MeetingCaptureSourceClock? = nil
+    // With a clock context and no native session clock, every packet is rejected by the measured clock.
+    private let sourceClock: MeetingCaptureSourceClock?
+    private var timingLoss = MeetingCaptureTimingLoss()
     private let stateLock = NSLock()
     private var stopping = false
     private var emittedUnexpectedStop = false
@@ -43,9 +45,10 @@ final nonisolated class MeetingMacCaptureTeeProbe: @unchecked Sendable {
     private let eventHandler: @Sendable (Event) -> Void
     private let liveAudioHandler: (@Sendable (Track, CMSampleBuffer) -> Void)?
 
-    init(writer: MeetingMacCaptureWriterProbe,
+    init(writer: MeetingMacCaptureWriterProbe, sourceClock: MeetingCaptureSourceClock? = nil,
          event: @escaping @Sendable (Event) -> Void, live: @escaping @Sendable (Track, CMSampleBuffer) -> Void) {
         self.writer = writer
+        self.sourceClock = sourceClock
         self.eventHandler = event
         self.liveAudioHandler = live
     }

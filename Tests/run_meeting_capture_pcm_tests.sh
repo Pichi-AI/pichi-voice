@@ -43,7 +43,7 @@ subprocess.run(['python3', 'Tests/Support/write_capture_clock_standalone_types.p
                 '--without-track-id'], check=True)
 root.joinpath('CaptureClock.swift').write_text('import CoreMedia\nimport Foundation\n' + '\n'.join(declaration(source, marker) for marker in (
     'final nonisolated class MeetingRecordingClock:', 'nonisolated struct MeetingRecordingClockContext:',
-    'final nonisolated class MeetingCaptureSourceClock:')) + '\n')
+    'nonisolated struct MeetingCaptureTimingLoss:', 'final nonisolated class MeetingCaptureSourceClock:')) + '\n')
 # Compile the complete production copier, without unrelated declarations appended later.
 sample_copy = declaration(source, 'nonisolated enum MeetingLiveSampleCopy {')
 root.joinpath('SampleCopy.swift').write_text('import AVFoundation\nimport CoreMedia\nimport Foundation\n' + sample_copy + '\n')
@@ -56,7 +56,7 @@ inroom = declaration(engine, 'private final nonisolated class InRoomMicrophoneCa
 # and defers live transcription (never the recording) when either sink rejects.
 callbacks = '\n'.join(declaration(inroom, marker) for marker in [
     'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription(',
-    'private func handleUnexpectedSessionEvent('])
+    'private func handleUnexpectedSessionEvent(', 'private func dropUntimedPacket('])
 probe = pathlib.Path('Tests/Support/MeetingMacCaptureTeeProbe.swift').read_text()
 tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:')
 # prepare(session:...) composes the session, consumer factory and privacy gate (120). This transport probe

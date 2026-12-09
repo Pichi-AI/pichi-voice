@@ -57,6 +57,7 @@ files are still authoritative.
 | Recognizer preparation or inference fails | Continue | Mark deferred. Join the live owner and process finalized saved audio after Stop for retained streaming |
 | Metadata/index unavailable or slow | Continue | Keep audio and conservative in-memory provenance; retry metadata |
 | PCM queue temporarily saturated | Accept later valid audio | Record dropped-input health and measured gaps; never claim complete coverage |
+| A packet has an unproven timestamp or a non-finite sample, or the microphone handoff is momentarily full | Drop that packet; the next accepted packet starts a new clock epoch after an explicit gap. Stop or downgrade the producer only after 2 s of audio without an accepted packet | Mark live coverage incomplete once; mute admission still uses each packet's own measured interval |
 | Optional live queue saturated | Continue | Discard only optional copies; defer recognition |
 | Streaming recognizer falls behind its budget | Continue | Shed a counted interval of live audio, resume at half the budget, record it as a measured gap and mark live coverage incomplete; defer recognition only if one episode exceeds the shed bound. With retained files Stop processes the saved audio once |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |

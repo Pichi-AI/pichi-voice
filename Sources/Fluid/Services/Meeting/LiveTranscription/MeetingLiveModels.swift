@@ -418,8 +418,51 @@ nonisolated struct MeetingRecordingClockContext: Sendable {
     }
 }
 
+/// A timing failure costs its own packet, never the microphone. The producer reports the first
+/// lost packet once and escalates only when no packet was accepted for a sustained run of audio.
+nonisolated struct MeetingCaptureTimingLoss: Sendable {
+    enum Decision: Equatable, Sendable { case dropped, reportCoverageGap, escalate }
+    static let escalationSeconds = 2.0
+    /// Charged for a packet whose own duration cannot be read, so invalid input still escalates.
+    static let unmeasuredPacketSeconds = 0.01
+    private(set) var droppedSecondsSinceAccepted = 0.0
+    private(set) var droppedPackets = 0
+    private var reported = false
+    private var escalated = false
+
+    mutating func drop(seconds: Double) -> Decision {
+        self.droppedPackets += 1
+        let charged = seconds.isFinite && seconds > 0 ? seconds : Self.unmeasuredPacketSeconds
+        self.droppedSecondsSinceAccepted += charged
+        // Summed packet durations carry rounding error; a nanosecond tolerance keeps the bound exact.
+        if !self.escalated, self.droppedSecondsSinceAccepted >= Self.escalationSeconds - 1e-9 {
+            self.escalated = true
+            return .escalate
+        }
+        guard !self.reported else { return .dropped }
+        self.reported = true
+        return .reportCoverageGap
+    }
+
+    mutating func accept() { self.droppedSecondsSinceAccepted = 0 }
+
+    static func seconds(frames: Int, sampleRate: Double) -> Double {
+        guard frames > 0, sampleRate.isFinite, sampleRate > 0 else { return Self.unmeasuredPacketSeconds }
+        return Double(frames) / sampleRate
+    }
+
+    static func seconds(of sample: CMSampleBuffer) -> Double {
+        guard let description = CMSampleBufferGetFormatDescription(sample),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee
+        else { return Self.unmeasuredPacketSeconds }
+        return Self.seconds(frames: CMSampleBufferGetNumSamples(sample), sampleRate: asbd.mSampleRate)
+    }
+}
+
 /// Finalizes one pending packet using the next measured acquisition anchor. Callback arrival
 /// time is never an anchor. A real source gap closes the previous interval without filling it.
+/// A rejected packet ends the timeline: its pending predecessor has no measured end and is
+/// retired with it, and the next accepted packet starts a new epoch after an explicit gap.
 final nonisolated class MeetingCaptureSourceClock: @unchecked Sendable {
     private struct Pending {
         let sample: CMSampleBuffer
@@ -439,73 +482,97 @@ final nonisolated class MeetingCaptureSourceClock: @unchecked Sendable {
     private var generation: UInt64?
     private var epoch: UInt64 = 0
     private var format: MeetingPCMFormatContract?
+    private var restartPending = false
 
     init(context: MeetingRecordingClockContext) { self.context = context }
+
+    /// Retires the pending packet and starts a new epoch at the next accepted packet.
+    func restartTimeline() { self.lock.withLock { self.restartLocked() } }
+
+    private func restartLocked() {
+        self.pending = nil
+        self.restartPending = true
+    }
 
     func offer(_ input: CMSampleBuffer, producerGeneration: UInt64,
                sourceClock: CMClockOrTimebase? = nil, acquisitionStart: CMTime? = nil,
                sourceFrameStart: Int64? = nil) throws -> [CMSampleBuffer] {
         try self.lock.withLock {
-            let sample = try MeetingRecordingClockContext.ownedCopy(input)
-            guard let description = CMSampleBufferGetFormatDescription(sample),
-                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else {
-                throw MeetingRecordingClock.Failure.invalidPacket
+            do {
+                return try self.offerLocked(input, producerGeneration: producerGeneration, sourceClock: sourceClock,
+                                            acquisitionStart: acquisitionStart, sourceFrameStart: sourceFrameStart)
+            } catch let failure as MeetingRecordingClock.Failure where failure == .retiredProducer {
+                // A late callback of a replaced producer says nothing about the current timeline.
+                throw failure
+            } catch {
+                self.restartLocked()
+                throw error
             }
-            if let generation, producerGeneration < generation { throw MeetingRecordingClock.Failure.retiredProducer }
-            let frames = CMSampleBufferGetNumSamples(sample), rate = asbd.mSampleRate
-            let nativeStart = CMSampleBufferGetPresentationTimeStamp(sample)
-            let nativeEnd = nativeStart + CMTime(seconds: Double(frames) / rate, preferredTimescale: 1_000_000_000)
-            let hostStart = acquisitionStart ?? sourceClock.map {
-                CMSyncConvertTime(nativeStart, from: $0, to: CMClockGetHostTimeClock())
-            } ?? nativeStart
-            var hostEnd = sourceClock.map {
-                CMSyncConvertTime(nativeEnd, from: $0, to: CMClockGetHostTimeClock())
-            } ?? (hostStart + CMTime(seconds: Double(frames) / rate, preferredTimescale: 1_000_000_000))
-            guard hostStart.isNumeric, hostEnd.isNumeric, hostStart >= self.context.origin, hostEnd > hostStart else {
-                throw MeetingRecordingClock.Failure.unprovenClock
-            }
-            let signalFormat = try MeetingPCMFormatContract(formatDescription: description)
-            let formatChanged = self.format.map { $0 != signalFormat } ?? false
-            let changed = self.generation.map { $0 != producerGeneration } ?? true
-            var continuous = self.pending != nil && !changed && !formatChanged
-            if let prior = self.pending {
-                if let a = prior.sourceFrameStart, let b = sourceFrameStart {
-                    continuous = continuous && b == a + Int64(prior.frames)
-                } else {
-                    continuous = continuous && abs((nativeStart - prior.nativeEnd).seconds) <= 1.0 / rate + 1e-9
-                }
-                guard hostStart > prior.hostStart else { throw MeetingRecordingClock.Failure.unprovenClock }
-                if continuous {
-                    let measured = (hostStart - prior.hostStart).seconds
-                    let nominal = Double(prior.frames) / prior.rate
-                    // The host anchors are represented at nanosecond scale. Apply their two
-                    // rounding units to the interval, rather than as a rate-dependent ratio.
-                    guard measured.isFinite, measured >= nominal * 0.98 - 2e-9,
-                          measured <= nominal * 1.02 + 2e-9 else {
-                        throw MeetingRecordingClock.Failure.unprovenClock
-                    }
-                    if sourceClock == nil {
-                        // Only the finite unpaired tail needs projection. Its rate comes from
-                        // adjacent acquisition anchors, never accumulated nominal sample time.
-                        hostEnd = hostStart + CMTime(seconds: measured / Double(prior.frames) * Double(frames),
-                                                    preferredTimescale: 1_000_000_000)
-                    }
-                }
-            }
-            var output: [CMSampleBuffer] = []
-            if let prior = self.pending {
-                let end = continuous ? hostStart : min(prior.projectedHostEnd, hostStart)
-                let mapping = try self.context.mapping(frameCount: prior.frames, start: prior.hostStart,
-                    end: end, discontinuityBefore: prior.discontinuity)
-                output.append(try self.context.timedCopy(prior.sample, mapping: mapping, producerEpoch: prior.epoch))
-            }
-            if changed || formatChanged { self.epoch = self.context.reserveEpoch() }
-            self.generation = producerGeneration; self.format = signalFormat
-            self.pending = Pending(sample: sample, nativeStart: nativeStart, nativeEnd: nativeEnd,
-                hostStart: hostStart, projectedHostEnd: hostEnd, rate: rate, frames: frames,
-                sourceFrameStart: sourceFrameStart, epoch: self.epoch, discontinuity: !continuous)
-            return output
         }
+    }
+
+    private func offerLocked(_ input: CMSampleBuffer, producerGeneration: UInt64,
+                             sourceClock: CMClockOrTimebase?, acquisitionStart: CMTime?,
+                             sourceFrameStart: Int64?) throws -> [CMSampleBuffer] {
+        let sample = try MeetingRecordingClockContext.ownedCopy(input)
+        guard let description = CMSampleBufferGetFormatDescription(sample),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else {
+            throw MeetingRecordingClock.Failure.invalidPacket
+        }
+        if let generation, producerGeneration < generation { throw MeetingRecordingClock.Failure.retiredProducer }
+        let frames = CMSampleBufferGetNumSamples(sample), rate = asbd.mSampleRate
+        let nativeStart = CMSampleBufferGetPresentationTimeStamp(sample)
+        let nativeEnd = nativeStart + CMTime(seconds: Double(frames) / rate, preferredTimescale: 1_000_000_000)
+        let hostStart = acquisitionStart ?? sourceClock.map {
+            CMSyncConvertTime(nativeStart, from: $0, to: CMClockGetHostTimeClock())
+        } ?? nativeStart
+        var hostEnd = sourceClock.map {
+            CMSyncConvertTime(nativeEnd, from: $0, to: CMClockGetHostTimeClock())
+        } ?? (hostStart + CMTime(seconds: Double(frames) / rate, preferredTimescale: 1_000_000_000))
+        guard hostStart.isNumeric, hostEnd.isNumeric, hostStart >= self.context.origin, hostEnd > hostStart else {
+            throw MeetingRecordingClock.Failure.unprovenClock
+        }
+        let signalFormat = try MeetingPCMFormatContract(formatDescription: description)
+        let formatChanged = self.format.map { $0 != signalFormat } ?? false
+        let changed = self.restartPending || (self.generation.map { $0 != producerGeneration } ?? true)
+        var continuous = self.pending != nil && !changed && !formatChanged
+        if let prior = self.pending {
+            if let a = prior.sourceFrameStart, let b = sourceFrameStart {
+                continuous = continuous && b == a + Int64(prior.frames)
+            } else {
+                continuous = continuous && abs((nativeStart - prior.nativeEnd).seconds) <= 1.0 / rate + 1e-9
+            }
+            guard hostStart > prior.hostStart else { throw MeetingRecordingClock.Failure.unprovenClock }
+            if continuous {
+                let measured = (hostStart - prior.hostStart).seconds
+                let nominal = Double(prior.frames) / prior.rate
+                // The host anchors are represented at nanosecond scale. Apply their two
+                // rounding units to the interval, rather than as a rate-dependent ratio.
+                // Contiguous frames cannot prove an interval outside 2 percent of their duration:
+                // the prior packet keeps its own projected end and this one starts after a gap.
+                if !measured.isFinite || measured < nominal * 0.98 - 2e-9 || measured > nominal * 1.02 + 2e-9 {
+                    continuous = false
+                } else if sourceClock == nil {
+                    // Only the finite unpaired tail needs projection. Its rate comes from
+                    // adjacent acquisition anchors, never accumulated nominal sample time.
+                    hostEnd = hostStart + CMTime(seconds: measured / Double(prior.frames) * Double(frames),
+                                                preferredTimescale: 1_000_000_000)
+                }
+            }
+        }
+        var output: [CMSampleBuffer] = []
+        if let prior = self.pending {
+            let end = continuous ? hostStart : min(prior.projectedHostEnd, hostStart)
+            let mapping = try self.context.mapping(frameCount: prior.frames, start: prior.hostStart,
+                end: end, discontinuityBefore: prior.discontinuity)
+            output.append(try self.context.timedCopy(prior.sample, mapping: mapping, producerEpoch: prior.epoch))
+        }
+        if changed || formatChanged { self.epoch = self.context.reserveEpoch() }
+        self.generation = producerGeneration; self.format = signalFormat; self.restartPending = false
+        self.pending = Pending(sample: sample, nativeStart: nativeStart, nativeEnd: nativeEnd,
+            hostStart: hostStart, projectedHostEnd: hostEnd, rate: rate, frames: frames,
+            sourceFrameStart: sourceFrameStart, epoch: self.epoch, discontinuity: !continuous)
+        return output
     }
 
     func finish() throws -> [CMSampleBuffer] {

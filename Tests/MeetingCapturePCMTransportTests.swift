@@ -253,6 +253,27 @@ struct MeetingCapturePCMTransportTests {
         print("Desktop source callback: writer rejection defers live transcription once, Stop race and closed intake passed.")
     }
 
+    static func testDesktopUntimedPacketsCostOnlyTheirOwnAudio() async throws {
+        // One packet the measured clock cannot place used to defer live transcription for the rest of
+        // the recording. Now it is dropped and reported once; only two seconds of loss escalate.
+        let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil))
+        let writer = MeetingMacCaptureWriterProbe(rejectCall: 0)
+        let events = MeetingMacCaptureEventProbe()
+        let tee = MeetingMacCaptureTeeProbe(writer: writer, sourceClock: MeetingCaptureSourceClock(context: clock.source(UUID())),
+            event: { events.record($0) }, live: { _, _ in events.presented() })
+        // 4 800 frames at 48 kHz are 0.1 s; nineteen packets stay below the two-second bound.
+        for index in 0..<19 { tee.deliver(try nativeSample(frames: 4_800, startFrame: Int64(index) * 4_800)) }
+        try require(events.snapshot.0 == [.transcriptCoverageIncomplete] && !tee.hasDeferredLiveTranscription,
+            "transient timing loss is reported once and keeps live transcription")
+        try require(writer.calls == 0 && events.snapshot.1 == 0, "an unproven packet reaches neither the file nor live text")
+        tee.deliver(try nativeSample(frames: 4_800, startFrame: 19 * 4_800))
+        tee.deliver(try nativeSample(frames: 4_800, startFrame: 20 * 4_800))
+        try require(events.snapshot.0 == [.transcriptCoverageIncomplete, .liveTranscriptionDeferred],
+            "two seconds without an accepted packet defer live transcription once, and never stop the recording")
+        print("Desktop source callback: untimed packets are dropped, reported once and escalate only when sustained passed.")
+    }
+
     static func testDesktopDeferralKeepsSessionStopVisible() async throws {
         // A deferral after a refused writer enqueue used to set the same once-only flag as a
         // real session stop, so a later AVCaptureSession error was swallowed.
@@ -294,6 +315,7 @@ struct MeetingCapturePCMTransportTests {
         try await testCaptureStopBoundary()
         try await testDesktopWriterRejection()
         try await testDesktopDeferralKeepsSessionStopVisible()
+        try await testDesktopUntimedPacketsCostOnlyTheirOwnAudio()
         try await testCaptureBeforePreparation()
 
         let gate = MeetingPCMIntakeGate(maximumBytes: 16_000 * 4, maximumSeconds: 1)

@@ -2361,6 +2361,7 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
     private var emittedUnexpectedStop = false
     // Separate from the stop flag: a deferral must never hide a later real session stop.
     private var emittedLiveDeferral = false
+    private var timingLoss = MeetingCaptureTimingLoss() // stateLock owned
     private var notificationObservers: [NSObjectProtocol] = []
 
     init(
@@ -2464,8 +2465,25 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
                 for measured in try sourceClock.offer(sampleBuffer, producerGeneration: 1, sourceClock: nativeClock) {
                     self.deliverMeasuredSample(measured)
                 }
-            } catch { self.failTranscription(error) }
+                self.stateLock.withLock { self.timingLoss.accept() }
+            } catch { self.dropUntimedPacket(sampleBuffer, error: error) }
         } else { self.deliverMeasuredSample(sampleBuffer) }
+    }
+
+    /// The source clock retires the unproven packet and starts a new epoch at the next accepted
+    /// one. Only a sustained run without an accepted packet defers live transcription.
+    private func dropUntimedPacket(_ sampleBuffer: CMSampleBuffer, error: Error) {
+        let decision = self.stateLock.withLock { () -> MeetingCaptureTimingLoss.Decision? in
+            guard !self.stopping else { return nil }
+            return self.timingLoss.drop(seconds: MeetingCaptureTimingLoss.seconds(of: sampleBuffer))
+        }
+        switch decision {
+        case .reportCoverageGap:
+            self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.writer.trackID,
+                detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
+        case .escalate: self.failTranscription(error)
+        case .dropped, nil: break
+        }
     }
 
     private func deliverMeasuredSample(_ sampleBuffer: CMSampleBuffer) {
@@ -2628,6 +2646,8 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
     private let stateLock = NSLock()
     private let onSample: @Sendable (CMSampleBuffer) -> Void
     private let onTerminalStop: @Sendable (String) -> Void
+    private let onTimingLoss: @Sendable () -> Void
+    private var timingLoss = MeetingCaptureTimingLoss() // stateLock owned
     private var stopping = false
     private var fullyRetired = false
     private var emittedTerminalStop = false
@@ -2643,7 +2663,8 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
         privacyGate: MeetingMicrophonePrivacyGate? = nil,
         clockContext: MeetingRecordingClockContext? = nil,
         onSample: @escaping @Sendable (CMSampleBuffer) -> Void,
-        onTerminalStop: @escaping @Sendable (String) -> Void
+        onTerminalStop: @escaping @Sendable (String) -> Void,
+        onTimingLoss: @escaping @Sendable () -> Void = {}
     ) throws {
         let session = AVCaptureSession()
         let output = AVCaptureAudioDataOutput()
@@ -2676,6 +2697,7 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
         self.deviceName = microphone.displayName
         self.onSample = onSample
         self.onTerminalStop = onTerminalStop
+        self.onTimingLoss = onTimingLoss
         super.init()
         let resolvedMicrophone = try MeetingAVCaptureMicrophoneResolver.resolve(microphone)
         guard let captureDeviceID = resolvedMicrophone.avCaptureDeviceID,
@@ -2793,10 +2815,25 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
                     sourceClock: nativeClock) {
                     self.admitMicrophoneSample(measured)
                 }
+                self.stateLock.withLock { self.timingLoss.accept() }
             } catch {
-                self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
+                self.dropUntimedPacket(seconds: MeetingCaptureTimingLoss.seconds(of: sampleBuffer))
             }
         } else { self.admitMicrophoneSample(sampleBuffer) }
+    }
+
+    /// The source clock has already retired the unproven packet and starts a new epoch at the
+    /// next accepted one. Only a sustained run without an accepted packet stops this capture.
+    private func dropUntimedPacket(seconds: Double) {
+        let decision = self.stateLock.withLock { () -> MeetingCaptureTimingLoss.Decision? in
+            guard !self.stopping else { return nil }
+            return self.timingLoss.drop(seconds: seconds)
+        }
+        switch decision {
+        case .reportCoverageGap: self.onTimingLoss()
+        case .escalate: self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
+        case .dropped, nil: break
+        }
     }
 
     private func admitMicrophoneSample(_ sampleBuffer: CMSampleBuffer) {
@@ -2902,19 +2939,18 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
     private func attemptSupervisedRestart(reason: String) async {
         guard !(self.stateLock.withLock { self.stopping }) else { return }
         if let sourceClock = self.sourceClock {
-            let clockReady: Bool = await withCheckedContinuation { continuation in
+            let tailLost: Bool = await withCheckedContinuation { continuation in
                 self.sampleQueue.async {
+                    var lost = false
                     do {
                         for measured in try sourceClock.finish() { self.admitMicrophoneSample(measured) }
-                        self.producerGeneration &+= 1
-                        continuation.resume(returning: true)
-                    } catch { continuation.resume(returning: false) }
+                    } catch { lost = true }
+                    // The restarted producer starts a new epoch whether or not its predecessor's tail survived.
+                    self.producerGeneration &+= 1
+                    continuation.resume(returning: lost)
                 }
             }
-            guard clockReady else {
-                self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
-                return
-            }
+            if tailLost { self.dropUntimedPacket(seconds: 0) }
             guard !(self.stateLock.withLock { self.stopping }) else { return }
         }
         let restarted = await self.startRunningOnControlQueue()
@@ -5163,7 +5199,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 {
                     self.gate.offerTerminalEventPreCommit()
                 }
-            case .configurationChanged, .overload:
+            case .configurationChanged, .overload, .timingLoss:
                 break
             }
             return
@@ -5194,7 +5230,30 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.eventHandler(.interrupted(kind: .voiceProcessingOverload, trackID: nil, detail: "Voice-processing microphone reported an overload."))
         case .engineStopped:
             self.beginDowngradeTransition(reason: "The voice-processing microphone engine stopped unexpectedly.")
+        case .timingLoss:
+            self.reportMicrophoneTimingLoss()
         }
+    }
+
+    /// A retired candidate cannot mark the transcript of its successor incomplete.
+    private func handleAVCaptureTimingLoss(generation: UInt64, token: MeetingAVCaptureAttemptToken) {
+        let current = self.stateLock.withLock {
+            MeetingAVCaptureFailureAdmission.accepts(
+                currentGeneration: self.transitionGeneration,
+                eventGeneration: generation,
+                activeToken: self.avCaptureFailureToken,
+                eventToken: token,
+                stopRequested: self.stopRequested
+            )
+        }
+        guard current else { return }
+        self.reportMicrophoneTimingLoss()
+    }
+
+    /// A dropped microphone packet is an explicit gap in the recording, not a capture failure.
+    private func reportMicrophoneTimingLoss() {
+        self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.microphoneWriter.trackID,
+            detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
     }
 
     private func handleAVCaptureFailureSignal(
@@ -5349,6 +5408,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                         generation: generation,
                         token: failureToken
                     )
+                },
+                onTimingLoss: { [weak self] in
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
                 }
             )
         } catch {
@@ -5696,6 +5758,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                             generation: generation,
                             token: failureToken
                         )
+                    },
+                    onTimingLoss: { [weak self] in
+                        self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
                     }
                 )
             } catch {
@@ -6550,6 +6615,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                         generation: generation,
                         token: token
                     )
+                },
+                onTimingLoss: { [weak self] in
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: token)
                 }
             )
         } catch {

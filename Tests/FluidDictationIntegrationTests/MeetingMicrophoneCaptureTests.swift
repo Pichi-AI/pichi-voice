@@ -1079,9 +1079,9 @@ extension MeetingMicrophoneCaptureTests {
         await fixture.tap.stopPrivacyDelivery()
     }
 
-    func testNativeMasterTapRejectsUnprovenClockOnceAndJoinsWithoutPublishingLaterPCM() async throws {
-        let failure = MasterClockFailureCounter()
-        let fixture = try self.masterTapFixture(onFailure: failure.record)
+    func testNativeMasterTapDropsAnUnprovenStampAndPublishesLaterPCMAfterAGap() async throws {
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
         let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
         fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 0, atRate: 48_000))
         for index in 0..<5 {
@@ -1091,14 +1091,16 @@ extension MeetingMicrophoneCaptureTests {
         await fixture.tap.drainClockHandoff()
         await fixture.tap.finishClockInput()
         await fixture.tap.stopPrivacyDelivery()
-        XCTAssertEqual(failure.count, 1)
-        XCTAssertEqual(fixture.sink.frames, 0)
+        XCTAssertEqual(failure.count, 0, "One unproven stamp must not stop the microphone")
+        XCTAssertEqual(loss.count, 1, "The lost packet is reported once")
+        XCTAssertEqual(fixture.sink.frames, 24_000, "Later valid PCM keeps its measured time")
+        XCTAssertEqual(fixture.sink.discontinuities, 1)
         XCTAssertEqual(fixture.stats.snapshot().conversionFailures, 1)
     }
 
-    func testNativeMasterTapBackwardsAcquisitionRetiresPendingPCMAndReportsOnlyOnce() async throws {
-        let failure = MasterClockFailureCounter()
-        let fixture = try self.masterTapFixture(onFailure: failure.record)
+    func testNativeMasterTapBackwardsAcquisitionRetiresPendingPCMAndContinuesInANewEpoch() async throws {
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
         let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
         fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000.1), sampleTime: 0, atRate: 48_000))
         await fixture.tap.drainClockHandoff()
@@ -1108,9 +1110,97 @@ extension MeetingMicrophoneCaptureTests {
         await fixture.tap.drainClockHandoff()
         await fixture.tap.finishClockInput()
         await fixture.tap.stopPrivacyDelivery()
-        XCTAssertEqual(failure.count, 1)
-        XCTAssertEqual(fixture.sink.frames, 0, "Unproved pending acquisition cannot be rescued by later valid input")
+        XCTAssertEqual(failure.count, 0)
+        XCTAssertEqual(loss.count, 1)
+        XCTAssertEqual(fixture.sink.frames, 4_800, "Unproved pending acquisition is not rescued; the next valid packet is published")
+        XCTAssertEqual(fixture.sink.firstHost, 1_000.2, accuracy: 1e-9)
         XCTAssertEqual(fixture.stats.snapshot().conversionFailures, 1)
+    }
+
+    func testNativeMasterTapSurvivesAFullHandoffAndResumesInANewEpoch() async throws {
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let hold = MasterSinkHold()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record,
+                                                beforeSample: hold.enter)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        var index = 0
+        func offerNext() {
+            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.1),
+                sampleTime: Int64(index) * 4_800, atRate: 48_000))
+            index += 1
+        }
+        offerNext(); offerNext()
+        XCTAssertTrue(hold.waitUntilHeld(), "The first emitted packet holds the bounded handoff queue")
+        for _ in 0..<12 { offerNext() }
+        hold.release()
+        await fixture.tap.drainClockHandoff()
+        for _ in 0..<3 {
+            offerNext()
+            await fixture.tap.drainClockHandoff()
+        }
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        let dropped = fixture.stats.snapshot().conversionFailures
+        XCTAssertGreaterThanOrEqual(dropped, 4, "At most eight packets fit the handoff while it is held")
+        XCTAssertEqual(failure.count, 0, "A momentarily full handoff must not stop the microphone")
+        XCTAssertEqual(loss.count, 1)
+        XCTAssertEqual(fixture.sink.frames, (index - dropped) * 4_800, "Every admitted packet is published, none twice")
+        XCTAssertEqual(fixture.sink.producerEpochs.count, 2, "Audio after the dropped packets starts a new epoch")
+        XCTAssertEqual(fixture.sink.discontinuities, 2)
+        XCTAssertTrue(fixture.sink.observedGap, "The dropped interval stays an explicit gap")
+    }
+
+    func testNativeMasterTapDropsANonFiniteBlockAndKeepsCapturing() async throws {
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        let poisoned = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        try XCTUnwrap(poisoned.floatChannelData)[0][100] = .nan
+        for index in 0..<5 {
+            fixture.tap.handle(buffer: index == 2 ? poisoned : raw,
+                time: AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.1),
+                    sampleTime: Int64(index) * 4_800, atRate: 48_000))
+            await fixture.tap.drainClockHandoff()
+        }
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        XCTAssertEqual(failure.count, 0)
+        XCTAssertEqual(loss.count, 1)
+        XCTAssertEqual(fixture.sink.frames, 19_200)
+        XCTAssertTrue(fixture.sink.samplesValid)
+        XCTAssertEqual(fixture.sink.producerEpochs.count, 2)
+    }
+
+    func testNativeMasterTapEscalatesOnlyAfterTwoSecondsWithoutAnAcceptedPacket() async throws {
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        for index in 0..<19 { fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: Int64(index) * 4_800, atRate: 48_000)) }
+        XCTAssertEqual(failure.count, 0, "1.9 seconds of unproven input stay a per-packet loss")
+        fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 19 * 4_800, atRate: 48_000))
+        XCTAssertEqual(failure.count, 1, "A sustained run without any accepted packet escalates as before")
+        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000), sampleTime: 20 * 4_800, atRate: 48_000))
+        await fixture.tap.drainClockHandoff()
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        XCTAssertEqual(failure.count, 1)
+        XCTAssertEqual(loss.count, 1)
+        XCTAssertEqual(fixture.sink.frames, 0, "After escalation the failed producer publishes nothing")
+    }
+
+    private final nonisolated class MasterSinkHold: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held = false
+        private let entered = DispatchSemaphore(value: 0)
+        private let released = DispatchSemaphore(value: 0)
+        func enter() {
+            let first = self.lock.withLock { () -> Bool in defer { self.held = true }; return !self.held }
+            guard first else { return }
+            self.entered.signal()
+            _ = self.released.wait(timeout: .now() + 10)
+        }
+        func waitUntilHeld() -> Bool { self.entered.wait(timeout: .now() + 10) == .success }
+        func release() { self.released.signal() }
     }
 
     private final nonisolated class MasterClockFailureCounter: @unchecked Sendable {
@@ -1125,7 +1215,9 @@ extension MeetingMicrophoneCaptureTests {
         let stats: MeetingMicrophoneCaptureStats
         let sink: MasterTapSink
     }
-    private func masterTapFixture(onFailure: @escaping @Sendable () -> Void = {}) throws -> MasterTapFixture {
+    private func masterTapFixture(onFailure: @escaping @Sendable () -> Void = {},
+                                  onTimingLoss: @escaping @Sendable () -> Void = {},
+                                  beforeSample: @escaping @Sendable () -> Void = {}) throws -> MasterTapFixture {
         var timebase = mach_timebase_info_data_t(); mach_timebase_info(&timebase)
         let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: Self.privacyHostTime(999),
             machTimebaseNumerator: timebase.numer, machTimebaseDenominator: timebase.denom, firstPresentationTime: nil))
@@ -1133,7 +1225,7 @@ extension MeetingMicrophoneCaptureTests {
         let sink = MasterTapSink(context: context), stats = MeetingMicrophoneCaptureStats()
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false))
         let tap = MeetingMicrophoneTapState(statsBox: stats, canonicalFormat: format, clockContext: context,
-            onClockFailure: onFailure, onSample: sink.receive)
+            onClockFailure: onFailure, onTimingLoss: onTimingLoss, onSample: { beforeSample(); sink.receive($0) })
         return MasterTapFixture(tap: tap, stats: stats, sink: sink)
     }
     private func masterRawPCM(rate: Double, frames: AVAudioFrameCount, channels: AVAudioChannelCount,

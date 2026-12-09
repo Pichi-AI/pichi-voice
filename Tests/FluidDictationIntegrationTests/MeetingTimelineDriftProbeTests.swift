@@ -463,9 +463,73 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
         let source = MeetingCaptureSourceClock(context: clock.source(UUID()))
         _ = try source.offer(sample(at: 0), producerGeneration: 1,
             acquisitionStart: CMTime(seconds: 100, preferredTimescale: 1_000), sourceFrameStart: 0)
-        XCTAssertThrowsError(try source.offer(sample(at: 0.01), producerGeneration: 1,
-            acquisitionStart: CMTime(seconds: 105, preferredTimescale: 1_000), sourceFrameStart: 160),
-            "Ten milliseconds of PCM cannot authorize five seconds of speech or silence evidence")
+        // Ten milliseconds of PCM cannot authorize five seconds of speech or silence evidence. The
+        // packet keeps its own duration and the next one starts a new segment after an explicit gap.
+        let closed = try XCTUnwrap(source.offer(sample(at: 0.01), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 105, preferredTimescale: 1_000), sourceFrameStart: 160).first)
+        let closedSpan = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: closed)?.mapping.spans.last)
+        XCTAssertEqual(closedSpan.hostEnd.seconds, 100.01, accuracy: 1e-9)
+        let next = try XCTUnwrap(source.finish().first)
+        let nextSpan = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: next)?.mapping.spans.first)
+        XCTAssertEqual(nextSpan.hostStart.seconds, 105, accuracy: 1e-9)
+        XCTAssertTrue(nextSpan.discontinuityBefore)
+    }
+
+    func testThreePercentIntervalDeviationStartsADiscontinuityInsteadOfFailing() throws {
+        let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        let source = MeetingCaptureSourceClock(context: clock.source(UUID()))
+        _ = try source.offer(sample(at: 0), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100, preferredTimescale: 1_000_000_000), sourceFrameStart: 0)
+        let first = try XCTUnwrap(source.offer(sample(at: 0.01), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100.0103, preferredTimescale: 1_000_000_000), sourceFrameStart: 160).first)
+        let firstSpan = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: first)?.mapping.spans.last)
+        XCTAssertEqual(firstSpan.hostEnd.seconds, 100.01, accuracy: 1e-9, "The prior packet keeps its nominal end")
+        let second = try XCTUnwrap(source.finish().first)
+        let secondMetadata = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: second))
+        XCTAssertEqual(secondMetadata.mapping.spans.first?.hostStart.seconds ?? 0, 100.0103, accuracy: 1e-9)
+        XCTAssertEqual(secondMetadata.mapping.spans.first?.discontinuityBefore, true)
+        XCTAssertEqual(secondMetadata.producerEpoch, try XCTUnwrap(MeetingCaptureClockMetadata.read(from: first)).producerEpoch,
+            "A measured gap is a discontinuity inside the same producer epoch")
+    }
+
+    func testRejectedPacketRetiresItsUnprovenPredecessorAndTheNextPacketStartsANewEpoch() throws {
+        let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        let source = MeetingCaptureSourceClock(context: clock.source(UUID()))
+        let proven = try source.offer(sample(at: 0), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100, preferredTimescale: 1_000_000_000), sourceFrameStart: 0)
+        XCTAssertTrue(proven.isEmpty)
+        let closed = try XCTUnwrap(source.offer(sample(at: 0.01), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100.01, preferredTimescale: 1_000_000_000), sourceFrameStart: 160).first)
+        XCTAssertThrowsError(try source.offer(sample(at: 0.02), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100.005, preferredTimescale: 1_000_000_000), sourceFrameStart: 320),
+            "Backwards acquisition time is still rejected")
+        let afterRejection = try source.offer(sample(at: 0.03), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 100.03, preferredTimescale: 1_000_000_000), sourceFrameStart: 480)
+        XCTAssertTrue(afterRejection.isEmpty, "The packet before the rejected one has no measured end and is retired")
+        let resumed = try XCTUnwrap(source.finish().first)
+        let resumedMetadata = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: resumed))
+        XCTAssertEqual(resumedMetadata.mapping.spans.first?.hostStart.seconds ?? 0, 100.03, accuracy: 1e-9)
+        XCTAssertEqual(resumedMetadata.mapping.spans.first?.discontinuityBefore, true)
+        XCTAssertNotEqual(resumedMetadata.producerEpoch, try XCTUnwrap(MeetingCaptureClockMetadata.read(from: closed)).producerEpoch)
+    }
+
+    func testTimingLossReportsOnceAndEscalatesOnlyAfterSustainedLoss() {
+        var loss = MeetingCaptureTimingLoss()
+        XCTAssertEqual(loss.drop(seconds: 0.1), .reportCoverageGap)
+        for _ in 0..<18 { XCTAssertEqual(loss.drop(seconds: 0.1), .dropped) }
+        loss.accept()
+        XCTAssertEqual(loss.drop(seconds: 0.1), .dropped, "The coverage gap is reported once per producer")
+        for _ in 0..<18 { XCTAssertEqual(loss.drop(seconds: 0.1), .dropped) }
+        XCTAssertEqual(loss.drop(seconds: 0.1), .escalate, "Two seconds without an accepted packet escalate")
+        XCTAssertEqual(loss.drop(seconds: 0.1), .dropped, "Escalation happens once")
+        var unmeasured = MeetingCaptureTimingLoss()
+        XCTAssertEqual(unmeasured.drop(seconds: .nan), .reportCoverageGap)
+        for _ in 0..<198 { XCTAssertEqual(unmeasured.drop(seconds: 0), .dropped) }
+        XCTAssertEqual(unmeasured.drop(seconds: 0), .escalate, "200 packets without a readable duration still escalate")
+        XCTAssertEqual(MeetingCaptureTimingLoss.seconds(frames: 4_800, sampleRate: 48_000), 0.1, accuracy: 1e-12)
+        XCTAssertEqual(MeetingCaptureTimingLoss.seconds(frames: 4_800, sampleRate: .nan), MeetingCaptureTimingLoss.unmeasuredPacketSeconds)
     }
 
     func testNinetyMinuteIndependentSourcesMapOneHostAxisWithoutFalseBoundariesOrUnboundedHistory() throws {
