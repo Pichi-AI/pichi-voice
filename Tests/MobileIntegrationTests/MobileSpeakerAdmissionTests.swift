@@ -127,6 +127,40 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         return batch
     }
 
+    func testLaterAmbiguousVoiceRevokesEarlierOwnerAbsentFromCurrentWindow() throws {
+        let state = OwnerWindowEvidence(), track = UUID(), attempt = UUID()
+        let first = try self.ownerBatch(current: [profile(track: track, epoch: 0, angle: 0.4)],
+            attempt: attempt, state: state)
+        let owner = try XCTUnwrap(first.speakers.first)
+        XCTAssertTrue(owner.isLocalUser)
+        XCTAssertEqual(owner.displayName, "Speaker 1", "The owner marker must never replace the stable raw alias")
+        let ambiguous = try self.ownerBatch(current: [profile(track: track, epoch: 1, angle: -0.4)],
+            attempt: attempt, state: state)
+        XCTAssertEqual(ambiguous.speakers.count, 2)
+        XCTAssertTrue(ambiguous.speakers.allSatisfy { !$0.isLocalUser })
+        XCTAssertEqual(ambiguous.speakers.first(where: { $0.id == owner.id })?.displayName, "Speaker 2",
+            "An initially confirmed owner had no published number; demotion must preserve the other speaker's number 1")
+        XCTAssertTrue(state.speakers.allSatisfy { !$0.isLocalUser }, "Revocation must survive merging into the attempt's speakers")
+        XCTAssertEqual(Set(state.speakers.map(\.displayName)), ["Speaker 1", "Speaker 2"])
+    }
+
+    func testLaterEvidencePromotesExistingOwnerAndPreservesStableIdentity() throws {
+        let state = OwnerWindowEvidence(), track = UUID(), attempt = UUID()
+        let initial = try self.ownerBatch(current: [profile(track: track, epoch: 0),
+            profile(track: track, epoch: 0, slot: 1, angle: 0.3)], attempt: attempt, state: state)
+        XCTAssertTrue(initial.speakers.allSatisfy { !$0.isLocalUser })
+        let firstID = try XCTUnwrap(initial.segments.first?.speakerID)
+        let resolved = try self.ownerBatch(current: [profile(track: track, epoch: 1, angle: 0.8)],
+            attempt: attempt, state: state)
+        XCTAssertEqual(resolved.speakers.filter(\.isLocalUser).map(\.id), [firstID],
+            "Global owner evidence can promote a prior speaker absent from this window")
+        let returned = try self.ownerBatch(current: [profile(track: track, epoch: 2)],
+            attempt: attempt, state: state)
+        XCTAssertEqual(returned.segments.first?.speakerID, firstID)
+        XCTAssertEqual(state.speakers.filter(\.isLocalUser).map(\.id), [firstID])
+        XCTAssertEqual(state.speakers.first(where: { $0.id == firstID })?.displayName, "Speaker 1")
+    }
+
     @MainActor
     func testConfirmedOwnerAndOtherNumberSurviveStopAndFreshStoreReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("OwnerStop-\(UUID())")
