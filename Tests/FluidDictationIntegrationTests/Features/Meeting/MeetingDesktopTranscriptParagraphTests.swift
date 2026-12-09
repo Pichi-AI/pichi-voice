@@ -50,6 +50,79 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(interval.end, source.transcriptSegments[3].end)
     }
 
+    func testPagesBoundControlsAndSelectableTextWithoutLosingGraphemes() async throws {
+        typealias Document = MeetingResultTranscriptProjection.Document
+        let source = self.session()
+        let projection = try await self.projection(source)
+        let original = try XCTUnwrap(projection.rows(matching: .init(source), includeEchoes: false).first)
+        let texts = Array(repeating: "Короткая реплика", count: Document.maximumRowsPerPage + 1)
+            + [String(repeating: "👩🏽‍💻", count: Document.maximumCharactersPerPage + 2),
+               String(repeating: "слово  ", count: Document.maximumCharactersPerPage / 3)]
+        let rows = texts.map { text in
+            var member = original.paragraph.firstSegment
+            member.id = UUID()
+            member.text = text
+            return MeetingResultTranscriptProjection.Row(paragraph: .init(segments: [member]),
+                                                         presentation: original.presentation)
+        }
+        let document = Document(rows)
+        XCTAssertEqual(document.pages.first?.count, Document.maximumRowsPerPage)
+        for page in document.pages {
+            XCTAssertFalse(page.isEmpty)
+            XCTAssertLessThanOrEqual(page.count, Document.maximumRowsPerPage)
+            XCTAssertLessThanOrEqual(page.reduce(0) { $0 + $1.text.count }, Document.maximumCharactersPerPage)
+            XCTAssertEqual(Set(page.map(\.id)).count, page.count)
+        }
+        let entries = document.pages.flatMap { $0 }
+        XCTAssertEqual(entries.map(\.rowIndex), entries.map(\.rowIndex).sorted())
+        for (index, row) in rows.enumerated() {
+            let pieces = entries.filter { $0.rowIndex == index }
+            XCTAssertTrue(pieces.allSatisfy { $0.id == row.id })
+            XCTAssertEqual(pieces.map(\.text).joined(), row.paragraph.text)
+        }
+    }
+
+    @MainActor
+    func testLongHistoryPageContinuesOriginalCorrectionAndPlaybackTurn() async throws {
+        var source = self.session()
+        let prototype = source.transcriptSegments[0]
+        source.transcriptSegments = (0..<1800).map { index in
+            var word = prototype
+            word.id = UUID()
+            word.text = "слово\(index)"
+            word.start = .init(value: Int64(index), timescale: 10)
+            word.end = .init(value: Int64(index + 1), timescale: 10)
+            word.nativeUnitID = "fixture-\(index)"
+            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
+            return word
+        }
+        let members = source.transcriptSegments
+        source.transcriptSegments.reverse()
+        guard case let .result(saved) = MeetingTranscriptionCanvasState.history(source) else {
+            return XCTFail("The completed long fixture should open its history result")
+        }
+        let loading = try XCTUnwrap(MeetingStoredTranscriptRows(session: saved))
+        XCTAssertTrue(loading.hasMore)
+        XCTAssertEqual(loading.segments.map(\.id),
+                       members.prefix(MeetingResultTranscriptProjection.Document.maximumRowsPerPage).map(\.id))
+
+        let projection = try await self.projection(saved)
+        let document = try XCTUnwrap(projection.document(matching: .init(saved), includeEchoes: false))
+        XCTAssertEqual(document.rows.count, 1)
+        XCTAssertGreaterThan(document.pages.count, 1)
+        let lastPage = try XCTUnwrap(document.pages.last?.last)
+        let turn = document.rows[lastPage.rowIndex]
+        XCTAssertEqual(document.pages.flatMap { $0 }.map(\.text).joined(), turn.paragraph.text)
+        XCTAssertEqual(turn.memberIDs, members.map(\.id))
+        let selection = MeetingTranscriptMemberSelection(paragraph: turn.paragraph, purpose: .editText)
+        let last = try XCTUnwrap(members.last)
+        XCTAssertEqual(selection.member(id: last.id)?.revision, last.revision)
+        let audio = try MeetingSegmentPlaybackPlan.segmentRange(in: saved, segmentIDs: turn.memberIDs)
+        XCTAssertEqual(audio.start, members.first?.start)
+        XCTAssertEqual(audio.end, last.end)
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: saved).contains(turn.paragraph.text))
+    }
+
     func testRetiredSessionOrEditedSourceCannotRenderCachedRows() async throws {
         let source = self.session(), projection = try await self.projection(source)
         var changed = source
