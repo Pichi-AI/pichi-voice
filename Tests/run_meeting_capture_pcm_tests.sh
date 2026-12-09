@@ -36,12 +36,13 @@ root.joinpath('Contracts.swift').write_text('import Foundation\nimport CoreMedia
     + 'struct MeetingBackendSpeakerActivity: Sendable {}\n'
     + 'final class MeetingMemoryAudioArchive: @unchecked Sendable { private let lock = NSLock(); private var count = 0; var totalSampleCount: Int { lock.withLock { count } }; func append(_ samples: UnsafeBufferPointer<Float>) throws { lock.withLock { count += samples.count } }; func seal() throws {} }\n')
 source = pathlib.Path('Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift').read_text()
+clock = pathlib.Path('Sources/Fluid/Services/Meeting/LiveTranscription/MeetingRecordingClock.swift').read_text()
 # The in-room callback and the PCM transport name the shared capture-clock contracts (120). Compile the actual
 # value contracts and clock owners; the in-room fixture never starts a native session, so no clock is measured.
 import subprocess
 subprocess.run(['python3', 'Tests/Support/write_capture_clock_standalone_types.py', str(root / 'CaptureClockValues.swift'),
                 '--without-track-id'], check=True)
-root.joinpath('CaptureClock.swift').write_text('import CoreMedia\nimport Foundation\n' + '\n'.join(declaration(source, marker) for marker in (
+root.joinpath('CaptureClock.swift').write_text('import CoreMedia\nimport Foundation\n' + '\n'.join(declaration(clock, marker) for marker in (
     'final nonisolated class MeetingRecordingClock:', 'nonisolated struct MeetingRecordingClockContext:',
     'final nonisolated class MeetingCaptureSourceClock:')) + '\n')
 # Compile the complete production copier, without unrelated declarations appended later.

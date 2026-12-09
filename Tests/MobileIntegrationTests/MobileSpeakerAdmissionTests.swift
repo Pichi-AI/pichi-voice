@@ -87,129 +87,6 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         }
     }
 
-    func testInconsistentExcerptsCannotMintANamedParticipant() throws {
-        let track = UUID(), attempt = UUID()
-        let invalid = profile(track: track, epoch: 0, secondAngle: .pi / 2)
-        let epoch = invalid.token.analysisEpochID
-        let admission = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [], currentProfiles: [invalid], epoch: epoch)
-        XCTAssertEqual(admission.rejectedCurrentProfileCount, 1)
-        XCTAssertEqual(admission.selfInconsistentCurrentProfileCount, 1)
-        XCTAssertTrue(admission.retainedProfiles.isEmpty)
-        XCTAssertTrue(admission.identityTokens.isEmpty)
-        XCTAssertTrue(admission.links.isEmpty)
-        let activity = [MeetingBackendSpeakerActivity(token: invalid.token, start: 0, end: 12)]
-        let words = [ASRWordTiming(text: "Синтетическая", start: 0.2, end: 0.7),
-                     ASRWordTiming(text: "фраза.", start: 0.8, end: 1.4)]
-        func batch(tokens: Set<MeetingBackendSpeakerToken>) throws -> MeetingPCMTranscriptBatch {
-            let units = try MeetingParakeetNemotronBackend.pcmUnits(result: .init(text: "Синтетическая фраза."),
-                words: words, epoch: epoch, duration: 12, activity: activity, identityTokens: tokens)
-            return try MeetingTranscriptAssembler().assemblePCMWindow(attemptID: attempt, epoch: epoch,
-                offset: 0, duration: 12, units: units)
-        }
-        // Reproduces the old mismatch: the matcher rejects this profile, while accepting its
-        // mere existence as product evidence used to produce an extra named participant.
-        let old = try batch(tokens: [invalid.token])
-        XCTAssertEqual(old.speakers.count, 1)
-        let corrected = try batch(tokens: admission.identityTokens)
-        XCTAssertTrue(corrected.speakers.isEmpty)
-        XCTAssertTrue(corrected.segments.allSatisfy { $0.speakerID == nil && $0.attributionState == .unassigned })
-        XCTAssertEqual(corrected.segments.map(\.id), old.segments.map(\.id))
-        XCTAssertEqual(corrected.segments.map(\.text), old.segments.map(\.text))
-        XCTAssertEqual(corrected.segments.map(\.start), old.segments.map(\.start))
-        XCTAssertEqual(corrected.segments.map(\.end), old.segments.map(\.end))
-    }
-
-    func testMalformedAndDuplicateProfilesStayUnassigned() {
-        let track = UUID()
-        let p = profile(track: track, epoch: 0)
-        let invalid = [MeetingSpeakerVoiceProfile(token: p.token, embeddings: [[Float.nan], [0]]),
-                       MeetingSpeakerVoiceProfile(token: p.token, embeddings: [[Float](repeating: 0, count: 256), [Float](repeating: 0, count: 256)])]
-        for profiles in [invalid, [p, p]] {
-            let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [], currentProfiles: profiles, epoch: p.token.analysisEpochID)
-            XCTAssertEqual(a.rejectedCurrentProfileCount, 2)
-            XCTAssertTrue(a.identityTokens.isEmpty)
-            XCTAssertTrue(a.retainedProfiles.isEmpty)
-        }
-    }
-
-    func testReturningVoiceLinksAcrossSlotSwapWithoutChangingThresholds() {
-        let track = UUID()
-        let prior = profile(track: track, epoch: 0, slot: 0)
-        let current = profile(track: track, epoch: 1, slot: 1, angle: 0.05)
-        let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [prior], currentProfiles: [current], epoch: current.token.analysisEpochID)
-        XCTAssertEqual(a.links, [.init(token: current.token, canonicalToken: prior.token)])
-        XCTAssertEqual(a.identityTokens, [current.token])
-        XCTAssertEqual(a.rejectedCurrentProfileCount, 0)
-        XCTAssertTrue(a.diagnosticFields.contains("linkedProfiles=1"))
-        XCTAssertTrue(a.diagnosticFields.contains("newIdentities=0"))
-        XCTAssertTrue(a.diagnosticFields.contains("nearestDistanceBins=1,0,0,0"))
-        XCTAssertEqual(MeetingSpeakerVoiceMatcher.maximumDistance, 0.25)
-        XCTAssertEqual(MeetingSpeakerVoiceMatcher.ambiguityMargin, 0.10)
-    }
-
-    func testDifferentVoicesRemainSeparateAndDiagnosticDistanceIsCoarse() {
-        let track = UUID()
-        let prior = profile(track: track, epoch: 0)
-        let current = profile(track: track, epoch: 1, angle: .pi / 2)
-        let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [prior], currentProfiles: [current], epoch: current.token.analysisEpochID)
-        XCTAssertTrue(a.links.isEmpty)
-        XCTAssertEqual(a.identityTokens, [current.token])
-        XCTAssertTrue(a.diagnosticFields.contains("referenceComparisons=1"))
-        XCTAssertTrue(a.diagnosticFields.contains("thresholdFailedCandidates=1"))
-        XCTAssertTrue(a.diagnosticFields.contains("nearestDistanceBins=0,0,0,1"))
-    }
-
-    func testAmbiguousReturningVoiceAndSameEpochCollisionDoNotMerge() {
-        let track = UUID()
-        let first = profile(track: track, epoch: 0, slot: 0)
-        let other = profile(track: track, epoch: 0, slot: 1, angle: 0.4)
-        let between = profile(track: track, epoch: 1, angle: 0.2)
-        let ambiguous = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [first, other], currentProfiles: [between], epoch: between.token.analysisEpochID)
-        XCTAssertTrue(ambiguous.links.isEmpty)
-        XCTAssertTrue(ambiguous.diagnosticFields.contains("ambiguityRejectedObservations=1"))
-        let a = profile(track: track, epoch: 1, slot: 0, angle: 0.01)
-        let b = profile(track: track, epoch: 1, slot: 1, angle: 0.02)
-        let collision = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [first], currentProfiles: [a, b], epoch: a.token.analysisEpochID)
-        XCTAssertTrue(collision.links.isEmpty)
-        XCTAssertEqual(collision.identityTokens, [a.token, b.token])
-        XCTAssertTrue(collision.diagnosticFields.contains("sameEpochCollisions=2"))
-    }
-
-    func testCapacityRejectsANewIdentityButAllowsLinkToRetainedEvidence() {
-        let track = UUID()
-        let prior = (0..<MeetingSpeakerVoiceSamples.maximumProfiles).map { profile(track: track, epoch: $0) }
-        let returned = profile(track: track, epoch: 128, slot: 0, angle: 0.01)
-        let different = profile(track: track, epoch: 128, slot: 1, angle: .pi / 2)
-        let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: prior, currentProfiles: [returned, different], epoch: returned.token.analysisEpochID)
-        XCTAssertEqual(a.retainedProfiles.count, MeetingSpeakerVoiceSamples.maximumProfiles)
-        XCTAssertEqual(a.links, [.init(token: returned.token, canonicalToken: prior[0].token)])
-        XCTAssertEqual(a.identityTokens, [returned.token])
-        XCTAssertEqual(a.capacityExcludedCurrentProfileCount, 1)
-    }
-
-    func testDifferentTracksNeverLinkAndDiagnosticsExcludePrivateEvidence() {
-        let prior = profile(track: UUID(), epoch: 0)
-        let current = profile(track: UUID(), epoch: 1)
-        let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [prior], currentProfiles: [current], epoch: current.token.analysisEpochID)
-        XCTAssertTrue(a.links.isEmpty)
-        XCTAssertFalse(a.diagnosticFields.contains(prior.token.analysisEpochID.trackID.uuidString))
-        XCTAssertFalse(a.diagnosticFields.contains(current.token.analysisEpochID.trackID.uuidString))
-        XCTAssertFalse(a.diagnosticFields.contains("slot-"))
-        XCTAssertFalse(a.diagnosticFields.contains("embedding"))
-        XCTAssertFalse(a.diagnosticFields.contains("0.25"))
-        XCTAssertTrue(a.diagnosticFields.contains("referenceComparisons=0"))
-    }
-
-    func testMissingVoiceEvidenceStaysUnknownWithoutRetainingPCM() {
-        let a = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: [], currentProfiles: [], epoch: .init(trackID: UUID(), ordinal: 0))
-        XCTAssertTrue(a.retainedProfiles.isEmpty)
-        XCTAssertTrue(a.identityTokens.isEmpty)
-        XCTAssertTrue(a.links.isEmpty)
-        XCTAssertEqual(a.currentProfileCount, 0)
-        XCTAssertEqual(a.rejectedCurrentProfileCount, 0)
-        XCTAssertTrue(a.diagnosticFields.contains("newIdentities=0"))
-    }
-
     private func ownerSnapshot() -> MeetingOwnerVoiceProfileSnapshot {
         .init(metadata: .init(generation: UUID(), enrolledAt: Date(timeIntervalSince1970: 1)),
               encoderFingerprint: MeetingOwnerVoiceProfileStore.encoderFingerprint,
@@ -217,36 +94,41 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
                            [1, 0] + [Float](repeating: 0, count: 254)])
     }
 
-    /// Real matching, canonical assembly and attempt-local state; only the encoder's input
-    /// embeddings are synthetic. No runtime, capture or model behavior is reimplemented.
+    /// Attempt-local voice evidence carried between this fixture's synthetic windows. Production
+    /// attributes speakers once per attempt; these windows only feed the coordinator's checkpoints.
+    private final class OwnerWindowEvidence {
+        var profiles: [MeetingSpeakerVoiceProfile] = []
+        var speakers: [MeetingSessionSpeaker] = []
+    }
+
+    /// Real matching and canonical assembly; only the encoder's input embeddings are synthetic.
+    /// No runtime, capture or model behavior is reimplemented.
     private func ownerBatch(current: [MeetingSpeakerVoiceProfile], attempt: UUID,
-                            state: MeetingPCMIdentityState, speakerNameFormat: String = "Speaker %lld") throws -> MeetingPCMTranscriptBatch {
+                            state: OwnerWindowEvidence, speakerNameFormat: String = "Speaker %lld") throws -> MeetingPCMTranscriptBatch {
         let epoch = try XCTUnwrap(current.first).token.analysisEpochID
-        let prior = try state.begin(attemptID: attempt)
-        defer { state.end() }
-        let admission = MeetingSpeakerVoiceMatcher.pcmAdmission(priorProfiles: prior.profiles,
-            currentProfiles: current, epoch: epoch)
-        let allLinks = MeetingSpeakerVoiceMatcher.links(profiles: admission.retainedProfiles,
-            allowedTokens: Set(admission.retainedProfiles.map(\.token)))
+        let profiles = state.profiles + current
+        let allLinks = MeetingSpeakerVoiceMatcher.links(profiles: profiles,
+            allowedTokens: Set(profiles.map(\.token)))
         let owner = MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.ownerSnapshot(),
-            profiles: admission.retainedProfiles, identityLinks: allLinks)
+            profiles: profiles, identityLinks: allLinks)
         let units = current.enumerated().map { index, profile in
             MeetingFinalTextUnit(id: "owner-reconciliation:\(epoch):\(index)", trackID: epoch.trackID,
                 analysisEpochID: epoch, precision: .utterance, text: "Synthetic voice phrase",
                 analysisStart: Double(index * 6), analysisEnd: Double(index * 6 + 6),
-                speaker: admission.identityTokens.contains(profile.token) ? .assigned(profile.token) : .unassigned,
+                speaker: .assigned(profile.token),
                 analysisSpanIDs: [])
         }
         let batch = try MeetingTranscriptAssembler(speakerNameFormat: speakerNameFormat).assemblePCMWindow(attemptID: attempt,
             epoch: epoch, offset: Double(epoch.ordinal * 6), duration: Double(current.count * 6),
-            units: units, identityLinks: admission.links, priorSpeakers: prior.speakers,
+            units: units, identityLinks: allLinks.filter { $0.token.analysisEpochID == epoch }, priorSpeakers: state.speakers,
             confirmedLocalUserTokens: owner)
-        state.commit(profiles: admission.retainedProfiles, batch: batch)
+        state.profiles = profiles
+        state.speakers = batch.mergingSpeakers(into: state.speakers)
         return batch
     }
 
     func testLaterAmbiguousVoiceRevokesEarlierOwnerAbsentFromCurrentWindow() throws {
-        let state = MeetingPCMIdentityState(), track = UUID(), attempt = UUID()
+        let state = OwnerWindowEvidence(), track = UUID(), attempt = UUID()
         let first = try self.ownerBatch(current: [profile(track: track, epoch: 0, angle: 0.4)],
             attempt: attempt, state: state)
         let owner = try XCTUnwrap(first.speakers.first)
@@ -258,14 +140,12 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         XCTAssertTrue(ambiguous.speakers.allSatisfy { !$0.isLocalUser })
         XCTAssertEqual(ambiguous.speakers.first(where: { $0.id == owner.id })?.displayName, "Speaker 2",
             "An initially confirmed owner had no published number; demotion must preserve the other speaker's number 1")
-        let next = try state.begin(attemptID: attempt)
-        state.end()
-        XCTAssertTrue(next.speakers.allSatisfy { !$0.isLocalUser }, "Revocation must survive the runtime's next begin")
-        XCTAssertEqual(Set(next.speakers.map(\.displayName)), ["Speaker 1", "Speaker 2"])
+        XCTAssertTrue(state.speakers.allSatisfy { !$0.isLocalUser }, "Revocation must survive merging into the attempt's speakers")
+        XCTAssertEqual(Set(state.speakers.map(\.displayName)), ["Speaker 1", "Speaker 2"])
     }
 
     func testLaterEvidencePromotesExistingOwnerAndPreservesStableIdentity() throws {
-        let state = MeetingPCMIdentityState(), track = UUID(), attempt = UUID()
+        let state = OwnerWindowEvidence(), track = UUID(), attempt = UUID()
         let initial = try self.ownerBatch(current: [profile(track: track, epoch: 0),
             profile(track: track, epoch: 0, slot: 1, angle: 0.3)], attempt: attempt, state: state)
         XCTAssertTrue(initial.speakers.allSatisfy { !$0.isLocalUser })
@@ -277,13 +157,8 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         let returned = try self.ownerBatch(current: [profile(track: track, epoch: 2)],
             attempt: attempt, state: state)
         XCTAssertEqual(returned.segments.first?.speakerID, firstID)
-        let persistedState = try state.begin(attemptID: attempt)
-        state.end()
-        XCTAssertEqual(persistedState.speakers.filter(\.isLocalUser).map(\.id), [firstID])
-        XCTAssertEqual(persistedState.speakers.first(where: { $0.id == firstID })?.displayName, "Speaker 1")
-        let newAttempt = try state.begin(attemptID: UUID())
-        state.end()
-        XCTAssertTrue(newAttempt.speakers.isEmpty, "A new attempt cannot inherit another attempt's identity evidence")
+        XCTAssertEqual(state.speakers.filter(\.isLocalUser).map(\.id), [firstID])
+        XCTAssertEqual(state.speakers.first(where: { $0.id == firstID })?.displayName, "Speaker 1")
     }
 
     @MainActor
@@ -310,7 +185,7 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         configuration.audioStorageMode = .memoryOnly
         configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
         let session = try await coordinator.startRecording(configuration: configuration)
-        let attempt = UUID(), identity = MeetingPCMIdentityState()
+        let attempt = UUID(), identity = OwnerWindowEvidence()
         let anonymous = try self.ownerBatch(current: [profile(track: track.id, epoch: 0),
             profile(track: track.id, epoch: 0, slot: 1, angle: 0.3)], attempt: attempt, state: identity)
         XCTAssertTrue(anonymous.speakers.allSatisfy { !$0.isLocalUser })
@@ -385,7 +260,7 @@ final class MobileSpeakerAdmissionTests: XCTestCase {
         configuration.audioStorageMode = .memoryOnly
         configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
         let session = try await coordinator.startRecording(configuration: configuration)
-        let state = MeetingPCMIdentityState(), attempt = UUID()
+        let state = OwnerWindowEvidence(), attempt = UUID()
         var initial = try self.ownerBatch(current: [profile(track: track.id, epoch: 0),
             profile(track: track.id, epoch: 0, slot: 1, angle: 0.3)], attempt: attempt, state: state, speakerNameFormat: "Frozen %lld")
         let firstID = try XCTUnwrap(initial.segments.first?.speakerID)

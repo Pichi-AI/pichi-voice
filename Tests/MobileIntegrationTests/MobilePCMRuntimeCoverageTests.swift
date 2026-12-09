@@ -542,8 +542,6 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
         let fixture = try self.makeNativePCMPreviewFixture()
         defer { fixture.service.releaseExclusiveActivity(fixture.lease) }
         let track = UUID(); let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: 0)
-        let token = MeetingBackendSpeakerToken(analysisEpochID: epoch, label: "synthetic-prior")
-        let profile = MeetingSpeakerVoiceProfile(token: token, embeddings: [[1, 0], [1, 0]])
         let speaker = MeetingSessionSpeaker(id: UUID(), displayName: "Synthetic participant",
             diarizationClusterID: "synthetic-prior", trackKind: .microphone, isLocalUser: false, identityCandidates: [])
         let output = MeetingParakeetEpochOutput(epochID: epoch, text: " \n", words: [],
@@ -554,7 +552,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
         // throw staleGrant. Empty text must return before opening NN or voice.
         let result = try await fixture.runtime.attributePCMSpeech(samples: [Float](repeating: 0, count: 16_000),
             output: output, epoch: epoch, offset: 0, attemptID: UUID(), configuration: configuration,
-            priorProfiles: [profile], priorSpeakers: [speaker])
+            priorSpeakers: [speaker])
         XCTAssertTrue(result.segments.isEmpty)
         XCTAssertTrue(result.speakers.isEmpty, "An empty window cannot create or rewrite speakers")
         XCTAssertTrue(result.isComplete)
@@ -644,7 +642,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
         // live speaker phase threw staleGrant here; every live result must now be text only.
         let result = try await fixture.runtime.attributePCMSpeech(samples: [Float](repeating: 0.1, count: 16_000),
             output: output, epoch: epoch, offset: 0, attemptID: UUID(), configuration: configuration,
-            priorProfiles: [], priorSpeakers: [])
+            priorSpeakers: [])
         XCTAssertEqual(result.segments.map(\.text), ["Защищённый", "<PERSON>", "текст."])
         XCTAssertTrue(result.speakers.isEmpty)
         XCTAssertTrue(result.segments.allSatisfy { $0.speakerID == nil && $0.attributionState == .unassigned })

@@ -23,5 +23,7 @@ xcrun swiftc -swift-version 6 -parse-as-library \
     Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift "$task_test_dir/CaptureClockTypes.swift" \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift \
+    Sources/Fluid/Services/Meeting/LiveTranscription/MeetingRecordingClock.swift \
+    Sources/Fluid/Services/Meeting/LiveTranscription/MeetingPendingSpeech.swift \
     Tests/MeetingCaptureSpeechActivityTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests"

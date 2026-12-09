@@ -40,8 +40,9 @@ pure += re.search(r'    static let maximumDistance:[^\n]+', matcher).group(0) + 
 pure += re.search(r'    static let ambiguityMargin:[^\n]+', matcher).group(0) + '\n'
 pure += declaration(matcher, '    static func distance(') + declaration(matcher, '    static func validLinks(') + '}\n'
 pure += 'extension MeetingPCMRuntimeDiagnostics {\n'
-pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', source).group(0) + '\n'
-pure += declaration(source, '    static func ownerVerificationObserver(') + '}\n'
+diagnostics = Path('Sources/Fluid/Services/Meeting/Backend/MeetingPCMRuntimeDiagnostics.swift').read_text()
+pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', diagnostics).group(0) + '\n'
+pure += declaration(diagnostics, '    static func ownerVerificationObserver(') + '}\n'
 Path(sys.argv[1]).write_text(context + source[start:end] + '\n}\n' + voice[extension_start:] + pure)
 PY
 swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
