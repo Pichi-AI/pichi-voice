@@ -162,12 +162,16 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         var recordingStatus = 200
         var optionsStatus = 200
         var retryAfter: String?
+        var extraCookie: String?
+        var meCookie: String?
     }
     private static let state = State()
-    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil) {
+    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil,
+                          extraCookie: String? = nil, meCookie: String? = nil) {
         state.lock.lock(); defer { state.lock.unlock() }
         state.requests = []; state.loginStatus = status; state.loginBody = body; state.cookie = cookie; state.permission = permission
         state.offline = offline; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.optionsStatus = optionsStatus; state.retryAfter = retryAfter
+        state.extraCookie = extraCookie; state.meCookie = meCookie
     }
     static var requests: [URLRequest] { state.lock.lock(); defer { state.lock.unlock() }; return state.requests }
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -177,7 +181,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         Self.state.requests.append(request)
         let status = Self.state.loginStatus, loginBody = Self.state.loginBody, cookie = Self.state.cookie, permission = Self.state.permission
         let offline = Self.state.offline, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, optionsStatus = Self.state.optionsStatus
-        let retryAfter = Self.state.retryAfter
+        let retryAfter = Self.state.retryAfter, extraCookie = Self.state.extraCookie, meCookie = Self.state.meCookie
         Self.state.lock.unlock()
         if offline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
         var responseStatus = 200, headers = ["Content-Type": "application/json"], body = "{}"
@@ -194,6 +198,8 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         case "/api/auth/logout": headers["Set-Cookie"] = "auth_token=; Path=/; HttpOnly; Max-Age=0"
         default: break
         }
+        if request.url?.path == "/api/auth/me", let meCookie { headers["Set-Cookie"] = meCookie }
+        if let extraCookie { headers["Set-Cookie"] = headers["Set-Cookie"].map { $0 + ", " + extraCookie } ?? extraCookie }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: responseStatus, httpVersion: "HTTP/1.1", headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -242,6 +248,31 @@ extension AccountLegacySessionChecks {
         let foreign = try transport()
         do { _ = try await foreign.login(email: "synthetic@example.invalid", password: "synthetic-only", captchaToken: nil); fatalError("foreign cookie accepted") } catch { checks += 1 }
         await foreign.shutdown()
+        // A CDN or gateway cookie on every response is ignored, never stored and never sent.
+        LegacyHTTPFixtureProtocol.configure(cookie: "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure; Max-Age=3600",
+                                           extraCookie: "__edge=synthetic-edge; Path=/; HttpOnly; Secure")
+        let edge = try transport()
+        let edgeSnapshot = try await edge.login(email: "synthetic@example.invalid", password: "synthetic-only", captchaToken: nil)
+        expect(edgeSnapshot.contains(organizationID: "7", workspaceID: "9"), "unrelated cookie on account requests does not fail validation")
+        _ = try await edge.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
+        try await edge.refreshSession()
+        _ = try await edge.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
+        let edgeRequests = LegacyHTTPFixtureProtocol.requests
+        expect(edgeRequests.count == 8 && edgeRequests.dropFirst().allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "auth_token=synthetic-cookie" },
+               "only auth_token is sent after unrelated cookies on auth and ordinary responses")
+        let edgeOwner: any LegacyAccountTransporting = edge
+        expect(try await edgeOwner.sessionCookie()?.value == "synthetic-cookie", "unrelated cookie never replaces the session cookie")
+        try await edge.logout()
+        _ = try await edge.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
+        expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == nil, "logout with an unrelated cookie still clears auth_token")
+        await edge.shutdown()
+        // auth_token is still accepted only from the auth endpoints.
+        LegacyHTTPFixtureProtocol.configure(meCookie: "auth_token=injected; Path=/; HttpOnly; Secure")
+        let injected = try transport()
+        do { _ = try await injected.login(email: "synthetic@example.invalid", password: "synthetic-only", captchaToken: nil); fatalError("auth_token accepted outside auth endpoints") } catch {
+            expect(error as? AccountError == .invalidResponse, "auth_token on an ordinary response is rejected")
+        }
+        await injected.shutdown()
         LegacyHTTPFixtureProtocol.configure()
         return checks
     }

@@ -237,10 +237,12 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
         try Task.checkCancellation()
         guard sessionGeneration == generation else { throw AccountError.staleOperation }
         guard let raw = response.value(forHTTPHeaderField: "Set-Cookie") else { return }
+        // Only auth_token is owned here. Cookies a CDN or gateway adds are never stored or sent.
+        let values = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": raw], for: requestedURL).filter { $0.name == "auth_token" }
+        guard !values.isEmpty else { return }
         guard ["/api/auth/login", "/api/auth/refresh", "/api/auth/switch-organization", "/api/auth/logout"].contains(requestedURL.path) else {
             throw AccountError.invalidResponse
         }
-        let values = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": raw], for: requestedURL).filter { $0.name == "auth_token" }
         guard values.count == 1, let next = values.first,
               next.domain.lowercased() == configuration.apiBaseURL.host?.lowercased(), next.path == "/",
               next.isHTTPOnly, next.value.utf8.count <= 32_768,
