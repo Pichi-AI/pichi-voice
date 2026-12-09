@@ -416,6 +416,19 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
     }
 
     struct Document: Equatable, Sendable {
+        struct Navigation {
+            let index: Int
+            let previous: Int?
+            let next: Int?
+
+            init(requested: Int, pageCount: Int, isEditing: Bool) {
+                self.index = max(0, min(requested, pageCount - 1))
+                // Replacing the page destroys its editor. Keep the draft mounted until Save or Cancel.
+                self.previous = !isEditing && self.index > 0 ? self.index - 1 : nil
+                self.next = !isEditing && self.index + 1 < pageCount ? self.index + 1 : nil
+            }
+        }
+
         struct Entry: Identifiable, Equatable, Sendable {
             let rowIndex: Int
             let id: MeetingTranscriptSegmentID
@@ -667,7 +680,9 @@ struct MeetingResultCanvas: View {
         let readingInput = MeetingTranscriptExporter.ReadingInput(self.session)
         let reading = self.readingProjection?.document(matching: readingInput, includeEchoes: self.showsProbableEchoes)
         let pageCount = reading?.pages.count ?? 0
-        let pageIndex = min(self.transcriptPage, max(0, pageCount - 1))
+        let navigation = MeetingResultTranscriptProjection.Document.Navigation(
+            requested: self.transcriptPage, pageCount: pageCount, isEditing: self.pendingEditedSegment != nil)
+        let pageIndex = navigation.index
         let readableSpeakers = reading == nil ? [] : self.readingProjection?.readableSpeakers ?? []
         let activeSpeakers = readableSpeakers.filter { reading?.participantIDs.contains($0.id) == true }
         let scroller = ScrollView {
@@ -746,14 +761,18 @@ struct MeetingResultCanvas: View {
             if self.visibleDocumentSection == .transcript, pageCount > 1 {
                 Divider()
                 HStack(spacing: self.theme.metrics.spacing.lg) {
-                    Button(AppLocalization.text("Back")) { self.transcriptPage = pageIndex - 1 }
-                        .disabled(pageIndex == 0)
+                    Button(AppLocalization.text("Back")) {
+                        if let previous = navigation.previous { self.transcriptPage = previous }
+                    }
+                        .disabled(navigation.previous == nil)
                         .accessibilityIdentifier("meeting-transcript-page-back")
                     Text(verbatim: "\(pageIndex + 1) / \(pageCount)")
                         .font(self.theme.typography.codeCaption)
                         .accessibilityIdentifier("meeting-transcript-page-number")
-                    Button(AppLocalization.text("Next")) { self.transcriptPage = pageIndex + 1 }
-                        .disabled(pageIndex + 1 >= pageCount)
+                    Button(AppLocalization.text("Next")) {
+                        if let next = navigation.next { self.transcriptPage = next }
+                    }
+                        .disabled(navigation.next == nil)
                         .accessibilityIdentifier("meeting-transcript-page-next")
                 }
                 .padding(.vertical, self.theme.metrics.spacing.sm)
@@ -1051,6 +1070,7 @@ struct MeetingResultCanvas: View {
             if self.hasEchoSegments {
                 Divider()
                 Toggle("Show probable echo", isOn: self.$showsProbableEchoes)
+                    .disabled(self.pendingEditedSegment != nil)
             }
             if let onOpenIntegrations {
                 Divider()

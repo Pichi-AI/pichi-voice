@@ -50,6 +50,21 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(interval.end, source.transcriptSegments[3].end)
     }
 
+    func testTranscriptPageChangesRespectBoundsAndKeepAnActiveEditMounted() {
+        typealias Navigation = MeetingResultTranscriptProjection.Document.Navigation
+        let editing = Navigation(requested: 1, pageCount: 3, isEditing: true)
+        XCTAssertEqual(editing.index, 1)
+        XCTAssertNil(editing.previous)
+        XCTAssertNil(editing.next)
+        let ready = Navigation(requested: 1, pageCount: 3, isEditing: false)
+        XCTAssertEqual(ready.previous, 0)
+        XCTAssertEqual(ready.next, 2)
+        let shorter = Navigation(requested: 2, pageCount: 1, isEditing: false)
+        XCTAssertEqual(shorter.index, 0)
+        XCTAssertNil(shorter.previous)
+        XCTAssertNil(shorter.next)
+    }
+
     func testPagesBoundControlsAndSelectableTextWithoutLosingGraphemes() async throws {
         typealias Document = MeetingResultTranscriptProjection.Document
         let source = self.session()
