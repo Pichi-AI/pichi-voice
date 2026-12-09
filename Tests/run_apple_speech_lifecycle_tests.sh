@@ -12,6 +12,7 @@ import sys
 out = Path(sys.argv[1])
 root = Path('Sources/Fluid/Services')
 legacy = (root / 'AppleSpeechProvider.swift').read_text()
+operation = (root / 'AppleSpeechRecognitionOperation.swift').read_text()
 analyzer = (root / 'AppleSpeechAnalyzerProvider.swift').read_text()
 def method(text, signature):
     start = text.index(signature)
@@ -36,7 +37,7 @@ parts += ['''final class AppleSpeechProvider {
     var observedLocale: String { self.selectedSpeechLocale.identifier }
 ''', legacy_config, method(legacy, '    func transcribe('), method(legacy, '    private func updateRecognizerIfNeeded('),
 '''    private func createPCMBuffer(from samples: [Float]) -> AVAudioPCMBuffer? { AVAudioPCMBuffer() }
-}\n''', legacy[legacy.index('// MARK: - Legacy recognition ownership'):]]
+}\n''', operation[operation.index('// MARK: - Legacy recognition ownership'):]]
 parts += ['''final class AppleSpeechAnalyzerProvider {
     var isReady = true
     var analyzerFormat: AVAudioFormat? = AVAudioFormat()
@@ -85,6 +86,7 @@ PYTHON
         -module-cache-path "$task_test_dir/$task_case/ModuleCache" \
         "$task_test_dir/SDKStubs.swift" \
         Sources/Fluid/Services/AppleSpeechProvider.swift \
+        Sources/Fluid/Services/AppleSpeechRecognitionOperation.swift \
         Sources/Fluid/Services/AppleSpeechAnalyzerProvider.swift
     echo "Apple Speech actual-SDK type check passed ($task_case)."
 }
