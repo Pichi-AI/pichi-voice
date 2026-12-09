@@ -125,6 +125,17 @@ Changes to model, verification proof or cache formats require compatibility with
 
 A local Codex thread automation checks published stable and beta/prerelease macOS application releases daily and prepares a separate review branch/draft PR when needed. Read all GitHub release pages, excluding drafts, Windows builds and runtime/artifact releases. Keep checking the stable channel even when a newer beta exists. Compare semantic versions and ancestry, peel annotated tags to exact commits, and deduplicate both main and open PRs by SHA. Consolidate related releases only when the newest published target contains the others; never import unpublished main commits as a release update or roll back a newer integrated version. The automation requires the local execution host and repository access. It does not auto-merge or ship. The repository helper also supports manual checks independently of that app-local schedule.
 
+### Partial ports open until the next update
+
+The next update is a merge, so it brings back every parent hunk that a partial cherry-pick left out, without a conflict wherever Pichi did not touch the same lines. Each omission is listed here and settled in the update report of the batch that contains the parent commit.
+
+| Parent commit | Left out of the Pichi port | At the next update |
+| --- | --- | --- |
+| 87fbef8ba (#1382) | The `TerminalService` rewrite and `TerminalServiceTests.swift` | Keep Pichi's `TerminalCommandExecution` (process group, drained pipes, cancellation). Adapt or drop the parent's `testBackgroundedChildDoesNotHoldResult`; its other cases (pipe overflow, timeout, responsive main actor, stderr and exit code, launch failure) can run against Pichi's service. |
+| 435f79c74 (#1366) | `LocalAPIRouter` and `LocalAPIServer` hunks for the parent's Hummingbird server | Follows the Hummingbird decision in the next row. |
+| ff148610e (#1346) | Not ported: the local API migration to Hummingbird, bound to 127.0.0.1 and ::1, which 435f79c74 builds on | Owner decision. Pichi binds its `NWListener` to loopback through `listenerParameters()`, `start(configuration:)`, `listenerParametersForTesting` and `LocalAPIListenerLoopbackTests`. Adopting Hummingbird needs the new dependency and a license check, and then drops those four. Keeping `NWListener` needs a recorded reason. |
+| 91d3b7191 (#1407) | Not ported: exempt owners in the meeting model residency coordinator, which keep dictation available during on-device summaries | Ten files, every summary scope and speech gate, and a product decision for grounded summaries; port it as its own change once the meeting coordinator work in flight has merged. |
+
 ## Embedded dictation cleanup
 
 The public FluidVoice source supplies `PrivateAIProviderFeatureProviding` and `PrivateAIIntegrationProviding`, but does not supply the private Fluid Intelligence inference engine. The downstream registers S1-mini by Superwhisper through those contracts and bundles llama.cpp in the small `Vendor/NativeTextInference` package. This package owns native pointers, greedy decoding, exact context accounting, UTF-8 streaming and joined cancellation. It does not start a local HTTP server or require Ollama or LM Studio.
