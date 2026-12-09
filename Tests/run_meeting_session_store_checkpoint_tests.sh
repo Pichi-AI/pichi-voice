@@ -85,6 +85,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
+    Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \
     Sources/Fluid/Services/Meeting/MeetingSummaryInput.swift \
     Sources/Fluid/Services/Meeting/PichiMeetingSummaryDocument.swift \
     Sources/Fluid/Services/FluidServe/FluidServeFileBoundary.swift \
@@ -94,7 +95,6 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingReadingSpeakerResolver.swift \
     "$task_test_dir/AttributionTypes.swift" \
-    Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift \
     Sources/Fluid/Services/Meeting/MeetingSessionStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioChunkLedger.swift Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift \

@@ -134,7 +134,7 @@ Sources/Fluid/Services/Meeting/MeetingModels.swift
 Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
 Sources/Fluid/Services/Meeting/MeetingPCMTranscriptBatch.swift
 Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift
-Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift
+Sources/Fluid/Services/Meeting/MeetingPlaybackAudioSession.swift
 Sources/Fluid/Services/Meeting/MeetingPlaybackDuplicateDetector.swift
 Sources/Fluid/Services/Meeting/MeetingPostProcessing.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingConfiguration.swift
@@ -155,6 +155,7 @@ Sources/Fluid/Services/Meeting/MeetingSignalDomainGate.swift
 Sources/Fluid/Services/Meeting/MeetingSpeechActivityDetector.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift
+Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticMetrics.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticStimulus.swift
 Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift
