@@ -146,51 +146,64 @@ extension GigaAMCompiledModelStore {
         var reused: Bool
         /// The graph could not be published and belongs to this load alone.
         var isPrivate: Bool
+        /// The entry directory as it was handed out, so a later discard can tell it from
+        /// an entry another loader has published under the same name since.
+        var fileNumber: UInt64?
     }
 
     /// Returns the compiled graph for `key`, compiling it only when no complete entry
     /// exists. `stage` writes the source package into the directory it is given.
     /// Two processes may compile at once: each publishes by an atomic rename and the
     /// loser uses the winner's entry. A missing, partial or foreign entry is replaced.
+    /// A cache directory that cannot hold the graph never fails the load: the graph is
+    /// then compiled privately, as without a cache.
     func compiledGraph(for key: CacheKey, stage: (URL) throws -> Void) throws -> CompiledGraph {
         guard let cacheDirectory else { throw GigaAMError.incompatibleModel }
         let manager = FileManager.default
-        try manager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         // Leftovers of finished processes: temporary graphs of older builds and staging here.
         self.sweepAbandonedEntries()
+        guard Self.isUsableDirectory(cacheDirectory) else { return try self.privateGraph(stage: stage) }
         var cache = self
         cache.directory = cacheDirectory
         cache.sweepAbandonedEntries()
 
         let entry = cacheDirectory.appendingPathComponent(key.entryName, isDirectory: true)
-        if Self.isComplete(entry, for: key) { return CompiledGraph(url: entry, reused: true, isPrivate: false) }
+        let found = Self.fileNumber(of: entry)
+        if Self.isComplete(entry, for: key) {
+            return CompiledGraph(url: entry, reused: true, isPrivate: false, fileNumber: found)
+        }
         try Task.checkCancellation()
 
         let package = cache.newURL(extension: Self.packageExtension)
         defer { try? manager.removeItem(at: package) }
         try stage(package)
         try Task.checkCancellation()
-        let staged = try cache.adopt(try self.compile(package), to: cache.newURL(extension: Self.compiledExtension))
+        // From here the compile is paid for: a cancellation arriving now still publishes
+        // the graph, and the caller's next cancellation check ends the load.
+        let compiled = try self.compile(package)
+        let staged = cache.newURL(extension: Self.compiledExtension)
         do {
-            Self.shareWeightBlocks(of: staged, withPackage: package)
-            try key.marker.write(to: staged.appendingPathComponent(Self.cacheKeyFile), options: .atomic)
-            try Task.checkCancellation()
+            try manager.moveItem(at: compiled, to: staged)
         } catch {
-            try? manager.removeItem(at: staged)
-            throw error
+            return CompiledGraph(url: try self.adoptCompiled(compiled), reused: false, isPrivate: true)
+        }
+        Self.shareWeightBlocks(of: staged, withPackage: package)
+        guard (try? key.marker.write(to: staged.appendingPathComponent(Self.cacheKeyFile), options: .atomic)) != nil else {
+            return CompiledGraph(url: staged, reused: false, isPrivate: true)
         }
         for attempt in 0..<2 {
             do {
                 try manager.moveItem(at: staged, to: entry)
                 cache.evictEntries(except: key)
-                return CompiledGraph(url: entry, reused: false, isPrivate: false)
+                return CompiledGraph(url: entry, reused: false, isPrivate: false, fileNumber: Self.fileNumber(of: entry))
             } catch {
                 // Another process published first, or a broken entry occupies the name.
+                let occupant = Self.fileNumber(of: entry)
                 if Self.isComplete(entry, for: key) {
                     try? manager.removeItem(at: staged)
-                    return CompiledGraph(url: entry, reused: true, isPrivate: false)
+                    return CompiledGraph(url: entry, reused: true, isPrivate: false, fileNumber: occupant)
                 }
-                if attempt == 0 { self.discard(entry) }
+                if attempt == 0 { self.discard(entry, ifFileNumber: occupant) }
             }
         }
         // The name stays occupied by something this process cannot remove. The fresh
@@ -198,9 +211,33 @@ extension GigaAMCompiledModelStore {
         return CompiledGraph(url: staged, reused: false, isPrivate: true)
     }
 
-    /// Removes an entry that failed to load, so the next lookup compiles it again. It
-    /// is first renamed to an owner-tagged name, which frees the published name at once.
-    func discard(_ entry: URL) {
+    /// Stages and compiles into the temporary directory; the graph belongs to one load.
+    private func privateGraph(stage: (URL) throws -> Void) throws -> CompiledGraph {
+        let package = self.newURL(extension: Self.packageExtension)
+        defer { try? FileManager.default.removeItem(at: package) }
+        try stage(package)
+        try Task.checkCancellation()
+        return CompiledGraph(url: try self.adoptCompiled(try self.compile(package)), reused: false, isPrivate: true)
+    }
+
+    private static func isUsableDirectory(_ directory: URL) -> Bool {
+        let manager = FileManager.default
+        try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var isDirectory: ObjCBool = false
+        return manager.fileExists(atPath: directory.path, isDirectory: &isDirectory) && isDirectory.boolValue
+            && manager.isWritableFile(atPath: directory.path)
+    }
+
+    static func fileNumber(of url: URL) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber)?.uint64Value
+    }
+
+    /// Removes an entry that failed to load, so the next lookup compiles it again, but only
+    /// while it is still the directory `fileNumber` names: an entry another loader has
+    /// published since stays. It is first renamed to an owner-tagged name, which frees the
+    /// published name at once.
+    func discard(_ entry: URL, ifFileNumber fileNumber: UInt64?) {
+        guard let fileNumber, Self.fileNumber(of: entry) == fileNumber else { return }
         let manager = FileManager.default
         let aside = entry.deletingLastPathComponent()
             .appendingPathComponent(self.newURL(extension: Self.compiledExtension).lastPathComponent)

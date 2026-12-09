@@ -30,8 +30,12 @@ final class GigaAMCoreMLInference {
     private var compiledURL: URL
     /// Private graphs are removed with this object; cached graphs outlive it.
     private var ownsCompiledGraph: Bool
-    /// Replaces a reused cached graph that Core ML cannot open. Used at most once.
-    private var rebuildCachedGraph: (() throws -> GigaAMCompiledModelStore.CompiledGraph)?
+    /// How to look the cached graph up again when it no longer opens.
+    private var cache: (key: GigaAMCompiledModelStore.CacheKey, store: GigaAMCompiledModelStore, stage: (URL) throws -> Void)?
+    private var graph: GigaAMCompiledModelStore.CompiledGraph?
+    /// A reused entry that is still in place and does not open is discarded at most once,
+    /// so a device that cannot open any graph does not recompile on every load.
+    private var mayDiscardEntry = false
     private let featureFrameCount: Int
     private var model: MLModel?
     private var logitsName: String?
@@ -59,13 +63,23 @@ final class GigaAMCoreMLInference {
         let graph = try store.compiledGraph(for: key, stage: stage)
         self.compiledURL = graph.url
         self.ownsCompiledGraph = graph.isPrivate
-        if graph.reused {
-            // A damaged entry is discarded and compiled again instead of failing the load.
-            self.rebuildCachedGraph = {
-                store.discard(graph.url)
-                return try store.compiledGraph(for: key, stage: stage)
-            }
+        self.cache = (key, store, stage)
+        self.graph = graph
+        self.mayDiscardEntry = graph.reused
+    }
+
+    /// A shared entry that does not open is looked up again instead of failing the load:
+    /// an entry that is gone, incomplete or replaced since is compiled again or reused,
+    /// and a reused entry that is still in place is discarded once and compiled again.
+    private func replaceCachedGraph() throws -> GigaAMCompiledModelStore.CompiledGraph? {
+        guard let cache = self.cache, let graph = self.graph, !graph.isPrivate else { return nil }
+        if GigaAMCompiledModelStore.isComplete(graph.url, for: cache.key),
+           GigaAMCompiledModelStore.fileNumber(of: graph.url) == graph.fileNumber {
+            guard self.mayDiscardEntry else { return nil }
+            self.mayDiscardEntry = false
+            cache.store.discard(graph.url, ifFileNumber: graph.fileNumber)
         }
+        return try cache.store.compiledGraph(for: cache.key, stage: cache.stage)
     }
 
     deinit {
@@ -88,9 +102,8 @@ final class GigaAMCoreMLInference {
         do {
             model = try MLModel(contentsOf: self.compiledURL, configuration: configuration)
         } catch {
-            guard let rebuild = self.rebuildCachedGraph, !(error is CancellationError) else { throw error }
-            self.rebuildCachedGraph = nil
-            let fresh = try rebuild()
+            guard !(error is CancellationError), let fresh = try self.replaceCachedGraph() else { throw error }
+            self.graph = fresh
             self.compiledURL = fresh.url
             self.ownsCompiledGraph = fresh.isPrivate
             try Task.checkCancellation()

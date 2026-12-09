@@ -188,8 +188,70 @@ final class GigaAMCompiledModelCacheTests: XCTestCase {
         XCTAssertTrue(graph.isPrivate)
         XCTAssertFalse(graph.reused)
         XCTAssertTrue(GigaAMCompiledModelStore.isComplete(graph.url, for: self.key))
-        XCTAssertEqual(GigaAMCompiledModelStore.ownerPID(ofEntryNamed: graph.url.lastPathComponent), 100,
-                       "an owner-tagged graph is swept after this process even if its load never ends")
+        let owner = GigaAMCompiledModelStore.ownerPID(ofEntryNamed: graph.url.lastPathComponent)
+        XCTAssertEqual(owner, 100, "an owner-tagged graph is swept after this process even if its load never ends")
+    }
+
+    func testUnusableCacheDirectoryCompilesPrivatelyInsteadOfFailingTheLoad() throws {
+        // A plain file where the cache directory belongs, as after a broken restore.
+        try Data("x".utf8).write(to: self.cache)
+        let compiler = FakeCompiler()
+        let graph = try self.store(compiler: compiler).compiledGraph(for: self.key, stage: Self.stage())
+
+        XCTAssertEqual(compiler.compilations, 1)
+        XCTAssertTrue(graph.isPrivate)
+        XCTAssertFalse(graph.reused)
+        XCTAssertEqual(graph.url.deletingLastPathComponent().standardizedFileURL, self.temporary.standardizedFileURL)
+        XCTAssertEqual(GigaAMCompiledModelStore.ownerPID(ofEntryNamed: graph.url.lastPathComponent), 100)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: graph.url.appendingPathComponent("coremldata.bin").path))
+        XCTAssertEqual(self.names(self.temporary), [graph.url.lastPathComponent], "the staging package is gone")
+    }
+
+    func testFailedStagingOrCompileLeavesNoStagingBehind() throws {
+        struct Failure: Error {}
+        let compiler = FakeCompiler()
+        var store = self.store(compiler: compiler)
+        XCTAssertThrowsError(try store.compiledGraph(for: self.key, stage: { _ in throw Failure() }))
+        store.compile = { _ in throw Failure() }
+        XCTAssertThrowsError(try store.compiledGraph(for: self.key, stage: Self.stage()))
+        XCTAssertEqual(self.names(self.cache), [])
+        XCTAssertEqual(self.names(self.temporary), [])
+    }
+
+    func testCancellationDuringCompileStillPublishesTheGraph() async throws {
+        let compiler = FakeCompiler()
+        // The provider cancels a prepare while the uncancellable compile runs.
+        compiler.beforeReturning = { withUnsafeCurrentTask { $0?.cancel() } }
+        let store = self.store(compiler: compiler)
+        let key = self.key
+        let outcome = await Task { () -> (GigaAMCompiledModelStore.CompiledGraph, Bool) in
+            let inference = try GigaAMCoreMLInference(cachedGraph: key, featureFrameCount: 2_499, store: store, stage: Self.stage())
+            var cancelled = false
+            do { try inference.load(gpu: false) } catch is CancellationError { cancelled = true }
+            return (try store.compiledGraph(for: key, stage: Self.stage()), cancelled)
+        }.result
+
+        let (graph, cancelled) = try outcome.get()
+        XCTAssertTrue(cancelled, "the load still ends with the cancellation")
+        XCTAssertTrue(graph.reused, "the next prepare reuses the graph the cancelled one paid for")
+        XCTAssertEqual(compiler.compilations, 1)
+        XCTAssertEqual(self.names(self.cache), [self.key.entryName])
+    }
+
+    func testDiscardRemovesOnlyTheEntryItWasGiven() throws {
+        let compiler = FakeCompiler()
+        let store = self.store(compiler: compiler)
+        let stale = try store.compiledGraph(for: self.key, stage: Self.stage())
+        let staleNumber = try XCTUnwrap(stale.fileNumber)
+        // Another loader replaced the entry since this one was handed out.
+        try FileManager.default.removeItem(at: stale.url)
+        let fresh = try store.compiledGraph(for: self.key, stage: Self.stage())
+        XCTAssertNotEqual(fresh.fileNumber, staleNumber)
+
+        store.discard(stale.url, ifFileNumber: staleNumber)
+        XCTAssertTrue(GigaAMCompiledModelStore.isComplete(fresh.url, for: self.key), "a newer entry survives a stale discard")
+        store.discard(fresh.url, ifFileNumber: fresh.fileNumber)
+        XCTAssertEqual(self.names(self.cache), [], "the entry that failed is removed")
     }
 
     // MARK: - Concurrency
@@ -303,8 +365,9 @@ final class GigaAMCompiledModelCacheTests: XCTestCase {
     func testCachedGraphOpensIsReusedByTheNextLoadAndOutlivesItsLoad() throws {
         let compilations = Counter()
         let store = try self.tinyModelStore(compilations: compilations)
-        var first: GigaAMCoreMLInference? = try GigaAMCoreMLInference(cachedGraph: self.key, featureFrameCount: 2_499,
-                                                                      store: store, stage: Self.stage())
+        var first: GigaAMCoreMLInference? = try GigaAMCoreMLInference(
+            cachedGraph: self.key, featureFrameCount: 2_499, store: store, stage: Self.stage()
+        )
         self.assertOpensUpToShapeCheck(try XCTUnwrap(first))
         first = nil
         XCTAssertTrue(GigaAMCompiledModelStore.isComplete(self.cache.appendingPathComponent(self.key.entryName), for: self.key),
@@ -346,6 +409,19 @@ final class GigaAMCompiledModelCacheTests: XCTestCase {
         let inference = try GigaAMCoreMLInference(cachedGraph: self.key, featureFrameCount: 2_499, store: store, stage: Self.stage())
         XCTAssertThrowsError(try inference.load(gpu: false))
         XCTAssertEqual(compilations.value, 1, "a device that cannot run a fresh graph does not pay a second compile")
+    }
+
+    func testFreshGraphRemovedFromTheCacheIsCompiledAgainOnReload() throws {
+        let compilations = Counter()
+        let store = try self.tinyModelStore(compilations: compilations)
+        let inference = try GigaAMCoreMLInference(cachedGraph: self.key, featureFrameCount: 2_499, store: store, stage: Self.stage())
+        self.assertOpensUpToShapeCheck(inference)
+        // A cache cleaner or another provider's delete empties the directory while the runtime lives.
+        try FileManager.default.removeItem(at: self.cache)
+
+        self.assertOpensUpToShapeCheck(inference)
+        XCTAssertEqual(compilations.value, 2, "a missing entry is compiled again, never a load failure")
+        XCTAssertTrue(GigaAMCompiledModelStore.isComplete(self.cache.appendingPathComponent(self.key.entryName), for: self.key))
     }
 
     // MARK: - Runtime configuration
