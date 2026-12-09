@@ -43,6 +43,16 @@ final class MeetingStreamingDiagnosticsTests: XCTestCase {
         XCTAssertEqual(meter.probeServed(at: 19), .ended(durationMilliseconds: 3000))
     }
 
+    /// The reported milliseconds are whole and rounded down, so a stall first seen just past
+    /// the threshold reads as the threshold itself.
+    func testStallJustPastTheThresholdReportsWholeMilliseconds() {
+        var meter = MeetingMainActorStallMeter(threshold: 0.05)
+        meter.probeSent(at: 0)
+        XCTAssertNil(meter.probeStillWaiting(at: 0.05), "Exactly the threshold is not a stall yet")
+        XCTAssertEqual(meter.probeStillWaiting(at: 0.0505), .began(waitedMilliseconds: 50))
+        XCTAssertEqual(meter.probeServed(at: 0.0519), .ended(durationMilliseconds: 51))
+    }
+
     func testStallLinesCarryTheStateAndMilliseconds() {
         XCTAssertEqual(MeetingMainActorStallMeter.Event.began(waitedMilliseconds: 2500).logLine,
                        "main_actor_stall state=began waitedMs=2500")
@@ -106,7 +116,8 @@ final class MeetingStreamingDiagnosticsTests: XCTestCase {
         guard first.count == 2, case let .began(waited) = first[0], case let .ended(duration) = first[1] else {
             return XCTFail("Expected one stall that began and ended, got \(first)")
         }
-        XCTAssertGreaterThan(waited, 50)
+        // Whole milliseconds rounded down: a stall first seen at 50.4 ms reads 50.
+        XCTAssertGreaterThanOrEqual(waited, 50)
         XCTAssertGreaterThanOrEqual(duration, waited)
     }
 
