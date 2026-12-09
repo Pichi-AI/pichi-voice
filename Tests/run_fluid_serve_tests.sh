@@ -28,6 +28,7 @@ set -- "$task_test_dir/ProfileDefaultsSupport.swift" Sources/Fluid/Services/Mode
     Sources/Fluid/Services/Meeting/Backend/MeetingReadingSpeakerResolver.swift \
     "$task_test_dir/AttributionTypes.swift" \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
+    Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \
     Sources/Fluid/Services/Meeting/MeetingSummaryInput.swift \
     Sources/Fluid/Services/Meeting/PichiMeetingSummaryDocument.swift \
     Sources/Fluid/Services/FluidServe/FluidServeFileBoundary.swift \

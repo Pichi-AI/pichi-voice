@@ -154,6 +154,7 @@ Sources/Fluid/Services/Meeting/MeetingSignalDomainGate.swift
 Sources/Fluid/Services/Meeting/MeetingSpeechActivityDetector.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift
+Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticMetrics.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticStimulus.swift
 Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift
