@@ -375,6 +375,27 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
     }
 
+    func testRecurringMeetingLinkIsDetectedAfterItsEndedPhase() {
+        let h = DetectorHarness()
+        h.workspace.frontmostProcessID = 8
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        var ended = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+        ended.callState = .ended
+        ended.communicationCallState = .ended
+        ended.communicationModuleID = "google-meet"
+        h.detector.handleBrowserTabURL(ended, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.advance(24 * 3600)
+        // The next day the same link is joined; the module cannot read the phase this time.
+        let link = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.google.Chrome", processID: 8), at: h.clock.now())
+        h.detector.handleBrowserTabURL(link, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty, "Only a read after the new audio can tell that the page no longer shows the end")
+        h.advance(3)
+        h.detector.handleBrowserTabURL(link, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
     func testBringingTheOtherTeamsWindowForwardIsNotANewCall() throws {
         let h = DetectorHarness()
         h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())

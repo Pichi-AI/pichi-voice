@@ -102,6 +102,8 @@ final class MeetingAutoDetector {
         var communicationCallState: CommunicationCallState?
         /// The windows or tab the explicit phase was read from. The phase lapses with them.
         var communicationCallStateSources: Set<String> = []
+        /// Last time a browser tab showed the explicit phase.
+        var communicationCallStateReadAt: Date?
         var explicitCallEndedAt: Date?
     }
 
@@ -707,14 +709,26 @@ final class MeetingAutoDetector {
 
     // MARK: - Browser evidence (Tier 2)
 
+    private static func isLater(_ date: Date?, than other: Date?) -> Bool {
+        guard let date, let other else { return false }
+        return date > other
+    }
+
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
         if let url {
             let source = "url:\(url.host)\(url.path)"
+            let record = self.records[pid]
             if let state = url.communicationCallState, state != .indeterminate {
                 self.records[pid]?.communicationCallState = state
                 self.records[pid]?.communicationCallStateSources = [source]
-            } else if self.records[pid]?.communicationCallStateSources.contains(source) == false {
+                self.records[pid]?.communicationCallStateReadAt = now
+            } else if record?.communicationCallStateSources.contains(source) == false
+                || (record?.communicationCallState == .ended && url.callState != .ended
+                    && Self.isLater(record?.audioEvidenceAt, than: record?.communicationCallStateReadAt))
+            {
                 // Another page or meeting: the phase read from the earlier one says nothing about it.
+                // A recurring link reuses its address: new audio on a page that no longer shows
+                // the end is the next call.
                 self.records[pid]?.communicationCallState = nil
                 self.records[pid]?.communicationCallStateSources = []
             }
