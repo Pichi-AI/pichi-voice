@@ -1270,6 +1270,14 @@ final class MobileNavigationUITests: XCTestCase {
         }
     }
 
+    /// Participant captions (`transcript.reassign.*`) and roster names (`transcript.speaker.*`) are buttons
+    /// since ee084d92a, so a check that no participant carries a label must not look for StaticText.
+    private func participantControl(labelled labels: [String]) -> XCUIElement {
+        let format = "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@) AND label IN %@"
+        let predicate = NSPredicate(format: format, "transcript.reassign.", "transcript.speaker.", labels)
+        return app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
     private func revealParagraphAboveNavigation(_ paragraph: XCUIElement, step: String,
                                                container: XCUIElement? = nil) throws {
         let scroll = app.scrollViews.matching(identifier: "meeting.transcript").firstMatch
@@ -1395,17 +1403,19 @@ final class MobileNavigationUITests: XCTestCase {
             meeting.tap()
             XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 5))
             capture("attribution-\(language)-opened")
-            let label = app.staticTexts[mainLabel].firstMatch
-            XCTAssertTrue(label.waitForExistence(timeout: 5), "The continuing participant uses its plain name")
+            // Each caption is the participant button of its paragraph, found by the paragraph's first segment.
+            let label = app.buttons["transcript.reassign.00000000-0000-0000-0000-202610160001"]
+            XCTAssertTrue(label.waitForExistence(timeout: 5))
+            XCTAssertEqual(label.label, mainLabel, "The continuing participant uses its plain name")
             let mixedText = app.staticTexts["Обсудим план встречи. Да, уточню. Продолжим обсуждение."].firstMatch
             XCTAssertTrue(mixedText.waitForExistence(timeout: 5))
             XCTAssertFalse(app.staticTexts["Да, уточню."].exists, "The short interruption must not remain a separate paragraph")
-            XCTAssertFalse(app.staticTexts["Several speakers"].exists)
-            XCTAssertFalse(app.staticTexts["Несколько говорящих"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Several speakers", "Несколько говорящих"]).exists)
             try revealParagraphAboveNavigation(mixedText, step: "attribution-\(language)-portrait")
             capture("attribution-\(language)-portrait-foreground")
-            let inferred = app.staticTexts[participantLabel].firstMatch
-            XCTAssertTrue(inferred.exists, "A selected participant uses its plain name while retaining inference metadata")
+            let inferred = app.buttons["transcript.reassign.00000000-0000-0000-0000-202610160008"]
+            XCTAssertTrue(inferred.waitForExistence(timeout: 5))
+            XCTAssertEqual(inferred.label, participantLabel, "A selected participant uses its plain name while retaining inference metadata")
             XCUIDevice.shared.orientation = .landscapeLeft
             waitForOrientation(portrait: false)
             try revealParagraphAboveNavigation(mixedText, step: "attribution-\(language)-landscape")
@@ -1562,7 +1572,7 @@ final class MobileNavigationUITests: XCTestCase {
             let paragraph = app.staticTexts["Обсудим и продолжим."].firstMatch
             XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
             try revealParagraphAboveNavigation(paragraph, step: "legacy-attribution-\(language)-portrait")
-            XCTAssertFalse(app.staticTexts[language == "ru" ? "Неизвестный участник" : "Unknown speaker"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker"]).exists)
             capture("legacy-attribution-\(language)-portrait-merged")
             app.buttons["transcript.edit.\(firstID)"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragments"].firstMatch.waitForExistence(timeout: 5))
@@ -1574,9 +1584,8 @@ final class MobileNavigationUITests: XCTestCase {
             app.buttons[cancelTitle].firstMatch.tap()
             capture("legacy-attribution-\(language)-editor-cancelled")
             try assertIncomingTurns(step: "legacy-attribution-\(language)-incoming-portrait")
-            XCTAssertFalse(app.staticTexts[language == "ru" ? "Неизвестный участник" : "Unknown speaker"].exists)
-            XCTAssertFalse(app.staticTexts["Несколько говорящих"].exists)
-            XCTAssertFalse(app.staticTexts["Several speakers"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker",
+                                                         "Несколько говорящих", "Several speakers"]).exists)
             capture("legacy-attribution-\(language)-incoming-prefix")
             XCUIDevice.shared.orientation = .landscapeLeft
             waitForOrientation(portrait: false)
@@ -1795,23 +1804,27 @@ final class MobileNavigationUITests: XCTestCase {
                 try requireFixture(meeting, timeout: 5, seen: &fixtureSeen, "Stage the synthetic legacy participant fixture")
                 meeting.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 5))
-                let firstCaption = app.staticTexts["Участник 2"].firstMatch
-                XCTAssertTrue(firstCaption.waitForExistence(timeout: 5), "Saved uncertainty metadata keeps a plain participant caption")
-                XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:
-                    "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")).firstMatch.exists)
-                XCTAssertFalse(app.staticTexts["Участник 4"].firstMatch.exists,
-                    "A generated participant supported only by punctuation is absent from the roster")
+                // Captions are buttons that open the participant editor (since ee084d92a), so each one is found
+                // by its paragraph and the absence checks cover elements of any type.
+                let marked = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")
+                let provisional = app.descendants(matching: .any).matching(marked).firstMatch
+                let generated = participantControl(labelled: ["Участник 4"])
+                let firstCaption = app.buttons["transcript.reassign.8EEC0000-2026-4000-8000-000000000003"]
+                XCTAssertTrue(firstCaption.waitForExistence(timeout: 5))
+                XCTAssertEqual(firstCaption.label, "Участник 2", "Saved uncertainty metadata keeps a plain participant caption")
+                XCTAssertFalse(provisional.exists)
+                XCTAssertFalse(generated.exists, "A generated participant supported only by punctuation is absent from the roster")
                 capture("provisional-\(language)-reopen-\(iteration)")
                 let last = app.descendants(matching: .any)["transcript.paragraph.8EEC0000-2026-4000-8000-000000000005"].firstMatch
                 try revealParagraphAboveNavigation(last, step: "provisional-\(language)-tail-\(iteration)")
-                let finalCaption = app.staticTexts["Участник 3"].firstMatch
+                let finalCaption = app.buttons["transcript.reassign.8EEC0000-2026-4000-8000-000000000005"]
                 XCTAssertTrue(finalCaption.waitForExistence(timeout: 5) && finalCaption.isHittable,
                     "The virtualized saved participant keeps its fully visible plain caption after scrolling")
-                XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:
-                    "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")).firstMatch.exists)
+                XCTAssertEqual(finalCaption.label, "Участник 3")
+                XCTAssertFalse(provisional.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["transcript.paragraph.8EEC0000-2026-4000-8000-000000000006"].firstMatch.exists,
                     "A saved punctuation-only row does not produce a visible paragraph after reopen")
-                XCTAssertFalse(app.staticTexts["Участник 4"].firstMatch.exists)
+                XCTAssertFalse(generated.exists)
                 capture("provisional-\(language)-tail-visible-\(iteration)")
                 app.terminate()
             }
@@ -2044,10 +2057,8 @@ final class MobileNavigationUITests: XCTestCase {
             meeting.tap()
             XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 15))
             try assertSavedParagraphs(expected, identifiers: identifiers, step: "saved-reading-\(language)")
-            XCTAssertFalse(app.staticTexts["Unknown speaker"].exists)
-            XCTAssertFalse(app.staticTexts["Неизвестный участник"].exists)
-            XCTAssertFalse(app.staticTexts["Microphone"].exists)
-            XCTAssertFalse(app.staticTexts["Микрофон"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Unknown speaker", "Неизвестный участник",
+                                                         "Microphone", "Микрофон"]).exists)
             capture("saved-reading-\(language)-no-unsupported-header")
         }
         #endif
