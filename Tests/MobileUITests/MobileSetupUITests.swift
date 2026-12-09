@@ -178,7 +178,8 @@ final class MobileSetupUITests: XCTestCase {
         }
     }
 
-    /// Parent stages MobileSetupStep=5 in the owned simulator's persistent domain.
+    /// Parent stages MobileSetupStep=5 in the owned simulator's persistent domain, with
+    /// MeetingLocationEnabled unset or false, so the optional offer starts off.
     /// Launch arguments must not override the step being changed by real Next/Skip.
     func testLocationSetupCanAdvanceWithoutPermission() {
         let app = XCUIApplication()
@@ -249,6 +250,7 @@ final class MobileSetupUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Starts with MeetingLocationEnabled unset or false and leaves it on for the next test.
     func testLocationPreferencePersistsInSettingsAfterPermissionDenial() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-PichiInterfaceLanguage", "ru", "-ThemePreference", "light", "-MobileSetupVersion", "1"]
@@ -274,6 +276,9 @@ final class MobileSetupUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Parent stages MobileSetupStep=5 and MeetingLocationEnabled=true in the owned simulator's
+    /// persistent domain, with MobileSetupReplay unset: a replayed setup keeps the choice on Skip,
+    /// while a first setup must turn the enabled preference off.
     func testLocationSetupSkipDisablesPreference() {
         let app = XCUIApplication()
         app.launchArguments = ["-PichiInterfaceLanguage", "ru", "-ThemePreference", "dark", "-MobileSetupVersion", "0"]
