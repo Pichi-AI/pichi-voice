@@ -164,14 +164,15 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         var retryAfter: String?
         var extraCookie: String?
         var meCookie: String?
+        var extraWorkspaces: [Int] = []
     }
     private static let state = State()
     static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil,
-                          extraCookie: String? = nil, meCookie: String? = nil) {
+                          extraCookie: String? = nil, meCookie: String? = nil, extraWorkspaces: [Int] = []) {
         state.lock.lock(); defer { state.lock.unlock() }
         state.requests = []; state.loginStatus = status; state.loginBody = body; state.cookie = cookie; state.permission = permission
         state.offline = offline; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.optionsStatus = optionsStatus; state.retryAfter = retryAfter
-        state.extraCookie = extraCookie; state.meCookie = meCookie
+        state.extraCookie = extraCookie; state.meCookie = meCookie; state.extraWorkspaces = extraWorkspaces
     }
     static var requests: [URLRequest] { state.lock.lock(); defer { state.lock.unlock() }; return state.requests }
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -182,6 +183,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         let status = Self.state.loginStatus, loginBody = Self.state.loginBody, cookie = Self.state.cookie, permission = Self.state.permission
         let offline = Self.state.offline, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, optionsStatus = Self.state.optionsStatus
         let retryAfter = Self.state.retryAfter, extraCookie = Self.state.extraCookie, meCookie = Self.state.meCookie
+        let extraWorkspaces = Self.state.extraWorkspaces
         Self.state.lock.unlock()
         if offline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
         var responseStatus = 200, headers = ["Content-Type": "application/json"], body = "{}"
@@ -190,7 +192,10 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         case "/api/auth/login": responseStatus = status; body = loginBody; if status == 200 { headers["Set-Cookie"] = cookie }
         case "/api/auth/me": responseStatus = meStatus; body = "{\"user\":{\"id\":\(userID),\"fullName\":\"Synthetic\",\"organizationId\":7}}"
         case "/api/auth/organizations": body = #"{"organizations":[{"id":7,"name":"Demo"}],"currentOrganizationId":7}"#
-        case "/api/workspaces": body = #"{"organization":{"id":7},"workspaces":[{"id":9,"name":"Demo","organizationId":7}]}"#
+        case "/api/workspaces":
+            let extra = extraWorkspaces.map { #",{"id":\#($0),"name":"Extra \#($0)","organizationId":7}"# }.joined()
+            body = #"{"organization":{"id":7},"workspaces":[{"id":9,"name":"Demo","organizationId":7}"# + extra + "]}"
+        case let path where extraWorkspaces.contains { path == "/api/workspaces/\($0)/user-permission" }: body = #"{"permission":"edit"}"#
         case "/api/workspaces/9/user-permission": body = "{\"permission\":\"" + permission + "\"}"
         case "/api/workspaces/9/users", "/api/evaluation-criteria/names": responseStatus = optionsStatus
         case "/api/recordings/transcript": responseStatus = recordingStatus
@@ -717,6 +722,67 @@ extension AccountLegacySessionChecks {
             expect(offline.context == nil, "late options403 cannot resurrect offline")
             await options.shutdown(); await offline.shutdown()
         }
+        LegacyHTTPFixtureProtocol.configure()
+        return checks
+    }
+}
+
+extension AccountLegacySessionChecks {
+    /// Every protected request still proves identity, active organization and the target
+    /// workspace's edit permission on the server, at a cost independent of workspace count.
+    static func protectedRequestValidation() async throws -> Int {
+        var checks = 0
+        func expect(_ value: Bool, _ label: String) { precondition(value, label); checks += 1 }
+        let config = LegacyAccountConfiguration(apiBaseURL: URL(string: "https://legacy.example")!, bundleIdentifier: "ai.example.voice")
+        func make(_ store: LegacyMemorySessionStore) throws -> AccountSessionService {
+            let policy = URLSessionConfiguration.ephemeral; policy.protocolClasses = [LegacyHTTPFixtureProtocol.self]
+            return AccountSessionService(configuration: nil, browser: LegacyUnusedBrowser(), transport: LegacyUnusedOIDC(),
+                credentials: LegacyUnusedCredentials(), lifecycle: LegacyLifecycle(), legacyConfiguration: config,
+                legacyTransport: try LegacyAccountHTTPTransport(configuration: config, sessionConfiguration: policy), legacyCredentials: store)
+        }
+        func permissionReads() -> Set<String> {
+            Set(LegacyHTTPFixtureProtocol.requests.compactMap(\.url?.path).filter { $0.hasSuffix("/user-permission") })
+        }
+        func workspaceCount(_ snapshot: AccountSnapshot?) -> Int? { snapshot?.organizations.first { $0.id == "7" }?.workspaces.count }
+        let cookie = "auth_token=synthetic-burst-cookie; Path=/; HttpOnly; Secure; Max-Age=604800"
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<20))
+        let store = LegacyMemorySessionStore(), service = try make(store)
+        await service.signIn(email: "synthetic@example.invalid", password: "synthetic-only")
+        try await service.selectWorkspace(organizationID: "7", workspaceID: "9")
+        expect(permissionReads().count == 11, "sign-in and workspace selection read every workspace permission")
+        let owner = try { guard let context = service.context else { throw AccountError.invalidState }; return context }()
+        var upload = URLRequest(url: config.apiBaseURL.appendingPathComponent("api/recordings/transcript"))
+        upload.httpMethod = "POST"; upload.httpBody = Data("{}".utf8)
+
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<20))
+        _ = try await service.performAuthorizedLegacyRequest(for: owner, request: upload)
+        expect(LegacyHTTPFixtureProtocol.requests.compactMap(\.url?.path) == ["/api/auth/me", "/api/auth/organizations", "/api/workspaces",
+            "/api/workspaces/9/user-permission", "/api/recordings/transcript"], "protected request validates with four requests for eleven workspaces")
+        expect(workspaceCount(service.account) == 11, "workspaces not re-read keep their last verified edit state")
+
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<19))
+        _ = try await service.performAuthorizedLegacyRequest(for: owner, request: upload)
+        expect(workspaceCount(await store.session?.snapshot) == 10, "a workspace removed on the server leaves the saved snapshot")
+        expect(permissionReads() == ["/api/workspaces/9/user-permission"], "a removed workspace needs no extra permission read")
+
+        guard let saved = await store.session else { preconditionFailure("saved session missing") }
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<19))
+        let restoredStore = LegacyMemorySessionStore(saved), restored = try make(restoredStore)
+        await restored.restore()
+        expect(restored.state == .signedIn && permissionReads().count == 10, "restore still reads every workspace permission")
+        await restored.shutdown()
+
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, permission: "view", extraWorkspaces: Array(10..<19))
+        do {
+            _ = try await service.performAuthorizedLegacyRequest(for: owner, request: upload)
+            preconditionFailure("revoked selected workspace accepted")
+        } catch {
+            expect(error as? AccountError == .permissionDenied, "revoked permission on the selected workspace is still denied")
+        }
+        expect(!LegacyHTTPFixtureProtocol.requests.contains { $0.url?.path == "/api/recordings/transcript" }, "no upload after a revoked permission")
+        expect(service.state == .reauthenticationRequired, "server revocation still closes the session")
+        expect(await store.session == nil, "server revocation still clears the restart credential")
+        await service.shutdown()
         LegacyHTTPFixtureProtocol.configure()
         return checks
     }

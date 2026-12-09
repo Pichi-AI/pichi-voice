@@ -535,7 +535,7 @@ extension AccountSessionService {
         if authenticationCommand?.id == commandID { authenticationCommand = nil }
     }
 
-    private func freshLegacySnapshot(for expected: AccountContext? = nil) async throws -> AccountSnapshot {
+    private func freshLegacySnapshot(for expected: AccountContext? = nil, publicationWorkspace: String? = nil) async throws -> AccountSnapshot {
         guard let legacyTransport else { throw AccountError.unconfigured }
         let captured = generation
         if let floor = legacyValidationRetryNotBefore, floor.generation == captured, floor.date > Date() {
@@ -547,7 +547,15 @@ extension AccountSessionService {
             if let cookie = try await legacyTransport.sessionCookie(), cookie.expiresAt.timeIntervalSinceNow <= 60 {
                 try await legacyTransport.refreshSession()
             }
-            let snapshot = try await legacyTransport.account()
+            let snapshot: AccountSnapshot
+            if let publicationWorkspace, let organization = expected?.organizationID {
+                // A protected request re-reads only its own workspace permission. Sign-in,
+                // restore and workspace selection still load every permission.
+                let known = account?.organizations.first { $0.id == organization }?.workspaces.map(\.id) ?? []
+                snapshot = try await legacyTransport.account(validatingWorkspace: publicationWorkspace, editable: Set(known))
+            } else {
+                snapshot = try await legacyTransport.account()
+            }
             if let expected {
                 try check(expected.generation)
                 guard context == expected else { throw AccountError.staleOperation }
@@ -888,7 +896,7 @@ extension AccountSessionService {
             throw AccountError.invalidConfiguration
         }
         do {
-            let snapshot = try await self.freshLegacySnapshot(for: expected)
+            let snapshot = try await self.freshLegacySnapshot(for: expected, publicationWorkspace: workspace)
             try snapshot.validateLegacy(origin: configuration.apiBaseURL)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             guard snapshot.stableIdentity == expected.identity, snapshot.activeOrganizationID == organization,

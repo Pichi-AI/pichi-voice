@@ -10,6 +10,9 @@ nonisolated struct LegacyAccountHTTPResponse: Sendable {
 nonisolated protocol LegacyAccountTransporting: Sendable {
     func login(email: String, password: String, captchaToken: String?) async throws -> AccountSnapshot
     func account() async throws -> AccountSnapshot
+    /// Fresh identity, organization and workspace list, with the edit permission read
+    /// only for `workspaceID`; other workspaces keep their state from `editable`.
+    func account(validatingWorkspace workspaceID: String, editable: Set<String>) async throws -> AccountSnapshot
     func switchOrganization(_ organizationID: String) async throws -> AccountSnapshot
     func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse
     func logout() async throws
@@ -22,6 +25,9 @@ nonisolated protocol LegacyAccountTransporting: Sendable {
 
 /// Existing injected memory-only adapters do not opt in to durable credentials.
 extension LegacyAccountTransporting {
+    nonisolated func account(validatingWorkspace workspaceID: String, editable: Set<String>) async throws -> AccountSnapshot {
+        try await account()
+    }
     nonisolated func sessionCookie() async throws -> LegacyAccountCookie? { nil }
     nonisolated func restoreSession(_ cookie: LegacyAccountCookie) async throws { throw AccountError.invalidState }
     nonisolated func refreshSession() async throws { throw AccountError.invalidState }
@@ -76,7 +82,13 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
         return try await account()
     }
 
-    func account() async throws -> AccountSnapshot {
+    func account() async throws -> AccountSnapshot { try await account(permissionScope: nil) }
+
+    func account(validatingWorkspace workspaceID: String, editable: Set<String>) async throws -> AccountSnapshot {
+        try await account(permissionScope: (workspaceID, editable))
+    }
+
+    private func account(permissionScope scope: (workspace: String, editable: Set<String>)?) async throws -> AccountSnapshot {
         struct Me: Decodable { struct User: Decodable {
             let id: Int; let fullName: String?; let email: String?; let organizationId: Int
         }; let user: User }
@@ -99,6 +111,12 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             try Task.checkCancellation()
             guard workspace.id > 0, workspace.organizationId == me.user.organizationId,
                   workspace.name.utf8.count <= 4096 else { throw AccountError.invalidAccount }
+            if let scope, String(workspace.id) != scope.workspace {
+                if scope.editable.contains(String(workspace.id)) {
+                    editable.append(.init(id: String(workspace.id), name: workspace.name, capabilities: ["recordings:import"]))
+                }
+                continue
+            }
             struct Permission: Decodable { let permission: String? }
             let permission = try Self.decode(Permission.self, await checked(path: "/api/workspaces/\(workspace.id)/user-permission"))
             if permission.permission == "edit" {

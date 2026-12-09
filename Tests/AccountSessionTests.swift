@@ -155,6 +155,7 @@ nonisolated private func fixtureConfiguration(_ bundle: String = "ai.example.voi
         count += try await AccountLegacySessionChecks.persistence()
         count += try await AccountLegacySessionChecks.protectedData()
         count += try await AccountLegacySessionChecks.initialWorkspaceSelection()
+        count += try await AccountLegacySessionChecks.protectedRequestValidation()
         try await initialWorkspaceSelectionTests(configuration)
         await commandPreflightCancellationTests(configuration)
         await callerCancellationDuringAdmissionTests(configuration)
