@@ -75,13 +75,18 @@ final class MeetingStreamingDiagnosticsTests: XCTestCase {
         watchdog.start()
         watchdog.start()
         try await Self.waitUntil("The first probe waits for its hop") { await gate.arrivals == 1 }
+        // An absence counts only after the watchdog has checked the new time at least twice.
+        func checkedTwice() async throws {
+            let reads = clock.reads
+            try await Self.waitUntil("The watchdog checks the new time") { clock.reads >= reads + 2 }
+        }
         clock.set(1.5)
-        try await Task.sleep(nanoseconds: 30_000_000)
+        try await checkedTwice()
         XCTAssertEqual(events.snapshot, [], "A hop that waits less than the threshold is not reported")
         clock.set(2.5)
         try await Self.waitUntil("The stall is reported") { events.snapshot.count == 1 }
         clock.set(6)
-        try await Task.sleep(nanoseconds: 30_000_000)
+        try await checkedTwice()
         XCTAssertEqual(events.snapshot, [.began(waitedMilliseconds: 2500)], "A continuing stall is reported once")
         let arrivalsWhileHeld = await gate.arrivals
         XCTAssertEqual(arrivalsWhileHeld, 1, "Only one probe is outstanding at a time")
@@ -90,12 +95,16 @@ final class MeetingStreamingDiagnosticsTests: XCTestCase {
         try await Self.waitUntil("The end of the stall is reported") { events.snapshot.count == 2 }
         // Later probes are served at once and report nothing.
         try await Self.waitUntil("The watchdog keeps probing") { await gate.arrivals >= 4 }
+        try await checkedTwice()
         watchdog.stop()
         XCTAssertEqual(events.snapshot, [.began(waitedMilliseconds: 2500), .ended(durationMilliseconds: 7250)])
-        let arrivalsAfterStop = await gate.arrivals
+        // A check already running when Stop came may still finish its probe (two reads: sent and served).
+        let arrivalsAfterStop = await gate.arrivals, readsAfterStop = clock.reads
+        // Fifteen of its 2 ms intervals.
         try await Task.sleep(nanoseconds: 30_000_000)
         let arrivalsLater = await gate.arrivals
         XCTAssertLessThanOrEqual(arrivalsLater, arrivalsAfterStop + 1, "A stopped watchdog sends no further probes")
+        XCTAssertLessThanOrEqual(clock.reads, readsAfterStop + 2, "A stopped watchdog no longer checks")
     }
 
     /// The default hop is the real main actor. The test keeps it busy until the watchdog has
@@ -224,11 +233,15 @@ private final nonisolated class DiagnosticsSpanningSession: MeetingPreparedStrea
     }
 }
 
+/// Counts its reads: the watchdog reads the time on every check, so a count that has moved on
+/// proves a check ran after a change.
 private final class DiagnosticsManualClock: @unchecked Sendable {
     private let lock = NSLock()
     private var seconds: TimeInterval
+    private var readCount = 0
     init(_ seconds: TimeInterval) { self.seconds = seconds }
-    var value: TimeInterval { self.lock.withLock { self.seconds } }
+    var value: TimeInterval { self.lock.withLock { self.readCount += 1; return self.seconds } }
+    var reads: Int { self.lock.withLock { self.readCount } }
     func set(_ seconds: TimeInterval) { self.lock.withLock { self.seconds = seconds } }
 }
 
