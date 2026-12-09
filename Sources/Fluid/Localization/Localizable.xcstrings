@@ -42039,6 +42039,23 @@
         }
       }
     },
+    "Recording was interrupted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording was interrupted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись прервана."
+          }
+        }
+      }
+    },
     "Recording was interrupted. Captured audio has been preserved on this Mac.": {
       "extractionState": "manual",
       "localizations": {
@@ -45470,6 +45487,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранено в словарь"
+          }
+        }
+      }
+    },
+    "Saved transcript (may be incomplete)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved transcript (may be incomplete)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённая расшифровка (может быть неполной)"
           }
         }
       }
@@ -56919,6 +56953,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Расшифровка записи прервана"
+          }
+        }
+      }
+    },
+    "Transcription was interrupted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription was interrupted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка прервана."
           }
         }
       }

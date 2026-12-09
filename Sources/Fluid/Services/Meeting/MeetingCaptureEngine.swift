@@ -350,7 +350,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             _ = try? await activeCapture.streamingTee?.finish()
             let result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
                                                  stoppedHostTime: stoppedHostTime,
-                                                 transcriptionDeferred: activeCapture.continuity.transcriptionDeferred)
+                                                 transcriptionDeferred: activeCapture.continuity.transcriptionDeferred,
+                                                 liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete)
             if let runtimeFailure {
                 throw MeetingCaptureError.captureStopFailed(
                     runtimeFailure.localizedDescription,
@@ -1113,10 +1114,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         }
         for committer in committers {
             await committer.waitForPendingCommits()
-        }
-        if committers.contains(where: { $0.hasDeferredLiveAudio }) {
-            self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.microphoneWriter.trackID,
-                detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
+            self.reportLiveCoverage(of: committer)
         }
         if let stopFailure {
             throw MeetingCaptureRuntimeError.stopFailed(stopFailure)
@@ -1342,15 +1340,20 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private func retireCurrentMicrophoneCommitter() {
         if let committer = self.microphoneCommitter {
             committer.retire()
-            if committer.hasDeferredLiveAudio {
-                self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.microphoneWriter.trackID,
-                    detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
-            }
+            self.reportLiveCoverage(of: committer)
             self.retainRetiredCommitterIfPending(committer)
         }
         self.microphoneCommitter = nil
         self.microphoneCommitterOwnership = nil
         self.microphoneCommitterGateEpoch = nil
+    }
+
+    // Only a terminal delivery failure revokes the shared live attempt. A closed route
+    // epoch can retain microphone frames that it no longer has permission to transcribe.
+    private func reportLiveCoverage(of committer: MeetingAECOutputCommitter) {
+        guard let kind = committer.liveCoverageInterruption else { return }
+        self.eventHandler(.interrupted(kind: kind, trackID: self.microphoneWriter.trackID,
+            detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
     }
 
     /// Armed validation callbacks stay on the raw path. Only a later callback can observe active,
@@ -1593,6 +1596,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             return true
         }
         guard report else { return }
+        DebugLogger.shared.warning("aec_live_transcription_deferred reason=\(failure.rawValue)", source: "MeetingCaptureEngine")
         // AEC/provenance governs transcription, never ownership of the physical stream.
         // The next capture callback can create a conservative committer and keep writing PCM.
         _ = self.microphoneTranscriptGate.invalidate()

@@ -2121,7 +2121,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let now = Date()
         var nextDeadline: Date?
         var expiredIDs: [MeetingSessionID] = []
-        for session in sessions where session.retention.audioDeletedAt == nil && Self.isSweepEligible(session) {
+        for session in sessions where session.retention.audioDeletedAt == nil && Self.isSweepEligible(session, policy: policy) {
             guard let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
             if deadline <= now {
                 expiredIDs.append(session.id)
@@ -2171,7 +2171,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             let currentPolicy = self.settings.meetingAudioRetentionPolicy
             guard let session = try? await self.resolveSession(id),
                   maintenanceOwners[id].map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
-                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session),
+                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: currentPolicy),
                   let deadline = currentPolicy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
             else { continue }
             guard deadline <= Date() else {
@@ -2240,9 +2240,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
 
-    private static func isSweepEligible(_ session: MeetingSession) -> Bool {
+    static func isSweepEligible(_ session: MeetingSession, policy: MeetingAudioRetentionPolicy) -> Bool {
         switch session.state {
         case .completed:
+            // Delete-after-transcription must not cost the audio of a transcript that is known to be
+            // incomplete: the saved audio is the only way to retry the missing interval. Dated
+            // policies still expire it at their deadline.
+            if policy == .afterTranscription, session.transcriptIsComplete == false { return false }
             return true
         case .failed, .interrupted:
             // Dismissed wrecks don't keep audio forever; unresolved ones are never swept.
@@ -2741,6 +2745,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             generation: generation,
             retainedLanguage: session.languageCode,
             hadVisibleTranscript: false,
+            // Only streaming reuses the live attempt, so only it can inherit a live coverage gap.
+            liveCoverageIncomplete: session.effectiveSpeakerProcessingMode == .streaming &&
+                (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
             deferFailedLiveTranscription: session.audioStorageMode != .memoryOnly && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
         )
         profileSucceeded = true
@@ -3093,16 +3100,22 @@ final class MeetingSessionCoordinator: ObservableObject {
         retainedLanguage: String,
         hadVisibleTranscript: Bool,
         requestedLanguageCode: String? = nil,
+        liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false
     ) async throws -> MeetingSession {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
         var diagnosticOutcome = "failed"
         var diagnosticFailure: MeetingSessionFailure?
+        var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
             let elapsedMs = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
             var line = "Meeting processing outcome=\(diagnosticOutcome) session=\(inputSession.id) stage=\(diagnosticStage.rawValue) elapsedMs=\(elapsedMs)"
+            if let duration = handbackDuration?.components {
+                let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
+                line += " handbackMs=\(handbackMs)"
+            }
             if let failure = diagnosticFailure, inputSession.piiRedactionEnabled != true {
                 // One bounded line; never add meeting titles, transcripts or audio contents.
                 let detail = String(failure.message.prefix(512)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
@@ -3126,11 +3139,41 @@ final class MeetingSessionCoordinator: ObservableObject {
         #endif
         var session = inputSession
         do {
-            if deferFailedLiveTranscription { throw MeetingCapturePCMError.transcriptionStopped }
+            if deferFailedLiveTranscription {
+                // The Stop receipt can arrive before the live failure callback. Join the old PCM
+                // owner here too, so only an explicit retry can start file-backed inference.
+                await self.processing.cancelMemoryAudio(sessionID: session.id)
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                guard session.hasRetryableAudio else { throw MeetingCoordinatorError.noRecoverableAudio }
+                guard session.transcriptSegments.contains(where: { !$0.isEcho && $0.hasReadableContent }) else {
+                    throw MeetingCoordinatorError.retainedTranscriptionDeferred
+                }
+                // Only privacy-admitted checkpoints are in the manifest. Expose that exact text
+                // as an interrupted result, without completing an ASR attempt or expiring audio.
+                session.state = .interrupted
+                session.transcriptIsComplete = false
+                session.updatedAt = Date()
+                if let index = session.processingAttempts.indices.last {
+                    session.processingAttempts[index].completedAt = session.updatedAt
+                    session.processingAttempts[index].errorCode = "liveTranscriptionDeferred"
+                }
+                // A final capture callback can enqueue an older manifest while Stop is draining.
+                await self.flushQueuedPersistence()
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                try await self.store.save(session)
+                guard self.operationGeneration == generation else { throw CancellationError() }
+                self.publishRetryOutcome(session, failure: nil)
+                await self.releaseActivityLease()
+                await MeetingTimelineTrace.shared?.finish()
+                diagnosticOutcome = "partial"
+                return session
+            }
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
-            let result = try await self.processing.process(
+            var result = try await self.processing.process(
                 session: processingSession,
                 sessionDirectory: sessionDirectory
             ) { [weak self] stage in
@@ -3143,6 +3186,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             else {
                 throw CancellationError()
             }
+            // A live recognizer can finish all its accepted input while a retired route
+            // withheld other captured frames. A later explicit file retry has fresh coverage.
+            if liveCoverageIncomplete { result.isComplete = false }
             session.languageCode = processingSession.languageCode
             var completedAttempt = result.attempt
             if requestedLanguageCode != nil { completedAttempt.languageCode = processingSession.languageCode }
@@ -3227,7 +3273,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                     occurredAt: Date(),
                     kind: .transcriptCoverageIncomplete,
                     trackID: nil,
-                    detail: "Some recognized text could not be safely placed on the meeting timeline."
+                    detail: liveCoverageIncomplete
+                        ? AppLocalization.text("Transcription can be retried from the saved audio.")
+                        : "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
             session.state = .completed
@@ -3254,8 +3302,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.latestCompletedSession = session
             self.state = .completed(session.id)
             self.operationGeneration = nil
-            await self.releaseActivityLease()
             MeetingPCMRuntimeDiagnostics.completedDetailed(.resultPublish, since: publishBegan)
+            let handbackStarted = ContinuousClock.now
+            await self.releaseActivityLease()
+            handbackDuration = handbackStarted.duration(to: .now)
             MeetingTimelineTrace.shared?.record("meeting_processing_completed", fields: ["sessionID": session.id.uuidString,
                 "isComplete": String(result.isComplete)])
             await MeetingTimelineTrace.shared?.finish()
@@ -3291,7 +3341,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.releaseActivityLease()
                 throw error
             }
-            let failure = Self.failure(from: error, domain: .processing, recoverable: true)
+            let failure = Self.failure(from: error, domain: .processing,
+                recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
             diagnosticFailure = failure
             // A failed completed-session save must not durably publish a sidecar or overwrite the
             // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
@@ -3304,6 +3355,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.failures.append(failure)
             self.restoreRetainedLanguage(&session, retainedLanguage: retainedLanguage)
             session.state = hadVisibleTranscript ? .completed : .failed
+            if case MeetingCoordinatorError.retainedTranscriptionDeferred = error {
+                session.state = .interrupted
+            }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
             try? await self.store.save(session)
@@ -3454,6 +3508,11 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.degradeReason = nil
             }
         case let .interrupted(kind, trackID, detail):
+            if kind == .transcriptCoverageIncomplete {
+                if session.events.contains(where: { $0.kind == kind }) { return }
+                session.transcriptIsComplete = false
+                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_microphone_frames")
+            }
             if kind == .liveTranscriptionDeferred {
                 if session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) { return }
                 let live = self.liveTranscriptionCoordinator
@@ -3504,7 +3563,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     self.degradeReason = self.degradeReason ?? .sourceLoss
                 case .sourceRecovered:
                     if self.degradeReason == .sourceLoss { self.degradeReason = nil }
-                case .voiceProcessingDeclined:
+                case .voiceProcessingDeclined, .transcriptCoverageIncomplete:
                     break
                 default:
                     self.degradeReason = .sticky
@@ -3543,7 +3602,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 {
                     self.degradeReason = .silence
                 }
-            } else if kind != .sourceRecovered, kind != .voiceProcessingDeclined,
+            } else if kind != .sourceRecovered, kind != .voiceProcessingDeclined, kind != .transcriptCoverageIncomplete,
                       session.state == .recording || session.state == .recordingDegraded
             {
                 session.state = .recordingDegraded
@@ -3816,6 +3875,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private static func apply(_ stopResult: MeetingCaptureStopResult, to session: inout MeetingSession) {
         session.audioTracks = stopResult.tracks
         session.endedAt = stopResult.stoppedAt
+        if stopResult.liveCoverageIncomplete { session.transcriptIsComplete = false }
         if stopResult.transcriptionDeferred {
             session.transcriptIsComplete = false
             if !session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) {
@@ -3952,6 +4012,7 @@ enum MeetingCoordinatorError: LocalizedError {
     case noCorrectionToUndo
     case maintenanceInProgress
     case unsupportedRetranscriptionLanguage
+    case retainedTranscriptionDeferred
 
     var errorDescription: String? {
         switch self {
@@ -3973,6 +4034,8 @@ enum MeetingCoordinatorError: LocalizedError {
             return AppBrand.text("FluidVoice is tidying up meeting storage. Try again in a moment.")
         case .unsupportedRetranscriptionLanguage:
             return String(localized: "Choose a language the meeting transcription model supports.")
+        case .retainedTranscriptionDeferred:
+            return AppLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
         }
     }
 }
