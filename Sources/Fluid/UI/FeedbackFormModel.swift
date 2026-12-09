@@ -62,13 +62,13 @@ final class FeedbackFormModel: ObservableObject {
 
     let delivery: FeedbackDelivery
     let meetingPlatforms: [FeedbackMeetingPlatformOption]
-    private let session: URLSession
+    private let session: URLSession?
     private let composeEmail: FeedbackDelivery.MailComposer
     private let loadRecentMeeting: @MainActor () async -> FeedbackMeetingContext?
 
     init(
         delivery: FeedbackDelivery? = nil,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
         meetingPlatforms: [FeedbackMeetingPlatformOption]? = nil,
         loadRecentMeeting: @escaping @MainActor () async -> FeedbackMeetingContext? = FeedbackMeetingContext.loadToday,
         composeEmail: @escaping FeedbackDelivery.MailComposer = FeedbackDelivery.openMailDraft
