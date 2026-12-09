@@ -110,162 +110,13 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var startingRuntime: (any MeetingCaptureRuntime)?
         var startingStreamingTee: MeetingMultiTrackCaptureTee?
         do {
-            try await muteMonitor?.start()
-            for track in tracks {
-                let writer = try MeetingAudioChunkWriter(
-                    track: track,
-                    sessionDirectory: sessionDirectory,
-                    chunkDuration: configuration.chunkDuration,
-                    eventHandler: eventHandler,
-                    diagnosticSampleObserver: comparisonProbe.map { probe in
-                        let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
-                        return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
-                    },
-                    sampleAdmission: track.kind == .microphone ? privacyGate.map { gate in
-                        { sample in gate.permitsReleasedSample(sample) }
-                    } : nil,
-                    clockContext: clockContexts[track.kind]
-                )
-                startingWriters.append(writer)
-            }
-            let writers = startingWriters
-            let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
-
-            let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
-                configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
-                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
-                privacyGate: privacyGate, clockContexts: clockContexts)
-            startingStreamingTee = streamingTee
-            let captureAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
-            if let streamingTee { captureAudioHandler = { kind, sample in streamingTee.offer(kind: kind, sample: sample) } }
-            else { captureAudioHandler = liveAudioHandler }
-            let admittedLiveAudioHandler = captureAudioHandler.map { handler in
-                { @Sendable (kind: MeetingAudioTrackKind, sample: CMSampleBuffer) in
-                    guard kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false else { return }
-                    handler(kind, sample)
-                }
-            }
-            let runtime: any MeetingCaptureRuntime
-            switch configuration.mode {
-            case .onlineCall, .systemAudio:
-                guard let audioSource = configuration.applicationAudioSource,
-                      let applicationWriter = writersByKind[.applicationAudio],
-                      let microphoneWriter = writersByKind[.microphone]
-                else { throw MeetingCaptureError.applicationNotSelected }
-
-                let outputRoute = Self.currentOutputRouteSnapshot()
-                #if DEBUG
-                let forcePairedScreenCaptureKit = MeetingSCKPairedDiagnosticGate.enabled()
-                #else
-                let forcePairedScreenCaptureKit = false
-                #endif
-                // Direct AEC's short render history cannot align a quarantined microphone.
-                // Use the existing VPIO path; a SCK fallback retains honest unfiltered metadata.
-                let preferDirectAEC3 = privacyGate == nil && MeetingDirectAEC3Gate.enabled()
-                let decision = MeetingCapturePathDecider.decide(
-                    mode: configuration.mode,
-                    microphone: configuration.microphone,
-                    outputRoute: outputRoute,
-                    forcePairedScreenCaptureKit: forcePairedScreenCaptureKit,
-                    preferDirectAEC3: preferDirectAEC3
-                )
-                switch decision {
-                case let .screenCaptureKit(reason):
-                    if reason == MeetingCapturePathDecider.directAEC3DefaultReason {
-                        #if DEBUG
-                        DebugLogger.shared.log(
-                            "Direct AEC3 selected for the built-in-speaker pre-production path.",
-                            source: "MeetingCaptureEngine"
-                        )
-                        #endif
-                    } else {
-                        let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
-                            ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
-                            : "Meeting voice-processing capture declined: \(reason)"
-                        DebugLogger.shared.log(
-                            captureDecisionMessage,
-                            source: "MeetingCaptureEngine"
-                        )
-                        eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
-                    }
-                    await microphoneWriter.updateCaptureMetadata { track in
-                        track.captureEras = [MeetingCaptureEra(
-                            method: .screenCaptureKit,
-                            deviceUID: configuration.microphone.coreAudioUID,
-                            deviceName: configuration.microphone.displayName,
-                            roleAtElection: configuration.microphone.role,
-                            echoProtection: .unprotected,
-                            startSeconds: 0
-                        )]
-                    }
-                    runtime = try await ScreenCaptureMeetingRuntime.make(
-                        audioSource: audioSource,
-                        microphone: configuration.microphone,
-                        includeMicrophone: true,
-                        privacyGate: privacyGate,
-                        comparisonProbe: comparisonProbe,
-                        microphoneEchoProtection: .unprotected,
-                        applicationWriter: applicationWriter,
-                        microphoneWriter: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-                case .voiceProcessing:
-                    runtime = try await VoiceProcessingMeetingRuntime.make(
-                        audioSource: audioSource,
-                        microphone: configuration.microphone,
-                        privacyGate: privacyGate,
-                        applicationWriter: applicationWriter,
-                        microphoneWriter: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-                }
-            case .inRoom:
-                guard let microphoneWriter = writersByKind[.microphone] else {
-                    throw MeetingCaptureError.microphoneUnavailable
-                }
-                runtime = try InRoomMicrophoneCaptureRuntime(
-                        microphone: configuration.microphone,
-                        writer: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-            }
-            startingRuntime = runtime
-            try await runtime.start()
-
-            // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
-            if self.terminating {
-                throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
-            }
-            self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
-            self.activeCapture = ActiveCapture(
-                sessionID: session.id,
-                runtime: runtime,
-                writers: writers,
-                streamingTee: streamingTee,
-                continuity: continuity,
-                comparisonProbe: comparisonProbe,
-                privacyGate: privacyGate,
-                muteMonitor: muteMonitor,
-                microphoneControl: microphoneControl
-            )
-            // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
-            let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
-                for writer in writers {
-                    group.addTask { await writer.snapshot() }
-                }
-                var result: [MeetingAudioTrack] = []
-                for await track in group {
-                    result.append(track)
-                }
-                return result.sorted { $0.kind.rawValue < $1.kind.rawValue }
-            }
-            return MeetingCaptureStartResult(
-                tracks: settledTracks,
-                firstPresentationTime: nil,
-                captureScope: runtime.captureScope
+            return try await self.performStart(
+                session: session, configuration: configuration, sessionDirectory: sessionDirectory,
+                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler, continuity: continuity,
+                comparisonProbe: comparisonProbe, tracks: tracks, clockContexts: clockContexts,
+                privacyGate: privacyGate, muteMonitor: muteMonitor, microphoneControl: microphoneControl,
+                startingWriters: &startingWriters, startingRuntime: &startingRuntime,
+                startingStreamingTee: &startingStreamingTee
             )
         } catch {
             microphoneControl?.finish()
@@ -278,6 +129,184 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             if let comparisonProbe { await comparisonProbe.stop() }
             throw error
         }
+    }
+
+    /// The statements of start() that run inside its failure cleanup. Each writer, the tee and the runtime are
+    /// stored through the inout parameters as soon as they exist, so the cleanup in start() stops them on a throw.
+    private func performStart(
+        session: MeetingSession,
+        configuration: MeetingCaptureConfiguration,
+        sessionDirectory: URL,
+        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
+        liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
+        continuity: MeetingCaptureContinuityState,
+        comparisonProbe: MeetingAudioComparisonProbe?,
+        tracks: [MeetingAudioTrack],
+        clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext],
+        privacyGate: MeetingMicrophonePrivacyGate?,
+        muteMonitor: MeetingCallMicrophoneObservation?,
+        microphoneControl: MeetingMicrophoneRecordingControl?,
+        startingWriters: inout [MeetingAudioChunkWriter],
+        startingRuntime: inout (any MeetingCaptureRuntime)?,
+        startingStreamingTee: inout MeetingMultiTrackCaptureTee?
+    ) async throws -> MeetingCaptureStartResult {
+        try await muteMonitor?.start()
+        for track in tracks {
+            let writer = try MeetingAudioChunkWriter(
+                track: track,
+                sessionDirectory: sessionDirectory,
+                chunkDuration: configuration.chunkDuration,
+                eventHandler: eventHandler,
+                diagnosticSampleObserver: comparisonProbe.map { probe in
+                    let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
+                    return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
+                },
+                sampleAdmission: track.kind == .microphone ? privacyGate.map { gate in
+                    { sample in gate.permitsReleasedSample(sample) }
+                } : nil,
+                clockContext: clockContexts[track.kind]
+            )
+            startingWriters.append(writer)
+        }
+        let writers = startingWriters
+        let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
+
+        let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
+            configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
+            eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
+            privacyGate: privacyGate, clockContexts: clockContexts)
+        startingStreamingTee = streamingTee
+        let captureAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
+        if let streamingTee { captureAudioHandler = { kind, sample in streamingTee.offer(kind: kind, sample: sample) } }
+        else { captureAudioHandler = liveAudioHandler }
+        let admittedLiveAudioHandler = captureAudioHandler.map { handler in
+            { @Sendable (kind: MeetingAudioTrackKind, sample: CMSampleBuffer) in
+                guard kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false else { return }
+                handler(kind, sample)
+            }
+        }
+        let runtime: any MeetingCaptureRuntime
+        switch configuration.mode {
+        case .onlineCall, .systemAudio:
+            guard let audioSource = configuration.applicationAudioSource,
+                  let applicationWriter = writersByKind[.applicationAudio],
+                  let microphoneWriter = writersByKind[.microphone]
+            else { throw MeetingCaptureError.applicationNotSelected }
+
+            let outputRoute = Self.currentOutputRouteSnapshot()
+            #if DEBUG
+            let forcePairedScreenCaptureKit = MeetingSCKPairedDiagnosticGate.enabled()
+            #else
+            let forcePairedScreenCaptureKit = false
+            #endif
+            // Direct AEC's short render history cannot align a quarantined microphone.
+            // Use the existing VPIO path; a SCK fallback retains honest unfiltered metadata.
+            let preferDirectAEC3 = privacyGate == nil && MeetingDirectAEC3Gate.enabled()
+            let decision = MeetingCapturePathDecider.decide(
+                mode: configuration.mode,
+                microphone: configuration.microphone,
+                outputRoute: outputRoute,
+                forcePairedScreenCaptureKit: forcePairedScreenCaptureKit,
+                preferDirectAEC3: preferDirectAEC3
+            )
+            switch decision {
+            case let .screenCaptureKit(reason):
+                if reason == MeetingCapturePathDecider.directAEC3DefaultReason {
+                    #if DEBUG
+                    DebugLogger.shared.log(
+                        "Direct AEC3 selected for the built-in-speaker pre-production path.",
+                        source: "MeetingCaptureEngine"
+                    )
+                    #endif
+                } else {
+                    let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
+                        ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
+                        : "Meeting voice-processing capture declined: \(reason)"
+                    DebugLogger.shared.log(
+                        captureDecisionMessage,
+                        source: "MeetingCaptureEngine"
+                    )
+                    eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
+                }
+                await microphoneWriter.updateCaptureMetadata { track in
+                    track.captureEras = [MeetingCaptureEra(
+                        method: .screenCaptureKit,
+                        deviceUID: configuration.microphone.coreAudioUID,
+                        deviceName: configuration.microphone.displayName,
+                        roleAtElection: configuration.microphone.role,
+                        echoProtection: .unprotected,
+                        startSeconds: 0
+                    )]
+                }
+                runtime = try await ScreenCaptureMeetingRuntime.make(
+                    audioSource: audioSource,
+                    microphone: configuration.microphone,
+                    includeMicrophone: true,
+                    privacyGate: privacyGate,
+                    comparisonProbe: comparisonProbe,
+                    microphoneEchoProtection: .unprotected,
+                    applicationWriter: applicationWriter,
+                    microphoneWriter: microphoneWriter,
+                    eventHandler: eventHandler,
+                    liveAudioHandler: admittedLiveAudioHandler
+                )
+            case .voiceProcessing:
+                runtime = try await VoiceProcessingMeetingRuntime.make(
+                    audioSource: audioSource,
+                    microphone: configuration.microphone,
+                    privacyGate: privacyGate,
+                    applicationWriter: applicationWriter,
+                    microphoneWriter: microphoneWriter,
+                    eventHandler: eventHandler,
+                    liveAudioHandler: admittedLiveAudioHandler
+                )
+            }
+        case .inRoom:
+            guard let microphoneWriter = writersByKind[.microphone] else {
+                throw MeetingCaptureError.microphoneUnavailable
+            }
+            runtime = try InRoomMicrophoneCaptureRuntime(
+                microphone: configuration.microphone,
+                writer: microphoneWriter,
+                eventHandler: eventHandler,
+                liveAudioHandler: admittedLiveAudioHandler
+            )
+        }
+        startingRuntime = runtime
+        try await runtime.start()
+
+        // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
+        if self.terminating {
+            throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
+        }
+        self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
+        self.activeCapture = ActiveCapture(
+            sessionID: session.id,
+            runtime: runtime,
+            writers: writers,
+            streamingTee: streamingTee,
+            continuity: continuity,
+            comparisonProbe: comparisonProbe,
+            privacyGate: privacyGate,
+            muteMonitor: muteMonitor,
+            microphoneControl: microphoneControl
+        )
+        // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
+        let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
+            for writer in writers {
+                group.addTask { await writer.snapshot() }
+            }
+            var result: [MeetingAudioTrack] = []
+            for await track in group {
+                result.append(track)
+            }
+            return result.sorted { $0.kind.rawValue < $1.kind.rawValue }
+        }
+        return MeetingCaptureStartResult(
+            tracks: settledTracks,
+            firstPresentationTime: nil,
+            captureScope: runtime.captureScope
+        )
     }
 
     @MainActor
