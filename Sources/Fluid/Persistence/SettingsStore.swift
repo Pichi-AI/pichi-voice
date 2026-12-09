@@ -15,7 +15,6 @@ import FluidAudio
 #endif
 final class SettingsStore: ObservableObject {
     enum UpdateKeys {
-        static let automaticUpdateDownloads = "AutomaticUpdateDownloads"
         static let autoUpdateCheckEnabled = "AutoUpdateCheckEnabled"
         static let showUpdatePopups = "ShowUpdatePopups"
         static let popupPreferenceRevision = "UpdatePopupPreferenceRevision"

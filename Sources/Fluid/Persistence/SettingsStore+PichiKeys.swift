@@ -17,3 +17,7 @@ extension SettingsStore.Keys {
     static let editModeScreenContextRevision = "EditModeScreenContextRevision"
     static let dictionaryCorrectionArchiveEnabled = "DictionaryCorrectionArchiveEnabled"
 }
+
+extension SettingsStore.UpdateKeys {
+    static let automaticUpdateDownloads = "AutomaticUpdateDownloads"
+}
