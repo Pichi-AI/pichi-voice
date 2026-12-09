@@ -134,7 +134,6 @@ Sources/Fluid/Services/Meeting/MeetingModels.swift
 Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
 Sources/Fluid/Services/Meeting/MeetingPCMTranscriptBatch.swift
 Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift
-Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift
 Sources/Fluid/Services/Meeting/MeetingPlaybackDuplicateDetector.swift
 Sources/Fluid/Services/Meeting/MeetingPostProcessing.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingConfiguration.swift
