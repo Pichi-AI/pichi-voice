@@ -77,6 +77,8 @@ final class MeetingAutoDetector {
     var onHealthChanged: ((Health) -> Void)?
     /// Independent of prompt presentation/consumption; selecting a source never starts capture.
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
+    /// The login session's state, read before a re-arm. Replaced by tests.
+    var sessionInfo: () -> [String: Any] = { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
     private(set) var automaticTarget: ResolvedTarget?
 
     private struct CandidateRecord {
@@ -1270,13 +1272,26 @@ final class MeetingAutoDetector {
     /// Wake, unlock or a return to this user session. The disarm forgot every running app and no
     /// launch or activation event follows, so arm them again the way `start()` does and treat
     /// the app in front as activated: a call it is already in can then be detected.
-    func rearmAfterTransientDisarm() {
+    func rearmAfterTransientDisarm(screenJustUnlocked: Bool = false) {
         guard self.pollTask != nil || self.externallyDriven else { return }
+        // A display also wakes on the lock screen and in a session switched away from. The
+        // unlock or the return to this session re-arms instead.
+        guard Self.sessionIsInteractive(self.sessionInfo(), screenJustUnlocked: screenJustUnlocked) else {
+            DebugLogger.shared.log("rearm-deferred session-not-interactive", source: "MeetingAutoDetector")
+            return
+        }
         self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
             self?.handleBackfill(backfill)
         }
         guard let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] else { return }
         self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
+    }
+
+    /// CGSession keys: the screen is not locked and this session owns the console. The unlock
+    /// notification itself says the screen is unlocked, even if the key has not caught up yet.
+    nonisolated static func sessionIsInteractive(_ info: [String: Any], screenJustUnlocked: Bool) -> Bool {
+        guard (info["kCGSSessionOnConsoleKey"] as? Bool) != false else { return false }
+        return screenJustUnlocked || (info["CGSSessionScreenIsLocked"] as? Bool) != true
     }
 
     private var transientDisarmObservers: [NSObjectProtocol] = []
@@ -1307,7 +1322,7 @@ final class MeetingAutoDetector {
         self.transientDisarmObservers.append(
             DistributedNotificationCenter.default().addObserver(
                 forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.rearmAfterTransientDisarm() } }
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.rearmAfterTransientDisarm(screenJustUnlocked: true) } }
         )
     }
 

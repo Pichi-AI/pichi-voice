@@ -375,6 +375,32 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
     }
 
+    func testDisplayWakingOnTheLockScreenDoesNotOfferTheCall() {
+        let h = DetectorHarness()
+        var locked = true
+        h.detector.sessionInfo = { locked ? ["CGSSessionScreenIsLocked": true] : [:] }
+        h.workspace.running = [.init(kind: .launched, bundleIdentifier: "us.zoom.xos", processID: 100)]
+        h.workspace.frontmostProcessID = 100
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "us.zoom.xos", processID: 100), at: h.clock.now())
+        h.detector.disarmAndClearTransientState() // lock
+        h.detector.disarmAndClearTransientState() // display sleeps
+        h.advance(60)
+        h.detector.rearmAfterTransientDisarm() // display wakes on the lock screen
+        h.detector.handleWindowSnapshot([.init(processID: 100, windowID: 900, title: "Zoom Meeting", layer: 0)], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(true, pid: 100, at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty, "Nothing is offered while the screen is locked")
+        locked = false
+        h.advance(5)
+        h.detector.rearmAfterTransientDisarm(screenJustUnlocked: true)
+        h.detector.handleWindowSnapshot([.init(processID: 100, windowID: 900, title: "Zoom Meeting", layer: 0)], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(true, pid: 100, at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertFalse(MeetingAutoDetector.sessionIsInteractive(["kCGSSessionOnConsoleKey": false], screenJustUnlocked: true))
+        XCTAssertTrue(MeetingAutoDetector.sessionIsInteractive(["CGSSessionScreenIsLocked": true], screenJustUnlocked: true))
+    }
+
     func testAutomaticSourcePublishesConfirmedTargetWithoutConsumingPrompt() throws {
         let h = DetectorHarness()
         var changes: [MeetingAutoDetector.ResolvedTarget?] = []
