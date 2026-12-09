@@ -59,8 +59,12 @@ final class AppServices: ObservableObject {
                 MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector); self._meetingAutoDetector = nil
                 MeetingRecordingPillController.shared.deactivate()
                 await PrivateProfileSources.conceal()
-            }, didCommit: { profile in
+            }, didCommit: { [weak self] profile in
                 AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
+                // prepare retired the previous profile's residency with its settings observation.
+                // The committed profile gets its own controller, as signalUIReady gives one at startup.
+                guard PrivateProfileStorage.acceptsNewWork else { return }
+                self?.refreshLocalAIResidency()
             })
         } catch {
             DebugLogger.shared.warning("Private profile composition unavailable", source: "AppServices")
@@ -230,15 +234,15 @@ final class AppServices: ObservableObject {
                 warm: { try await DictationPostProcessingService.shared.prewarmLocalModel($0) },
                 isReady: { try await LocalAIModelResidencyTransport.isReady($0) },
                 release: { await LocalAIModelResidencyTransport.releaseWhileIdle($0) },
-                releaseForTermination: { await LocalAIModelResidencyTransport.release($0) }
+                releaseForTermination: { await LocalAIModelResidencyTransport.release($0) },
+                // Owned by the controller: profile retirement and termination end it with the
+                // controller, so an old profile's queued change cannot recreate residency.
+                changes: SettingsStore.shared.objectWillChange
+                    .debounce(for: .milliseconds(100), scheduler: RunLoop.main)
+                    .filter { [weak self] _ in MainActor.assumeIsolated { self?.isTerminating == false } }
+                    .eraseToAnyPublisher()
             ))
             self._localAIModelResidency = controller
-            SettingsStore.shared.objectWillChange
-                .debounce(for: .milliseconds(100), scheduler: RunLoop.main)
-                .sink { [weak self] _ in
-                    MainActor.assumeIsolated { self?.refreshLocalAIResidency() }
-                }
-                .store(in: &self.cancellables)
             controller.start()
         }
         self._localAIModelResidency?.refresh()
