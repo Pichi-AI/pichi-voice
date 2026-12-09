@@ -334,9 +334,15 @@ extension SettingsStore {
         }
     }
 
-    /// Opt-in browser-tab detection does not inspect URLs until enabled.
+    /// Tier 2 browser-tab meeting auto-detection. It reads the frontmost tab's URL, which is never
+    /// stored or sent. Upstream treats a choice that was never made as on; Pichi does so only on an
+    /// installation whose first launch recorded that default, so earlier installations stay off.
     var meetingAutoDetectBrowserEnabled: Bool {
-        get { self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserEnabled) }
+        get {
+            let value = self.defaults.object(forKey: Keys.meetingAutoDetectBrowserEnabled)
+            if value == nil { return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserDefaultEnabled) }
+            return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserEnabled)
+        }
         set {
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.meetingAutoDetectBrowserEnabled)
