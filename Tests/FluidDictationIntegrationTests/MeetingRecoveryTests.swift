@@ -4089,6 +4089,75 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(events.filter { $0 == "capture.start" }.count, 2)
     }
 
+    func testLateLiveDeferralJoinsItsOwnerBeforeSavedAudioRecovery() async throws {
+        let suite = "RetainedLateDeferral.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let track = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let vadEntered = DispatchSemaphore(value: 0), releaseVAD = DispatchSemaphore(value: 0)
+        let cancelEntered = PermissionPreflightGate(), releaseCancel = PermissionPreflightGate()
+        processing.onCancel = {
+            await cancelEntered.open()
+            await releaseCancel.wait()
+        }
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: StubArbiter(), settings: settings, speechActivityModel: {
+                vadEntered.signal()
+                _ = releaseVAD.wait(timeout: .now() + 10)
+                throw CocoaError(.fileNoSuchFile)
+            }, registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            releaseVAD.signal()
+            await releaseCancel.open()
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        configuration.speakerProcessingMode = .streaming
+        configuration.languageCode = "en"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(vadEntered.wait(timeout: .now() + 2), .success)
+        var finalized = track
+        finalized.chunks = [self.makeFinalizedChunk()]
+        var recording = session
+        recording.audioTracks = [finalized]
+        try await self.writeFinalizedChunkFiles(of: recording, in: store)
+        capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2))
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<500 {
+            if !coordinator.pendingSpeech.isCapturing { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertFalse(coordinator.pendingSpeech.isCapturing, "Stop has taken ownership of pending speech teardown")
+        capture.emit(.interrupted(kind: .liveTranscriptionDeferred, trackID: track.id, detail: nil))
+        for _ in 0..<500 {
+            if await cancelEntered.hasOpened() { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let cancellationStarted = await cancelEntered.hasOpened()
+        XCTAssertTrue(cancellationStarted)
+        releaseVAD.signal()
+        // Let the earlier joined teardown complete while the late cancellation stays parked.
+        for _ in 0..<50 {
+            if processing.processCount > 0 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertEqual(processing.processCount, 0, "The saved-audio executor must wait for the late live owner")
+        await releaseCancel.open()
+        let result = try await stop.value
+        XCTAssertEqual(result.state, .completed)
+        XCTAssertEqual(processing.cancelCount, 1)
+        XCTAssertEqual(processing.processCount, 1)
+    }
+
     func testRetainedStreamingAutomaticallyRecoversAfterStopAndPreservesPartialOnRetryFailure() async throws {
         for failFallback in [false, true] {
             let suite = "DeferredRetainedCheckpoint.\(UUID().uuidString)"
@@ -11665,7 +11734,12 @@ private final class MemoryCheckpointProcessingController: MeetingProcessingContr
     private(set) var processCount = 0
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws { preparedSession = session; operation = checkpoint }
     func checkpoint(_ batch: MeetingPCMTranscriptBatch) async throws { try await operation?(batch) }
-    func cancelMemoryAudio(sessionID: MeetingSessionID) async { cancelCount += 1; operation = nil }
+    var onCancel: (@MainActor () async -> Void)?
+    func cancelMemoryAudio(sessionID: MeetingSessionID) async {
+        cancelCount += 1
+        await onCancel?()
+        operation = nil
+    }
     func process(session: MeetingSession, sessionDirectory: URL, progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
         processCount += 1
         if let processError { throw processError }

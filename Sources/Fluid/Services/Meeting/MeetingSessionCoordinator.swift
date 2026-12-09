@@ -177,7 +177,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var startupTrackHealth: [MeetingAudioTrackID: MeetingTrackHealth] = [:]
     private var startupWriterFailures: Set<MeetingAudioTrackID?> = []
     private var pendingSpeechCapture: MeetingPendingSpeechCapture?
-    private var pendingSpeechTeardownTask: Task<Void, Never>?
+    private var pendingSpeechTeardownTask: (id: UUID, task: Task<Void, Never>)?
     private let speechActivityModel: MeetingCaptureSpeechActivityWorker.Factory?
     private let prepareSpeechActivity: @MainActor () async throws -> Void
     private var pendingSpeechDiagnosticID: UUID?
@@ -189,8 +189,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.lastLiveSourceRevision = 0
                 if let pending = self.pendingSpeechCapture {
                     pending.stop()
-                    let previous = self.pendingSpeechTeardownTask
-                    self.pendingSpeechTeardownTask = Task { await previous?.value; await pending.stopAndWait() }
+                    self.schedulePendingSpeechTeardown { await pending.stopAndWait() }
                 }
                 self.pendingSpeechCapture = nil
                 self.pendingSpeech = .empty
@@ -948,8 +947,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         var captureStarted = false
         var captureStartAttempted = false
 
-        await self.pendingSpeechTeardownTask?.value
-        self.pendingSpeechTeardownTask = nil
+        await self.joinPendingSpeechTeardown()
         let captureOrigin = MeetingLiveOriginBox()
         if timebase.recordingTimePolicy == .hostMonotonicV1 || (configuration.mode.capturesComputerAudio && Self.usesPCMProcessing(configuration)) {
             let seconds = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
@@ -2734,6 +2732,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         self.captureGeneration = nil
         self.degradeReason = nil
+        // A deferral can be admitted while the first teardown awaits a different
+        // owner. Freeze capture admission, then join the last owned cleanup.
+        await self.joinPendingSpeechTeardown()
         let deferredByEvent = self.activeSession?.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) == true
         let joinedDeferredPCM = detachedRetainedPCM && (stopResult.transcriptionDeferred || deferredByEvent)
         // The deferral event already joins the live owner in teardown. A Stop receipt
@@ -3537,13 +3538,11 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.liveTranscriptionCoordinator = nil
                 let pending = self.pendingSpeechCapture
                 pending?.stop(); self.pendingSpeechCapture = nil; self.pendingSpeech = .empty
-                let previousCleanup = self.pendingSpeechTeardownTask
                 let publication = self.livePrivacyPublication
                 let processing = self.processing, id = session.id
                 let delivery = self.retainedPCMDelivery
                 self.retainedPCMProjection?.cancel()
-                self.pendingSpeechTeardownTask = Task {
-                    await previousCleanup?.value
+                self.schedulePendingSpeechTeardown {
                     await pending?.stopAndWait()
                     await publication.stop()
                     await live?.stop()
@@ -3745,6 +3744,23 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.persistence.flush()
     }
 
+    private func schedulePendingSpeechTeardown(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = self.pendingSpeechTeardownTask?.task
+        self.pendingSpeechTeardownTask = (UUID(), Task {
+            await previous?.value
+            await operation()
+        })
+    }
+
+    private func joinPendingSpeechTeardown() async {
+        while let current = self.pendingSpeechTeardownTask {
+            await current.task.value
+            if self.pendingSpeechTeardownTask?.id == current.id {
+                self.pendingSpeechTeardownTask = nil
+            }
+        }
+    }
+
     /// Must complete before any code path that calls into `processing.process`, so both live
     /// engines' CoreML models are released before the batch pipeline's `ensureAsrReady()` loads.
     private func tearDownLiveTranscription() async {
@@ -3762,15 +3778,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.logPendingSpeechState("capture_teardown")
         let pendingCapture = self.pendingSpeechCapture
         pendingCapture?.stop()
-        let pendingCleanup = self.pendingSpeechTeardownTask
         self.pendingSpeechCapture = nil
         self.pendingSpeech = .empty
         self.pendingSpeechDiagnosticID = nil
         let publication = self.livePrivacyPublication
         let cleanup = Task { @MainActor in
-            await pendingCleanup?.value
+            await self.joinPendingSpeechTeardown()
             await pendingCapture?.stopAndWait()
-            self.pendingSpeechTeardownTask = nil
             await publication.stop()
             await coordinator?.stop()
         }
