@@ -375,6 +375,23 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
     }
 
+    func testCallAppInTheBackgroundIsDetectedAfterUnlock() {
+        let h = DetectorHarness()
+        h.detector.sessionInfo = { [:] }
+        h.workspace.running = [.init(kind: .launched, bundleIdentifier: "us.zoom.xos", processID: 100)]
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "us.zoom.xos", processID: 100), at: h.clock.now())
+        h.advance(120)
+        h.workspace.frontmostProcessID = 500 // the user takes notes in an app that is not a call app
+        h.detector.disarmAndClearTransientState()
+        h.advance(60)
+        h.detector.rearmAfterTransientDisarm(screenJustUnlocked: true)
+        h.detector.handleWindowSnapshot([.init(processID: 100, windowID: 900, title: "Zoom Meeting", layer: 0)], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(true, pid: 100, at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
     func testDisplayWakingOnTheLockScreenDoesNotOfferTheCall() {
         let h = DetectorHarness()
         var locked = true

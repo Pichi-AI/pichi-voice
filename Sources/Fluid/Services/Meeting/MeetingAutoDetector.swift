@@ -180,6 +180,8 @@ final class MeetingAutoDetector {
     private var lastHealth: Health?
     private var audioQueryUnknown = false
     private var lastEndWatchStatus: String?
+    /// When each app was last in front before a disarm cleared the records.
+    private var frontmostBeforeDisarm: [Int32: (bundleIdentifier: String, at: Date)] = [:]
 
     init(
         workspaceEvents: any WorkspaceEventsProviding,
@@ -246,6 +248,7 @@ final class MeetingAutoDetector {
         self.titleEnrichmentGeneration.removeAll()
         self.removeTransientDisarmObservers()
         self.lastLoggedRejectionByPID.removeAll()
+        self.frontmostBeforeDisarm = [:]
     }
 
     func pollTick(runGeneration: UInt64? = nil) async {
@@ -1253,6 +1256,9 @@ final class MeetingAutoDetector {
         let unconsumedIDs = self.episodesByKey.values.compactMap { episode in
             episode.consumed ? nil : episode.id
         }
+        for (pid, record) in self.records {
+            if let at = record.lastFrontmostAt { self.frontmostBeforeDisarm[pid] = (record.bundleIdentifier, at) }
+        }
         self.records = [:]
         self.lastLoggedRejectionByPID.removeAll()
         self.titleEnrichmentInFlight.removeAll()
@@ -1270,8 +1276,9 @@ final class MeetingAutoDetector {
     }
 
     /// Wake, unlock or a return to this user session. The disarm forgot every running app and no
-    /// launch or activation event follows, so arm them again the way `start()` does and treat
-    /// the app in front as activated: a call it is already in can then be detected.
+    /// launch or activation event follows, so arm them again the way `start()` does, give back
+    /// when each app was last in front and treat the app in front as activated: a call it is
+    /// already in can then be detected.
     func rearmAfterTransientDisarm(screenJustUnlocked: Bool = false) {
         guard self.pollTask != nil || self.externallyDriven else { return }
         // A display also wakes on the lock screen and in a session switched away from. The
@@ -1283,8 +1290,17 @@ final class MeetingAutoDetector {
         self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
             self?.handleBackfill(backfill)
         }
-        guard let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] else { return }
-        self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
+        // The process-audio path asks only whether the app was ever in front: a call app left in
+        // the background keeps its attribution. The device path still needs a fresh activation.
+        for (pid, front) in self.frontmostBeforeDisarm
+            where self.records[pid]?.bundleIdentifier == front.bundleIdentifier && self.records[pid]?.lastFrontmostAt == nil
+        {
+            self.records[pid]?.lastFrontmostAt = front.at
+        }
+        self.frontmostBeforeDisarm = [:]
+        if let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] {
+            self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
+        }
     }
 
     /// CGSession keys: the screen is not locked and this session owns the console. The unlock
