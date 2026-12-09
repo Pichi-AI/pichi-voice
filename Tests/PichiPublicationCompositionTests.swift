@@ -152,7 +152,10 @@ import Foundation
         // Failure to acquire the exact observer leaves account admission unavailable.
         PrivateProfileStorage.select(guest)
         let failedProfiles = PrivateProfileService(), occupiedStore = PrivateProfileMeetingStore()
-        try await occupiedStore.installRecordingObserver(CompositionNoopObserver())
+        // The store holds its observer weakly; keep this occupant alive for the whole check.
+        let occupiedObserver = CompositionNoopObserver()
+        defer { withExtendedLifetime(occupiedObserver) {} }
+        try await occupiedStore.installRecordingObserver(occupiedObserver)
         let failedAccount = AccountSessionService(configuration: configuration, browser: CompositionBrowser(),
             transport: identity, credentials: CompositionCredentials(), lifecycle: failedProfiles)
         let failedService = PichiCloudPublicationService(account: failedAccount, meetings: occupiedStore, profiles: failedProfiles)
@@ -240,7 +243,7 @@ private actor CompositionHTTP: PichiPublicationHTTPPerforming {
     func shutdown() async { closed = true }
     func isClosed() -> Bool { closed }
 }
-private struct CompositionNoopObserver: PrivateProfileRecordingObserver {
+private final class CompositionNoopObserver: PrivateProfileRecordingObserver {
     func captureAdmitted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
     func sourceDidPersist(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
 }
