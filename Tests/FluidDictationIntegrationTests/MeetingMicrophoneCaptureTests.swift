@@ -1175,17 +1175,85 @@ extension MeetingMicrophoneCaptureTests {
         let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
         let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
         let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
-        for index in 0..<19 { fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: Int64(index) * 4_800, atRate: 48_000)) }
-        XCTAssertEqual(failure.count, 0, "1.9 seconds of unproven input stay a per-packet loss")
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 19 * 4_800, atRate: 48_000))
-        XCTAssertEqual(failure.count, 1, "A sustained run without any accepted packet escalates as before")
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000), sampleTime: 20 * 4_800, atRate: 48_000))
+        for index in 0..<20 { fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: Int64(index) * 4_800, atRate: 48_000)) }
+        XCTAssertEqual(failure.count, 0, "Two seconds of unproven input stay a per-packet loss")
+        fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 20 * 4_800, atRate: 48_000))
+        XCTAssertEqual(failure.count, 1, "A longer run without any published packet escalates as before")
+        XCTAssertEqual(fixture.stats.snapshot().conversionFailures, 21, "Every lost packet is counted once")
+        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000), sampleTime: 21 * 4_800, atRate: 48_000))
         await fixture.tap.drainClockHandoff()
         await fixture.tap.finishClockInput()
         await fixture.tap.stopPrivacyDelivery()
         XCTAssertEqual(failure.count, 1)
         XCTAssertEqual(loss.count, 1)
         XCTAssertEqual(fixture.sink.frames, 0, "After escalation the failed producer publishes nothing")
+    }
+
+    func testNativeMasterTapEscalatesWhenEveryPendingPacketIsRetired() async throws {
+        // A packet that only becomes pending is not yet audio. When each one is retired by a
+        // backwards successor, nothing is ever published and the loss must still escalate.
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        func pair(_ index: Int) async {
+            let host = 1_000 + Double(index) * 0.2
+            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(host),
+                sampleTime: Int64(index) * 9_600, atRate: 48_000))
+            await fixture.tap.drainClockHandoff()
+            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(host - 0.05),
+                sampleTime: Int64(index) * 9_600 + 4_800, atRate: 48_000))
+            await fixture.tap.drainClockHandoff()
+        }
+        for index in 0..<10 { await pair(index) }
+        XCTAssertEqual(failure.count, 0, "Two seconds of retired and rejected audio stay a per-packet loss")
+        await pair(10)
+        XCTAssertEqual(failure.count, 1, "More than two seconds without a published packet escalate")
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        XCTAssertEqual(loss.count, 1, "One unbroken loss episode is reported once")
+        XCTAssertEqual(fixture.sink.frames, 0)
+    }
+
+    func testNativeMasterTapReportsEveryLossEpisode() async throws {
+        // A starting runtime may not forward the first report. A later loss after published audio
+        // is a new episode and must be reported again, or the transcript would look complete.
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        for index in 0..<8 {
+            let time = index == 0 || index == 4
+                ? AVAudioTime(sampleTime: Int64(index) * 4_800, atRate: 48_000)
+                : AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.1),
+                    sampleTime: Int64(index) * 4_800, atRate: 48_000)
+            fixture.tap.handle(buffer: raw, time: time)
+            await fixture.tap.drainClockHandoff()
+        }
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        XCTAssertEqual(failure.count, 0)
+        XCTAssertEqual(loss.count, 2, "Each loss episode after published audio is reported")
+        XCTAssertEqual(fixture.sink.frames, 6 * 4_800)
+    }
+
+    func testNativeMasterTapEscalatesWhenTimingNeverSettles() async throws {
+        // Every interval is 3 percent long: each packet keeps its audio as its own segment, but a
+        // device that never produces a plausible interval for two seconds has no usable timeline.
+        let failure = MasterClockFailureCounter(), loss = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record, onTimingLoss: loss.record)
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        func offer(_ index: Int) async {
+            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.103),
+                sampleTime: Int64(index) * 4_800, atRate: 48_000))
+            await fixture.tap.drainClockHandoff()
+        }
+        for index in 0..<21 { await offer(index) }
+        XCTAssertEqual(failure.count, 0, "Two seconds of implausible intervals are still recorded")
+        XCTAssertGreaterThanOrEqual(fixture.sink.frames, 19 * 4_800, "Each packet keeps its audio and its own end")
+        await offer(21)
+        XCTAssertEqual(failure.count, 1, "Timing that never settles escalates like a sustained loss")
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+        XCTAssertEqual(loss.count, 0, "No packet was dropped")
     }
 
     private final nonisolated class MasterSinkHold: @unchecked Sendable {

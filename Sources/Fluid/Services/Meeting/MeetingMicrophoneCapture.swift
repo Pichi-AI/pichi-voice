@@ -621,7 +621,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
     private let onClockFailure: @Sendable () -> Void
     private let onTimingLoss: @Sendable () -> Void
     private var masterClockFailed = false // privacyStateLock owned
-    private var timingLoss = MeetingCaptureTimingLoss() // privacyStateLock owned
+    private var timingLoss = MeetingLiveAudioShedMeter.timingLoss() // privacyStateLock owned
     // Shared-clock work is confined to privacyQueue, away from the real-time tap.
     private var masterConverter: MeetingCapturePCMConverter?
     private var masterFormat: AVAudioFormat?
@@ -860,17 +860,17 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
     }
 
     private func enqueueMasterClockSample(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) {
-        let packetSeconds = MeetingCaptureTimingLoss.seconds(frames: Int(buffer.frameLength), sampleRate: buffer.format.sampleRate)
+        let packet = (frames: Int(buffer.frameLength), sampleRate: buffer.format.sampleRate)
         guard time.isHostTimeValid, time.isSampleTimeValid,
               buffer.format.commonFormat == .pcmFormatFloat32,
               buffer.format.sampleRate.isFinite, (8_000...192_000).contains(buffer.format.sampleRate),
               (1...32).contains(buffer.format.channelCount), buffer.frameLength > 0, buffer.frameLength <= 65_536 else {
-            self.dropMasterPacket(seconds: packetSeconds, resetTimeline: true); return
+            self.dropMasterPacket(packet, resetTimeline: true); return
         }
         self.privacyStateLock.lock()
         guard !self.privacyDeliveryStopped, !self.masterClockFailed else { self.privacyStateLock.unlock(); return }
         guard self.privacySlots.wait(timeout: .now()) == .success else {
-            self.privacyStateLock.unlock(); self.dropMasterPacket(seconds: packetSeconds, resetTimeline: true); return
+            self.privacyStateLock.unlock(); self.dropMasterPacket(packet, resetTimeline: true); return
         }
         self.privacyHandoffGroup.enter()
         self.privacyStateLock.unlock()
@@ -882,7 +882,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
                   channels: 1, interleaved: false),
               let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) else {
             self.privacySlots.signal(); self.privacyHandoffGroup.leave()
-            self.dropMasterPacket(seconds: packetSeconds, resetTimeline: true); return
+            self.dropMasterPacket(packet, resetTimeline: true); return
         }
         mono.frameLength = buffer.frameLength
         let copied = samples.withUnsafeBufferPointer { source -> Bool in
@@ -892,12 +892,12 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
         }
         guard copied else {
             self.privacySlots.signal(); self.privacyHandoffGroup.leave()
-            self.dropMasterPacket(seconds: packetSeconds, resetTimeline: true); return
+            self.dropMasterPacket(packet, resetTimeline: true); return
         }
         let nativePTS = CMTime(value: time.sampleTime, timescale: CMTimeScale(buffer.format.sampleRate.rounded()))
         guard let sample = meetingMicrophoneSynthesizeSampleBuffer(from: mono, presentationTime: nativePTS) else {
             self.privacySlots.signal(); self.privacyHandoffGroup.leave()
-            self.dropMasterPacket(seconds: packetSeconds, resetTimeline: true); return
+            self.dropMasterPacket(packet, resetTimeline: true); return
         }
         let acquiredAt = CMClockMakeHostTimeFromSystemUnits(time.hostTime)
         let sourceFrame = time.sampleTime
@@ -908,41 +908,75 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
         self.privacyQueue.async { [self, boxed] in
             defer { self.privacySlots.signal(); self.privacyHandoffGroup.leave() }
             guard self.privacyStateLock.withLock({ !self.privacyDeliveryStopped && !self.masterClockFailed }), let sourceClock else { return }
-            do {
-                if boxed.resetTimeline {
-                    for pending in try sourceClock.finish() { try self.consumeMasterClockPacket(pending) }
+            var published = false
+            if boxed.resetTimeline {
+                do {
+                    for pending in try sourceClock.finish() { published = self.consumeOwnedMasterPacket(pending) || published }
                     try self.flushMasterConverter()
-                    self.masterGeneration &+= 1
+                } catch {
+                    // The predecessor's tail could not be finalized: an unmeasured loss, not a failure.
+                    self.discardMasterConverter()
+                    self.dropMasterPacket((0, 0), resetTimeline: false)
                 }
-                for packet in try sourceClock.offer(boxed.sample, producerGeneration: self.masterGeneration,
-                    acquisitionStart: boxed.acquiredAt, sourceFrameStart: boxed.sourceFrame) {
-                    try self.consumeMasterClockPacket(packet)
-                }
-                self.privacyStateLock.withLock { self.timingLoss.accept() }
+                self.masterGeneration &+= 1
+            }
+            let emitted: [CMSampleBuffer]
+            do {
+                emitted = try sourceClock.offer(boxed.sample, producerGeneration: self.masterGeneration,
+                    acquisitionStart: boxed.acquiredAt, sourceFrameStart: boxed.sourceFrame)
             } catch {
-                // Keep the proven prefix, retire the unproven pending packet and continue after a gap.
-                sourceClock.restartTimeline()
-                do { try self.flushMasterConverter() } catch { self.discardMasterConverter() }
-                self.dropMasterPacket(seconds: MeetingCaptureTimingLoss.seconds(of: boxed.sample), resetTimeline: false)
+                // The clock keeps the proven predecessor unless this stamp contradicts it.
+                self.dropMasterPacket(sample: boxed.sample, retired: sourceClock.takeRetired())
+                return
+            }
+            for packet in emitted { published = self.consumeOwnedMasterPacket(packet) || published }
+            // A packet that only became pending is not yet audio: it may still be retired.
+            if published { _ = self.privacyStateLock.withLock { self.timingLoss.resume() } }
+            if MeetingLiveAudioShedMeter.exceedsTimingLossEpisode(sourceClock.implausibleTiming.runSeconds) {
+                // Every interval for two seconds was implausible: the device has no usable timeline.
+                self.failMasterClock()
             }
         }
     }
 
+    /// Consumes one packet the clock has finalized. A failure costs that packet: the converter is
+    /// reset, the pending successor starts after an explicit gap and the loss is charged.
+    private func consumeOwnedMasterPacket(_ packet: CMSampleBuffer) -> Bool {
+        do {
+            try self.consumeMasterClockPacket(packet)
+            return true
+        } catch {
+            do { try self.flushMasterConverter() } catch { self.discardMasterConverter() }
+            self.sourceClock?.restartTimeline()
+            self.dropMasterPacket(sample: packet, retired: nil)
+            return false
+        }
+    }
+
     /// One packet that cannot be placed on the recording clock is dropped. The next accepted
-    /// packet starts a new epoch after an explicit gap; only a sustained run escalates.
-    private func dropMasterPacket(seconds: Double, resetTimeline: Bool) {
+    /// packet starts a new epoch after an explicit gap; each loss episode is reported once and
+    /// only an episode longer than two seconds escalates.
+    private func dropMasterPacket(_ packet: (frames: Int, sampleRate: Double), resetTimeline: Bool) {
         // Frozen in acquisition order, like a route reset: earlier owned packets keep their timeline.
         if resetTimeline { self.pendingTimelineReset.withLock { $0 = true } }
-        let decision = self.privacyStateLock.withLock { () -> MeetingCaptureTimingLoss.Decision? in
+        self.chargeMasterLoss { $0.shedUntimed(frames: packet.frames, sampleRate: packet.sampleRate) }
+    }
+
+    private func dropMasterPacket(sample: CMSampleBuffer, retired: (frames: Int, sampleRate: Double)?) {
+        self.chargeMasterLoss { $0.shedUntimed(sample, retired: retired) }
+    }
+
+    private func chargeMasterLoss(_ charge: (inout MeetingLiveAudioShedMeter) -> MeetingLiveAudioShedMeter.Step) {
+        let step = self.privacyStateLock.withLock { () -> MeetingLiveAudioShedMeter.Step? in
             guard !self.privacyDeliveryStopped, !self.masterClockFailed else { return nil }
-            return self.timingLoss.drop(seconds: seconds)
+            return charge(&self.timingLoss)
         }
-        guard let decision else { return }
-        self.statsBox.mutate { $0.conversionFailures += 1 }
-        switch decision {
-        case .dropped: break
-        case .reportCoverageGap: self.onTimingLoss()
-        case .escalate: self.failMasterClock()
+        guard let step else { return }
+        switch step {
+        case .continued: self.statsBox.mutate { $0.conversionFailures += 1 }
+        case .started: self.statsBox.mutate { $0.conversionFailures += 1 }; self.onTimingLoss()
+        // failMasterClock counts the escalating packet itself.
+        case .exhausted: self.failMasterClock()
         }
     }
 

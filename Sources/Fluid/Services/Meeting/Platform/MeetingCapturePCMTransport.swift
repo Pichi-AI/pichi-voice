@@ -132,6 +132,49 @@ nonisolated struct MeetingLiveAudioShedMeter: Sendable {
     }
 }
 
+/// Capture timing loss uses the same episode accounting. A packet the recording clock cannot place
+/// is withheld; the next published packet closes the episode, and an episode that withholds more
+/// than `timingLossEpisodeSeconds` means the producer has no usable timeline and escalates.
+nonisolated extension MeetingLiveAudioShedMeter {
+    static let timingLossEpisodeSeconds: Double = 2
+
+    static func timingLoss() -> Self { Self(maximumEpisodeSeconds: Self.timingLossEpisodeSeconds) }
+
+    /// The same bound for a run of implausible clock intervals: a device whose timing never
+    /// settles for that long has no usable timeline either.
+    static func exceedsTimingLossEpisode(_ seconds: Double) -> Bool {
+        seconds > Self.timingLossEpisodeSeconds + 0.000_001
+    }
+
+    /// A packet whose own duration cannot be read is charged 10 ms, so malformed input still
+    /// exhausts the episode instead of never adding up.
+    mutating func shedUntimed(frames: Int, sampleRate: Double) -> Step {
+        guard frames > 0, sampleRate.isFinite, sampleRate > 0 else { return self.shed(frames: 480, sampleRate: 48_000) }
+        return self.shed(frames: frames, sampleRate: sampleRate)
+    }
+
+    /// Charges one dropped packet together with anything the clock retired with it, such as a
+    /// pending predecessor whose end a backwards stamp left unproven.
+    mutating func shedUntimed(_ sample: CMSampleBuffer?, retired: (frames: Int, sampleRate: Double)? = nil) -> Step {
+        var packets: [(frames: Int, sampleRate: Double)] = retired.map { [$0] } ?? []
+        if let sample {
+            let rate = CMSampleBufferGetFormatDescription(sample)
+                .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate } ?? 0
+            packets.append((CMSampleBufferGetNumSamples(sample), rate))
+        }
+        if packets.isEmpty { packets.append((0, 0)) }
+        var step = Step.continued
+        for packet in packets {
+            switch self.shedUntimed(frames: packet.frames, sampleRate: packet.sampleRate) {
+            case let .exhausted(episode): return .exhausted(episode)
+            case .started: step = .started
+            case .continued: break
+            }
+        }
+        return step
+    }
+}
+
 nonisolated enum MeetingCapturePCMError: LocalizedError, Equatable {
     case invalidBuffer
     case nonFiniteSample

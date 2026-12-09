@@ -43,7 +43,7 @@ subprocess.run(['python3', 'Tests/Support/write_capture_clock_standalone_types.p
                 '--without-track-id'], check=True)
 root.joinpath('CaptureClock.swift').write_text('import CoreMedia\nimport Foundation\n' + '\n'.join(declaration(source, marker) for marker in (
     'final nonisolated class MeetingRecordingClock:', 'nonisolated struct MeetingRecordingClockContext:',
-    'nonisolated struct MeetingCaptureTimingLoss:', 'final nonisolated class MeetingCaptureSourceClock:')) + '\n')
+    'final nonisolated class MeetingCaptureSourceClock:')) + '\n')
 # Compile the complete production copier, without unrelated declarations appended later.
 sample_copy = declaration(source, 'nonisolated enum MeetingLiveSampleCopy {')
 root.joinpath('SampleCopy.swift').write_text('import AVFoundation\nimport CoreMedia\nimport Foundation\n' + sample_copy + '\n')

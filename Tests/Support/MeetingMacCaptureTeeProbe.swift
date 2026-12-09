@@ -37,7 +37,7 @@ final nonisolated class MeetingMacCaptureTeeProbe: @unchecked Sendable {
     // A recording without a clock context (legacy sample-clock capture) delivers each buffer directly.
     // With a clock context and no native session clock, every packet is rejected by the measured clock.
     private let sourceClock: MeetingCaptureSourceClock?
-    private var timingLoss = MeetingCaptureTimingLoss()
+    private var timingLoss = MeetingLiveAudioShedMeter.timingLoss()
     private let stateLock = NSLock()
     private var stopping = false
     private var emittedUnexpectedStop = false

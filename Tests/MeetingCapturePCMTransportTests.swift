@@ -255,7 +255,8 @@ struct MeetingCapturePCMTransportTests {
 
     static func testDesktopUntimedPacketsCostOnlyTheirOwnAudio() async throws {
         // One packet the measured clock cannot place used to defer live transcription for the rest of
-        // the recording. Now it is dropped and reported once; only two seconds of loss escalate.
+        // the recording. Now it is dropped and reported once per episode; only more than two
+        // seconds of loss without a published packet escalate.
         let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1,
             machTimebaseDenominator: 1, firstPresentationTime: nil))
         let writer = MeetingMacCaptureWriterProbe(rejectCall: 0)
@@ -268,10 +269,48 @@ struct MeetingCapturePCMTransportTests {
             "transient timing loss is reported once and keeps live transcription")
         try require(writer.calls == 0 && events.snapshot.1 == 0, "an unproven packet reaches neither the file nor live text")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 19 * 4_800))
+        try require(events.snapshot.0 == [.transcriptCoverageIncomplete], "exactly two seconds of loss stay a per-packet loss")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 20 * 4_800))
+        tee.deliver(try nativeSample(frames: 4_800, startFrame: 21 * 4_800))
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete, .liveTranscriptionDeferred],
-            "two seconds without an accepted packet defer live transcription once, and never stop the recording")
+            "more than two seconds without a published packet defer live transcription once, and never stop the recording")
         print("Desktop source callback: untimed packets are dropped, reported once and escalate only when sustained passed.")
+    }
+
+    /// Capture timing loss reuses the shed meter: one report per loss episode, so a loss that a
+    /// starting runtime could not forward does not hide a later one, and escalation only after
+    /// more than two seconds withheld without a published packet.
+    static func testTimingLossEpisodes() throws {
+        var loss = MeetingLiveAudioShedMeter.timingLoss()
+        try require(loss.shedUntimed(frames: 4_800, sampleRate: 48_000) == .started, "the first lost packet opens an episode")
+        for _ in 0..<5 { try require(loss.shedUntimed(frames: 4_800, sampleRate: 48_000) == .continued, "one report per episode") }
+        try require(loss.resume()?.frames == 28_800, "a published packet closes the episode with its exact loss")
+        try require(loss.shedUntimed(frames: 4_800, sampleRate: 48_000) == .started, "a later loss is reported again")
+        _ = loss.resume()
+        var sustained = MeetingLiveAudioShedMeter.timingLoss()
+        for index in 0..<20 {
+            try require(sustained.shedUntimed(frames: 4_800, sampleRate: 48_000) == (index == 0 ? .started : .continued),
+                        "two seconds of loss are still a per-packet loss")
+        }
+        guard case .exhausted(let episode) = sustained.shedUntimed(frames: 4_800, sampleRate: 48_000) else {
+            throw NSError(domain: "ExpectedTimingLossEscalation", code: 1)
+        }
+        try require(episode.frames == 100_800, "only more than two seconds without a published packet escalate")
+        var unmeasured = MeetingLiveAudioShedMeter.timingLoss()
+        try require(unmeasured.shedUntimed(frames: 4_800, sampleRate: .nan) == .started, "an unreadable packet still counts")
+        for _ in 0..<199 { _ = unmeasured.shedUntimed(frames: 0, sampleRate: 48_000) }
+        guard case .exhausted = unmeasured.shedUntimed(frames: 0, sampleRate: 0) else {
+            throw NSError(domain: "ExpectedUnmeasuredEscalation", code: 1)
+        }
+        var retired = MeetingLiveAudioShedMeter.timingLoss()
+        let packet = try nativeSample(frames: 4_800, startFrame: 0)
+        try require(retired.shedUntimed(packet, retired: (4_800, 48_000)) == .started && retired.open?.frames == 9_600,
+                    "a predecessor retired with the dropped packet is charged as lost audio too")
+        for _ in 0..<9 { _ = retired.shedUntimed(packet, retired: (4_800, 48_000)) }
+        guard case .exhausted = retired.shedUntimed(packet, retired: (4_800, 48_000)) else {
+            throw NSError(domain: "ExpectedRetiredEscalation", code: 1)
+        }
+        print("Capture timing loss: per-episode report, sustained escalation, unmeasured and retired packets passed.")
     }
 
     static func testDesktopDeferralKeepsSessionStopVisible() async throws {
@@ -364,6 +403,7 @@ struct MeetingCapturePCMTransportTests {
         guard case .exhausted = noAllowance.shed(frames: 1, sampleRate: 16_000) else {
             throw NSError(domain: "ExpectedImmediateExhaustion", code: 1)
         }
+        try testTimingLossEpisodes()
 
         for interleaved in [false, true] {
             let original = pcm(frames: 1024, sampleRate: 48_000, channels: 2, interleaved: interleaved)
