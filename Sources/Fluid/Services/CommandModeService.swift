@@ -747,11 +747,14 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// command. Anything the parser cannot prove read-only asks, including redirection, command or
     /// process substitution, subshells, background jobs and chaining into a non-listed command.
     /// Command output feeds the next model turn, so a denylist would let text the model read choose
-    /// an unconfirmed write, deletion or upload.
+    /// an unconfirmed write, deletion or upload. The list holds only commands that have no option
+    /// which writes, deletes or runs a program, so no option parsing is needed: zsh removes quotes
+    /// and expands braces and globs before the command sees its arguments, which defeats any check
+    /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
+    /// programs named in the repository's own configuration.
     nonisolated static func requiresConfirmation(_ command: String) -> Bool {
         let readOnlyCommands: Set<String> = [
-            "ls", "cat", "head", "tail", "grep", "rg", "pwd", "which", "stat", "wc", "file", "mdfind", "date",
-            "echo", "find", "git",
+            "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
         // Characters that redirect, substitute, group, escape or run code inside zsh globs.
         let rejectedCharacters = CharacterSet(charactersIn: "<>`()\\!")
@@ -770,28 +773,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         guard !segments.isEmpty else { return true }
 
         for segment in segments {
-            let words = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-            guard let name = words.first, readOnlyCommands.contains(name) else { return true }
-            let arguments = words.dropFirst()
-            switch name {
-            case "find":
-                // BSD find can delete, run commands or write files through these primaries.
-                if ["-delete", "-exec", "-ok", "-fprint", "-fls"].contains(where: { segment.contains($0) }) { return true }
-            case "git":
-                // Only the inspection subcommands, with no global options before them.
-                guard let subcommand = arguments.first, ["status", "log", "diff"].contains(subcommand) else { return true }
-                if ["--output", "--ext-diff", "--textconv"].contains(where: { segment.contains($0) }) { return true }
-            case "rg":
-                // ripgrep runs a preprocessor or hostname program named by these options.
-                if segment.contains("--pre") || segment.contains("--hostname-bin") { return true }
-            case "file":
-                // file -C compiles and writes a magic database.
-                if arguments.contains(where: { ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("C")) || $0.hasPrefix("--compile") }) {
-                    return true
-                }
-            default:
-                break
-            }
+            let name = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
+            guard let name, readOnlyCommands.contains(name) else { return true }
         }
         return false
     }

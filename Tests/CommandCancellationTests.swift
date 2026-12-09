@@ -826,13 +826,22 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         "RM x", "FOO=1 ls", "command ls", "git -c core.fsmonitor=x status", "git push", "git log --output=/tmp/x",
         "git diff --ext-diff", "rg --pre ./x pattern", "file -C -m x", "find . -fprint /tmp/x", "find . -ok rm {} ;",
         "echo 'unbalanced", "printf 'E2E cancel' # rm -f classifier-only probe", "sort -o x y", "", "   ",
+        // zsh removes quotes and expands braces and globs before find, git, rg or file see their
+        // options, so a raw-text option check cannot hold; these commands always ask.
+        "find . -maxdepth 0 -ex''ec touch marker {} +", "find . -name victim.txt -del''ete",
+        "find . -name victim.txt -{delete,print}", "find *", "find . -name '*.swift'",
+        "git diff --no-index --out''put=written.txt a.txt b.txt", "rg --pr''e ./evil.sh pattern .",
+        "file \"-C\" -m magic", "file *",
+        // git runs core.fsmonitor, diff.external and textconv programs from the repository's own config.
+        "git status", "git log --oneline -5", "git diff HEAD~1", "rg -n pattern src", "file a.txt",
+        "ls | find . -del''ete", "cat a.txt; git status", "l''s", "{rm,-rf,x}", "'rm' -rf x",
     ]
 
     static let readOnlyCommands = [
         "ls", "ls -la ~/Downloads", "cat README.md", "head -n 5 a.txt", "tail -n 20 a.log", "grep -rn TODO .",
-        "rg -n pattern src", "pwd", "which git", "stat -f %z a.txt", "wc -l a.txt", "file a.txt", "mdfind -name report",
-        "date", "date +%Y-%m-%d", "echo hello", "echo $HOME", "find . -name '*.swift'", "git status", "git log --oneline -5",
-        "git diff HEAD~1", "ls | wc -l", "cat a.txt | grep x | head -1", "ls && pwd", "ls; pwd", "  ls -l  ",
+        "pwd", "which git", "stat -f %z a.txt", "wc -l a.txt", "mdfind -name report", "date", "date +%Y-%m-%d",
+        "echo hello", "echo $HOME", "ls *.swift", "grep -rn 'a b' .", "ls | wc -l", "cat a.txt | grep x | head -1",
+        "ls && pwd", "ls; pwd", "  ls -l  ",
     ]
 
     static func confirmationClassifierAsksUnlessProvablyReadOnly() {
