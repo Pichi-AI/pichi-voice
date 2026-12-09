@@ -30,13 +30,13 @@ enum TranscriptionFeedbackReporter {
 
     private static let endpoint: URL? = nil
 
-    /// A distribution with no example collector opens its blank issue form.
-    /// The public route receives no history entry or prefilled text.
-    static func presentReport(openExample: () -> Void, openIssuePage: (URL) -> Void) {
+    /// A distribution with no example collector opens the feedback form.
+    /// The form receives no history entry or prefilled text.
+    static func presentReport(openExample: () -> Void, openFeedbackForm: () -> Void) {
         if self.endpoint != nil {
             openExample()
         } else {
-            openIssuePage(AppBrand.issueReportURL)
+            openFeedbackForm()
         }
     }
 

@@ -18,23 +18,6 @@
         }
       }
     },
-    "Open bug report form": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open bug report form"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открыть форму сообщения об ошибке"
-          }
-        }
-      }
-    },
     "Open email draft": {
       "extractionState": "manual",
       "localizations": {
@@ -43419,23 +43402,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Повторить начальную настройку"
-          }
-        }
-      }
-    },
-    "Report Bug": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Report Bug"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сообщить об ошибке"
           }
         }
       }

@@ -41,9 +41,6 @@ final class FeedbackFormModel: ObservableObject {
     /// Only the HTTPS service replies to a user, so only it asks for an address.
     var showsEmailField: Bool { if case .endpoint = self.delivery { true } else { false } }
 
-    /// The public bug form complements the mail draft; other distributions keep their own flow.
-    var showsBugReportLink: Bool { if case .email = self.delivery { true } else { false } }
-
     /// The recipient stays visible, also after a failed handoff, so the draft can be sent by hand.
     var recipient: String? { if case let .email(recipient) = self.delivery { recipient } else { nil } }
 

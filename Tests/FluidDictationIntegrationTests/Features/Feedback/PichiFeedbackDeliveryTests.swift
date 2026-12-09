@@ -288,10 +288,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         FeedbackFormModel(delivery: delivery, session: session, composeEmail: composer)
     }
 
-    func testMailFormGatesShowRecipientBugLinkAndDraftButtonWithoutEmailField() {
+    func testMailFormGatesShowRecipientAndDraftButtonWithoutEmailField() {
         let mail = self.model(.email("hello@pichi.ai")) { _, _, _ in true }
         XCTAssertFalse(mail.showsEmailField, "A mail draft needs no reply address field")
-        XCTAssertTrue(mail.showsBugReportLink)
         XCTAssertTrue(mail.sendsThroughMail)
         XCTAssertEqual(mail.recipient, "hello@pichi.ai")
         XCTAssertFalse(mail.canSend, "A blank message cannot be sent")
@@ -300,13 +299,11 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
         let endpoint = self.model(.endpoint(URL(string: "https://example.invalid/feedback")!)) { _, _, _ in true }
         XCTAssertTrue(endpoint.showsEmailField)
-        XCTAssertFalse(endpoint.showsBugReportLink)
         XCTAssertFalse(endpoint.sendsThroughMail)
         XCTAssertNil(endpoint.recipient)
 
         let support = self.model(.support) { _, _, _ in true }
         XCTAssertFalse(support.showsEmailField)
-        XCTAssertFalse(support.showsBugReportLink)
         support.message = "Example"
         XCTAssertFalse(support.canSend)
     }
@@ -381,21 +378,18 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertNil(form.error)
     }
 
-    func testFeedbackPageAndBugLinkRenderWithTheirDestinations() throws {
-        let destination = try XCTUnwrap(URL(string: "https://example.invalid/bugs/new"))
-        XCTAssertEqual(FeedbackBugReportLink().destination, AppBrand.issueReportURL)
-        XCTAssertEqual(FeedbackBugReportLink(destination: destination).destination, destination)
+    func testFeedbackPageRenders() {
         let page = NSHostingView(rootView: FeedbackView(model: self.model(.email("hello@pichi.ai")) { _, _, _ in true }).frame(width: 640, height: 900))
         XCTAssertGreaterThan(page.fittingSize.width, 0)
     }
 
-    func testHistoryReportOpensConfiguredBugFormWithoutPreparingAnExample() {
-        var opened: [URL] = []
+    func testHistoryReportOpensFeedbackFormWithoutPreparingAnExample() {
+        var openedFeedbackForm = 0
         TranscriptionFeedbackReporter.presentReport(
             openExample: { XCTFail("No dictation text should be prepared for an unconfigured collector") },
-            openIssuePage: { opened.append($0) }
+            openFeedbackForm: { openedFeedbackForm += 1 }
         )
-        XCTAssertEqual(opened, [AppBrand.issueReportURL])
+        XCTAssertEqual(openedFeedbackForm, 1)
     }
 }
 

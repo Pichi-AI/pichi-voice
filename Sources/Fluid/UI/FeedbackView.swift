@@ -45,7 +45,6 @@ struct FeedbackView: View {
                 } else {
                     self.categories
                     self.form
-                    if self.model.showsBugReportLink { FeedbackBugReportLink() }
                 }
 
                 self.footer
