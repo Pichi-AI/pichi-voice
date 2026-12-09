@@ -97,10 +97,14 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         let grown = try XCTUnwrap(floating.settle { _ in floating.tailText()?.contains(added[added.count - 1]) == true },
             "The tail bubble shows words appended to its paragraph")
         XCTAssertTrue(try XCTUnwrap(floating.tailText()).hasPrefix("ровно"), "The words grow the same bubble")
-        XCTAssertGreaterThan(grown.documentHeight, started.documentHeight + 20, "The tail bubble grew by whole lines")
-        // The grown bubble is already realized, so one update follows it exactly.
-        XCTAssertEqual(grown.visibleMaxY, grown.documentHeight, accuracy: 2,
-            "The pinned panel follows a growing tail bubble without waiting for a capture tick")
+        // Right after the growth the lazy document can still report a stale, larger height
+        // (about 130 pt in the integration gate) until the next update. One capture tick, which
+        // recording sends continuously, settles it without moving the visible tail.
+        let settled = try XCTUnwrap(floating.followWithCaptureTicks(limit: 1),
+            "The pinned panel rests at the grown tail after the next capture tick")
+        XCTAssertGreaterThan(settled.documentHeight, started.documentHeight + 20, "The tail bubble grew by whole lines")
+        XCTAssertEqual(grown.visibleMaxY, settled.visibleMaxY, accuracy: 2,
+            "The pinned panel followed the growing tail bubble before any capture tick")
         XCTAssertFalse(floating.window.isVisible)
         XCTAssertFalse(floating.window.isKeyWindow)
     }
@@ -192,9 +196,9 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         private var pendingRevision: UInt64 = 0
 
         /// Capture-meter publications with an empty waveform set, as recording sends them,
-        /// until the list rests at the tail. Nil when ten ticks do not get there.
-        func followWithCaptureTicks() -> Geometry? {
-            for _ in 0..<10 {
+        /// until the list rests at the tail. Nil when `limit` ticks do not get there.
+        func followWithCaptureTicks(limit: Int = 10) -> Geometry? {
+            for _ in 0..<limit {
                 self.pendingRevision += 1
                 self.source.pending = MeetingPendingSpeechSnapshot(isCapturing: true, revision: self.pendingRevision)
                 if let geometry = self.settle(until: { _ in true }),
