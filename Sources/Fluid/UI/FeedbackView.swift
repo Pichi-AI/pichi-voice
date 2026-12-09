@@ -4,31 +4,22 @@ import SwiftUI
 /// single quiet footer line so nothing competes with the message itself.
 struct FeedbackView: View {
     @Environment(\.theme) private var theme
-    @State private var category: FeedbackCategory = .issue
-    @State private var message = ""
-    @State private var email = ""
-    @State private var includeDetails = false
-    @State private var sending = false
-    @State private var sent = false
-    @State private var error: String?
+    @StateObject private var model: FeedbackFormModel
     @FocusState private var messageFocused: Bool
+
+    @MainActor init(model: FeedbackFormModel? = nil) {
+        self._model = StateObject(wrappedValue: model ?? FeedbackFormModel())
+    }
+
+    private var delivery: FeedbackDelivery { self.model.delivery }
 
     private static let starURL: URL? = AppBrand.repositoryURL
     private static let sponsorURL: URL? = nil
 
-    private var draft: FeedbackSubmission {
-        FeedbackSubmission(
-            email: self.email,
-            message: self.message,
-            category: self.category,
-            appDetails: self.includeDetails ? FeedbackSubmission.appDetails : nil
-        )
-    }
-
-    private var messageCount: Int { self.message.utf16.count }
+    private var messageCount: Int { self.model.message.utf16.count }
     private var nearLimit: Bool { self.messageCount > FeedbackSubmission.messageLimit * 8 / 10 }
     private var overLimit: Bool { self.messageCount > FeedbackSubmission.messageLimit }
-    private var emailLooksWrong: Bool { !self.email.isEmpty && !FeedbackSubmission.isValidEmail(self.email) }
+    private var emailLooksWrong: Bool { !self.model.email.isEmpty && !FeedbackSubmission.isValidEmail(self.model.email) }
 
     var body: some View {
         ScrollView {
@@ -42,18 +33,19 @@ struct FeedbackView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
 
-                if AppBrand.feedbackEndpoint == nil {
+                if self.delivery == .support {
                     ThemedCard {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Share feedback through the support page for this brand.")
                             Link("Open support", destination: AppBrand.supportURL)
                         }
                     }
-                } else if self.sent {
+                } else if self.model.sent {
                     self.confirmation
                 } else {
                     self.categories
                     self.form
+                    if self.model.showsBugReportLink { FeedbackBugReportLink() }
                 }
 
                 self.footer
@@ -76,9 +68,9 @@ struct FeedbackView: View {
 
     private var categoryChips: some View {
         ForEach(FeedbackCategory.allCases, id: \.self) { category in
-            let selected = self.category == category
+            let selected = self.model.category == category
             Button {
-                self.category = category
+                self.model.category = category
                 self.messageFocused = true
             } label: {
                 Label(AppLocalization.text(category.rawValue), systemImage: category.icon)
@@ -104,7 +96,7 @@ struct FeedbackView: View {
                 self.messageField
 
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    self.emailRow
+                    if self.model.showsEmailField { self.emailRow }
                     self.detailsRow
                 }
             }
@@ -119,25 +111,25 @@ struct FeedbackView: View {
                 .padding(.vertical, self.theme.metrics.spacing.lg)
         }
         .background(self.surface)
-        .disabled(self.sending)
+        .disabled(self.model.sending)
     }
 
     private var messageField: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(AppLocalization.text(self.category.prompt))
+            Text(AppLocalization.text(self.model.category.prompt))
                 .font(self.theme.typography.bodyStrong)
                 .foregroundStyle(self.theme.palette.primaryText)
 
             ZStack(alignment: .topLeading) {
-                TextEditor(text: self.$message)
+                TextEditor(text: self.$model.message)
                     .font(self.theme.typography.body)
                     .scrollContentBackground(.hidden)
                     .focused(self.$messageFocused)
                     .padding(self.theme.metrics.spacing.sm)
                     .frame(minHeight: 168, maxHeight: 240)
-                    .accessibilityLabel(AppLocalization.text(self.category.prompt))
-                if self.message.isEmpty {
-                    Text(AppLocalization.text(self.category.hint))
+                    .accessibilityLabel(AppLocalization.text(self.model.category.prompt))
+                if self.model.message.isEmpty {
+                    Text(AppLocalization.text(self.model.category.hint))
                         .font(self.theme.typography.body)
                         .foregroundStyle(self.theme.palette.tertiaryText)
                         .padding(.horizontal, self.theme.metrics.spacing.md + 1)
@@ -171,7 +163,7 @@ struct FeedbackView: View {
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.tertiaryText)
             }
-            TextField("", text: self.$email, prompt: Text("you@example.com").foregroundColor(self.theme.palette.tertiaryText))
+            TextField("", text: self.$model.email, prompt: Text("you@example.com").foregroundColor(self.theme.palette.tertiaryText))
                 .textFieldStyle(.plain)
                 .font(self.theme.typography.body)
                 .padding(.horizontal, self.theme.metrics.spacing.md)
@@ -188,7 +180,7 @@ struct FeedbackView: View {
 
     private var detailsRow: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Toggle(isOn: self.$includeDetails) {
+            Toggle(isOn: self.$model.includeDetails) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Text("Include app and macOS versions")
                         .font(self.theme.typography.bodySmall)
@@ -200,7 +192,7 @@ struct FeedbackView: View {
             }
             .toggleStyle(.switch)
             .controlSize(.small)
-            if self.includeDetails {
+            if self.model.includeDetails {
                 Text(FeedbackSubmission.appDetails)
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -224,13 +216,25 @@ struct FeedbackView: View {
     }
 
     @ViewBuilder private var deliveryNote: some View {
-        if let error {
+        if let recipient = self.model.recipient {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                if let error = self.model.error {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(self.theme.palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(AppLocalization.format("Review and send the draft to %@ in your mail app.", recipient))
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .textSelection(.enabled)
+            }
+            .font(self.theme.typography.caption)
+        } else if let error = self.model.error {
             Label(error, systemImage: "exclamationmark.circle")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.warning)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            Text(self.sending ? AppLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
+            Text(self.model.sending ? AppLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.tertiaryText)
         }
@@ -239,12 +243,16 @@ struct FeedbackView: View {
     private var sendButton: some View {
         Button { Task { await self.submit() } } label: {
             HStack(spacing: self.theme.metrics.spacing.sm) {
-                if self.sending { ProgressView().controlSize(.small) }
-                Text(AppLocalization.text(self.error == nil ? "Send feedback" : "Try again"))
+                if self.model.sending { ProgressView().controlSize(.small) }
+                if self.model.sendsThroughMail {
+                    Text("Open email draft")
+                } else {
+                    Text(AppLocalization.text(self.model.error == nil ? "Send feedback" : "Try again"))
+                }
             }
         }
         .fluidGlassAction(prominent: true)
-        .disabled(!self.draft.isValid || self.sending)
+        .disabled(!self.model.canSend)
         .keyboardShortcut(.return, modifiers: .command)
     }
 
@@ -264,7 +272,7 @@ struct FeedbackView: View {
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
-            Button("Send another") { self.sent = false }
+            Button("Send another") { self.model.sent = false }
                 .fluidGlassAction()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,20 +319,5 @@ struct FeedbackView: View {
 
     // MARK: - Submit
 
-    @MainActor private func submit() async {
-        guard !self.sending, self.draft.isValid else { return }
-        let submission = self.draft
-        self.sending = true
-        self.error = nil
-        defer { self.sending = false }
-        do {
-            try await FeedbackClient().send(submission)
-            self.sent = true
-            self.message = ""
-            self.email = ""
-            self.includeDetails = false
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
+    @MainActor private func submit() async { await self.model.submit() }
 }

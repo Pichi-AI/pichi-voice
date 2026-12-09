@@ -1,0 +1,419 @@
+@testable import FluidVoice_Debug
+import AppKit
+import SwiftUI
+import XCTest
+
+@MainActor
+final class PichiFeedbackDeliveryTests: XCTestCase {
+    private var apiSubmission: FeedbackSubmission {
+        FeedbackSubmission(email: "user@example.com", message: "Example", category: .issue, appDetails: nil)
+    }
+
+    private func isolatedSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FeedbackReceiptProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    // MARK: - Delivery selection and brand validation
+
+    func testDeliveryFollowsDistributionConfigurationAndEndpointWins() throws {
+        var distribution = BrandDistribution.unconfigured
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .support)
+        distribution.feedbackEmail = "team@example.com"
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .email("team@example.com"))
+        distribution.feedbackEndpoint = "https://example.invalid/feedback"
+        try distribution.validate()
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback"))))
+    }
+
+    func testDistributionRejectsRecipientsThatCouldAddHeadersOrAddresses() throws {
+        var distribution = BrandDistribution.unconfigured
+        for invalid in ["a@b.com,b@c.com", "Name <a@b.com>", "a@b.com\r\n", "a@b.com?bcc=c@d.com", "a@b", ".a@b.com", "a..b@b.com", ""] {
+            distribution.feedbackEmail = invalid
+            XCTAssertThrowsError(try distribution.validate(), invalid)
+        }
+        for valid in ["hello@pichi.ai", "first.last+tag@example.co.uk"] {
+            distribution.feedbackEmail = valid
+            XCTAssertNoThrow(try distribution.validate(), valid)
+        }
+        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "hello@pichi.ai")
+        XCTAssertEqual(FeedbackDelivery.configured, .email("hello@pichi.ai"))
+    }
+
+    func testDeliveryAcceptsOnlyWhatItCanHandle() {
+        let noReplyAddress = FeedbackSubmission(email: "", message: "Example", category: .idea, appDetails: nil)
+        let blank = FeedbackSubmission(email: "user@example.com", message: " \n ", category: .idea, appDetails: nil)
+        let tooLong = FeedbackSubmission(email: "", message: String(repeating: "a", count: FeedbackSubmission.messageLimit + 1), category: .idea, appDetails: nil)
+        let endpoint = FeedbackDelivery.endpoint(URL(string: "https://example.invalid/feedback")!)
+        XCTAssertTrue(FeedbackDelivery.email("a@example.com").accepts(noReplyAddress))
+        XCTAssertFalse(endpoint.accepts(noReplyAddress), "The HTTPS API still needs a reply address")
+        XCTAssertTrue(endpoint.accepts(self.apiSubmission))
+        for delivery in [FeedbackDelivery.email("a@example.com"), endpoint] {
+            XCTAssertFalse(delivery.accepts(blank))
+            XCTAssertFalse(delivery.accepts(tooLong))
+        }
+        XCTAssertFalse(FeedbackDelivery.support.accepts(self.apiSubmission))
+    }
+
+    func testBugReportURLComesFromPackageAndFallsBackToSupport() {
+        let packaged = AppBrand.packagedPackage
+        XCTAssertEqual(AppBrand.issueReportURL(for: packaged).absoluteString, "https://github.com/Pichi-AI/pichi-voice/issues/new?template=bug_report.yml")
+        let website = "https://help.example.org"
+        let profile = BrandProfile(appName: "Example", meetingName: "Meet", assistantName: "AI", tagline: "Example",
+                                   accentLight: "#555555", accentDark: "#AAAAAA", website: website, support: website + "/contact")
+        var package = BrandPackage(profile: profile)
+        XCTAssertEqual(AppBrand.issueReportURL(for: package).absoluteString, website + "/contact")
+        package.links = BrandLinks(issueReport: website + "/bugs/new")
+        XCTAssertEqual(AppBrand.issueReportURL(for: package).absoluteString, website + "/bugs/new")
+        for invalid in ["http://example.org/bugs", "https://user@example.org/bugs"] {
+            package.links = BrandLinks(issueReport: invalid)
+            XCTAssertThrowsError(try package.validate(), invalid)
+        }
+    }
+
+    // MARK: - Mail draft composition
+
+    func testPackagedFormHandsUserDraftToMailWithoutPostingOrClaimingReceipt() async throws {
+        let delivery = FeedbackDelivery.configured
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        for details in [nil, "Test app and macOS versions"] as [String?] {
+            let submission = FeedbackSubmission(email: "", message: "  Example report  ", category: .idea, appDetails: details)
+            var drafts: [(String, String, String)] = []
+            let outcome = try await delivery.submit(submission, session: session) { recipient, subject, body in
+                drafts.append((recipient, subject, body))
+                return true
+            }
+            XCTAssertEqual(outcome, .handedToMail)
+            XCTAssertEqual(drafts.count, 1)
+            XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
+            XCTAssertEqual(drafts.first?.1, "\(AppBrand.appName): \(AppLocalization.text(FeedbackCategory.idea.rawValue))")
+            XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .english), "\(AppBrand.appName): Suggest an idea")
+            XCTAssertEqual(drafts.first?.2, "Example report" + (details.map { "\n\n" + $0 } ?? ""))
+        }
+    }
+
+    func testSubjectNamesTheCategoryInTheInterfaceLanguage() async throws {
+        let app = AppBrand.appName
+        XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .russian), "\(app): Предложить идею")
+        XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .english), "\(app): Suggest an idea")
+        for (language, expected) in [(PichiInterfaceLanguage.russian, "\(app): Предложить идею"), (.english, "\(app): Suggest an idea")] {
+            var subject = ""
+            _ = try await FeedbackDelivery.email("a@example.com").submit(
+                FeedbackSubmission(email: "", message: "x", category: .idea, appDetails: nil), language: language
+            ) { _, composed, _ in subject = composed; return true }
+            XCTAssertEqual(subject, expected)
+        }
+    }
+
+    func testMailtoFallbackEncodesRecipientSubjectAndBody() throws {
+        let url = try XCTUnwrap(FeedbackDelivery.mailtoURL(recipient: "hello@pichi.ai", subject: "App: Идея", body: "a&b=c\n\nline #2"))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.scheme, "mailto")
+        XCTAssertEqual(components.path, "hello@pichi.ai")
+        XCTAssertEqual(components.queryItems?.first { $0.name == "subject" }?.value, "App: Идея")
+        XCTAssertEqual(components.queryItems?.first { $0.name == "body" }?.value, "a&b=c\n\nline #2")
+    }
+
+    // MARK: - Mail handoff routes
+
+    /// Records what the handoff asked AppKit to do.
+    private final class MailRouteProbe {
+        var composed: [(recipient: String, subject: String, body: String)] = []
+        var checked: [URL] = []
+        var opened: [URL] = []
+    }
+
+    private func routes(_ probe: MailRouteProbe, composes: Bool, handlerExists: Bool, opens: Bool) -> FeedbackDelivery.MailRoutes {
+        FeedbackDelivery.MailRoutes(
+            compose: { recipient, subject, body in
+                probe.composed.append((recipient, subject, body))
+                return composes
+            },
+            canOpen: { probe.checked.append($0); return handlerExists },
+            open: { probe.opened.append($0); return opens }
+        )
+    }
+
+    /// Hands the draft "App: Идея" / "a&b" to hello@pichi.ai through the probed routes.
+    private func handoff(_ probe: MailRouteProbe, composes: Bool, handlerExists: Bool, opens: Bool) -> Bool {
+        let routes = self.routes(probe, composes: composes, handlerExists: handlerExists, opens: opens)
+        return FeedbackDelivery.openMailDraft(recipient: "hello@pichi.ai", subject: "App: Идея", body: "a&b", routes: routes)
+    }
+
+    func testMailHandoffPrefersTheComposeServiceAndOpensNoURL() {
+        let probe = MailRouteProbe()
+        XCTAssertTrue(self.handoff(probe, composes: true, handlerExists: true, opens: true))
+        XCTAssertEqual(probe.composed.map { $0.recipient }, ["hello@pichi.ai"])
+        XCTAssertEqual(probe.composed.map { $0.subject }, ["App: Идея"])
+        XCTAssertEqual(probe.composed.map { $0.body }, ["a&b"])
+        XCTAssertTrue(probe.checked.isEmpty)
+        XCTAssertTrue(probe.opened.isEmpty)
+    }
+
+    func testMailHandoffFallsBackToTheDefaultMailtoHandler() throws {
+        let probe = MailRouteProbe()
+        XCTAssertTrue(self.handoff(probe, composes: false, handlerExists: true, opens: true))
+        let expected = try XCTUnwrap(FeedbackDelivery.mailtoURL(recipient: "hello@pichi.ai", subject: "App: Идея", body: "a&b"))
+        XCTAssertEqual(probe.composed.count, 1)
+        XCTAssertEqual(probe.checked, [expected])
+        XCTAssertEqual(probe.opened, [expected])
+    }
+
+    func testMailHandoffFailsWithoutAHandlerOrWhenOpeningFails() {
+        let missing = MailRouteProbe()
+        XCTAssertFalse(self.handoff(missing, composes: false, handlerExists: false, opens: true))
+        XCTAssertEqual(missing.checked.count, 1)
+        XCTAssertTrue(missing.opened.isEmpty, "No mailto URL is opened without a registered handler")
+
+        let refused = MailRouteProbe()
+        XCTAssertFalse(self.handoff(refused, composes: false, handlerExists: true, opens: false))
+        XCTAssertEqual(refused.opened.count, 1)
+    }
+
+    /// A sharing service that records the draft instead of opening Mail.
+    private final class RecordingSharingService: NSSharingService {
+        var accepts = true
+        var performedItems: [[Any]] = []
+
+        init() {
+            super.init(title: "Test mail", image: NSImage(), alternateImage: nil) {}
+        }
+
+        override func canPerform(withItems items: [Any]?) -> Bool { self.accepts }
+        override func perform(withItems items: [Any]) { self.performedItems.append(items) }
+    }
+
+    func testSharingRouteAddressesTheDraftThroughTheService() {
+        let service = RecordingSharingService()
+        let routes = FeedbackDelivery.MailRoutes.sharing(through: { service })
+        XCTAssertTrue(routes.compose("hello@pichi.ai", "App: Идея", "a&b"))
+        XCTAssertEqual(service.recipients, ["hello@pichi.ai"])
+        XCTAssertEqual(service.subject, "App: Идея")
+        XCTAssertEqual(service.performedItems.count, 1)
+        XCTAssertEqual(service.performedItems.first?.compactMap { $0 as? String }, ["a&b"])
+    }
+
+    func testSharingRouteLeavesTheDraftToTheFallbackWhenNoServiceCanTakeIt() {
+        XCTAssertFalse(FeedbackDelivery.MailRoutes.sharing(through: { nil }).compose("hello@pichi.ai", "App: Идея", "a&b"))
+        let refusing = RecordingSharingService()
+        refusing.accepts = false
+        XCTAssertFalse(FeedbackDelivery.MailRoutes.sharing(through: { refusing }).compose("hello@pichi.ai", "App: Идея", "a&b"))
+        XCTAssertTrue(refusing.performedItems.isEmpty, "A service that cannot take the draft is never performed")
+        XCTAssertNil(refusing.recipients)
+    }
+
+    func testFormShowsTheMailErrorWhenNeitherRouteCanTakeTheDraft() async {
+        let probe = MailRouteProbe()
+        let routes = self.routes(probe, composes: false, handlerExists: false, opens: false)
+        let model = FeedbackFormModel(delivery: .email("hello@pichi.ai"), session: self.isolatedSession()) { recipient, subject, body in
+            FeedbackDelivery.openMailDraft(recipient: recipient, subject: subject, body: body, routes: routes)
+        }
+        model.message = "Draft"
+        await model.submit()
+        XCTAssertEqual(model.error, FeedbackDelivery.Failure.mailUnavailable.errorDescription)
+        XCTAssertEqual(model.message, "Draft")
+        XCTAssertFalse(model.sent)
+        XCTAssertEqual(probe.composed.count, 1)
+        XCTAssertEqual(probe.checked.count, 1)
+    }
+
+    // MARK: - Failure mapping
+
+    func testUnavailableMailAndBlankDraftDoNotReportDelivery() async {
+        let delivery = FeedbackDelivery.email("support@example.com")
+        do {
+            _ = try await delivery.submit(self.apiSubmission) { _, _, _ in false }
+            XCTFail("Unavailable mail must preserve an actionable failure")
+        } catch {
+            XCTAssertEqual(error as? FeedbackDelivery.Failure, .mailUnavailable)
+        }
+        let empty = FeedbackSubmission(email: "", message: "  ", category: .issue, appDetails: nil)
+        do {
+            _ = try await delivery.submit(empty) { _, _, _ in XCTFail("Empty draft composed"); return true }
+            XCTFail("Empty draft accepted")
+        } catch {
+            XCTAssertEqual(error as? FeedbackClient.Failure, .invalid)
+        }
+    }
+
+    func testSupportOnlyDistributionNeverComposesOrPosts() async {
+        do {
+            _ = try await FeedbackDelivery.support.submit(self.apiSubmission) { _, _, _ in XCTFail("Nothing to compose"); return true }
+            XCTFail("Support-only delivery accepted a draft")
+        } catch {
+            XCTAssertEqual(error as? FeedbackClient.Failure, .notConfigured)
+        }
+    }
+
+    func testEndpointDeliveryUsesReceiptWithoutOpeningMail() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "https://example.invalid/feedback"))
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        let outcome = try await FeedbackDelivery.endpoint(endpoint).submit(self.apiSubmission, session: session) { _, _, _ in
+            XCTFail("Configured API must use the existing HTTPS client")
+            return false
+        }
+        XCTAssertEqual(outcome, .received)
+    }
+
+    // MARK: - Form flow (what the send button drives)
+
+    func testFormFlowMapsEveryOutcomeToWhatTheFormShows() async throws {
+        let mail = FeedbackDelivery.email("hello@pichi.ai")
+        let draft = FeedbackSubmission(email: "", message: "Example", category: .issue, appDetails: nil)
+        var composed = 0
+        let handed = await mail.perform(draft) { _, _, _ in composed += 1; return true }
+        XCTAssertEqual(handed, .handedToMail, "A mail handoff must not show the received confirmation")
+        XCTAssertEqual(composed, 1)
+        let unavailable = await mail.perform(draft) { _, _, _ in false }
+        XCTAssertEqual(unavailable, .failed(FeedbackDelivery.Failure.mailUnavailable.localizedDescription))
+        let blank = await mail.perform(FeedbackSubmission(email: "", message: " ", category: .issue, appDetails: nil)) { _, _, _ in true }
+        XCTAssertEqual(blank, .failed(FeedbackClient.Failure.invalid.localizedDescription))
+        let support = await FeedbackDelivery.support.perform(draft) { _, _, _ in true }
+        XCTAssertEqual(support, .failed(FeedbackClient.Failure.notConfigured.localizedDescription))
+
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        let endpoint = FeedbackDelivery.endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback")))
+        let received = await endpoint.perform(self.apiSubmission, session: session) { _, _, _ in XCTFail("No mail for an API"); return true }
+        XCTAssertEqual(received, .received)
+    }
+
+    // MARK: - Form model (what FeedbackView renders and drives)
+
+    private func model(_ delivery: FeedbackDelivery, session: URLSession = .shared,
+                       composer: @escaping FeedbackDelivery.MailComposer) -> FeedbackFormModel {
+        FeedbackFormModel(delivery: delivery, session: session, composeEmail: composer)
+    }
+
+    func testMailFormGatesShowRecipientBugLinkAndDraftButtonWithoutEmailField() {
+        let mail = self.model(.email("hello@pichi.ai")) { _, _, _ in true }
+        XCTAssertFalse(mail.showsEmailField, "A mail draft needs no reply address field")
+        XCTAssertTrue(mail.showsBugReportLink)
+        XCTAssertTrue(mail.sendsThroughMail)
+        XCTAssertEqual(mail.recipient, "hello@pichi.ai")
+        XCTAssertFalse(mail.canSend, "A blank message cannot be sent")
+        mail.message = "Example"
+        XCTAssertTrue(mail.canSend)
+
+        let endpoint = self.model(.endpoint(URL(string: "https://example.invalid/feedback")!)) { _, _, _ in true }
+        XCTAssertTrue(endpoint.showsEmailField)
+        XCTAssertFalse(endpoint.showsBugReportLink)
+        XCTAssertFalse(endpoint.sendsThroughMail)
+        XCTAssertNil(endpoint.recipient)
+
+        let support = self.model(.support) { _, _, _ in true }
+        XCTAssertFalse(support.showsEmailField)
+        XCTAssertFalse(support.showsBugReportLink)
+        support.message = "Example"
+        XCTAssertFalse(support.canSend)
+    }
+
+    func testMailFormSubmitHandsDraftOverKeepsMessageAndNeverConfirms() async {
+        var drafts: [(String, String, String)] = []
+        let form = self.model(.email("hello@pichi.ai")) { recipient, subject, body in
+            drafts.append((recipient, subject, body)); return true
+        }
+        form.category = .idea
+        form.message = "  Example report  "
+        form.includeDetails = true
+        await form.submit()
+        XCTAssertEqual(drafts.count, 1)
+        XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
+        XCTAssertEqual(drafts.first?.1, FeedbackDelivery.subject(for: .idea))
+        XCTAssertEqual(drafts.first?.2, "Example report\n\n" + FeedbackSubmission.appDetails)
+        XCTAssertFalse(form.sent, "A handoff must not claim receipt")
+        XCTAssertNil(form.error)
+        XCTAssertEqual(form.message, "  Example report  ", "The draft stays until the user sends it")
+        XCTAssertTrue(form.includeDetails)
+        XCTAssertFalse(form.sending)
+    }
+
+    func testMailFormKeepsRecipientAndDraftWhenMailCannotOpenThenRecovers() async {
+        final class Mail { var available = false; var attempts = 0 }
+        let mail = Mail()
+        let form = self.model(.email("hello@pichi.ai")) { _, _, _ in mail.attempts += 1; return mail.available }
+        form.message = "Example"
+        await form.submit()
+        XCTAssertEqual(mail.attempts, 1)
+        XCTAssertEqual(form.error, FeedbackDelivery.Failure.mailUnavailable.localizedDescription)
+        XCTAssertEqual(form.recipient, "hello@pichi.ai", "The address stays available to show next to the error")
+        XCTAssertEqual(form.message, "Example")
+        XCTAssertFalse(form.sent)
+        mail.available = true
+        await form.submit()
+        XCTAssertNil(form.error, "A later successful handoff clears the error")
+        XCTAssertEqual(mail.attempts, 2)
+    }
+
+    func testMailFormIgnoresBlankSubmissions() async {
+        var attempts = 0
+        let form = self.model(.email("hello@pichi.ai")) { _, _, _ in attempts += 1; return true }
+        form.message = "   "
+        await form.submit()
+        XCTAssertEqual(attempts, 0)
+    }
+
+    func testEndpointFormPostsConfirmsAndClearsTheDraft() async throws {
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        let form = self.model(.endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback"))), session: session) { _, _, _ in
+            XCTFail("An HTTPS collector must not open mail"); return true
+        }
+        form.message = "Example"
+        form.email = "user@example.com"
+        form.includeDetails = true
+        await form.submit()
+        XCTAssertTrue(form.sent)
+        XCTAssertNil(form.error)
+        XCTAssertEqual(form.message, "")
+        XCTAssertEqual(form.email, "")
+        XCTAssertFalse(form.includeDetails)
+    }
+
+    func testSupportOnlyFormCannotSubmit() async {
+        let form = self.model(.support) { _, _, _ in XCTFail("Nothing to compose"); return true }
+        form.message = "Example"
+        await form.submit()
+        XCTAssertFalse(form.sent)
+        XCTAssertNil(form.error)
+    }
+
+    func testFeedbackPageAndBugLinkRenderWithTheirDestinations() throws {
+        let destination = try XCTUnwrap(URL(string: "https://example.invalid/bugs/new"))
+        XCTAssertEqual(FeedbackBugReportLink().destination, AppBrand.issueReportURL)
+        XCTAssertEqual(FeedbackBugReportLink(destination: destination).destination, destination)
+        let page = NSHostingView(rootView: FeedbackView(model: self.model(.email("hello@pichi.ai")) { _, _, _ in true }).frame(width: 640, height: 900))
+        XCTAssertGreaterThan(page.fittingSize.width, 0)
+    }
+
+    func testHistoryReportOpensConfiguredBugFormWithoutPreparingAnExample() {
+        var opened: [URL] = []
+        TranscriptionFeedbackReporter.presentReport(
+            openExample: { XCTFail("No dictation text should be prepared for an unconfigured collector") },
+            openIssuePage: { opened.append($0) }
+        )
+        XCTAssertEqual(opened, [AppBrand.issueReportURL])
+    }
+}
+
+private final class FeedbackReceiptProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = self.request.url, url.absoluteString == "https://example.invalid/feedback",
+              self.request.httpMethod == "POST",
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            XCTFail("Unexpected request from feedback form")
+            self.client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        self.client?.urlProtocol(self, didLoad: Data(#"{"message":"Feedback submitted successfully"}"#.utf8))
+        self.client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
