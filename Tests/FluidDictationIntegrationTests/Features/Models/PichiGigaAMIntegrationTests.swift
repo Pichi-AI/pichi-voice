@@ -591,7 +591,7 @@ final class PichiGigaAMIntegrationTests: XCTestCase {
 
     @MainActor
     func testProviderRuntimeKeepsCompiledGraphsInTheInstallationCaches() async throws {
-        let runtime = try PichiGigaAMProvider.makeRuntime()
+        let runtime = try PichiGigaAMProvider(modelStore: .init(directory: FileManager.default.temporaryDirectory)).makeRuntime()
         let configured = await runtime.compiledModelCacheDirectory
         let cache = try XCTUnwrap(configured, "without a cache directory every prepare compiles both graphs again")
         let caches = AppBrand.cachesDirectory.standardizedFileURL.path + "/"
@@ -600,6 +600,33 @@ final class PichiGigaAMIntegrationTests: XCTestCase {
                        "a derived public model is not kept with user data")
         XCTAssertFalse(cache.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path),
                        "the temporary directory never keeps a graph across launches")
+    }
+
+    @MainActor
+    func testClearCacheRemovesCompiledGraphsWithTheModel() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-clear-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let models = root.appendingPathComponent("models", isDirectory: true)
+        let compiled = root.appendingPathComponent("compiled", isDirectory: true)
+        let entry = compiled.appendingPathComponent("gigaam-v1-0123-2499.mlmodelc", isDirectory: true)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+        try Data("compiled".utf8).write(to: entry.appendingPathComponent("coremldata.bin"))
+        let suite = "gigaam-clear-\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let provider = PichiGigaAMProvider(
+            modelStore: PichiGigaAMModelStore(directory: models, preferences: preferences, environment: [:]),
+            compiledModelCacheDirectory: compiled
+        )
+        let runtime = try provider.makeRuntime()
+        let configured = await runtime.compiledModelCacheDirectory
+        XCTAssertEqual(configured, compiled)
+
+        try await provider.clearCache()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: compiled.path),
+                       "deleting or repairing the model also resets the graphs compiled from it")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: models.path), "an explicit model directory is not owned by the provider")
     }
 
     func testGigaAMIsRussianUniversalAndUsesItsOwnProvider() throws {
