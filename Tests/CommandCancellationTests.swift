@@ -158,6 +158,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         let name = "execute_terminal_command"
         let command: String
         var purpose: String? = nil
+        var workingDirectory: String? = nil
         func getString(_ key: String) -> String? {
             switch key {
             case "command": self.command
@@ -165,7 +166,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
             default: nil
             }
         }
-        func getOptionalString(_ key: String) -> String? { nil }
+        func getOptionalString(_ key: String) -> String? { key == "workingDirectory" ? self.workingDirectory : nil }
     }
 
     struct Response {
@@ -835,6 +836,11 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         // git runs core.fsmonitor, diff.external and textconv programs from the repository's own config.
         "git status", "git log --oneline -5", "git diff HEAD~1", "rg -n pattern src", "file a.txt",
         "ls | find . -del''ete", "cat a.txt; git status", "l''s", "{rm,-rf,x}", "'rm' -rf x",
+        // A '$' that does not start a plain parameter name selects a zsh expansion flag, arithmetic or a
+        // special parameter. $~ turns the value into a pattern, so a working directory named like
+        // d*(e:sh x:) runs its glob qualifier through ls -d $~PWD (verified with real zsh).
+        "ls -d $~PWD", "echo $~HOME", "cat $~PWD:t", "ls -d $~PWD:h", "ls -d \"$~PWD\"", "ls $[1]", "ls $=PWD",
+        "ls $^PWD", "echo $#PWD", "echo $+PWD", "echo $1", "echo $$", "echo $*", "echo $?", "echo $-", "echo $@",
     ]
 
     static let readOnlyCommands = [
@@ -842,6 +848,8 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         "pwd", "which git", "stat -f %z a.txt", "wc -l a.txt", "mdfind -name report", "date", "date +%Y-%m-%d",
         "echo hello", "echo $HOME", "ls *.swift", "grep -rn 'a b' .", "ls | wc -l", "cat a.txt | grep x | head -1",
         "ls && pwd", "ls; pwd", "  ls -l  ",
+        // Plain parameters are not expanded again, and a '$' before a quote, a space or the end is literal.
+        "ls $PWD", "ls $HOME/Documents", "echo $USER_NAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",
     ]
 
     static func confirmationClassifierAsksUnlessProvablyReadOnly() {
@@ -868,6 +876,22 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
             await service.confirmAndExecute()
             self.check(TerminalService.executed == [command] && service.pendingCommand == nil, "Confirmed command did not run: \(command)")
         }
+
+        // The model also chooses the working directory, and zsh exposes it as $PWD. A qualifier-shaped
+        // directory name must not turn a listed reader into code execution without the prompt.
+        let hostileDirectory = "/tmp/clone/d*(e:sh x:)"
+        let expansion = self.fixture()
+        SettingsStore.shared.commandModeConfirmBeforeExecute = true
+        LLMClient.shared.delay = false
+        LLMClient.shared.responses = [.init(content: "Proposed", thinking: nil, toolCalls: [
+            .init(id: "glob-subst", command: "ls -d $~PWD", workingDirectory: hostileDirectory),
+        ])]
+        await VoiceCommandOwner(expansion).processCommandWithVoice("voice request", lifecycleID: 7)
+        self.check(expansion.pendingCommand?.command == "ls -d $~PWD" && expansion.pendingCommand?.workingDirectory == hostileDirectory
+            && TerminalService.executed.isEmpty, "A pattern expansion of the working directory ran without confirmation")
+        await expansion.confirmAndExecute()
+        self.check(TerminalService.executed == ["ls -d $~PWD"] && expansion.pendingCommand == nil,
+                   "Confirmed expansion command did not run")
 
         let readOnly = self.fixture()
         SettingsStore.shared.commandModeConfirmBeforeExecute = true

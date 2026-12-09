@@ -760,6 +760,17 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         let rejectedCharacters = CharacterSet(charactersIn: "<>`()\\!")
         if command.unicodeScalars.contains(where: { rejectedCharacters.contains($0) }) { return true }
         if command.contains("$(") || command.contains("${") { return true }
+        // A '$' may only start a plain parameter name. $~ makes the value a pattern, so the model-chosen
+        // working directory, a name like d*(e:sh x:), would run as a glob qualifier through $~PWD;
+        // $=, $^, $[, $#, $+ and special parameters ask as well. Before a quote, a space or the end it is literal.
+        let scalars = Array(command.unicodeScalars)
+        for (index, scalar) in scalars.enumerated() where scalar == "$" {
+            guard index + 1 < scalars.count else { continue }
+            let next = scalars[index + 1]
+            let startsName = next == "_" || (next.isASCII && next.properties.isAlphabetic)
+            let isLiteral = next == "'" || next == "\"" || CharacterSet.whitespacesAndNewlines.contains(next)
+            if !startsName, !isLiteral { return true }
+        }
         // Unbalanced quotes leave the real segment boundaries unknown.
         if command.filter({ $0 == "'" }).count % 2 != 0 || command.filter({ $0 == "\"" }).count % 2 != 0 { return true }
 
