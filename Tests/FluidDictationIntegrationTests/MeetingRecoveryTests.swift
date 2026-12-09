@@ -4108,11 +4108,11 @@ final class MeetingRecoveryTests: XCTestCase {
             await releaseCancel.wait()
         }
         let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
-            audioArbiter: StubArbiter(), settings: settings, speechActivityModel: {
+            audioArbiter: StubArbiter(), speechActivityModel: {
                 vadEntered.signal()
                 _ = releaseVAD.wait(timeout: .now() + 10)
                 throw CocoaError(.fileNoSuchFile)
-            }, registeredModelsExistOnDisk: { _ in true })
+            }, settings: settings, registeredModelsExistOnDisk: { _ in true })
         self.addTeardownBlock { @MainActor in
             releaseVAD.signal()
             await releaseCancel.open()
