@@ -18,7 +18,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var pending = false
     private var windowID: UInt32?
     private var document: String?
-    private var documentVersion: Int?
+    private var documentVersion: MeetingAXDocumentVersion?
     private var nextDiscovery = -Double.infinity
     private var moduleID: String?
     private var ownedChord: CommunicationPushToTalkChord?

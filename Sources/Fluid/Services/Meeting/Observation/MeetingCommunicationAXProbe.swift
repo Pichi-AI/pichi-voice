@@ -9,7 +9,7 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
     let snapshot: CommunicationObservationSnapshot
     let evidence: CommunicationModuleEvidence
     let acquiredAtHostTime: UInt64
-    var documentVersion: Int? = nil
+    var documentVersion: MeetingAXDocumentVersion? = nil
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
@@ -18,11 +18,11 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
                  modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
 }
 
 extension MeetingCommunicationObservationReading {
-    nonisolated func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
+    nonisolated func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {
         guard documentVersion == nil else { return false }
         return self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument)
     }
@@ -187,7 +187,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument, documentVersion: nil)
     }
 
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: Int?) -> Bool {
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {
         guard let pid = application.processID, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return false }
         do {

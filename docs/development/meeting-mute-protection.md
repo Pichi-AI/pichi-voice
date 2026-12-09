@@ -18,7 +18,7 @@ and local action through localized help and accessibility. A new recording reset
 | Registered native/web modules | Call phase and own microphone selectors in the platform descriptor; validation differs by surface | Retain last state |
 | Unregistered applications or system-audio scope | No owned conference transition evidence | Remain enabled by default |
 
-The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. A replaced or ambiguous call window cannot silently become another selected call.
+The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. The browser observer pins the identities of the accessibility frames that own the controls. Another tab or replacement frame with the same room URL cannot grant microphone access to the original recording.
 
 One `MeetingCallObservationService` schedules discovery and active mute observation and owns the passive PTT listener. Platform modules register contracts through `PichiCallObservation`; the [platform report](../research/communication-platforms-2026-11.md) separates observed client surfaces, provisional rules and disabled research profiles.
 
