@@ -192,6 +192,8 @@ Sources/Fluid/UI/MeetingLocalContentConcealmentView.swift
 Sources/Fluid/UI/MeetingLocationSettingsContent.swift
 Sources/Fluid/UI/MeetingInlineCaptionText.swift
 Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift
+Sources/Fluid/UI/MeetingLiveTranscriptViews.swift
+Sources/Fluid/UI/MeetingNativeCaptionTable.swift
 Sources/Fluid/UI/MeetingPendingSpeechView.swift
 Sources/Fluid/UI/MeetingSegmentAudioPlayer.swift
 Sources/Fluid/UI/MeetingSpeakerPalette.swift

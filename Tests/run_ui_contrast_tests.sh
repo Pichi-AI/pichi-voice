@@ -459,12 +459,15 @@ expected_speaker_calls = {
     'Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift': ['tint'],
 }
 live_source = Path('Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift').read_text()
+live_views_source = Path('Sources/Fluid/UI/MeetingLiveTranscriptViews.swift').read_text()
 # A bounded standalone branch can contain only the shared/desktop increment.
 # The integrated mobile/live increment has these exact additional consumers.
 if 'MeetingSpeakerPalette.labelColor(' in live_source:
-    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift'] = ['labelColor', 'tint', 'labelColor']
-    for participant in ('self.paragraph.participant?.participantIndex', 'self.row.participant?.participantIndex'):
-        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in live_source
+    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift'] = ['tint', 'labelColor']
+    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveTranscriptViews.swift'] = ['labelColor']
+    for participant, owner in (('self.paragraph.participant?.participantIndex', live_views_source),
+                               ('self.row.participant?.participantIndex', live_source)):
+        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in owner
 mobile_source = Path('Sources/Mobile/MobileMeetingRoot.swift').read_text()
 if 'MeetingSpeakerPalette.labelColor(' in mobile_source:
     expected_speaker_calls['Sources/Mobile/MobileMeetingRoot.swift'] = ['tintIndices', 'labelColor', 'labelColor']
