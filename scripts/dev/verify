@@ -72,6 +72,10 @@ L2_ONLY_TESTS = (
 # run: the tests of MeetingRecoveryTests and MeetingSessionCoordinatorTests that log "Starting model preparation for
 # Parakeet TDT v2" (the real provider, no fake) and the Silero VAD download of CustomDictionaryManualEntryTests. The
 # stale-start test above now injects a missing model, so it no longer depends on the home and stays in the main run.
+# Two more start the English live caption engines, which load Parakeet through the real provider: the after-recording
+# case of testCaptureTimingLossKeepsEverySavedTranscriptIncomplete and testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates
+# (both logged "Downloading ASR models to" in the main run of 2026-12-09). The coordinator has no seam for those
+# engines, so they run here too.
 # MeetingRecoveryTests/testFluidMeetSettingsSectionsRenderWithoutSideEffects starts no model and stays in the main run.
 # Its settings sheet asks MeetingDiarizationModelStore to prepare in the background; before the hosted-test guard in
 # prepareInBackground that started the real Nemotron download and held the ordinary model admission, so the exclusive
@@ -83,6 +87,7 @@ REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testAutomaticSpeechEndWorksWithPronunciationOffAndAcrossToggles",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testCancelledSpeechMonitorCannotStopReplacementCapture",
     "FluidDictationIntegrationTests/MeetingRecoveryTests/testCaptureStartFailurePersistsStartupWriterEvent",
+    "FluidDictationIntegrationTests/MeetingRecoveryTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
     "FluidDictationIntegrationTests/MeetingRecoveryTests/testConcurrentStartAndRecoveryActionsAreBlockedDuringPermissionPreflight",
     "FluidDictationIntegrationTests/MeetingRecoveryTests/testDeniedPermissionPreservesPassiveOfferAndReleasesStartReservation",
     "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisabledMeetingLocationNeverStartsLookup",
@@ -131,6 +136,7 @@ REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStopReceiptPreservesDeferredTranscriptionWhenNotificationHasNotArrived",
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStoppingContinuesWhenPreStopPersistenceFails",
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testUnexpectedCaptureStopFinalizesAndReleasesLease",
+    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates",
 )
 HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendor")
 # CI runs the parts of one gate side by side on separate machines; "all" runs every step on this one.

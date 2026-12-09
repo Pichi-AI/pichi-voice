@@ -386,6 +386,10 @@ class SideBySideTests(unittest.TestCase):
         # The stale-start test injects a missing model, so it no longer needs an empty home; it stays in the main run.
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
+        # These start the English live caption engines, which download Parakeet through the real provider.
+        for name in ("MeetingRecoveryTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
+                     "MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates"):
+            self.assertIn(f"FluidDictationIntegrationTests/{name}", VERIFY.REAL_MODEL_TESTS)
         # Opening the settings sheet used to start the real speaker model download and leave the model admission held
         # (issue 191). The hosted-test guard in MeetingDiarizationModelStore.prepareInBackground fixed that, so the test
         # runs in the main suite again; HostedSpeakerModelPreparationTests fails when the guard goes.
