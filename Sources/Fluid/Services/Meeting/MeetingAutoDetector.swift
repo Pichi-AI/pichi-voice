@@ -49,7 +49,9 @@ final class MeetingAutoDetector {
         if host.hasPrefix("teams.") { return "Microsoft Teams" }
         if host.contains("whereby.com") { return "Whereby" }
         if host == "meet.jit.si" { return "Jitsi" }
-        return nil
+        let address = key.dropFirst(4)
+        let path = address.firstIndex(of: "/").map { String(address[$0...]) } ?? ""
+        return MeetingCommunicationModuleHost.serviceName(host: host, path: path)
     }
 
     enum PromptCTA: String, Equatable, Sendable { case record, setup }

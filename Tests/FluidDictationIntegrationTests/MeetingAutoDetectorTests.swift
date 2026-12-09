@@ -359,6 +359,22 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.browserReader.readPIDs.count, reads + 1)
     }
 
+    func testPromptNamesAServiceRecognizedByAModule() {
+        let h = DetectorHarness()
+        h.workspace.frontmostProcessID = 8
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        var url = BrowserTabURL(host: "telemost.yandex.ru", path: "/j/12345678901234")
+        url.communicationCallState = .inCall
+        url.communicationModuleID = "yandex-telemost"
+        h.detector.handleBrowserTabURL(url, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.prompts.first?.serviceName, "Яндекс Телемост")
+        XCTAssertEqual(MeetingAutoDetector.serviceName(forEvidenceKey: "url:meet.google.com/abc-defg-hij"), "Google Meet")
+        XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "url:example.com/j/1"))
+        XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
+    }
+
     func testAutomaticSourcePublishesConfirmedTargetWithoutConsumingPrompt() throws {
         let h = DetectorHarness()
         var changes: [MeetingAutoDetector.ResolvedTarget?] = []
