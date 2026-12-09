@@ -428,6 +428,16 @@ nonisolated protocol PichiGigaAMInferenceRuntime: AnyObject, Sendable {
 extension GigaAMRuntime: PichiGigaAMInferenceRuntime {}
 
 final class PichiGigaAMProvider: TranscriptionProvider {
+    /// Compiled graphs of the public Core ML model are derived from verified weights, not
+    /// user data, so they live in the installation's caches and survive relaunches there.
+    static var defaultCompiledModelCacheDirectory: URL {
+        AppBrand.cachesDirectory.appendingPathComponent("GigaAMCompiledModels", isDirectory: true)
+    }
+
+    func makeRuntime() throws -> GigaAMRuntime {
+        try GigaAMRuntime(compiledModelCacheDirectory: self.compiledModelCacheDirectory)
+    }
+
     struct FinalizationMetrics {
         let nativeMilliseconds: Int
         let referencePreparationMilliseconds: Int
@@ -449,6 +459,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private(set) var isReady = false
 
     private let modelStore: PichiGigaAMModelStore
+    private let compiledModelCacheDirectory: URL
     private let expectedModelFingerprint: String?
     private(set) var loadedModelFingerprint: String?
     private(set) var executionStatus: TranscriptionExecutionStatus?
@@ -555,8 +566,10 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     // MARK: - Provider lifecycle
 
     init(modelStore: PichiGigaAMModelStore = .shared, expectedModelFingerprint: String? = nil,
-         pronunciationStore: PronunciationDictionaryStore = .shared) {
+         pronunciationStore: PronunciationDictionaryStore = .shared,
+         compiledModelCacheDirectory: URL? = nil) {
         self.modelStore = modelStore
+        self.compiledModelCacheDirectory = compiledModelCacheDirectory ?? Self.defaultCompiledModelCacheDirectory
         self.expectedModelFingerprint = expectedModelFingerprint
         self.pronunciationStore = pronunciationStore
     }
@@ -599,7 +612,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         let admittedSelection = try self.admittedSource?.selection
             ?? (self.expectedModelFingerprint == nil ? self.modelStore.selectedArtifact() : nil)
         self.preparedDefaultCPUReason = admittedSelection?.fallbackReason
-        let runtime = try GigaAMRuntime()
+        let runtime = try self.makeRuntime()
         self.lifecycleGeneration += 1
         let generation = self.lifecycleGeneration
         self.runtime = runtime
@@ -1178,6 +1191,10 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         // suspends while the source profile is concealed or its lease is released.
         let admittedSelection = self.admittedSource?.selection
         await self.unloadModel()
+        // Compiled graphs are derived from the weights, so deleting or repairing the model
+        // also resets them. A graph another provider has loaded survives the unlink, and
+        // its next load compiles it again.
+        try? FileManager.default.removeItem(at: self.compiledModelCacheDirectory)
         try self.modelStore.removeOwnedModels(selection: admittedSelection)
     }
 }
