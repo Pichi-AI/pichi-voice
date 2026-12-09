@@ -37,10 +37,14 @@ struct FeedbackSubmission: Encodable {
     let category: FeedbackCategory
     let appDetails: String?
 
-    static var appDetails: String {
+    static var appDetails: String { self.appDetails(settings: .shared) }
+
+    static func appDetails(settings: SettingsStore) -> String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Unknown"
         return AppBrand.text("FluidVoice \(version) (\(build))\nmacOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
+            + "\nDictation model: \(settings.selectedSpeechModel.rawValue)"
+            + "\nMeeting model: \(settings.meetingTranscriptionBackendID.rawValue)"
     }
 
     static func isValidEmail(_ value: String) -> Bool {

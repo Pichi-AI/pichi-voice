@@ -72,6 +72,7 @@ final class MeetingAutoDetector {
     var onStillRecordingNudgeWithdrawn: (() -> Void)?
     var onSuggestDisablingAutoDetect: (() -> Void)?
     var onEpisodeInvalidated: ((UUID) -> Void)?
+    var onRecordingCommunicationModuleIdentified: ((MeetingSessionID, String) -> Void)?
     var onHealthChanged: ((Health) -> Void)?
     /// Independent of prompt presentation/consumption; selecting a source never starts capture.
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
@@ -94,6 +95,7 @@ final class MeetingAutoDetector {
         var hasLiveWindow = false
         var windowLostAt: Date?
         var communicationCallState: CommunicationCallState?
+        var communicationModuleID: String?
         var explicitCallEndedAt: Date?
     }
 
@@ -687,6 +689,12 @@ final class MeetingAutoDetector {
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
         if let url {
             if let state = url.communicationCallState, state != .indeterminate { self.records[pid]?.communicationCallState = state }
+            if url.communicationCallState == .inCall, let moduleID = url.communicationModuleID {
+                self.records[pid]?.communicationModuleID = moduleID
+                self.reportRecordingCommunicationModule()
+            } else if url.callState == .ended || url.communicationCallState == .ended {
+                self.records[pid]?.communicationModuleID = nil
+            }
             self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now) }
         if let url, url.callState == .ended, (MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil) {
             self.records[pid]?.windowEvidenceAt = nil
@@ -971,6 +979,15 @@ final class MeetingAutoDetector {
             self.lastEndWatchStatus = nil
         }
         DebugLogger.shared.log("end-of-meeting-watch-started bundle=\(application.bundleIdentifier)", source: "MeetingAutoDetector")
+        self.reportRecordingCommunicationModule()
+    }
+
+    private func reportRecordingCommunicationModule() {
+        guard let watched = self.watchedRecording, let sessionID = watched.sessionID,
+              let moduleID = self.records[watched.pid]?.communicationModuleID
+                ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: watched.bundleIdentifier)
+        else { return }
+        self.onRecordingCommunicationModuleIdentified?(sessionID, moduleID)
     }
 
     /// Our recording is over, however it ended. Nothing is left to ask about.

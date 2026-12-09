@@ -288,10 +288,79 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         FeedbackFormModel(delivery: delivery, session: session, composeEmail: composer)
     }
 
-    func testMailFormGatesShowRecipientBugLinkAndDraftButtonWithoutEmailField() {
+    // MARK: - Meeting platform
+
+    private let meetingPlatforms = [FeedbackMeetingPlatformOption(id: "zoom", name: "Zoom"),
+                                    FeedbackMeetingPlatformOption(id: "yandex-telemost", name: "Яндекс Телемост")]
+
+    private func meetingForm(recent: FeedbackMeetingContext?, drafts: @escaping (String) -> Void) -> FeedbackFormModel {
+        FeedbackFormModel(delivery: .email("team@example.com"), session: self.isolatedSession(), meetingPlatforms: self.meetingPlatforms,
+                          loadRecentMeeting: { recent }) { _, _, body in drafts(body); return true }
+    }
+
+    func testCorrectedMeetingPlatformReachesTheDraftWithWhatWasDetected() async {
+        var drafts: [String] = []
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { drafts.append($0) }
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .module("zoom"), "Today's recording preselects its detected call")
+        form.meetingPlatform = .module("yandex-telemost")
+        form.message = "Example"
+        await form.submit()
+        XCTAssertEqual(drafts, ["Example\n\nMeeting platform: Яндекс Телемост [yandex-telemost]\nDetected: zoom, app: zoom.us, mode: onlineCall"])
+    }
+
+    func testRecordingWithoutAListedCallPreselectsOtherAndKeepsTheCaptureSource() async {
+        for moduleID in [nil, "vk-teams"] as [String?] {
+            var drafts: [String] = []
+            let form = self.meetingForm(recent: .init(moduleID: moduleID, applicationName: "Google Chrome", mode: "onlineCall")) { drafts.append($0) }
+            await form.prefillMeetingPlatform()
+            XCTAssertEqual(form.meetingPlatform, .other, "A call outside the list cannot be shown as a listed one")
+            form.message = "Example"
+            await form.submit()
+            XCTAssertEqual(drafts, ["Example\n\nMeeting platform: other\nDetected: \(moduleID ?? "none"), app: Google Chrome, mode: onlineCall"])
+        }
+    }
+
+    func testFeedbackWithoutTodaysRecordingIsNotAboutAMeetingUntilChosen() async {
+        var drafts: [String] = []
+        let form = self.meetingForm(recent: nil) { drafts.append($0) }
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .notAboutMeeting)
+        form.message = "Example"
+        await form.submit()
+        form.meetingPlatform = .module("zoom")
+        await form.submit()
+        XCTAssertEqual(drafts, ["Example", "Example\n\nMeeting platform: Zoom [zoom]\nDetected: no recording today"])
+    }
+
+    func testPrefillKeepsAPlatformChosenWhileItLoads() async {
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { _ in }
+        form.meetingPlatform = .module("yandex-telemost")
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .module("yandex-telemost"))
+        XCTAssertEqual(form.recentMeeting?.moduleID, "zoom", "The detected call still reaches the draft")
+    }
+
+    func testMeetingPlatformsOfferOnlyWorkingCallModules() {
+        let ids = FeedbackMeetingPlatformOption.available.map(\.id)
+        XCTAssertTrue(Set(["zoom", "google-meet", "yandex-telemost"]).isSubset(of: ids))
+        XCTAssertTrue(Set(["vk-teams", "trueconf", "linphone"]).isDisjoint(with: ids), "Research-only modules cannot observe a call")
+    }
+
+    func testAppDetailsNameTheSelectedModels() throws {
+        let name = "FeedbackAppDetailsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        self.addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = MeetingBackendID(rawValue: "synthetic-meeting-backend")
+        let details = FeedbackSubmission.appDetails(settings: settings)
+        XCTAssertTrue(details.hasSuffix("\nDictation model: \(SettingsStore.SpeechModel.parakeetTDTv2.rawValue)\nMeeting model: synthetic-meeting-backend"))
+    }
+
+    func testMailFormGatesShowRecipientAndDraftButtonWithoutEmailField() {
         let mail = self.model(.email("hello@pichi.ai")) { _, _, _ in true }
         XCTAssertFalse(mail.showsEmailField, "A mail draft needs no reply address field")
-        XCTAssertTrue(mail.showsBugReportLink)
         XCTAssertTrue(mail.sendsThroughMail)
         XCTAssertEqual(mail.recipient, "hello@pichi.ai")
         XCTAssertFalse(mail.canSend, "A blank message cannot be sent")
@@ -300,13 +369,11 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
         let endpoint = self.model(.endpoint(URL(string: "https://example.invalid/feedback")!)) { _, _, _ in true }
         XCTAssertTrue(endpoint.showsEmailField)
-        XCTAssertFalse(endpoint.showsBugReportLink)
         XCTAssertFalse(endpoint.sendsThroughMail)
         XCTAssertNil(endpoint.recipient)
 
         let support = self.model(.support) { _, _, _ in true }
         XCTAssertFalse(support.showsEmailField)
-        XCTAssertFalse(support.showsBugReportLink)
         support.message = "Example"
         XCTAssertFalse(support.canSend)
     }
@@ -381,21 +448,18 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertNil(form.error)
     }
 
-    func testFeedbackPageAndBugLinkRenderWithTheirDestinations() throws {
-        let destination = try XCTUnwrap(URL(string: "https://example.invalid/bugs/new"))
-        XCTAssertEqual(FeedbackBugReportLink().destination, AppBrand.issueReportURL)
-        XCTAssertEqual(FeedbackBugReportLink(destination: destination).destination, destination)
+    func testFeedbackPageRenders() {
         let page = NSHostingView(rootView: FeedbackView(model: self.model(.email("hello@pichi.ai")) { _, _, _ in true }).frame(width: 640, height: 900))
         XCTAssertGreaterThan(page.fittingSize.width, 0)
     }
 
-    func testHistoryReportOpensConfiguredBugFormWithoutPreparingAnExample() {
-        var opened: [URL] = []
+    func testHistoryReportOpensFeedbackFormWithoutPreparingAnExample() {
+        var openedFeedbackForm = 0
         TranscriptionFeedbackReporter.presentReport(
             openExample: { XCTFail("No dictation text should be prepared for an unconfigured collector") },
-            openIssuePage: { opened.append($0) }
+            openFeedbackForm: { openedFeedbackForm += 1 }
         )
-        XCTAssertEqual(opened, [AppBrand.issueReportURL])
+        XCTAssertEqual(openedFeedbackForm, 1)
     }
 }
 
