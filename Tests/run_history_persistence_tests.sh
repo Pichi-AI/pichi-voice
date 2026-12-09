@@ -33,6 +33,7 @@ xcrun swiftc -O -parse-as-library \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
     Sources/Fluid/Persistence/TranscriptionHistoryDatabase.swift \
     Sources/Fluid/Persistence/TranscriptionHistoryStore.swift \
+    Sources/Fluid/Persistence/SourceTranscriptCorrection.swift \
     Tests/HistoryPersistenceBoundaryTests.swift \
     -lsqlite3 -o "$task_test_dir/history-tests"
 "$task_test_dir/history-tests"

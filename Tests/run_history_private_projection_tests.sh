@@ -37,7 +37,9 @@ def declaration(text, marker):
 
 for path, markers, name in [
     ('Sources/Fluid/Persistence/TranscriptionHistoryStore.swift',
-     ['nonisolated struct TranscriptionHistoryEntry:', 'nonisolated enum SourceTranscriptCorrection {'], 'HistoryValues.swift'),
+     ['nonisolated struct TranscriptionHistoryEntry:'], 'HistoryValues.swift'),
+    ('Sources/Fluid/Persistence/SourceTranscriptCorrection.swift',
+     ['nonisolated enum SourceTranscriptCorrection {'], 'SourceTranscriptCorrection.swift'),
     ('Sources/Fluid/Persistence/DictationAudioHistoryStore.swift',
      ['nonisolated struct DictationAudioMetadata:'], 'AudioValues.swift'),
     ('Sources/Fluid/UI/TranscriptionHistoryView.swift',
@@ -59,7 +61,7 @@ xcrun swiftc -parse-as-library -swift-version 6 \
     -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Services/DictionaryAcousticEvidence.swift Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
-    "$task_test_dir/HistoryValues.swift" "$task_test_dir/AudioValues.swift" \
+    "$task_test_dir/HistoryValues.swift" "$task_test_dir/SourceTranscriptCorrection.swift" "$task_test_dir/AudioValues.swift" \
     "$task_test_dir/HistoryRevealValues.swift" Sources/Fluid/UI/HistoryAudioAvailability.swift \
     Sources/Fluid/UI/HistoryTextDiff.swift Sources/Fluid/UI/ModelDisplayName.swift \
     Tests/HistoryPresentationTests.swift -o "$task_test_dir/presentation-tests"
