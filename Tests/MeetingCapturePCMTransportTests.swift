@@ -44,6 +44,16 @@ private final class DiagnosticProbe: @unchecked Sendable {
     var snapshot: [String] { lock.withLock { lines } }
 }
 
+/// Scalar receipts of the coverage callback and of what each checkpoint claimed.
+private final class CoverageProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lost = 0
+    private var completeness: [Bool] = []
+    func coverageLost() { lock.withLock { lost += 1 } }
+    func checkpointed(_ batch: MeetingPCMTranscriptBatch) { lock.withLock { completeness.append(batch.isComplete) } }
+    var snapshot: (lost: Int, completeness: [Bool]) { lock.withLock { (lost, completeness) } }
+}
+
 private final class WindowFeedbackProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var feedback: [MeetingPCMWindowProcessingFeedback] = []
@@ -246,6 +256,8 @@ struct MeetingCapturePCMTransportTests {
     static func main() async throws {
         try await testSourceTimeline()
         try await testMultiTrackCaptureTee()
+        try await testStreamingConsumerShedsAndRecovers()
+        try await testCaptureTeeShedsLiveAudio()
         if ProcessInfo.processInfo.environment["PICHI_SOURCE_TIMELINE_TESTS_ONLY"] == "1" { return }
         try await testCaptureStopBoundary()
         try await testDesktopWriterRejection()
@@ -260,6 +272,43 @@ struct MeetingCapturePCMTransportTests {
         try require(gate.reserve(frames: 1, channels: 1, sampleRate: 16_000) == nil, "overload must not silently recover/drop")
         let invalid = MeetingPCMIntakeGate()
         try require(invalid.reserve(frames: Int.max, channels: 1, sampleRate: .nan) == nil, "malformed admission must be bounded")
+        // The streaming tee keeps its gate open: a full gate refuses one packet and admits
+        // again once half of both limits is free.
+        let shedding = MeetingPCMIntakeGate(maximumBytes: 16_000 * 4, maximumSeconds: 1, closeOnRejection: false)
+        let held = shedding.reserve(frames: 12_000, channels: 1, sampleRate: 16_000)!
+        try require(shedding.reserve(frames: 4_001, channels: 1, sampleRate: 16_000) == nil && !shedding.isAtLowWater,
+                    "a full shedding gate refuses a packet and stays above its low-water mark")
+        shedding.release(held)
+        try require(shedding.isAtLowWater && shedding.reserve(frames: 8_000, channels: 1, sampleRate: 16_000) != nil,
+                    "a drained shedding gate admits later audio")
+        try require(shedding.isAtLowWater && shedding.reserve(frames: 1, channels: 1, sampleRate: 16_000) != nil && !shedding.isAtLowWater,
+                    "the low-water mark is half of the budget")
+        try require(MeetingPCMIntakeGate.admits(frames: 1, channels: 8, sampleRate: 192_000)
+                    && !MeetingPCMIntakeGate.admits(frames: 0, channels: 1, sampleRate: 16_000)
+                    && !MeetingPCMIntakeGate.admits(frames: 65_537, channels: 1, sampleRate: 16_000)
+                    && !MeetingPCMIntakeGate.admits(frames: 1, channels: 9, sampleRate: 16_000)
+                    && !MeetingPCMIntakeGate.admits(frames: 1, channels: 1, sampleRate: .nan),
+                    "a malformed packet is a contract violation, never overload")
+
+        var meter = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: 1)
+        try require(!meter.isShedding && meter.resume() == nil, "no episode is open before the first shed packet")
+        try require(meter.shed(frames: 8_000, sampleRate: 16_000) == .started
+                    && meter.shed(frames: 24_000, sampleRate: 48_000) == .continued && meter.isShedding,
+                    "an episode counts packets of any rate until its owner resumes, and the bound itself is allowed")
+        let firstEpisode = meter.resume()
+        try require(firstEpisode?.frames == 32_000 && abs((firstEpisode?.seconds ?? 0) - 1) < 0.000_001
+                    && firstEpisode?.logFields == "shedFrames=32000 shedMs=1000" && !meter.isShedding,
+                    "a closed episode reports exact frames and audio duration once")
+        try require(meter.shed(frames: 16_000, sampleRate: 16_000) == .started, "a later overflow starts a new episode")
+        guard case .exhausted(let exhausted) = meter.shed(frames: 1, sampleRate: 16_000) else {
+            throw NSError(domain: "ExpectedExhaustedShed", code: 1)
+        }
+        try require(exhausted.frames == 16_001 && meter.episodes == 2 && meter.total.frames == 48_001,
+                    "an episode above its bound is exhausted, and totals span every episode")
+        var noAllowance = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: 0)
+        guard case .exhausted = noAllowance.shed(frames: 1, sampleRate: 16_000) else {
+            throw NSError(domain: "ExpectedImmediateExhaustion", code: 1)
+        }
 
         for interleaved in [false, true] {
             let original = pcm(frames: 1024, sampleRate: 48_000, channels: 2, interleaved: interleaved)
@@ -366,29 +415,84 @@ struct MeetingCapturePCMTransportTests {
         try require(initialProbe.snapshot.0.map(\.1) == [4_000, 8_000], "only the initial window uses the shorter startup cadence")
         try require(initialProbe.snapshot.0.map(\.0) == [0, 0.25], "startup transition preserves complete contiguous media time")
 
+        // A full budget sheds later audio instead of ending live transcription. The recognizer
+        // drains to the low-water mark, then audio after the gap is transcribed again.
         let latch = Latch()
         let overloadedProbe = Probe()
         let diagnostics = DiagnosticProbe()
+        let coverage = CoverageProbe()
         let overloaded = try MeetingProcessingPipeline.makeMemoryAudioConsumer(chunkSeconds: 0.25, maximumPendingSeconds: 0.5,
             recognize: { samples, start in overloadedProbe.begin(samples, at: start); await latch.wait(); return MeetingPCMTranscriptBatch(segments: [], speakers: []) },
-            checkpoint: { _ in overloadedProbe.checkpoint() }, diagnostic: { diagnostics.record($0) }, failure: { _ in overloadedProbe.failed() })
-        try require(overloaded.enqueue(try sample(frames: 4_000)), "first in-flight batch")
+            checkpoint: { batch in coverage.checkpointed(batch); overloadedProbe.checkpoint() },
+            finalize: { MeetingPCMTranscriptBatch(segments: ["joined tail"], speakers: []) },
+            diagnostic: { diagnostics.record($0) }, liveCoverageLost: { coverage.coverageLost() },
+            failure: { _ in overloadedProbe.failed() })
+        try require(overloaded.admit(try sample(frames: 4_000)) == .accepted, "first in-flight batch")
         for _ in 0..<1000 { if await latch.entered { break }; await Task.yield() }
         try require(await latch.entered, "worker started")
-        try require(overloaded.enqueue(try sample(frames: 4_000, startFrame: 4_000)), "queued batch counted")
-        try require(!overloaded.enqueue(try sample(frames: 1, startFrame: 8_000)), "in-flight PCM counts in overload budget")
-        let finishing = Task { try await overloaded.finish() }
-        for _ in 0..<50 { await Task.yield() }
+        try require(overloaded.admit(try sample(frames: 4_000, startFrame: 4_000)) == .accepted, "queued batch counted")
+        try require(overloaded.admit(try sample(frames: 1, startFrame: 8_000)) == .shed,
+                    "in-flight PCM counts in the budget, and one frame above it is shed without ending intake")
+        try require(overloaded.enqueue(try sample(frames: 3_999, startFrame: 8_001)), "a shed packet is not a terminal rejection")
+        try require(coverage.snapshot.lost == 1 && overloaded.rejectionReason == nil,
+                    "the first shed packet reports incomplete live coverage once and keeps capture healthy")
         await latch.release()
+        let drained = ProcessInfo.processInfo.systemUptime + 5
+        while overloadedProbe.snapshot.1 < 2, ProcessInfo.processInfo.systemUptime < drained { try await Task.sleep(for: .milliseconds(1)) }
+        try require(overloadedProbe.snapshot.1 == 2, "the worker drains every admitted window while later audio is shed")
+        try require(overloaded.admit(try sample(frames: 4_000, startFrame: 12_000)) == .accepted,
+                    "admission resumes at the low-water mark")
+        try await overloaded.finish()
+        try require(overloadedProbe.snapshot.0.map(\.1) == [4_000, 4_000, 4_000] && overloadedProbe.snapshot.0.map(\.0) == [0, 0.25, 0.75],
+                    "audio after the shed interval is transcribed at its own admitted offset")
+        try require(overloadedProbe.snapshot.2 == 0 && coverage.snapshot.lost == 1, "a recovered overload is not a failure")
+        let overloadLines = diagnostics.snapshot.filter { $0.hasPrefix("overload ") }
+        try require(overloadLines.count == 2 && overloadLines[0].contains("state=shedding") && overloadLines[0].contains("pendingFrames=8000")
+                    && overloadLines[0].contains("budgetFrames=8000") && overloadLines[0].contains("resumeAtFrames=4000"),
+                    "the start of an episode logs the saturated budget and its resume mark")
+        try require(overloadLines[1].contains("state=recovered") && overloadLines[1].contains("shedFrames=4000 shedMs=250"),
+                    "one episode is reported once with its exact frames and duration")
+        try require(coverage.snapshot.completeness.last == false && coverage.snapshot.completeness.dropLast().allSatisfy { $0 },
+                    "the joined tail of a transcript with shed audio is not labelled complete")
+
+        // A worker that never recovers still ends live transcription: the shed bound is finite.
+        let stalledLatch = Latch()
+        let stalledProbe = Probe()
+        let stalledDiagnostics = DiagnosticProbe()
+        let stalled = try MeetingProcessingPipeline.makeMemoryAudioConsumer(chunkSeconds: 0.25, maximumPendingSeconds: 0.5,
+            maximumShedSeconds: 0.5,
+            recognize: { samples, start in stalledProbe.begin(samples, at: start); await stalledLatch.wait(); return MeetingPCMTranscriptBatch(segments: [], speakers: []) },
+            checkpoint: { _ in stalledProbe.checkpoint() }, diagnostic: { stalledDiagnostics.record($0) }, failure: { _ in stalledProbe.failed() })
+        try require(stalled.enqueue(try sample(frames: 4_000)), "stalled worker owns its first window")
+        try await awaitEntered(stalledLatch, "stalled worker started")
+        try require(stalled.enqueue(try sample(frames: 4_000, startFrame: 4_000)), "stalled budget fills")
+        try require(stalled.admit(try sample(frames: 4_000, startFrame: 8_000)) == .shed
+                    && stalled.admit(try sample(frames: 4_000, startFrame: 12_000)) == .shed,
+                    "audio up to the shed bound is withheld while the worker may still recover")
+        try require(stalled.admit(try sample(frames: 1, startFrame: 16_000)) == .rejected,
+                    "one frame above the shed bound ends live transcription")
+        let finishing = Task { try await stalled.finish() }
+        for _ in 0..<50 { await Task.yield() }
+        await stalledLatch.release()
         do { try await finishing.value; throw NSError(domain: "ExpectedOverload", code: 1) }
         catch MeetingMemoryAudioError.overload { }
-        try require(overloadedProbe.snapshot.1 == 0 && overloadedProbe.snapshot.2 == 1, "cancelled inference cannot publish unsaved partial output, one failure")
-        try require(diagnostics.snapshot.count == 1, "one terminal diagnostic for overloaded intake")
-        try require(diagnostics.snapshot[0].contains("errorKind=overload")
-                    && diagnostics.snapshot[0].contains("pendingFrames=8000")
-                    && diagnostics.snapshot[0].contains("budgetFrames=8000"), "log the actual saturated budget before discarding pending PCM")
-        try require(overloaded.rejectionReason == MeetingMemoryAudioError.overload.localizedDescription,
+        try require(stalledProbe.snapshot.1 == 0 && stalledProbe.snapshot.2 == 1, "cancelled inference cannot publish unsaved partial output, one failure")
+        try require(stalledDiagnostics.snapshot.count == 2 && stalledDiagnostics.snapshot[0].contains("state=shedding"),
+                    "one episode start and one terminal diagnostic for a worker that never recovered")
+        try require(stalledDiagnostics.snapshot[1].contains("errorKind=overload")
+                    && stalledDiagnostics.snapshot[1].contains("pendingFrames=8000")
+                    && stalledDiagnostics.snapshot[1].contains("budgetFrames=8000")
+                    && stalledDiagnostics.snapshot[1].contains("shedFrames=8001 shedMs=500"),
+                    "log the saturated budget and the exhausted episode before discarding pending PCM")
+        try require(stalled.rejectionReason == MeetingMemoryAudioError.overload.localizedDescription,
                     "capture must distinguish a saturated audio queue from unavailable RAM")
+        for invalidBound in [Double.nan, -1, 3_601] {
+            do {
+                _ = try MeetingProcessingPipeline.makeMemoryAudioConsumer(maximumShedSeconds: invalidBound,
+                    recognize: { _, _ in .init(segments: [], speakers: []) }, checkpoint: { _ in }, failure: { _ in })
+                throw NSError(domain: "ExpectedShedBudgetError", code: 1)
+            } catch MeetingMemoryAudioError.invalidBudget { }
+        }
 
         let failureProbe = Probe()
         let failureDiagnostics = DiagnosticProbe()
@@ -513,15 +617,15 @@ struct MeetingCapturePCMTransportTests {
         try require(bounded.enqueue(try sample(frames: 4_000)), "Initial preparation sample is inside budget")
         try await awaitEntered(slowPreparation, "Slow native preparation is owned")
         try require(bounded.enqueue(try sample(frames: 4_000, startFrame: 4_000)), "Exact preparation PCM budget remains accepted")
-        try require(!bounded.enqueue(try sample(frames: 1, startFrame: 8_000)), "Preparation does not create an unbounded second queue")
+        try require(bounded.admit(try sample(frames: 1, startFrame: 8_000)) == .shed,
+                    "Preparation does not create an unbounded second queue: audio above the budget is shed")
         let closed = Task { try await bounded.finish(); boundedFinish.didFinish() }
         for _ in 0..<50 { await Task.yield() }
-        try require(!boundedFinish.snapshot.5, "Overload still joins pending native preparation")
+        try require(!boundedFinish.snapshot.5, "Stop during a shed episode still joins pending native preparation")
         await slowPreparation.release()
-        do { try await closed.value; throw NSError(domain: "ExpectedStartupOverload", code: 1) }
-        catch MeetingMemoryAudioError.overload {}
-        try require(boundedProbe.snapshot.frames == 0 && boundedProbe.snapshot.rejected,
-                    "Overload cannot publish cancelled initial speech or silently drop its queue")
+        try await closed.value
+        try require(boundedProbe.snapshot.frames == 8_000 && boundedProbe.snapshot.windows == 1 && !boundedProbe.snapshot.rejected,
+                    "Slow preparation keeps exactly its budget and transcribes every admitted sample once")
         await boundedController.cancelAndWait()
     }
 
@@ -583,28 +687,39 @@ struct MeetingCapturePCMTransportTests {
     static func archivedRecordingSurvivesSlowLiveSpeech() async throws {
         let native = Latch()
         let probe = Probe()
+        let diagnostics = DiagnosticProbe()
         let live = try MeetingProcessingPipeline.makeMemoryAudioConsumer(maximumPendingSeconds: 24,
             recognize: { samples, start in
                 probe.begin(samples, at: start); await native.wait()
                 return MeetingPCMTranscriptBatch(segments: [], speakers: [])
-            }, checkpoint: { _ in probe.checkpoint() }, failure: { _ in probe.failed() })
+            }, checkpoint: { _ in probe.checkpoint() }, diagnostic: { diagnostics.record($0) }, failure: { _ in probe.failed() })
         let archive = MeetingMemoryAudioArchive()
         let recording = MeetingArchivedMemoryAudioConsumer(archive: archive, speech: live)
         for start in stride(from: 0, to: 192_000, by: 48_000) {
             try require(recording.enqueue(try sample(frames: 48_000, startFrame: Int64(start))), "RAM recording accepts startup audio")
         }
         try await awaitEntered(native, "synthetic slow live recognizer owns a window")
+        try require(!recording.requiresSpeechReplay, "a recognizer inside its budget needs no replay")
         for start in stride(from: 192_000, to: 1_440_000, by: 48_000) {
             try require(recording.enqueue(try sample(frames: 48_000, startFrame: Int64(start))), "recording continues when live speech falls behind")
         }
         try require(recording.requiresSpeechReplay && recording.rejectionReason == nil,
                     "live overload requests post-stop speech replay without rejecting capture")
         try require(archive.totalSampleCount == 1_440_000, "all ninety seconds remain in the authoritative archive")
-        let finishing = Task { try await recording.finish() }
         await native.release()
-        try await finishing.value
-        try require(probe.snapshot.2 == 1 && recording.requiresSpeechReplay,
-                    "finish joins the rejected recognizer and retains the complete replay requirement")
+        let drained = ProcessInfo.processInfo.systemUptime + 5
+        while probe.snapshot.1 < 2, ProcessInfo.processInfo.systemUptime < drained { try await Task.sleep(for: .milliseconds(1)) }
+        for start in stride(from: 1_440_000, to: 1_632_000, by: 48_000) {
+            try require(recording.enqueue(try sample(frames: 48_000, startFrame: Int64(start))), "recording continues after the recognizer caught up")
+        }
+        try await recording.finish()
+        try require(probe.snapshot.0.map(\.1) == [192_000, 192_000, 192_000] && probe.snapshot.0.map(\.0) == [0, 12, 90],
+                    "the live recognizer skips the shed interval and transcribes later audio on the archive clock")
+        try require(probe.snapshot.2 == 0 && recording.requiresSpeechReplay && archive.totalSampleCount == 1_632_000,
+                    "finish joins a recovered recognizer and retains the complete replay requirement")
+        let recovered = diagnostics.snapshot.filter { $0.contains("state=recovered") }
+        try require(recovered.count == 1 && recovered[0].contains("shedFrames=1056000 shedMs=66000"),
+                    "sixty-six shed seconds are one counted episode")
     }
 
     static func longMeetingTransport() async throws {
@@ -723,7 +838,7 @@ struct MeetingCapturePCMTransportTests {
         let overloadLatch = Latch()
         let overloadDiagnostic = DiagnosticProbe()
         let bounded = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
-            maximumPendingSeconds: 24,
+            maximumPendingSeconds: 24, maximumShedSeconds: 0,
             recognize: { window, start in
                 overload.begin(start)
                 if let update = try await window.next() { overload.record(update, start: start) }
@@ -736,7 +851,7 @@ struct MeetingCapturePCMTransportTests {
         for start in stride(from: 48_000, to: 384_000, by: 48_000) {
             try require(bounded.enqueue(try sample(frames: 48_000, startFrame: Int64(start))), "exact twenty-four second budget remains accepted")
         }
-        try require(!bounded.enqueue(try sample(frames: 1, startFrame: 384_000)), "one frame above twenty-four seconds terminates intake")
+        try require(!bounded.enqueue(try sample(frames: 1, startFrame: 384_000)), "without a shed allowance one frame above twenty-four seconds terminates intake")
         let overloadFinish = Task { try await bounded.finish(); overload.didFinish() }
         for _ in 0..<50 { await Task.yield() }
         try require(!overload.snapshot.5, "failure must join active inference before finish returns")
@@ -1020,7 +1135,8 @@ struct MeetingCapturePCMTransportTests {
         // before finish returns; no endpoint or checkpoint can escape the canceled worker.
         let overloaded = ProgressiveProbe(), vad = Latch(), diagnostics = DiagnosticProbe()
         let bounded = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
-            chunkSeconds: 2, maximumPendingSeconds: 2, initialPreviewSeconds: 0.5, previewIntervalSeconds: 0.5,
+            chunkSeconds: 2, maximumPendingSeconds: 2, maximumShedSeconds: 0,
+            initialPreviewSeconds: 0.5, previewIntervalSeconds: 0.5,
             confidentlyNonSpeech: { _, _ in await vad.wait(); return true }, pauseEndpointSilenceSeconds: 0.768,
             recognize: { window, start in
                 let first = try await window.next()!
@@ -1033,7 +1149,7 @@ struct MeetingCapturePCMTransportTests {
         _ = bounded.enqueue(try sample(frames: 16_000))
         try await awaitEntered(vad, "overload race owns initial prefix")
         try require(bounded.enqueue(try sample(frames: 16_000, startFrame: 16_000)), "VAD does not release in-flight PCM budget")
-        try require(!bounded.enqueue(try sample(frames: 1, startFrame: 32_000)), "same exact frame budget rejects one extra frame during VAD")
+        try require(!bounded.enqueue(try sample(frames: 1, startFrame: 32_000)), "without a shed allowance the same frame budget rejects one extra frame during VAD")
         let finish = Task {
             defer { overloaded.didFinish() }
             try await bounded.finish()

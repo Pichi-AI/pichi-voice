@@ -24,7 +24,9 @@ speaker_contract += '\n'.join(declaration(evidence, marker) for marker in (
     'nonisolated struct MeetingAnalysisEpochID:',
     'nonisolated struct MeetingBackendSpeakerToken:',
 ))
-memory_contract = declaration(contract, 'nonisolated protocol MeetingMemoryAudioConsuming:') + '\n' + declaration(contract, 'extension MeetingMemoryAudioConsuming {')
+memory_contract = '\n'.join(declaration(contract, marker) for marker in (
+    'nonisolated protocol MeetingMemoryAudioConsuming:', 'extension MeetingMemoryAudioConsuming {',
+    'nonisolated enum MeetingMemoryAudioAdmission:'))
 root.joinpath('Contracts.swift').write_text('import Foundation\nimport CoreMedia\n' + speaker_contract + '\n' + memory_contract + '\n'
     + 'class MeetingProcessingPipeline {}\n'
     + 'final class DebugLogger: Sendable { static let shared = DebugLogger(); func info(_ message: String, source: String) {} }\n'

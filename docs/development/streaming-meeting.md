@@ -57,8 +57,9 @@ flowchart TD
   run cooperatively in sequence. Two independent tasks must not compete for model residency.
 * A prepared ASR session and one diarizer remain inside their original resource scopes.
   The command controller joins both scopes on success, failure and cancellation.
-* PCM windows are at most 20 seconds; the transport charges queued and in-flight audio
-  against one 60-second budget. There is no complete AAC archive in streaming mode.
+* PCM windows are at most 20 seconds. Each source has its own transport, which charges
+  that source's queued and in-flight audio against its own 60-second budget. There is no
+  complete AAC archive in streaming mode.
 * Acoustic processing progress does not prove that ASR recognized the same prefix. The
   adapter reports an explicit ASR stability cursor, including sealed silence windows.
 * Privacy admission precedes display and persistence. The existing lexical tail can span
@@ -75,6 +76,30 @@ The protected pending queue and attribution tail have independent word, text-byt
 activity limits. A long pause alone is not a failure. Input gaps, exhausted budgets,
 unsupported native timings or failed inference stop the attempt explicitly and preserve
 completed protected text. There is no silent frame dropping or hidden full-audio fallback.
+
+A source that cannot keep up is different: its transport budget or its two-second capture
+intake is full, but nothing is broken. That source sheds live audio instead of stopping
+the attempt:
+
+* The capture callback never waits and the writer already owns the audio, so the retained
+  recording is untouched. Only live recognition of the shed interval is lost.
+* The open ASR window is sealed when shedding starts. Admission resumes when the backlog
+  has drained to half the budget, and the first admitted packet starts a new measured
+  span, exactly as the first packet after a mute. Words and VAD queries cannot cross it.
+* Source activity does not see shed packets, so no pending speech waits for text that
+  live recognition will not produce.
+* Each episode is logged once with its frames and audio duration (`overload
+  state=shedding`, then `state=recovered` or `state=ended` with `shedFrames` and `shedMs`).
+* The session takes the existing coverage receipt (`transcriptCoverageIncomplete`). The
+  transcript is not labelled complete and can be retried from the saved audio. In strict
+  no-file capture the archived consumer requests the complete replay after Stop instead.
+* The other source keeps running. Echo admission treats each source independently and
+  counts late evidence, so a shed on one source does not disable the other.
+
+Invalid PCM, a changed format, a cancelled attempt and a failed recognizer stay terminal.
+So does one episode that sheds more than 300 seconds of audio: with a 60-second budget
+and a 30-second resume mark, a worker that could not finish 30 seconds of audio in that
+time ran slower than a tenth of real time or made no progress.
 
 ## Capture admission and interface work
 

@@ -6,10 +6,12 @@ extension MeetingProcessingPipeline {
     /// and speaker-only revisions. A streaming attempt never archives or replays its audio.
     func makeStreamingMemoryConsumer(
         attempt: MeetingMemoryProcessingAttempt, track: MeetingAudioTrack,
-        service: any MeetingASRServicing
+        service: any MeetingASRServicing,
+        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void
     ) async throws -> any MeetingMemoryAudioConsuming {
         let configuration = attempt.request.configuration
         let attemptID = attempt.request.attemptID
+        let retainsAudio = attempt.request.session.audioStorageMode != .memoryOnly
         let runtime = attempt.runtime
         let publication = attempt.streamingPublication
         let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void = { try await publication.publish($0) }
@@ -220,6 +222,13 @@ extension MeetingProcessingPipeline {
                     DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
                         DebugLogger.shared.info(message, source: "MeetingMemoryAudio")
                     }
+                }, liveCoverageLost: {
+                    // Live recognition continues after a shed interval. The session takes the
+                    // existing coverage receipt, so its transcript is never labelled complete.
+                    eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: track.id,
+                        detail: retainsAudio
+                            ? AppLocalization.text("Transcription can be retried from the saved audio.")
+                            : AppLocalization.text("Some recorded audio was not transcribed.")))
                 }, failure: { _ in
                     Task { @MainActor in await attempt.cancelStreamingAfterFailure() }
                     // The transport rejects subsequent input and preserves completed text.

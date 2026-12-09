@@ -100,11 +100,24 @@ nonisolated protocol MeetingMemoryAudioConsuming: Sendable {
     /// A safe localized reason, without provider error payloads or transcript content.
     var rejectionReason: String? { get }
     func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool
+    /// The same bounded admission with its outcome. A consumer that cannot keep up may shed
+    /// a counted interval instead of ending: that packet reaches neither live recognition nor
+    /// source activity, like an absent source interval, and later audio is admitted again.
+    func admit(_ sampleBuffer: CMSampleBuffer) -> MeetingMemoryAudioAdmission
     func finish() async throws
 }
 
 nonisolated extension MeetingMemoryAudioConsuming {
     var rejectionReason: String? { nil }
+    func admit(_ sampleBuffer: CMSampleBuffer) -> MeetingMemoryAudioAdmission {
+        self.enqueue(sampleBuffer) ? .accepted : .rejected
+    }
+}
+
+/// `shed` keeps the consumer open: the recording is untouched and only live coverage of this
+/// packet is lost. `rejected` is terminal.
+nonisolated enum MeetingMemoryAudioAdmission: Sendable, Equatable {
+    case accepted, shed, rejected
 }
 
 // Capture events are runtime contracts, independent of persisted meeting codecs.

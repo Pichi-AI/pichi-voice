@@ -3530,7 +3530,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if kind == .transcriptCoverageIncomplete {
                 if session.events.contains(where: { $0.kind == kind }) { return }
                 session.transcriptIsComplete = false
-                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_microphone_frames")
+                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_live_frames track=\(trackID?.uuidString ?? "none")")
             }
             if kind == .liveTranscriptionDeferred {
                 if session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) { return }

@@ -6897,6 +6897,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
 /// Each source keeps its converter and physical clock; inference remains in the shared pipeline.
 /// No task is allocated per packet. Stop joins this bounded queue before concurrently closing
 /// both consumers, whose shared prepared model owner cannot retire until both tracks finish.
+/// A source whose intake or consumer is saturated sheds a counted interval of live audio and
+/// continues: the writer already owns that audio, the other source is unaffected, and the
+/// next admitted packet is a measured source boundary like the first packet after a mute.
 final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     /// One composition boundary for both microphone-only and online streaming capture. The
     /// returned owner handles converter epochs and finishes every prepared consumer together.
@@ -6942,17 +6945,20 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     private final nonisolated class Track: @unchecked Sendable {
         let kind: MeetingAudioTrackKind
         let consumer: any MeetingMemoryAudioConsuming
-        let gate = MeetingPCMIntakeGate()
+        let gate = MeetingPCMIntakeGate(closeOnRejection: false)
+        /// Guarded by the tee lock. Counts packets this intake gate could not admit.
+        var shed: MeetingLiveAudioShedMeter
         var converter: MeetingCapturePCMConverter
         var expectedNativeEnd: CMTime?
         let clockContext: MeetingRecordingClockContext?
         var expectedClockEnd: MeetingMediaTime?
         var clockProducerEpoch: UInt64?
         init(kind: MeetingAudioTrackKind, consumer: any MeetingMemoryAudioConsuming,
-             clockContext: MeetingRecordingClockContext?) throws {
+             clockContext: MeetingRecordingClockContext?, maximumShedSeconds: Double) throws {
             self.kind = kind
             self.consumer = consumer
             self.clockContext = clockContext
+            self.shed = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: maximumShedSeconds)
             self.converter = try MeetingCapturePCMConverter()
         }
     }
@@ -6971,9 +6977,11 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
          eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
          liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
          sampleAdmission: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Bool)? = nil,
-         clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext] = [:]) throws {
+         clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext] = [:],
+         maximumShedSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds) throws {
         self.tracks = try Dictionary(uniqueKeysWithValues: consumers.map { kind, consumer in
-            (kind, try Track(kind: kind, consumer: consumer, clockContext: clockContexts[kind]))
+            (kind, try Track(kind: kind, consumer: consumer, clockContext: clockContexts[kind],
+                             maximumShedSeconds: maximumShedSeconds))
         })
         self.origin = CMTime(seconds: AVAudioTime.seconds(forHostTime: originHostTime), preferredTimescale: 1_000_000_000)
         self.eventHandler = eventHandler
@@ -6985,14 +6993,33 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     func offer(kind: MeetingAudioTrackKind, sample: CMSampleBuffer) {
         guard self.sampleAdmission?(kind, sample) != false else { return }
         var failure: Error?
+        var overloadNote: String?
+        var announcesCoverageLoss = false
         self.lock.withLock {
             guard self.accepting, self.terminalError == nil, let track = self.tracks[kind] else { return }
             let frames = CMSampleBufferGetNumSamples(sample)
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = try? MeetingPCMFormatContract(formatDescription: description),
-                  let reservation = track.gate.reserve(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate) else {
-                failure = MeetingMemoryAudioError.overload
+                  MeetingPCMIntakeGate.admits(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate) else {
+                failure = MeetingCapturePCMError.invalidBuffer
                 return
+            }
+            // A saturated conversion queue sheds this packet before any copy. Admission
+            // resumes at the gate's low-water mark; the capture callback never waits.
+            let reservation = track.shed.isShedding && !track.gate.isAtLowWater ? nil
+                : track.gate.reserve(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate)
+            guard let reservation else {
+                switch track.shed.shed(frames: frames, sampleRate: format.sampleRate) {
+                case .started:
+                    announcesCoverageLoss = track.shed.episodes == 1
+                    overloadNote = "capture_intake overload state=shedding track=\(track.kind) episode=\(track.shed.episodes)"
+                case .continued: break
+                case .exhausted: failure = MeetingMemoryAudioError.overload
+                }
+                return
+            }
+            if let recovered = track.shed.resume() {
+                overloadNote = "capture_intake overload state=recovered track=\(track.kind) episode=\(track.shed.episodes) \(recovered.logFields)"
             }
             guard let owned = MeetingLiveSampleCopy.copy(sample) else {
                 track.gate.release(reservation)
@@ -7007,7 +7034,16 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
                 } catch { self.fail(error) }
             }
         }
+        if let overloadNote { DebugLogger.shared.info(overloadNote, source: "MeetingMemoryAudio") }
+        if announcesCoverageLoss { self.announceLiveCoverageLoss() }
         if let failure { self.fail(failure) }
+    }
+
+    /// The same receipt as withheld microphone frames: the session keeps recording and
+    /// transcribing, and its transcript is not labelled complete.
+    private func announceLiveCoverageLoss() {
+        self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil,
+            detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
     }
 
     private func deliver(_ buffer: AVAudioPCMBuffer, pts: CMTime,
@@ -7062,7 +7098,12 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         // An earlier mute boundary may revoke PCM while the conversion queue is busy.
         // Recheck the measured output before either ASR or source VAD can consume it.
         guard self.sampleAdmission?(track.kind, sample) != false else { return }
-        guard track.consumer.enqueue(sample) else {
+        switch track.consumer.admit(sample) {
+        case .accepted: break
+        // The consumer withheld this packet from recognition and reports the episode itself.
+        // Source VAD must not see it either, or pending speech could never be resolved.
+        case .shed: return
+        case .rejected:
             throw track.consumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected) ?? .transcriptionStopped
         }
         // Preserve the converter's measured source PTS for both timeline mapping and VAD.
@@ -7098,7 +7139,12 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         let task = self.lock.withLock { () -> Task<Void, Error> in
             if let finishTask { return finishTask }
             self.accepting = false
+            // Stop can arrive while an intake gate is still above its low-water mark.
+            let openSheds = self.tracks.values.compactMap { track in
+                track.shed.resume().map { "capture_intake overload state=ended track=\(track.kind) episode=\(track.shed.episodes) \($0.logFields)" }
+            }
             let task = Task.detached { [self] in
+                for note in openSheds { DebugLogger.shared.info(note, source: "MeetingMemoryAudio") }
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                     self.queue.async {
                         if self.lock.withLock({ self.terminalError == nil }) {
