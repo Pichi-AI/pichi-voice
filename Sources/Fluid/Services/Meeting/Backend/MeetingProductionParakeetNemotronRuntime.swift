@@ -319,14 +319,11 @@ private final nonisolated class MeetingIdleNativeResourceSlot: @unchecked Sendab
 }
 
 /// Small attempt-local identity evidence, protected separately from model residency.
-/// No PCM or audio files are retained here. The existing matcher receives a bounded
-/// complete-link reference set; uncertain/new voices beyond that limit stay unassigned.
+/// No PCM or audio files are retained here.
 final nonisolated class MeetingPCMIdentityState: @unchecked Sendable {
     private let lock = NSLock()
     private var attemptID: UUID?
     private var busy = false
-    private var profiles: [MeetingSpeakerVoiceProfile] = []
-    private var speakers: [MeetingSessionSpeaker] = []
     private var previewPacing = MeetingPCMPreviewPacing()
     private var resourcePin: (attemptID: UUID, configuration: String, artifact: MeetingNemotronModelArtifact?)?
 
@@ -352,24 +349,16 @@ final nonisolated class MeetingPCMIdentityState: @unchecked Sendable {
         }
     }
 
-    func begin(attemptID: UUID) throws -> (profiles: [MeetingSpeakerVoiceProfile], speakers: [MeetingSessionSpeaker], permitsIntermediateObservations: Bool) {
+    /// Returns whether this attempt's preview pacing permits intermediate observations.
+    func begin(attemptID: UUID) throws -> Bool {
         try self.lock.withLock {
             guard !self.busy else { throw MeetingParakeetNemotronRuntimeError.concurrentPCMWindow }
             if self.attemptID != attemptID {
                 self.attemptID = attemptID
-                self.profiles.removeAll()
-                self.speakers.removeAll()
                 self.previewPacing = MeetingPCMPreviewPacing()
             }
             self.busy = true
-            return (self.profiles, self.speakers, self.previewPacing.permitsIntermediateObservations)
-        }
-    }
-
-    func commit(profiles: [MeetingSpeakerVoiceProfile], batch: MeetingPCMTranscriptBatch) {
-        self.lock.withLock {
-            self.profiles = Array(profiles.prefix(MeetingSpeakerVoiceSamples.maximumProfiles))
-            self.speakers = batch.mergingSpeakers(into: self.speakers)
+            return self.previewPacing.permitsIntermediateObservations
         }
     }
 
@@ -863,7 +852,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         }
         _ = try MeetingProviderOptions.resolve(configuration)
         _ = try self.pcmIdentityState.pinnedArtifact(attemptID: attemptID, configuration: configuration.identityFingerprint)
-        let prior = try self.pcmIdentityState.begin(attemptID: attemptID)
+        _ = try self.pcmIdentityState.begin(attemptID: attemptID)
         defer { self.pcmIdentityState.end() }
         // The pipeline owns the outer withMeetingModelResidency scope, just as it
         // does for file-backed epochs. Nested resource claims are not permitted.
@@ -872,7 +861,6 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             try await DebugLogger.$pipelineID.withValue(pipelineID) {
                 try await self.recognizePCMPhases(samples: samples, offset: offset, trackID: trackID,
                                                  attemptID: attemptID, configuration: configuration,
-                                                 priorProfiles: prior.profiles, priorSpeakers: prior.speakers,
                                                  preview: preview)
             }
         }
@@ -893,7 +881,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         }
         _ = try MeetingProviderOptions.resolve(configuration)
         _ = try self.pcmIdentityState.pinnedArtifact(attemptID: attemptID, configuration: configuration.identityFingerprint)
-        let prior = try self.pcmIdentityState.begin(attemptID: attemptID)
+        let permitsIntermediateObservations = try self.pcmIdentityState.begin(attemptID: attemptID)
         defer { self.pcmIdentityState.end() }
         let epoch = MeetingAnalysisEpochID(trackID: trackID, ordinal: Int((offset * 16_000).rounded()))
         let pipelineID = DebugLogger.pipelineID
@@ -903,7 +891,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 let phase = try await self.withPreparedASR(attemptID: attemptID, configuration: configuration) { session in
                     try await self.recognizeProgressivePCMPhase(session: session, window: window,
                         offset: offset, epoch: epoch, attemptID: attemptID, timing: timing,
-                        permitsIntermediateObservations: prior.permitsIntermediateObservations, preview: preview)
+                        permitsIntermediateObservations: permitsIntermediateObservations, preview: preview)
 
                 }
                 try Task.checkCancellation()
@@ -915,7 +903,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 // checkpoints remain transcript-only; whole-recording speakers run after Stop.
                 var batch = try await self.attributePCMSpeech(samples: phase.boundedPCMSamples, output: output,
                     epoch: epoch, offset: offset, attemptID: attemptID, configuration: configuration,
-                    priorProfiles: prior.profiles, priorSpeakers: prior.speakers)
+                    priorSpeakers: [])
                 let physicalSampleCount = phase.boundedPCMSourceSampleCount ?? phase.boundedPCMSamples.count
                 guard physicalSampleCount >= output.sampleCount, physicalSampleCount <= 320_000 else {
                     throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
@@ -929,7 +917,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 self.pcmIdentityState.recordCompute(computeSeconds: computeSeconds,
                     audioSeconds: Double(physicalSampleCount) / 16_000)
                 let computeMS = Int64(min(86_400, computeSeconds) * 1_000)
-                DebugLogger.shared.info("preview_headroom computeMS=\(computeMS) physicalFrames=\(physicalSampleCount) intermediate=\(prior.permitsIntermediateObservations)", source: "MeetingPCMRuntime")
+                DebugLogger.shared.info("preview_headroom computeMS=\(computeMS) physicalFrames=\(physicalSampleCount) intermediate=\(permitsIntermediateObservations)", source: "MeetingPCMRuntime")
                 return batch
             }
         }
@@ -1105,7 +1093,6 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     private func recognizePCMPhases(
         samples: [Float], offset: TimeInterval, trackID: UUID, attemptID: UUID,
         configuration: MeetingFinalProcessingConfiguration,
-        priorProfiles: [MeetingSpeakerVoiceProfile], priorSpeakers: [MeetingSessionSpeaker],
         preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
     ) async throws -> MeetingPCMTranscriptBatch {
         try Task.checkCancellation()
@@ -1133,13 +1120,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         }
         return try await self.attributePCMSpeech(samples: samples, output: output, epoch: epoch,
             offset: offset, attemptID: attemptID, configuration: configuration,
-            priorProfiles: priorProfiles, priorSpeakers: priorSpeakers)
+            priorSpeakers: [])
     }
 
     func attributePCMSpeech(samples: [Float], output: MeetingParakeetEpochOutput,
                                    epoch: MeetingAnalysisEpochID, offset: TimeInterval, attemptID: UUID,
                                    configuration: MeetingFinalProcessingConfiguration,
-                                   priorProfiles: [MeetingSpeakerVoiceProfile],
                                    priorSpeakers: [MeetingSessionSpeaker]) async throws -> MeetingPCMTranscriptBatch {
         try Task.checkCancellation()
         let duration = Double(samples.count) / 16_000
