@@ -9,7 +9,8 @@ from pathlib import Path
 import sys
 view = Path('Sources/Fluid/UI/FileTranscriptionView.swift').read_text()
 host = Path('Sources/Fluid/UI/FileTranscriptionProfileHost.swift').read_text()
-imports = '\n'.join(line for line in view.splitlines() if line.startswith('import ')) + '\n'
+# The probe joins parts of both files, so it needs the imports of both.
+imports = '\n'.join(dict.fromkeys(line for text in (host, view) for line in text.splitlines() if line.startswith('import '))) + '\n'
 fixture = Path('Tests/N4FilePrivateProjectionTests.swift').read_text()
 # Keep file-private drop assertions in the production translation unit while
 # importing only the production file's modules.
