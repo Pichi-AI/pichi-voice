@@ -4692,6 +4692,52 @@ final class MeetingRecoveryTests: XCTestCase {
             .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
+    /// A refused recording input that does not name an unsupported request is a recognition failure, not
+    /// a refusal contract. It refuses the strict no-file policy before any preparation, but a retained
+    /// recording keeps capturing with deferred speech.
+    func testNonExplicitRecordingInputErrorRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
+        let backend = MeetingBackendID.whisperTiny
+        let refusal = MeetingBackendError.backendIdentityMismatch(requested: backend, produced: .legacyCompatibility)
+        for storage in [MeetingAudioStorageMode.memoryOnly, .retainedFiles] {
+            let settingsName = "RecordingInputRefusal.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: settingsName))
+            defer { defaults.removePersistentDomain(forName: settingsName) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .whisperTiny
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let capture = StubCaptureController()
+            let microphone = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+            let arbiter = StubArbiter()
+            let coordinator = MeetingSessionCoordinator(
+                store: MeetingSessionStore(rootDirectory: dir), capture: capture,
+                processing: RecordingInputRefusingProcessingController(error: refusal), audioArbiter: arbiter, settings: settings,
+                validateRecordingModels: { }, prepareRecordingDependencies: { _ in })
+            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+            var configuration = self.makeConfiguration(title: "Refused recording input")
+            configuration.audioStorageMode = storage
+            configuration.transcriptionBackendID = backend.rawValue
+            switch storage {
+            case .memoryOnly:
+                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse a recording whose input was refused") }
+                catch { XCTAssertEqual(error as? MeetingBackendError, refusal) }
+                XCTAssertEqual(capture.startCount, 0)
+                XCTAssertEqual(capture.preflightCount, 0)
+                XCTAssertEqual(arbiter.acquireCount, 0)
+                XCTAssertFalse(coordinator.isRecording)
+            case .retainedFiles:
+                let session = try await coordinator.startRecording(configuration: configuration)
+                XCTAssertEqual(session.state, .recordingDegraded)
+                XCTAssertTrue(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+                XCTAssertEqual(capture.startCount, 1, "Retained audio keeps recording")
+                XCTAssertTrue(coordinator.isRecording)
+                XCTAssertFalse(coordinator.hasPendingStart)
+            }
+            XCTAssertFalse(coordinator.hasPendingStart)
+        }
+    }
+
     // MARK: - Test 6: salvage current behavior pin
 
     func testMissingChunkFileIsRetainedAsFailedNotDropped() async throws {
@@ -11328,6 +11374,18 @@ private final class StubProcessingController: MeetingProcessingControlling {
 }
 
 @MainActor
+/// Refuses recording input with a fixed backend error, like a registration that no longer matches the request.
+private final class RecordingInputRefusingProcessingController: MeetingProcessingControlling {
+    let error: Error
+    init(error: Error) { self.error = error }
+    func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor? {
+        throw self.error
+    }
+    func process(session: MeetingSession, sessionDirectory: URL, progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
+        throw MeetingProcessingError.noRecoverableAudio
+    }
+}
+
 private final class RestartCheckingProcessingController: MeetingProcessingControlling {
     var sawCleanWorkingState = false
     func process(session: MeetingSession, sessionDirectory: URL,
