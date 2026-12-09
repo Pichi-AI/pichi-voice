@@ -757,7 +757,8 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
         self.isPresented = true
         let panel = self.panelOrCreate()
         if let screen = OverlayScreenResolver.screenForCurrentPointer() ?? NSScreen.main {
-            panel.setFrame(MeetingPromptLayout.frame(panelSize: Self.panelSize, visibleFrame: screen.visibleFrame), display: false)
+            let size = panel.contentView?.fittingSize ?? Self.panelSize
+            panel.setFrame(MeetingPromptLayout.frame(panelSize: size, visibleFrame: screen.visibleFrame), display: false)
         }
         panel.orderFrontRegardless()
         self.countdownTask = Task { @MainActor [weak self] in
@@ -844,7 +845,7 @@ final class MeetingAutoDetectDismissalAdvisor: ObservableObject {
     private init() {}
 }
 
-private struct MeetingStillRecordingNudgeContent: View {
+struct MeetingStillRecordingNudgeContent: View {
     @ObservedObject var controller: MeetingStillRecordingNudgeController
 
     @Environment(\.theme) private var theme
@@ -879,13 +880,15 @@ private struct MeetingStillRecordingNudgeContent: View {
                         .accessibilityIdentifier("meeting-end-stop-now")
                     Button("Keep recording") { self.controller.dismiss(presentationID: presentationID) }
                         .buttonStyle(FluidOutlinedButtonStyle(height: 34))
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("meeting-end-keep-recording")
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
-        .frame(width: MeetingStillRecordingNudgeController.panelSize.width, height: MeetingStillRecordingNudgeController.panelSize.height)
+        .frame(minWidth: MeetingStillRecordingNudgeController.panelSize.width, minHeight: MeetingStillRecordingNudgeController.panelSize.height)
+        .fixedSize(horizontal: true, vertical: false)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(self.theme.palette.contentBackground.opacity(self.reduceTransparency ? 1 : 0.98)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(self.theme.palette.separator.opacity(0.55), lineWidth: 1))
         .overlay(alignment: .top) {
