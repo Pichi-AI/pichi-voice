@@ -90,6 +90,55 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         XCTAssertEqual(canonical[0].end, slices[0].end, accuracy: 0.000_001)
     }
 
+    func testRetainedManifestValidatesDenseClockAnchorsAgainstFrozenChunk() throws {
+        let anchorCount = 2_048
+        let framesPerAnchor = 512
+        let sampleRate = 48_000.0
+        let frameCount = anchorCount * framesPerAnchor
+        let duration = Double(frameCount) / sampleRate
+        func hostTime(frame: Int) -> MeetingMediaTime {
+            MeetingMediaTime(value: 100_000_000_000 + Int64((Double(frame) / sampleRate * 1_000_000_000).rounded()),
+                             timescale: 1_000_000_000)
+        }
+        var audio = self.hostClockChunk()
+        audio.presentationEnd = hostTime(frame: frameCount)
+        audio.captureAnalysisAsset?.sampleRate = sampleRate
+        audio.captureAnalysisAsset?.frameCount = Int64(frameCount)
+        audio.clockMapping = .init(frameCount: Int64(frameCount), spans: (0..<anchorCount).map { index in
+            let start = index * framesPerAnchor
+            let end = start + framesPerAnchor
+            return .init(frameStart: Double(start), frameEnd: Double(end),
+                         hostStart: hostTime(frame: start), hostEnd: hostTime(frame: end))
+        })
+        let track = self.track(kind: .microphone, chunks: [audio], eras: [self.era(protection: .unfiltered, start: 0)])
+        let plan = self.plan(mode: .onlineCall, tracks: [track], recordingTimePolicy: .hostMonotonicV1)
+        let observed = self.observed(audio, duration: duration, sampleRate: sampleRate, priming: .notApplicable(.linearPCMFloat32CAFV1))
+        let manifest = try MeetingAnalysisManifestBuilder(plan: plan,
+            observer: self.observer([(track.id, audio, observed)])).build()
+
+        XCTAssertTrue(manifest.allGaps.isEmpty)
+        XCTAssertEqual(manifest.allSpans.count, anchorCount)
+        let last = try XCTUnwrap(manifest.allSpans.last)
+        XCTAssertEqual(last.sourceLocalInterval.start, Double(frameCount - framesPerAnchor) / sampleRate, accuracy: 0.000_001)
+        XCTAssertEqual(last.sourceLocalInterval.end, duration, accuracy: 0.000_001)
+        XCTAssertEqual(try manifest.validated(against: plan), manifest)
+
+        var altered = track
+        let middle = anchorCount / 2
+        let shifted = MeetingMediaTime(value: hostTime(frame: middle * framesPerAnchor).value + 1, timescale: 1_000_000_000)
+        altered.chunks[0].clockMapping?.spans[middle - 1].hostEnd = shifted
+        altered.chunks[0].clockMapping?.spans[middle].hostStart = shifted
+        var changedSession = plan.request.session
+        changedSession.audioTracks = [altered]
+        let changedRequest = MeetingBackendRequest(attemptID: plan.attemptID, session: changedSession,
+            sessionDirectory: plan.request.sessionDirectory, configuration: plan.request.configuration)
+        let differentSource = MeetingBackendPlan(request: changedRequest, descriptor: self.fixtureDescriptor)
+        XCTAssertThrowsError(try manifest.validated(against: differentSource)) { error in
+            XCTAssertEqual(error as? MeetingAnalysisManifestError,
+                .chunkIdentityDisagreesWithPlan(.init(trackID: track.id, chunkID: audio.id)))
+        }
+    }
+
     func testHostClockPolicyRefusesMissingCorruptAndDecoderMismatchedMappings() throws {
         for variant in 0..<4 {
             var audio = self.hostClockChunk()
@@ -134,7 +183,7 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         XCTAssertThrowsError(try store.write(value, session: session))
     }
 
-    func testCheckpointDoesNotPersistDictionaryAndRequiresExplicitRestart() throws {
+    func testCheckpointReusesOnlyExactDictionaryWithoutPersistingRules() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dictionary-checkpoint-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -157,6 +206,17 @@ final class MeetingAnalysisManifestTests: XCTestCase {
                 return XCTFail("Expected a safe restart, got \(error)")
             }
         }
+        let restored = try XCTUnwrap(store.read(session: session, availableDictionary: config.customDictionaryEntries))
+        XCTAssertEqual(restored.pin, pin)
+        XCTAssertEqual(restored.payload, Data([1, 2, 3]))
+        var changed = config.customDictionaryEntries
+        changed[0].replacement = "Changed Synthetic Name"
+        XCTAssertThrowsError(try store.read(session: session, availableDictionary: changed)) { error in
+            guard case .changedConfiguration? = error as? MeetingRetainedProcessingCheckpoint.Failure else {
+                return XCTFail("Expected changed configuration, got \(error)")
+            }
+        }
+
     }
 
     func testFullClockAnchorShapeParticipatesInFrozenSourceIdentity() throws {
@@ -205,7 +265,7 @@ final class MeetingAnalysisManifestTests: XCTestCase {
             attemptID: UUID(),
             session: session,
             sessionDirectory: directory,
-            configuration: MeetingFinalProcessingConfiguration()
+            configuration: MeetingFinalProcessingConfiguration(recordingTimePolicy: session.timebase.recordingTimePolicy)
         )
         let plan = MeetingBackendPlan(request: request, descriptor: MeetingParakeetNemotronBackend.descriptor)
         let manifest = try MeetingAnalysisManifestBuilder(
@@ -336,18 +396,19 @@ final class MeetingAnalysisManifestTests: XCTestCase {
             sessionDirectory: FileManager.default.temporaryDirectory,
             configuration: MeetingFinalProcessingConfiguration(recordingTimePolicy: recordingTimePolicy)
         )
-        return MeetingBackendPlan(
-            request: request,
-            descriptor: MeetingBackendDescriptor(
-                id: self.backendID,
-                version: "c2a-test",
-                execution: .local,
-                supportedLanguageCodes: ["en"],
-                supportedTrackKinds: Set(MeetingAudioTrackKind.allCases),
-                supportedFinalPrecisions: [.word],
-                resultContract: .canonicalEvidence,
-                knownLimits: []
-            )
+        return MeetingBackendPlan(request: request, descriptor: self.fixtureDescriptor)
+    }
+
+    private var fixtureDescriptor: MeetingBackendDescriptor {
+        MeetingBackendDescriptor(
+            id: self.backendID,
+            version: "c2a-test",
+            execution: .local,
+            supportedLanguageCodes: ["en"],
+            supportedTrackKinds: Set(MeetingAudioTrackKind.allCases),
+            supportedFinalPrecisions: [.word],
+            resultContract: .canonicalEvidence,
+            knownLimits: []
         )
     }
 

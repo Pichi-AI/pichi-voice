@@ -229,13 +229,18 @@ final nonisolated class FileLogger: @unchecked Sendable {
         self.prepareCrashLogging()
     }
 
-    private func appendRunMetadata() {
+    private static var versionFields: String {
         let bundle = Bundle.main
         let appVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        return "AppVersion=\(appVersion) Build=\(build)"
+    }
+
+    private func appendRunMetadata() {
+        let bundle = Bundle.main
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let pid = ProcessInfo.processInfo.processIdentifier
-        self.appendUnlocked(line: "[RUN] PID=\(pid) AppVersion=\(appVersion) Build=\(build) OS=\(osVersion)")
+        self.appendUnlocked(line: "[RUN] PID=\(pid) \(Self.versionFields) OS=\(osVersion)")
         self.appendUnlocked(line: "[RUN] Processed by \(Bundle.main.bundleIdentifier ?? "unknown")")
         self.appendUnlocked(line: RuntimeBuildProvenance.line(sourceRevision: bundle.object(forInfoDictionaryKey: "AppSourceRevision")))
     }
@@ -262,8 +267,12 @@ final nonisolated class FileLogger: @unchecked Sendable {
         }
 
         // Move current log to backup and create a fresh file
+        // A failed move still falls through: creating the file below truncates the oversized log,
+        // so a locked backup destination can never let the log grow without bound.
         try? self.fileManager.moveItem(at: self.logFileURL, to: self.backupLogURL)
-        self.fileManager.createFile(atPath: self.logFileURL.path, contents: nil)
+        let revision = RuntimeBuildProvenance.sanitizedSourceRevision(Bundle.main.object(forInfoDictionaryKey: "AppSourceRevision"))
+        let header = "[ROTATION] \(Self.versionFields) SourceRevision=\(revision)\n"
+        self.fileManager.createFile(atPath: self.logFileURL.path, contents: Data(header.utf8), attributes: [.posixPermissions: 0o600])
         self.prepareCrashLogging()
     }
 

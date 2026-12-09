@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Couldn’t open your mail app. Your draft is still here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open your mail app. Your draft is still here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось открыть почтовое приложение. Ваш черновик сохранён в этой форме."
+          }
+        }
+      }
+    },
+    "Open bug report form": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open bug report form"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть форму сообщения об ошибке"
+          }
+        }
+      }
+    },
+    "Open email draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open email draft"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть черновик письма"
+          }
+        }
+      }
+    },
+    "Review and send the draft to %@ in your mail app.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review and send the draft to %@ in your mail app."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте черновик и отправьте его на %@ в почтовом приложении."
+          }
+        }
+      }
+    },
     "This model does not support weight updates.": {
       "extractionState": "manual",
       "localizations": {
@@ -41971,6 +42039,23 @@
         }
       }
     },
+    "Recording was interrupted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording was interrupted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись прервана."
+          }
+        }
+      }
+    },
     "Recording was interrupted. Captured audio has been preserved on this Mac.": {
       "extractionState": "manual",
       "localizations": {
@@ -45402,6 +45487,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранено в словарь"
+          }
+        }
+      }
+    },
+    "Saved transcript (may be incomplete)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved transcript (may be incomplete)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённая расшифровка (может быть неполной)"
           }
         }
       }
@@ -56851,6 +56953,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Расшифровка записи прервана"
+          }
+        }
+      }
+    },
+    "Transcription was interrupted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription was interrupted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка прервана."
           }
         }
       }

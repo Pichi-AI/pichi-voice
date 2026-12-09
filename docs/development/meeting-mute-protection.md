@@ -1,6 +1,6 @@
 # Meeting microphone admission on macOS
 
-Online recordings start with microphone recording enabled. An explicit rendered mute transition pauses microphone admission; an explicit rendered unmute transition resumes it. The last state survives hidden controls, unavailable observations, missing permissions and snapshot timeouts. There is no checking/unknown product state. In-room recording and meeting playback retain their existing behavior.
+Online recordings start with microphone recording enabled. An explicit mute transition pauses microphone admission and an explicit unmute transition resumes it. The last state survives hidden controls, unavailable observations, missing permissions and snapshot timeouts. There is no checking/unknown product state. In-room recording and meeting playback retain their existing behavior.
 
 The existing microphone icon is a button in the recording canvas and compact pill. It controls
 only recording the local microphone in Pichi, without changing the conference's microphone or
@@ -14,11 +14,11 @@ and local action through localized help and accessibility. A new recording reset
 | Source | Transition evidence | No new usable observation |
 | --- | --- | --- |
 | Zoom desktop | Own enabled `onMuteAudio:` command in the Meeting menu of the bound focused call window, exact status-only Computer audio state, temporary-unmute HUD, microphone control semantics and local icon proof | Retain last state |
-| Google Meet in Chrome | Pinned call window/document, microphone control semantics and local icon proof | Retain last state |
+| Google Meet in Chrome | One Leave call button and one matching microphone control in the pinned Meet document, read through macOS Accessibility. When the browser window list is empty, an explicitly selected browser can bind its focused call window. Later polls keep the original window and document. | Retain last state |
 | Registered native/web modules | Call phase and own microphone selectors in the platform descriptor; validation differs by surface | Retain last state |
 | Unregistered applications or system-audio scope | No owned conference transition evidence | Remain enabled by default |
 
-The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. A replaced or ambiguous call window cannot silently become another selected call.
+The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. The browser observer pins the identities of the accessibility frames that own the controls. Another tab or replacement frame with the same room URL cannot grant microphone access to the original recording.
 
 One `MeetingCallObservationService` schedules discovery and active mute observation and owns the passive PTT listener. Platform modules register contracts through `PichiCallObservation`; the [platform report](../research/communication-platforms-2026-11.md) separates observed client surfaces, provisional rules and disabled research profiles.
 

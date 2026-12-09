@@ -11,6 +11,7 @@ struct MeetingCaptureStopResult: Sendable {
     let tracks: [MeetingAudioTrack]; let stoppedAt: Date
     var stoppedHostTime: UInt64? = nil
     var transcriptionDeferred: Bool = false
+    var liveCoverageIncomplete: Bool = false
 }
 // PRODUCTION_CAPTURE_ERROR
 // PRODUCTION_CAPTURE_CONTINUITY
@@ -121,6 +122,8 @@ actor MeetingDesktopCaptureStopProbe {
         for writer in writers { tracks.append(await writer.stop()) }
         return tracks
     }
+    /// Capture events reach the production continuity receipt before the MainActor consumes them.
+    func observe(_ event: MeetingCaptureEvent) { activeCapture?.continuity.observe(event) }
     private func releaseDisplaySleepAssertion() { releasedAssertions += 1 }
     var isIdle: Bool { activeCapture == nil && stopTask == nil && releasedAssertions == 1 }
     // PRODUCTION_DESKTOP_STOP
@@ -288,6 +291,25 @@ extension MeetingCapturePCMTransportTests {
                     "Stop joins the audio runtime and final model tail exactly once")
                 try require(await platform == "desktop" ? desktop.isIdle : ios.isIdle,
                     "Successful and failed Stop both release their existing capture owner")
+            }
+        }
+        // The production continuity receipt maps capture events to the Stop result, independent of
+        // MainActor delivery: deferred only, coverage incomplete only, both, none, and repeats.
+        for (deferred, coverage) in [(false, false), (true, false), (false, true), (true, true)] {
+            for repeats in [1, 3] {
+                let id = UUID(), runtimeGate = MeetingCaptureStopLatch(), consumerGate = MeetingCaptureStopLatch()
+                await runtimeGate.release(); await consumerGate.release()
+                let desktop = try MeetingDesktopCaptureStopProbe(
+                    id: id, runtime: MeetingCaptureStopRuntimeProbe(gate: runtimeGate, failure: false),
+                    consumer: MeetingCaptureStopConsumerProbe(gate: consumerGate, failure: false))
+                for _ in 0..<repeats {
+                    if deferred { await desktop.observe(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: "")) }
+                    if coverage { await desktop.observe(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil, detail: "")) }
+                    await desktop.observe(.interrupted(kind: .writerBackpressure, trackID: nil, detail: ""))
+                }
+                let result = try await desktop.stop(sessionID: id)
+                try require(result.transcriptionDeferred == deferred, "Stop carries the deferral receipt exactly when it was observed")
+                try require(result.liveCoverageIncomplete == coverage, "Stop carries the coverage receipt exactly when it was observed")
             }
         }
         print("Capture Stop: actual iOS/desktop methods preserve joined audio boundaries, shared cancellation and partial failures across 9 cases.")

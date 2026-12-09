@@ -31,6 +31,25 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
+    func testFocusedWindowUsedOnlyForEmptyInventoryAndSelectedBrowser() {
+        XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows(["one", "two"], allowFocused: true) {
+            XCTFail("The complete inventory has priority"); return "two"
+        }, ["one", "two"])
+        XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows([], allowFocused: false) { "foreign" }, [])
+        XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows([], allowFocused: true) { "call" }, ["call"])
+        XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows([], allowFocused: true) { nil as String? }, [])
+    }
+
+    func testMeetToolbarAtObservedBrowserDepth() throws {
+        var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["buttonLeave", "group1"]],
+                        urls: ["frameCall": "https://meet.google.com/abc-defg-hij"])
+        for i in 1..<17 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }
+        tree.links["group12", default: []].append("buttonMic")
+        tree.links["group17"] = ["buttonTooDeep"]
+        let surface = try XCTUnwrap(self.surface(&tree))
+        XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+    }
+
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
         var tree = Tree(links: ["window": ["frameTop"], "frameTop": ["buttonOther", "group"], "group": ["frameCall"],
                                 "frameCall": ["buttonLeave", "buttonMic"]], urls: ["frameTop": self.room, "frameCall": self.room])
@@ -43,6 +62,19 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree))
         tree.urls["frameTop"] = tree.urls["frameCall"]
         XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree), "Both frames navigated while the AX objects stayed alive")
+    }
+
+    func testSameURLDistinguishesReplacedDocumentsAndPreservesRediscovery() throws {
+        func version(top: String, owner: String, microphone: String = "buttonMic") throws -> Hierarchy.DocumentVersion {
+            var tree = Tree(links: ["window": [top], top: [owner], owner: ["buttonLeave", microphone]],
+                            urls: [top: self.room, owner: self.room])
+            return try XCTUnwrap(self.surface(&tree)?.documentVersion)
+        }
+
+        let original = try version(top: "frameTop", owner: "frameCall")
+        XCTAssertEqual(try version(top: "frameTop", owner: "frameCall", microphone: "buttonRecreated"), original)
+        XCTAssertNotEqual(try version(top: "frameSecondTab", owner: "frameSecondCall"), original)
+        XCTAssertNotEqual(try version(top: "frameTop", owner: "frameReplacedCall"), original)
     }
 
     func testOuterDocumentAmbiguityAndControlsSplitAcrossFramesAreRejected() throws {

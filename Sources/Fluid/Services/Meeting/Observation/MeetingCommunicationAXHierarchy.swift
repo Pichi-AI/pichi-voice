@@ -28,17 +28,26 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let ancestors: [String]
     }
 
+    struct DocumentVersion: Equatable {
+        let urlFingerprint: Int
+        let frames: [Element]
+    }
+
     struct Surface {
         let document: String?
         // An in-process discriminator also distinguishes SPA navigation in query/fragment.
         // The raw URL can contain credentials for the room and is never cached or published.
-        let documentVersion: Int?
+        let urlFingerprint: Int?
         let frames: [Element]
         let controls: [Control]
 
+        var documentVersion: DocumentVersion? {
+            self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames) }
+        }
+
         func stillOwnsFrames<R: MeetingCommunicationAXHierarchyReading>(reader: inout R) throws -> Bool where R.Element == Element {
             guard let top = self.frames.first else { return self.document == nil }
-            guard let url = try reader.documentURL(top), url.hashValue == self.documentVersion,
+            guard let url = try reader.documentURL(top), url.hashValue == self.urlFingerprint,
                   MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
             return try self.frames.dropFirst().allSatisfy { try reader.documentURL($0) == url }
         }
@@ -90,12 +99,19 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
                 }
                 continue
             }
-            guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count) else { continue }
+            // Meet nests its own microphone thirteen levels below the web area.
+            // Keep the node, attribute and time budgets shared with the bounded reader.
+            guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count,
+                                                           maximumDepth: browserURL == nil ? 12 : 16) else { continue }
             let next = ancestors + (try reader.identifier(node).map { [$0] } ?? [])
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }
         }
-        return .init(document: document, documentVersion: browserURL?.hashValue, frames: owner ?? outerFrame, controls: controls)
+        return .init(document: document, urlFingerprint: browserURL?.hashValue, frames: owner ?? outerFrame, controls: controls)
     }
 }
+typealias MeetingAXDocumentVersion = MeetingCommunicationAXHierarchy<AXUIElement>.DocumentVersion
+
+// Only immutable element identities cross queues for equality. AX attribute reads stay on the probe.
+extension MeetingCommunicationAXHierarchy.DocumentVersion: @unchecked Sendable where Element == AXUIElement {}
 #endif

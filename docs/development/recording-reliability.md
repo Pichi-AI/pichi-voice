@@ -15,8 +15,10 @@ flowchart LR
     C --> J[Coalescing journal worker]
     J --> I[Per-chunk recovery records and index]
     W --> T[Bounded optional transcription intake]
-    T --> R[Protected transcript]
-    I --> Q[Explicit retained-audio retry]
+    T --> R[Protected text delivery]
+    R --> S[Coalesced session persistence]
+    R --> V[Coalesced live projection]
+    I --> Q[Saved-audio processing after Stop]
 ```
 
 The existing writer orders producers and measured clocks. It owns each live CAF
@@ -37,16 +39,25 @@ queue reservations. Pending live offers retain their original order behind an
 era receipt and have explicit count/byte limits. If that optional budget is
 exhausted, release it, defer transcription and keep writing audio.
 
+With retained streaming audio, echo admission, timestamp projection and PCM
+controller commands run off the UI executor. Protected text enters a bounded
+ordered mailbox. The model does not wait for a snapshot save or for the full
+reading-history projection. A single persistence owner saves the latest
+snapshot, and at most one live projection is active. Preview updates are
+coalesced and yield to canonical checkpoints. If the text mailbox saturates,
+it drains the accepted checkpoints and defers the remaining inference. The PCM
+files are still authoritative.
+
 ## Observable outcomes
 
 | Failure | Capture | Transcript and recovery |
 | --- | --- | --- |
-| Recognizer preparation or inference fails | Continue | Mark deferred; release attempt resources; retry retained audio explicitly |
+| Recognizer preparation or inference fails | Continue | Mark deferred. Join the live owner and process finalized saved audio after Stop for retained streaming |
 | Metadata/index unavailable or slow | Continue | Keep audio and conservative in-memory provenance; retry metadata |
 | PCM queue temporarily saturated | Accept later valid audio | Record dropped-input health and measured gaps; never claim complete coverage |
 | Optional live queue saturated | Continue | Discard only optional copies; defer recognition |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
-| User stops | Join capture, close files, join optional workers | Healthy live mode finalizes without replay; failed live mode offers retained retry |
+| User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Deferred retained streaming tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,
@@ -63,7 +74,10 @@ its required privacy processing fails.
 Use the actual integration target with deterministic substitutes at model and I/O
 boundaries. Tests must cover delayed/failing metadata, consumer rejection, bounded
 queue overflow and later recovery, preservation of earlier PCM after a bad buffer,
-later transcription retry, cancellation, and reconstruction without an index.
+automatic recovery at Stop, cancellation, and reconstruction without an index.
+The retained streaming regression holds text delivery while the real
+transport processes more than 60 seconds of PCM per source. A separate gated
+store test holds a transcript save while later words arrive and capture closes.
 Long synthetic capture must decode and compare saved PCM, keep the actual native
 clock cadence, and avoid a mandatory per-minute finalization barrier.
 

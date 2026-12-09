@@ -1,28 +1,45 @@
+import ApplicationServices
 import Foundation
 import PichiCallObservation
 import XCTest
 @testable import FluidVoice_Debug
 
 private final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
-    let bundle = "com.apple.Safari"
-    let url = "https://telemost.yandex.ru/j/fixture"
+    let bundle: String
+    let url: String
+    let leave: String
     private let lock = NSLock()
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
+    var requiresFocusedWindow = false
     var unavailablePID: Int32?
-    var onRead: (@Sendable (Int32) -> Void)?
+    private var readCallback: (@Sendable (Int32) -> Void)?
+    var onRead: (@Sendable (Int32) -> Void)? {
+        get { self.lock.withLock { self.readCallback } }
+        set { self.lock.withLock { self.readCallback = newValue } }
+    }
+
+    init(bundle: String = "com.apple.Safari", url: String = "https://telemost.yandex.ru/j/fixture", leave: String = "Выйти из встречи") {
+        self.bundle = bundle
+        self.url = url
+        self.leave = leave
+    }
 
     func configure(_ values: [Int32: (String, Int)]) { self.lock.withLock { self.states = values } }
     var visited: [Int32] { self.lock.withLock { self.requests } }
-    func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, modules: MeetingCommunicationModuleSnapshot,
+    func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let pid = application.processID ?? 0
         let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
-        if pid == self.unavailablePID { completion(nil) }
-        else if let (label, version) = value {
+        if self.requiresFocusedWindow && !allowFocusedBrowserWindow { completion([]) }
+        else if pid == self.unavailablePID { completion(nil) }
+        else if let (label, frameID) = value {
             let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
-                controls: [.init(role: "AXButton", labels: ["Выйти из встречи"]), .init(role: "AXButton", labels: [label])])
+                controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
             if let evidence = modules.resolve(snapshot) {
+                // Stand-in AX identities distinguish two documents with exactly the same URL.
+                let frame = AXUIElementCreateApplication(pid_t(frameID))
+                let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
                 completion([.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: mach_absolute_time(), documentVersion: version)])
             } else { completion([]) }
         } else { completion([]) }
@@ -37,13 +54,72 @@ private final nonisolated class BindingStates: @unchecked Sendable {
     let arrivals: [XCTestExpectation]
     init(_ arrivals: [XCTestExpectation]) { self.arrivals = arrivals }
     func append(_ value: MeetingMicrophoneMuteObservation) {
-        let index = self.lock.withLock { self.values.append(value.state); return self.values.count - 1 }
+        self.appendState(value.state)
+    }
+    func appendState(_ state: MeetingMicrophoneMuteState) {
+        let index = self.lock.withLock { self.values.append(state); return self.values.count - 1 }
         if index < self.arrivals.count { self.arrivals[index].fulfill() }
     }
     var states: [MeetingMicrophoneMuteState] { self.lock.withLock { self.values } }
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    func testChromeMeetPassesLaterMuteAndUnmuteToRecordingControl() async {
+        let probe = BindingProbe(bundle: "com.google.Chrome", url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        probe.requiresFocusedWindow = true
+        var application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+        application.capturesAllInstances = true
+        let owner = MeetingProcessOwner(processID: 42, bundleIdentifier: probe.bundle, bundlePath: "/fixture")
+        let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions))
+        let initialized = expectation(description: "Recording starts with its microphone enabled")
+        let started = expectation(description: "Observer starts before binding")
+        let muted = expectation(description: "Meet closes the microphone")
+        let reopened = expectation(description: "Meet reopens the microphone")
+        let actual = BindingStates([initialized, started, muted, reopened])
+        let control = MeetingMicrophoneRecordingControl(gate: gate, publish: actual.appendState)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            runningOwners: { [owner] },
+            handler: control.observe
+        )
+        let bound = expectation(description: "Read the connected call before mute")
+        probe.onRead = { _ in bound.fulfill() }
+        probe.configure([42: ("Turn off microphone", 1)])
+        observer.start(externallyDriven: true)
+        await fulfillment(of: [initialized, started], timeout: 2)
+        observer.requestPoll()
+        await fulfillment(of: [bound], timeout: 2)
+        probe.onRead = nil
+        probe.configure([42: ("Turn on microphone", 1)])
+        observer.requestPoll()
+        await fulfillment(of: [muted], timeout: 2)
+        XCTAssertEqual(actual.states, [.unmuted, .unmuted, .muted])
+
+        let unrelated = expectation(description: "A replaced document cannot reopen the microphone")
+        probe.onRead = { _ in unrelated.fulfill() }
+        probe.configure([42: ("Turn off microphone", 2)])
+        observer.requestPoll()
+        await fulfillment(of: [unrelated], timeout: 2)
+
+        // A false unmute from the replaced document would produce an extra mute here.
+        let stillMuted = expectation(description: "Read the original call while it is still muted")
+        probe.onRead = { _ in stillMuted.fulfill() }
+        probe.configure([42: ("Turn on microphone", 1)])
+        observer.requestPoll()
+        await fulfillment(of: [stillMuted], timeout: 2)
+
+        probe.onRead = nil
+        probe.configure([42: ("Turn off microphone", 1)])
+        observer.requestPoll()
+        await fulfillment(of: [reopened], timeout: 2)
+        await observer.stop()
+        control.finish()
+        await gate.stop()
+        XCTAssertEqual(actual.states, [.unmuted, .unmuted, .muted, .unmuted])
+    }
+
     @MainActor
     func testSavedMicrophonePreferenceReopensIndependentlyOfDetection() throws {
         let suite = "MeetingCallMicrophoneBindingTests." + UUID().uuidString
