@@ -1172,8 +1172,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
             self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
-            do { try await self.store.save(session) }
-            catch {
+            do {
+                if self.retainedPCMDelivery != nil { try await self.persistence.save(session) }
+                else { try await self.store.save(session) }
+            } catch {
                 self.handleCaptureEvent(.interrupted(kind: .metadataPersistenceDelayed, trackID: nil,
                     detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
                 session = self.activeSession ?? session
@@ -1242,7 +1244,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             if let latestSession = self.activeSession, latestSession.id == session.id {
                 session.events = latestSession.events
             }
+            let hadRetainedPCM = self.retainedPCMDelivery != nil
             await self.finishMemoryCheckpointDrain(sessionID: session.id)
+            if hadRetainedPCM { await self.flushQueuedPersistence() }
             self.mergeLatestMemoryCheckpoint(into: &session)
             let hasRecoverableAudio = Self.hasRecoverableAudio(session)
             let failureDomain: MeetingFailureDomain = captureStarted
