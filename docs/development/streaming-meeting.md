@@ -131,8 +131,8 @@ The cost of a window there follows what it changed, not the length of the meetin
   does not rebuild or republish the reading history. A changed preview still replaces the
   previous partial of the same source.
 * Such a window is acknowledged at once only when no history projection is running or
-  owed. Behind a pending projection it joins that projection, so an acknowledgement never
-  overtakes the words shown before it.
+  owed. Behind a pending projection it waits for the words shown before it: it costs at
+  most one more coalesced projection pass, and its acknowledgement follows that pass.
 * A window with content merges into the session, hands the latest snapshot to the single
   persistence owner and schedules the coalesced history projection, as before.
 * Skipping the write of a silent window loses nothing that is protected. Its

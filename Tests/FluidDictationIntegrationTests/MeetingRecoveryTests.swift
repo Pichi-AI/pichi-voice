@@ -1724,18 +1724,7 @@ final class MeetingRecoveryTests: XCTestCase {
             return await store.snapshots.last?.transcriptSegments.count == 1
         }
         // Six seconds of voiced microphone audio on the session clock wait for their text.
-        let clock = Double(session.timebase.startedHostTime) * Double(session.timebase.machTimebaseNumerator)
-            / Double(session.timebase.machTimebaseDenominator) / 1_000_000_000
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
-                                                channels: 1, interleaved: false))
-        for frame in 0..<300 {
-            let start = Double(frame) * 0.02
-            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
-            buffer.frameLength = 320
-            try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.018 + 0.011 * Float(sin(start * 6 * .pi)), count: 320)
-            capture.emitLive(kind: .microphone, sampleBuffer: try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
-                from: buffer, presentationTime: CMTime(seconds: clock + start, preferredTimescale: 1_000_000_000))))
-        }
+        try self.emitVoicedMicrophoneAudio(0..<6, of: session, through: capture)
         try await settle("Captured speech waits for its own acknowledgement") {
             coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.end > 5 }
         }
@@ -1780,6 +1769,135 @@ final class MeetingRecoveryTests: XCTestCase {
         let persisted = try await disk.load(id: session.id)
         XCTAssertEqual(persisted?.transcriptIsComplete, false)
         XCTAssertEqual(persisted?.transcriptSegments.count, 1)
+    }
+
+    /// A silent window can arrive while the history projection of an earlier word is still
+    /// running. It keeps its place behind that word: the speech evidence of its source time
+    /// stays until the word is shown, and one more coalesced projection pass releases it.
+    func testRetainedPCMSilentWindowBehindRunningProjectionKeepsItsOrder() async throws {
+        let suite = "RetainedPCMSilentWindowOrder.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        var application = self.makeMicrophoneTrack(chunks: [])
+        application.kind = .applicationAudio
+        capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+        func settle(_ detail: String, _ condition: () async -> Bool) async throws {
+            for _ in 0..<10_000 {
+                if await condition() { return }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            throw NSError(domain: "RetainedPCMSilentWindowOrder", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+        }
+        func word(from start: Double, on track: MeetingAudioTrack) -> MeetingTranscriptSegment {
+            MeetingTranscriptSegment(id: UUID(), start: .init(value: Int64((start * 1_000).rounded()), timescale: 1_000),
+                end: .init(value: Int64(((start + 0.5) * 1_000).rounded()), timescale: 1_000),
+                sourceTrackID: track.id, speakerID: nil, text: "Hello", revision: 1,
+                status: .final, overlap: .none, completeness: .complete)
+        }
+
+        // A long call: one pass over 4 000 stored words of the other side takes measurable
+        // time off the main actor, so a window delivered right behind a word finds it running.
+        // Words of the other source release no microphone evidence.
+        var history = MeetingPCMTranscriptBatch(segments: (0..<4_000).map { word(from: Double($0) * 0.9, on: application) })
+        history.sourceTrack = application
+        try await processing.checkpoint(history)
+        try await settle("The stored words of the call are shown") { coordinator.liveTranscript.utterances.count == 4_000 }
+
+        var arrivedBehindRunningProjection = false
+        for attempt in 0..<12 where !arrivedBehindRunningProjection {
+            // Two seconds of microphone speech: a word in the first one, nothing recognized in the second.
+            let start = Double(attempt) * 2
+            let silence = (start + 1)..<(start + 2)
+            func waitsInSilence(_ pending: MeetingPendingSpeechSnapshot) -> Bool {
+                pending.tokens.contains {
+                    $0.source == .you && $0.start < silence.upperBound - 0.000_001 && $0.end > silence.lowerBound + 0.000_001
+                }
+            }
+            try self.emitVoicedMicrophoneAudio(start..<(start + 2), of: session, through: capture)
+            try await settle("Captured speech of the silent second waits for its acknowledgement") {
+                waitsInSilence(coordinator.pendingSpeech)
+            }
+            let spoken = word(from: start, on: microphone)
+            var words = MeetingPCMTranscriptBatch(segments: [spoken])
+            words.sourceTrack = microphone
+            words.protectedSourceIntervals = [start..<(start + 1)]
+            var silent = MeetingPCMTranscriptBatch(segments: [])
+            silent.sourceTrack = microphone
+            silent.protectedSourceIntervals = [silence]
+
+            var publications = 0
+            var heldWhenWordWasShown: Bool?, wordShownWhenReleased: Bool?
+            let shown = coordinator.$liveTranscript.dropFirst().sink { next in
+                publications += 1
+                if heldWhenWordWasShown == nil, next.utterances.contains(where: { $0.id == spoken.id }) {
+                    heldWhenWordWasShown = waitsInSilence(coordinator.pendingSpeech)
+                }
+            }
+            let released = coordinator.$pendingSpeech.dropFirst().sink { next in
+                if wordShownWhenReleased == nil, !waitsInSilence(next) {
+                    wordShownWhenReleased = coordinator.liveTranscript.utterances.contains { $0.id == spoken.id }
+                }
+            }
+            // Both windows are queued before the delivery worker reaches the main actor, so
+            // the silent one is delivered as soon as the word has started its projection.
+            try await processing.checkpoint(words)
+            try await processing.checkpoint(silent)
+            try await settle("The silent window is acknowledged") { wordShownWhenReleased != nil }
+            shown.cancel()
+            released.cancel()
+            XCTAssertEqual(heldWhenWordWasShown, true,
+                           "Attempt \(attempt): the speech evidence of the silent window stays until the earlier word is shown")
+            XCTAssertEqual(wordShownWhenReleased, true,
+                           "Attempt \(attempt): the acknowledgement of a silent window never overtakes the word before it")
+            XCTAssertFalse(waitsInSilence(coordinator.pendingSpeech), "Attempt \(attempt): the silent window is released afterwards")
+            XCTAssertLessThanOrEqual(publications, 2, "Attempt \(attempt): a waiting window costs at most one more projection pass")
+            // One publication: the window arrived after the projection had finished and was
+            // acknowledged at once. Two: it waited behind the running projection and joined
+            // one more coalesced pass. Only that order is the subject of this test.
+            arrivedBehindRunningProjection = publications == 2
+        }
+        XCTAssertTrue(arrivedBehindRunningProjection,
+                      "No silent window arrived while the projection of the earlier word was running")
+    }
+
+    /// Voiced microphone audio on the session clock, in the 20 ms packets a capture callback delivers.
+    private func emitVoicedMicrophoneAudio(_ seconds: Range<Double>, of session: MeetingSession,
+                                           through capture: StubCaptureController) throws {
+        let clock = Double(session.timebase.startedHostTime) * Double(session.timebase.machTimebaseNumerator)
+            / Double(session.timebase.machTimebaseDenominator) / 1_000_000_000
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                                channels: 1, interleaved: false))
+        for frame in Int((seconds.lowerBound / 0.02).rounded())..<Int((seconds.upperBound / 0.02).rounded()) {
+            let start = Double(frame) * 0.02
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
+            buffer.frameLength = 320
+            try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.018 + 0.011 * Float(sin(start * 6 * .pi)), count: 320)
+            capture.emitLive(kind: .microphone, sampleBuffer: try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
+                from: buffer, presentationTime: CMTime(seconds: clock + start, preferredTimescale: 1_000_000_000))))
+        }
     }
 
     func testTransientHealthTicksDoNotReplenishPersistenceWhileCanonicalCheckpointWaits() async throws {
