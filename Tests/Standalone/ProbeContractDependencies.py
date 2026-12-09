@@ -129,6 +129,11 @@ def communication_metadata():
         'nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)?',
     )))
     host = host.replace('renderedFactory: renderedFactory, ', '').replace('nativeCallStatusFactory: nativeCallStatusFactory, ', '')
+    locator = (folder.parent / 'Mute/MeetingMuteControlLocator.swift').read_text()
+    host += '\nnonisolated enum MeetingMuteControlLocator {\n'
+    for marker in ['static func isMeetCallURL(', 'static func meetDocumentIdentity(']:
+        host += declaration(locator, marker) + '\n'
+    host += '}\n'
     for path in sorted((folder / 'Modules').glob('*.swift')):
         module = path.read_text()
         for marker in ['renderedFactory: {', 'nativeCallStatusFactory: {']:

@@ -45,6 +45,19 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree), "Both frames navigated while the AX objects stayed alive")
     }
 
+    func testSameURLDistinguishesReplacedDocumentsAndPreservesRediscovery() throws {
+        func version(top: String, owner: String, microphone: String = "buttonMic") throws -> Hierarchy.DocumentVersion {
+            var tree = Tree(links: ["window": [top], top: [owner], owner: ["buttonLeave", microphone]],
+                            urls: [top: self.room, owner: self.room])
+            return try XCTUnwrap(self.surface(&tree)?.documentVersion)
+        }
+
+        let original = try version(top: "frameTop", owner: "frameCall")
+        XCTAssertEqual(try version(top: "frameTop", owner: "frameCall", microphone: "buttonRecreated"), original)
+        XCTAssertNotEqual(try version(top: "frameSecondTab", owner: "frameSecondCall"), original)
+        XCTAssertNotEqual(try version(top: "frameTop", owner: "frameReplacedCall"), original)
+    }
+
     func testOuterDocumentAmbiguityAndControlsSplitAcrossFramesAreRejected() throws {
         var tree = Tree(links: ["window": ["frameTop", "frameOther"]], urls: ["frameTop": self.room, "frameOther": self.room])
         XCTAssertNil(try self.surface(&tree))
