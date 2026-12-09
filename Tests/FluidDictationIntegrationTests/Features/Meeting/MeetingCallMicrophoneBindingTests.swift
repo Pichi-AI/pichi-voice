@@ -11,6 +11,7 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
     private let lock = NSLock()
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
+    var requiresFocusedWindow = false
     var unavailablePID: Int32?
     private var readCallback: (@Sendable (Int32) -> Void)?
     var onRead: (@Sendable (Int32) -> Void)? {
@@ -26,11 +27,12 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
 
     func configure(_ values: [Int32: (String, Int)]) { self.lock.withLock { self.states = values } }
     var visited: [Int32] { self.lock.withLock { self.requests } }
-    func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, modules: MeetingCommunicationModuleSnapshot,
+    func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let pid = application.processID ?? 0
         let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
-        if pid == self.unavailablePID { completion(nil) }
+        if self.requiresFocusedWindow && !allowFocusedBrowserWindow { completion([]) }
+        else if pid == self.unavailablePID { completion(nil) }
         else if let (label, frameID) = value {
             let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
                 controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
@@ -64,6 +66,7 @@ private final nonisolated class BindingStates: @unchecked Sendable {
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
     func testChromeMeetPassesLaterMuteAndUnmuteToRecordingControl() async {
         let probe = BindingProbe(bundle: "com.google.Chrome", url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        probe.requiresFocusedWindow = true
         var application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
         application.capturesAllInstances = true
         let owner = MeetingProcessOwner(processID: 42, bundleIdentifier: probe.bundle, bundlePath: "/fixture")
