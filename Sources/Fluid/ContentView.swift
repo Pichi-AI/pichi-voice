@@ -2393,7 +2393,7 @@ struct ContentView: View {
     // MARK: - File and Meeting Transcription
 
     private var fileTranscriptionView: some View {
-        FileTranscriptionView(
+        FileTranscriptionProfileHost(
             asrService: self.asr,
             transcriptionService: self.appServices.fileTranscriptionService,
             revealTarget: self.$appSearchRevealTarget
