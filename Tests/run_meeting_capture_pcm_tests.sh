@@ -58,7 +58,8 @@ callbacks = '\n'.join(declaration(inroom, marker) for marker in [
     'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription(',
     'private func handleUnexpectedSessionEvent(', 'private func dropUntimedPacket('])
 probe = pathlib.Path('Tests/Support/MeetingMacCaptureTeeProbe.swift').read_text()
-tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:')
+tee = declaration(pathlib.Path('Sources/Fluid/Services/Meeting/MeetingMultiTrackCaptureTee.swift').read_text(),
+                  'final nonisolated class MeetingMultiTrackCaptureTee:')
 # prepare(session:...) composes the session, consumer factory and privacy gate (120). This transport probe
 # builds the tee directly; XCTest MeetingAudioChunkSinkTests exercises the composition entry point.
 prepare = declaration(tee, '    static func prepare(')

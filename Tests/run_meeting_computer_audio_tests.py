@@ -93,6 +93,7 @@ struct MeetingAudioTrack {
     swift += (ROOT / "Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift").read_text() + "\n"
     swift += (ROOT / "Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift").read_text() + "\n"
     swift += declaration(engine, "nonisolated enum MeetingScreenCaptureAudioSettings") + "\n"
+    swift += declaration((ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text(), "nonisolated extension MeetingScreenCaptureAudioSettings {") + "\n"
     swift += "enum Catalog { static let preferredFallbackBundleIdentifiers: [String] = []\n" + declaration(engine, "static func resolveApplication(") + "\n}\n"
     page = (ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift").read_text()
     swift += "extension ReplayHarness {\n" + declaration(page, "private func recordAgainConfiguration(").replace("private func", "mutating func") + "\n" + declaration(page, "private func resolvedMicrophone(").replace("private ", "") + "\n}\n"

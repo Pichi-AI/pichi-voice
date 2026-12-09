@@ -11,7 +11,7 @@ from run_meeting_backup_refresh_tests import declaration
 ROOT = Path(__file__).resolve().parents[1]
 models = (ROOT / "Sources/Fluid/Services/Meeting/MeetingModels.swift").read_text()
 menu = (ROOT / "Sources/Fluid/Services/AppServices+MeetingMenuBar.swift").read_text()
-capture = (ROOT / "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift").read_text()
+capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
 model_declarations = "\n".join(declaration(models, marker) for marker in (
     "nonisolated enum MeetingLanguageCode",
     "nonisolated enum MeetingAudioStorageMode:",

@@ -161,7 +161,7 @@ def main() -> None:
     ))
     source_refresh = declaration(source, "private func applyPendingSourceChoiceRefresh()")
     source_selection = declaration(source, "private func selectPreferredApplication(from")
-    capture = (ROOT / "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift").read_text()
+    capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
     application_resolver = declaration(capture, "static func resolveRecordingApplication(")
     recording_start = declaration(source, "private func startRecording()")
     private_projection = "@MainActor\n" + declaration(source, "private final class MeetingViewPrivateProjection:")
