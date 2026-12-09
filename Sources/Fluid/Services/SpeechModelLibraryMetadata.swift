@@ -1,5 +1,8 @@
 import Foundation
 
+/// Relative product scores shared by speech model cards and sorting, not measured WER.
+typealias SpeechModelPerformanceRatings = ParakeetSpeechModelCatalog.PerformanceRatings
+
 /// Descriptive measurements explain the library's relative product ratings.
 /// A background installation scan can replace the default with the imported export's metadata.
 nonisolated struct SpeechModelLibraryMetadata: Equatable, Sendable {

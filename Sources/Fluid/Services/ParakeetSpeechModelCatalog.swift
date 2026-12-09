@@ -1,9 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// Relative product scores shared by speech model cards and sorting, not measured WER.
-typealias SpeechModelPerformanceRatings = ParakeetSpeechModelCatalog.PerformanceRatings
-
 /// Immutable metadata shared by model selection, cache ownership and ASR routing.
 /// Resolving a descriptor performs no hardware, network or filesystem queries.
 nonisolated enum ParakeetSpeechModelCatalog {
