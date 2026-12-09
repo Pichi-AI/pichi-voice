@@ -4650,6 +4650,73 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
+    /// The test above injects the writer's dropped-input count. Here a real MeetingAudioChunkWriter
+    /// records the skipped packet, and its own health events and stopped track are all the
+    /// coordinator learns of the loss: no capture event, live receipt or stop flag announces it.
+    func testTimingLossRecordedByTheRealWriterKeepsTheStoredTranscriptIncomplete() async throws {
+        let lostInputDetail = "Some captured audio was lost before it reached the saved recording."
+        func coverageReceipts(_ session: MeetingSession?) -> [MeetingSessionEvent] {
+            session?.events.filter { $0.kind == .transcriptCoverageIncomplete } ?? []
+        }
+        let suite = "WriterTimingLoss.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let track = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: StubArbiter(), settings: settings, registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        // Streaming keeps the English live caption engines, and so the real model provider, out of this test.
+        configuration.speakerProcessingMode = .streaming
+        configuration.languageCode = "en"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        try await processing.checkpoint(.init(segments: [MeetingTranscriptSegment(id: UUID(),
+            start: .init(value: 0, timescale: 1), end: .init(value: 1, timescale: 1), sourceTrackID: track.id,
+            speakerID: nil, text: "Live text", revision: 0, status: .final, overlap: .none, completeness: .complete)]))
+
+        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: try await store.sessionDirectory(for: session.id),
+            chunkDuration: 60, eventHandler: { [capture] in capture.emit($0) })
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        for second in 0..<2 {
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+            buffer.frameLength = 16_000
+            try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.02, count: 16_000)
+            XCTAssertTrue(try writer.enqueue(XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
+                from: buffer, presentationTime: CMTime(seconds: Double(second), preferredTimescale: 1_000_000_000)))))
+            // The packet between the two saved seconds is one the recording clock could not place.
+            if second == 0 { writer.recordSkippedInput() }
+        }
+        _ = await writer.snapshot()
+        await self.drainCaptureEvents()
+        XCTAssertEqual(coordinator.state, .recording(session.id), "A skipped packet does not degrade the recording")
+        XCTAssertEqual(coordinator.activeSession?.audioTracks.first?.health.droppedSampleCount, 1,
+                       "The writer's health event carries the count into the session")
+
+        let stopped = await writer.stop()
+        await self.drainCaptureEvents()
+        XCTAssertFalse(stopped.chunks.filter { $0.finalizationState == .finalized }.isEmpty)
+        capture.stopResult = .init(tracks: [stopped], stoppedAt: session.startedAt.addingTimeInterval(2),
+            transcriptionDeferred: false, liveCoverageIncomplete: false, liveAudioShed: false)
+        let result = try await coordinator.stopAndTranscribe()
+        let readBack = try await store.load(id: session.id)
+        XCTAssertEqual(result.state, .completed)
+        XCTAssertEqual(result.transcriptIsComplete, false, "The saved audio lacks the skipped packet")
+        XCTAssertTrue(result.hasIncompleteTranscriptCoverage)
+        XCTAssertEqual(coverageReceipts(result).map(\.detail), [lostInputDetail])
+        XCTAssertEqual(readBack?.transcriptIsComplete, false)
+        XCTAssertEqual(coverageReceipts(readBack).map(\.detail), [lostInputDetail])
+        XCTAssertEqual(readBack?.audioTracks.first?.health.droppedSampleCount, 1)
+    }
+
     /// Deferred speech must not start the live recognizer: it would begin the very model installation or
     /// inference whose failure deferred it. A non-English meeting with an unregistered live route makes a
     /// start visible without loading any engine: the recognizer would replace the deferral availability.
