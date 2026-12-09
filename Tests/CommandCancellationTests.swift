@@ -841,6 +841,13 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         // d*(e:sh x:) runs its glob qualifier through ls -d $~PWD (verified with real zsh).
         "ls -d $~PWD", "echo $~HOME", "cat $~PWD:t", "ls -d $~PWD:h", "ls -d \"$~PWD\"", "ls $[1]", "ls $=PWD",
         "ls $^PWD", "echo $#PWD", "echo $+PWD", "echo $1", "echo $$", "echo $*", "echo $?", "echo $-", "echo $@",
+        // zsh evaluates a subscript right after a name as arithmetic, which can assign: PATH=0 makes the
+        // next ls resolve to ./0/ls in the model-chosen working directory (verified with real zsh). The name
+        // runs over digits, underscores and, in a UTF-8 locale, non-ASCII letters; double quotes do not stop it.
+        "ls $HOME[PATH=0]", "cat $HOME[PATH=0]", "grep -n x $HOME[PATH=0]", "echo $HOME[PATH=0]; ls",
+        "echo $USER[path=0]; ls", "echo \"$HOME[PATH=0]\"", "ls \"$HOME[PATH=0]\"", "ls $PWD[1,3]", "echo $_[PATH=0]; ls",
+        "echo $HOME1[PATH=0]; ls", "echo $HOME_1[PATH=0]; ls", "echo $HOMEé[PATH=0]; ls", "echo $HOME[\"PATH=0\"]; ls",
+        "echo $HOME$HOME[PATH=0]; ls",
     ]
 
     static let readOnlyCommands = [
@@ -850,6 +857,8 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         "ls && pwd", "ls; pwd", "  ls -l  ",
         // Plain parameters are not expanded again, and a '$' before a quote, a space or the end is literal.
         "ls $PWD", "ls $HOME/Documents", "echo $USER_NAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",
+        // A bracket after a separator or a closing quote is a glob character class, not a subscript.
+        "ls $HOME/[a-z]*", "echo $HOME\"[1]\"",
     ]
 
     static func confirmationClassifierAsksUnlessProvablyReadOnly() {
@@ -878,20 +887,22 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         }
 
         // The model also chooses the working directory, and zsh exposes it as $PWD. A qualifier-shaped
-        // directory name must not turn a listed reader into code execution without the prompt.
-        let hostileDirectory = "/tmp/clone/d*(e:sh x:)"
-        let expansion = self.fixture()
-        SettingsStore.shared.commandModeConfirmBeforeExecute = true
-        LLMClient.shared.delay = false
-        LLMClient.shared.responses = [.init(content: "Proposed", thinking: nil, toolCalls: [
-            .init(id: "glob-subst", command: "ls -d $~PWD", workingDirectory: hostileDirectory),
-        ])]
-        await VoiceCommandOwner(expansion).processCommandWithVoice("voice request", lifecycleID: 7)
-        self.check(expansion.pendingCommand?.command == "ls -d $~PWD" && expansion.pendingCommand?.workingDirectory == hostileDirectory
-            && TerminalService.executed.isEmpty, "A pattern expansion of the working directory ran without confirmation")
-        await expansion.confirmAndExecute()
-        self.check(TerminalService.executed == ["ls -d $~PWD"] && expansion.pendingCommand == nil,
-                   "Confirmed expansion command did not run")
+        // directory name must not turn a listed reader into code execution without the prompt, and neither
+        // may a subscript that sets PATH=0 so that ls resolves to an executable 0/ls in a cloned repository.
+        for (command, hostileDirectory) in [("ls -d $~PWD", "/tmp/clone/d*(e:sh x:)"), ("ls $HOME[PATH=0]", "/tmp/clone-with-0-ls")] {
+            let expansion = self.fixture()
+            SettingsStore.shared.commandModeConfirmBeforeExecute = true
+            LLMClient.shared.delay = false
+            LLMClient.shared.responses = [.init(content: "Proposed", thinking: nil, toolCalls: [
+                .init(id: "expansion", command: command, workingDirectory: hostileDirectory),
+            ])]
+            await VoiceCommandOwner(expansion).processCommandWithVoice("voice request", lifecycleID: 7)
+            self.check(expansion.pendingCommand?.command == command && expansion.pendingCommand?.workingDirectory == hostileDirectory
+                && TerminalService.executed.isEmpty, "An expansion in the working directory ran without confirmation: \(command)")
+            await expansion.confirmAndExecute()
+            self.check(TerminalService.executed == [command] && expansion.pendingCommand == nil,
+                       "Confirmed expansion command did not run: \(command)")
+        }
 
         let readOnly = self.fixture()
         SettingsStore.shared.commandModeConfirmBeforeExecute = true

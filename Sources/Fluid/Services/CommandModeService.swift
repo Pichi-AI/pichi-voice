@@ -763,6 +763,10 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         // A '$' may only start a plain parameter name. $~ makes the value a pattern, so the model-chosen
         // working directory, a name like d*(e:sh x:), would run as a glob qualifier through $~PWD;
         // $=, $^, $[, $#, $+ and special parameters ask as well. Before a quote, a space or the end it is literal.
+        // zsh evaluates a subscript right after the name as arithmetic, also inside double quotes, and arithmetic
+        // can assign: $HOME[PATH=0] makes the next ls run ./0/ls from the working directory. In a UTF-8 locale
+        // non-ASCII letters continue the name, so every non-ASCII scalar counts as part of it.
+        let continuesName: (Unicode.Scalar) -> Bool = { $0 == "_" || !$0.isASCII || $0.properties.isAlphabetic || ("0"..."9").contains($0) }
         let scalars = Array(command.unicodeScalars)
         for (index, scalar) in scalars.enumerated() where scalar == "$" {
             guard index + 1 < scalars.count else { continue }
@@ -770,6 +774,10 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             let startsName = next == "_" || (next.isASCII && next.properties.isAlphabetic)
             let isLiteral = next == "'" || next == "\"" || CharacterSet.whitespacesAndNewlines.contains(next)
             if !startsName, !isLiteral { return true }
+            guard startsName else { continue }
+            var end = index + 1
+            while end < scalars.count, continuesName(scalars[end]) { end += 1 }
+            if end < scalars.count, scalars[end] == "[" { return true }
         }
         // Unbalanced quotes leave the real segment boundaries unknown.
         if command.filter({ $0 == "'" }).count % 2 != 0 || command.filter({ $0 == "\"" }).count % 2 != 0 { return true }
