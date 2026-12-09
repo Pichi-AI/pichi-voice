@@ -3734,6 +3734,45 @@ extension MeetingParakeetNemotronBackendTests {
         XCTAssertEqual(runtime.evidence.count("replay"), 0)
     }
 
+    func testRetainedOnlineStreamingDrainsBothPCMQueuesWhileTextDeliveryWaits() async throws {
+        let runtime = OnlinePipelineRuntime()
+        let fixture = try self.onlinePipelineFixture(service: OnlinePipelineService(), runtime: runtime)
+        let trackIDs = Set(fixture.session.audioTracks.map(\.id))
+        let evidence = OnlinePipelineEvidence()
+        let release = Latch()
+        let delivery = MeetingProtectedPCMDelivery(consume: { event in
+            evidence.record("delivery-started")
+            await release.wait()
+            if case let .checkpoint(batch) = event { try await fixture.publication.apply(batch) }
+        }, failed: { error in XCTFail("Unexpected text delivery failure: \(error)") })
+        fixture.attempt.delivery = delivery
+        self.addTeardownBlock { await release.open(); await delivery.finish() }
+        let consumers = try await fixture.session.audioTracks.asyncOnlineMap { track in
+            try await fixture.pipeline.memoryConsumer(for: fixture.session.id, track: track, eventHandler: { _ in })
+        }
+        for index in 0..<144 {
+            for consumer in consumers {
+                let sample = try Self.onlinePCM(frames: 8_000, startFrame: index * 8_000)
+                XCTAssertTrue(consumer.enqueue(sample), "Both tracks must accept more than the entire PCM buffer capacity")
+            }
+            if index % 40 == 0 {
+                let expectedStarts = 2 * (index / 40 + 1)
+                try await Self.onlineWait { runtime.evidence.count("recognize-entered") >= expectedStarts }
+            }
+        }
+        try await Self.onlineWait { evidence.count("delivery-started") > 0 }
+        XCTAssertTrue(fixture.publication.session.transcriptSegments.isEmpty, "The presentation owner is still held")
+        async let microphone: Void = consumers[0].finish()
+        async let application: Void = consumers[1].finish()
+        _ = try await (microphone, application)
+        await release.open()
+        await delivery.finish()
+        let segments = fixture.publication.session.transcriptSegments
+        XCTAssertEqual(Set(segments.map(\.sourceTrackID)), trackIDs)
+        XCTAssertEqual(Set(segments.map(\.id)).count, segments.count)
+        XCTAssertEqual(segments.count, 288)
+    }
+
     func testOnlineStreamingRetiresSourceSpansAfterProtectedPublication() async throws {
         let service = OnlinePipelineService(), runtime = OnlinePipelineRuntime()
         let fixture = try self.onlinePipelineFixture(service: service, runtime: runtime)
