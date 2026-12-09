@@ -2730,6 +2730,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         self.captureGeneration = nil
         self.degradeReason = nil
+        let deferredByEvent = self.activeSession?.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) == true
+        let joinedDeferredPCM = detachedRetainedPCM && (stopResult.transcriptionDeferred || deferredByEvent)
+        // The deferral event already joins the live owner in teardown. A Stop receipt
+        // without that event still owns the same join before any saved-audio replay.
+        if joinedDeferredPCM, !deferredByEvent { await self.processing.cancelMemoryAudio(sessionID: session.id) }
         if detachedRetainedPCM { await self.flushQueuedPersistence() }
         self.mergeLatestMemoryCheckpoint(into: &session)
         self.memoryCheckpointGeneration = nil
@@ -2740,15 +2745,19 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         try? await self.store.save(session)
+        let liveDeferred = session.audioStorageMode != .memoryOnly
+            && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
+        let recoverSavedPCM = joinedDeferredPCM && liveDeferred && session.hasRetryableAudio
         let processed = try await self.process(
             session,
             generation: generation,
             retainedLanguage: session.languageCode,
             hadVisibleTranscript: false,
             // Only streaming reuses the live attempt, so only it can inherit a live coverage gap.
-            liveCoverageIncomplete: session.effectiveSpeakerProcessingMode == .streaming &&
+            liveCoverageIncomplete: !recoverSavedPCM && session.effectiveSpeakerProcessingMode == .streaming &&
                 (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
-            deferFailedLiveTranscription: session.audioStorageMode != .memoryOnly && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
+            deferFailedLiveTranscription: liveDeferred && !recoverSavedPCM,
+            recoveringCapturedAudio: recoverSavedPCM
         )
         profileSucceeded = true
         #if DEBUG && os(macOS)
@@ -3101,7 +3110,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         hadVisibleTranscript: Bool,
         requestedLanguageCode: String? = nil,
         liveCoverageIncomplete: Bool = false,
-        deferFailedLiveTranscription: Bool = false
+        deferFailedLiveTranscription: Bool = false,
+        recoveringCapturedAudio: Bool = false
     ) async throws -> MeetingSession {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
@@ -3355,14 +3365,18 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.failures.append(failure)
             self.restoreRetainedLanguage(&session, retainedLanguage: retainedLanguage)
             session.state = hadVisibleTranscript ? .completed : .failed
+            let keepPartial = recoveringCapturedAudio && session.hasRetryableAudio
+                && session.transcriptSegments.contains { !$0.isEcho && $0.hasReadableContent }
+            if keepPartial { session.state = .interrupted }
             if case MeetingCoordinatorError.retainedTranscriptionDeferred = error {
                 session.state = .interrupted
             }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
             try? await self.store.save(session)
-            self.publishRetryOutcome(session, failure: hadVisibleTranscript ? nil : failure)
+            self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
             await self.releaseActivityLease()
+            if keepPartial { diagnosticOutcome = "partial"; return session }
             throw error
         }
     }

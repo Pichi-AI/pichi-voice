@@ -4089,78 +4089,79 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(events.filter { $0 == "capture.start" }.count, 2)
     }
 
-    func testDeferredRetainedStopReturnsProtectedCheckpointAndKeepsAudioForExplicitRetry() async throws {
-        let suite = "DeferredRetainedCheckpoint.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
-        settings.selectedSpeechModel = .parakeetTDTv2
-        settings.meetingTranscriptionBackendID = .productionDefault
-        settings.meetingAudioRetentionPolicy = .afterTranscription
-        let directory = self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = MeetingSessionStore(rootDirectory: directory)
-        let queuedStore = GatedHealthPersistenceStore(inner: store)
-        let capture = StubCaptureController()
-        let track = self.makeMicrophoneTrack(chunks: [])
-        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
-        let processing = MemoryCheckpointProcessingController()
-        let arbiter = StubArbiter()
-        let coordinator = MeetingSessionCoordinator(store: queuedStore, capture: capture, processing: processing,
-            audioArbiter: arbiter, settings: settings, registeredModelsExistOnDisk: { _ in true })
-        self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
-        var configuration = self.makeConfiguration()
-        configuration.audioStorageMode = .retainedFiles
-        configuration.speakerProcessingMode = .streaming
-        configuration.languageCode = "en"
-        let session = try await coordinator.startRecording(configuration: configuration)
-        let segment = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
-            end: .init(value: 1, timescale: 1), sourceTrackID: track.id, speakerID: nil,
-            text: "Protected checkpoint", revision: 0, status: .final, overlap: .none, completeness: .complete)
-        try await processing.checkpoint(.init(segments: [segment]))
-        var finalized = track
-        finalized.chunks = [self.makeFinalizedChunk()]
-        var withAudio = session
-        withAudio.audioTracks = [finalized]
-        try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
-        capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
-            transcriptionDeferred: true)
+    func testRetainedStreamingAutomaticallyRecoversAfterStopAndPreservesPartialOnRetryFailure() async throws {
+        for failFallback in [false, true] {
+            let suite = "DeferredRetainedCheckpoint.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            settings.meetingAudioRetentionPolicy = .afterTranscription
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = MeetingSessionStore(rootDirectory: directory)
+            let queuedStore = GatedHealthPersistenceStore(inner: store)
+            let capture = StubCaptureController()
+            let track = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+            let processing = MemoryCheckpointProcessingController()
+            if failFallback { processing.processError = MeetingCoordinatorError.noRecoverableAudio }
+            let arbiter = StubArbiter()
+            let coordinator = MeetingSessionCoordinator(store: queuedStore, capture: capture, processing: processing,
+                audioArbiter: arbiter, settings: settings, registeredModelsExistOnDisk: { _ in true })
+            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+            var configuration = self.makeConfiguration()
+            configuration.audioStorageMode = .retainedFiles
+            configuration.speakerProcessingMode = .streaming
+            configuration.languageCode = "en"
+            let session = try await coordinator.startRecording(configuration: configuration)
+            let segment = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
+                end: .init(value: 1, timescale: 1), sourceTrackID: track.id, speakerID: nil,
+                text: "Protected checkpoint", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            try await processing.checkpoint(.init(segments: [segment]))
+            var finalized = track
+            finalized.chunks = [self.makeFinalizedChunk()]
+            var withAudio = session
+            withAudio.audioTracks = [finalized]
+            try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
+            capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
+                transcriptionDeferred: true)
 
-        capture.onStop = {
-            await queuedStore.arm()
-            capture.emit(.interrupted(kind: .voiceProcessingDeclined, trackID: track.id, detail: nil))
-            try await queuedStore.waitUntilHeld()
+            capture.onStop = {
+                await queuedStore.arm()
+                capture.emit(.interrupted(kind: .voiceProcessingDeclined, trackID: track.id, detail: nil))
+                try await queuedStore.waitUntilHeld()
+            }
+            let stopping = Task { try await coordinator.stopAndTranscribe() }
+            // A delayed capture-event save must not prevent Stop from joining the live owner.
+            for _ in 0..<1_000 where processing.cancelCount == 0 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            let workerJoined = processing.cancelCount == 1
+            await queuedStore.release()
+            let result = try await stopping.value
+            XCTAssertTrue(workerJoined)
+            let saved = await queuedStore.snapshots
+            XCTAssertTrue(saved.contains { $0.state == .stopping && $0.events.contains { $0.kind == .voiceProcessingDeclined } })
+            XCTAssertEqual(saved.last?.state, failFallback ? .interrupted : .completed)
+            XCTAssertEqual(result.state, failFallback ? .interrupted : .completed)
+            XCTAssertEqual(result.transcriptSegments, [segment])
+            XCTAssertEqual(arbiter.releaseCount, 1)
+            XCTAssertEqual(processing.cancelCount, 1, "The failed stream was joined exactly once")
+            XCTAssertEqual(processing.processCount, 1, "Stop starts a single file-backed recovery")
+            let readBack = try await store.load(id: session.id)
+            XCTAssertEqual(readBack?.state, result.state)
+            XCTAssertEqual(readBack?.transcriptSegments, [segment])
+            if failFallback {
+                XCTAssertEqual(result.transcriptIsComplete, false)
+                XCTAssertTrue(result.hasRetryableAudio)
+                processing.processError = nil
+                let recovered = try await coordinator.retryProcessing(sessionID: session.id)
+                XCTAssertEqual(recovered.state, .completed)
+                XCTAssertEqual(processing.processCount, 2)
+            }
         }
-        let stopping = Task { try await coordinator.stopAndTranscribe() }
-        // The late capture callback has now queued an older snapshot after Stop's initial flush.
-        // Hold that write until the partial-result branch has joined the streaming worker.
-        for _ in 0..<1_000 where processing.cancelCount == 0 {
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        let workerJoined = processing.cancelCount == 1
-        await queuedStore.release()
-        let partial = try await stopping.value
-        XCTAssertTrue(workerJoined)
-        let saved = await queuedStore.snapshots
-        XCTAssertTrue(saved.contains { $0.state == .stopping && $0.events.contains { $0.kind == .voiceProcessingDeclined } })
-        XCTAssertEqual(saved.last?.state, .interrupted)
-        XCTAssertEqual(partial.state, .interrupted)
-        XCTAssertEqual(partial.transcriptIsComplete, false)
-        XCTAssertEqual(partial.transcriptSegments, [segment])
-        XCTAssertTrue(partial.hasRetryableAudio)
-        XCTAssertNotNil(partial.processingAttempts.last?.completedAt)
-        XCTAssertEqual(partial.processingAttempts.last?.errorCode, "liveTranscriptionDeferred")
-        XCTAssertEqual(arbiter.releaseCount, 1)
-        XCTAssertEqual(processing.cancelCount, 1, "The Stop receipt must join the deferred PCM worker without its notification")
-        XCTAssertEqual(processing.processCount, 0, "A protected partial must not start a full replay")
-        let readBack = try await store.load(id: session.id)
-        XCTAssertEqual(readBack?.state, .interrupted)
-        XCTAssertEqual(readBack?.transcriptSegments, [segment])
-        XCTAssertEqual(readBack?.hasRetryableAudio, true)
-
-        let recovered = try await coordinator.retryProcessing(sessionID: session.id)
-        XCTAssertEqual(recovered.state, .completed)
-        XCTAssertEqual(processing.processCount, 1)
     }
 
     /// Deferred speech must not start the live recognizer: it would begin the very model installation or
@@ -11660,12 +11661,14 @@ private final class MemoryCheckpointProcessingController: MeetingProcessingContr
     }
     private var operation: (@MainActor (MeetingPCMTranscriptBatch) async throws -> Void)?
     private(set) var cancelCount = 0
+    var processError: Error?
     private(set) var processCount = 0
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws { preparedSession = session; operation = checkpoint }
     func checkpoint(_ batch: MeetingPCMTranscriptBatch) async throws { try await operation?(batch) }
     func cancelMemoryAudio(sessionID: MeetingSessionID) async { cancelCount += 1; operation = nil }
     func process(session: MeetingSession, sessionDirectory: URL, progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
         processCount += 1
+        if let processError { throw processError }
         let attempt = MeetingProcessingAttempt(id: UUID(), startedAt: session.startedAt, completedAt: Date(), stage: .completed,
             pipelineVersion: 13, asrProvider: "synthetic", asrModel: "synthetic", languageCode: session.languageCode,
             diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil)
