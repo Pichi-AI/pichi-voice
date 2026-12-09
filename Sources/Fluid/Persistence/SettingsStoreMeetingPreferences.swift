@@ -334,9 +334,13 @@ extension SettingsStore {
         }
     }
 
-    /// Opt-in browser-tab detection does not inspect URLs until enabled.
+    /// An explicit profile choice takes precedence over the installation's first-run default.
     var meetingAutoDetectBrowserEnabled: Bool {
-        get { self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserEnabled) }
+        get {
+            let key = Keys.meetingAutoDetectBrowserEnabled
+            if self.defaults.object(forKey: key) != nil { return self.defaults.bool(forKey: key) }
+            return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserDefaultEnabled)
+        }
         set {
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.meetingAutoDetectBrowserEnabled)

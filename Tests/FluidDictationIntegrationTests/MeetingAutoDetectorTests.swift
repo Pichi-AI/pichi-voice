@@ -2030,20 +2030,17 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAppRegistry.pickerRank(forBundleIdentifier: "com.apple.Music"))
     }
 
-    func testBrowserMeetingsAreDetectedUntilTheUserTurnsThatOff() {
-        let key = "MeetingAutoDetectBrowserEnabled"
-        let defaults = UserDefaults.standard
-        let earlier = defaults.object(forKey: key)
-        defer {
-            if let earlier { defaults.set(earlier, forKey: key) } else { defaults.removeObject(forKey: key) }
-        }
+    func testBrowserDetectionCanBeEnabledOnAnExistingInstallation() throws {
+        let suite = "MeetingBrowserDetection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
 
-        defaults.removeObject(forKey: key)
-        XCTAssertFalse(SettingsStore.shared.meetingAutoDetectBrowserEnabled, "an absent preference preserves browser inspection off")
-        SettingsStore.shared.meetingAutoDetectBrowserEnabled = false
-        XCTAssertFalse(SettingsStore.shared.meetingAutoDetectBrowserEnabled, "a stored off stays off")
-        SettingsStore.shared.meetingAutoDetectBrowserEnabled = true
-        XCTAssertTrue(SettingsStore.shared.meetingAutoDetectBrowserEnabled)
+        XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
+        settings.meetingAutoDetectBrowserEnabled = true
+        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
+        settings.meetingAutoDetectBrowserEnabled = false
+        XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
     }
 
     func testRegistryTierLookup() {

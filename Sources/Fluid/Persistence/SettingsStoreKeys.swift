@@ -51,6 +51,7 @@ extension SettingsStore {
         static let meetingFollowCallMicrophone = "MeetingFollowCallMicrophone"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
+        static let meetingAutoDetectBrowserDefaultEnabled = "MeetingAutoDetectBrowserDefaultEnabled"
         static let localAPIEnabled = "LocalAPIEnabled"
         static let microphoneSelectionMode = "MicrophoneSelectionMode"
         // Keep the original persisted key so existing installs migrate in place.

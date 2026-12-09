@@ -10,6 +10,7 @@ nonisolated final class PrivateProfileDefaults: UserDefaults, @unchecked Sendabl
         // Model, provider, privacy and speech-language choices remain private.
         "OnboardingCompleted", "OnboardingCurrentStep", "ManualOnboardingResetRequested",
         "ManualOnboardingResetRequestedAt", "MobileSetupVersion", "MobileSetupStep", "MobileSetupReplay",
+        "MeetingAutoDetectBrowserDefaultEnabled",
         "PichiInterfaceLanguage", "AppleLanguages", "ThemePreference", "AccentColorOption",
         "ShowInDock", "IntendedDockVisibility", "ShowMainWindowAtLoginLaunch", "LaunchAtStartup",
         "LaunchAtStartupCompatibilityFallback", "AutoUpdateCheckEnabled", "ShowUpdatePopups",
