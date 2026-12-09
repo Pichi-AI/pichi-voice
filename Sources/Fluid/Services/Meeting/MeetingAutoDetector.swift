@@ -606,7 +606,9 @@ final class MeetingAutoDetector {
         for pid in self.records.keys where self.records[pid]?.tier == .nativeTier1 {
             guard let bundleIdentifier = self.records[pid]?.bundleIdentifier else { continue }
             let ownedWindows = snapshots.filter { $0.processID == pid && $0.layer == 0 }
-            let matched = self.matchingNativeWindow(ownedWindows, bundleIdentifier: bundleIdentifier)
+            let matched = self.matchingNativeWindow(
+                ownedWindows, bundleIdentifier: bundleIdentifier, current: self.records[pid]?.windowEvidenceWindowID
+            )
             // The selected connected window owns the phase, even if a preview remains open.
             // Otherwise an earlier prejoin value can suppress the actual call indefinitely.
             let explicitWindows: [WindowSnapshot]
@@ -686,13 +688,14 @@ final class MeetingAutoDetector {
     /// Webex have no generically nameable meeting window, so presence + frontmost-at-edge is the
     /// whole attribution for them. Explicit call phases must name one window; otherwise the
     /// frontmost matching window is taken, as in the parent: Teams keeps its main window open
-    /// beside the call window.
-    private func matchingNativeWindow(_ windows: [WindowSnapshot], bundleIdentifier: String) -> WindowSnapshot? {
+    /// beside the call window. The window already in use stays while it matches, so bringing
+    /// another window of the same app to the front does not look like a new call.
+    private func matchingNativeWindow(_ windows: [WindowSnapshot], bundleIdentifier: String, current: UInt32?) -> WindowSnapshot? {
         let explicit = windows.filter { $0.communicationCallState == .inCall || $0.communicationCallState == .onHold }
         if explicit.count == 1 { return explicit[0] }
         guard explicit.isEmpty else { return nil }
         let matching = windows.filter { MeetingCommunicationModuleHost.matchesNativeWindow($0, bundleIdentifier: bundleIdentifier) }
-        return matching.first
+        return matching.first { $0.windowID == current } ?? matching.first
     }
 
     private func publishHealth(_ health: Health) {

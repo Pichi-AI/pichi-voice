@@ -375,6 +375,20 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
     }
 
+    func testBringingTheOtherTeamsWindowForwardIsNotANewCall() throws {
+        let h = DetectorHarness()
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())
+        h.detector.handleWindowSnapshot([951, 950].map { .init(processID: 300, windowID: $0, title: nil, layer: 0) }, at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        let episode = try XCTUnwrap(h.prompts.last?.episodeID)
+        h.detector.timeoutDismissed(episodeID: episode)
+        h.advance(10)
+        // The user clicks the main window; the call window is still open behind it.
+        h.detector.handleWindowSnapshot([950, 951].map { .init(processID: 300, windowID: $0, title: nil, layer: 0) }, at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1, "A timed-out call is not offered again in the same meeting")
+        XCTAssertEqual(h.detector.automaticTarget?.windowID, 951)
+    }
+
     func testCallAppInTheBackgroundIsDetectedAfterUnlock() {
         let h = DetectorHarness()
         h.detector.sessionInfo = { [:] }
