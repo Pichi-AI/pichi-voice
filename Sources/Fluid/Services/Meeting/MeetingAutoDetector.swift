@@ -1141,6 +1141,15 @@ final class MeetingAutoDetector {
             }
             DebugLogger.shared.log("episode-ended bundle=\(episode.bundleIdentifier)", source: "MeetingAutoDetector")
         }
+
+        // The loss time is kept only for the episode and the recording it can end. Left behind,
+        // it would keep evidence collection, and the browser's Accessibility reads, running after the call.
+        for pid in Array(self.records.keys) {
+            guard let lostAt = self.records[pid]?.windowLostAt, now.timeIntervalSince(lostAt) > Self.windowLossGraceSeconds,
+                  !self.episodesByKey.values.contains(where: { $0.pid == pid }), self.watchedRecording?.pid != pid
+            else { continue }
+            self.records[pid]?.windowLostAt = nil
+        }
     }
 
     /// Asks "Meeting ended?" once the app behind our recording looks done: it quit, it let go of

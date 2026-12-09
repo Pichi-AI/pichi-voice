@@ -63,4 +63,18 @@ final class MeetingBrowserTabReaderTests: XCTestCase {
         let other = await reader.frontmostTabURL(bundleIdentifier: "com.apple.Safari", processID: 9)
         XCTAssertEqual(other, self.meeting)
     }
+
+    func testRepeatedReadsAreLoggedOnlyWhenTheOutcomeChanges() async {
+        let other = BrowserTabURL(host: "example.com", path: "/")
+        let script = ScriptedBrowserReads([.found(other), .found(other), .found(other), .found(self.meeting), .found(self.meeting), .found(other)])
+        var lines: [String] = []
+        let reader = AXBrowserTabReader(read: { _ in script.next() }, log: { lines.append($0) })
+        for _ in 0..<6 {
+            _ = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        }
+        XCTAssertEqual(script.reads, 6)
+        XCTAssertEqual(lines.count, 3, lines.joined(separator: "\n"))
+        XCTAssertTrue(lines[1].contains("in-call=true"))
+        XCTAssertFalse(lines.contains { $0.contains("example.com") }, "Hosts outside meetings are never logged")
+    }
 }

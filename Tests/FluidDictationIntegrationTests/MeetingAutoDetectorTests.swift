@@ -337,6 +337,28 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.detector.automaticTarget?.windowID, 900)
     }
 
+    func testBrowserIsNoLongerReadOnceTheCallEpisodeHasEnded() async throws {
+        let h = DetectorHarness()
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        _ = try XCTUnwrap(h.confirmChromeMeet())
+        h.detector.handleBrowserTabURL(.init(host: "example.com", path: "/"), pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.advance(MeetingAutoDetector.micReleaseEpisodeEndSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        h.advance(3)
+        await h.detector.pollTick()
+        let reads = h.browserReader.readPIDs.count
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs.count, reads, "Idle detection does not read the browser through Accessibility")
+        // A new call still starts at the microphone edge, as before the first call.
+        h.detector.handleMicEdge(.init(isActive: false), at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs.count, reads + 1)
+    }
+
     func testAutomaticSourcePublishesConfirmedTargetWithoutConsumingPrompt() throws {
         let h = DetectorHarness()
         var changes: [MeetingAutoDetector.ResolvedTarget?] = []
