@@ -94,6 +94,8 @@ final class MeetingAutoDetector {
         var hasLiveWindow = false
         var windowLostAt: Date?
         var communicationCallState: CommunicationCallState?
+        /// The windows or tab the explicit phase was read from. The phase lapses with them.
+        var communicationCallStateSources: Set<String> = []
         var explicitCallEndedAt: Date?
     }
 
@@ -598,14 +600,21 @@ final class MeetingAutoDetector {
             let matched = self.matchingNativeWindow(ownedWindows, bundleIdentifier: bundleIdentifier)
             // The selected connected window owns the phase, even if a preview remains open.
             // Otherwise an earlier prejoin value can suppress the actual call indefinitely.
-            let explicit: [CommunicationCallState]
-            if let state = matched?.communicationCallState, state != .indeterminate { explicit = [state] }
-            else { explicit = ownedWindows.compactMap(\.communicationCallState).filter { $0 != .indeterminate } }
+            let explicitWindows: [WindowSnapshot]
+            if let matched, matched.communicationCallState.map({ $0 != .indeterminate }) == true { explicitWindows = [matched] }
+            else { explicitWindows = ownedWindows.filter { $0.communicationCallState.map { $0 != .indeterminate } == true } }
+            let explicit = explicitWindows.compactMap(\.communicationCallState)
             if Set(explicit).count == 1, let state = explicit.first {
                 self.records[pid]?.communicationCallState = state
+                self.records[pid]?.communicationCallStateSources = Set(explicitWindows.map { "win:\($0.windowID)" })
                 if state == .ended {
                     if self.records[pid]?.explicitCallEndedAt == nil { self.records[pid]?.explicitCallEndedAt = now }
                 } else { self.records[pid]?.explicitCallEndedAt = nil }
+            } else if self.records[pid]?.communicationCallStateSources.isDisjoint(with: ownedWindows.map { "win:\($0.windowID)" }) == true {
+                // The windows that showed the phase are gone, so it no longer describes this app.
+                // A still open window keeps it: an unreadable preview has not been joined.
+                self.records[pid]?.communicationCallState = nil
+                self.records[pid]?.communicationCallStateSources = []
             }
 
             if matched == nil, bundleIdentifier == "us.zoom.xos",
@@ -686,8 +695,17 @@ final class MeetingAutoDetector {
 
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
         if let url {
-            if let state = url.communicationCallState, state != .indeterminate { self.records[pid]?.communicationCallState = state }
-            self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now) }
+            let source = "url:\(url.host)\(url.path)"
+            if let state = url.communicationCallState, state != .indeterminate {
+                self.records[pid]?.communicationCallState = state
+                self.records[pid]?.communicationCallStateSources = [source]
+            } else if self.records[pid]?.communicationCallStateSources.contains(source) == false {
+                // Another page or meeting: the phase read from the earlier one says nothing about it.
+                self.records[pid]?.communicationCallState = nil
+                self.records[pid]?.communicationCallStateSources = []
+            }
+            self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now)
+        }
         if let url, url.callState == .ended, (MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil) {
             self.records[pid]?.windowEvidenceAt = nil
             let key = "pid:\(pid)|url:\(url.host)\(url.path)"
@@ -949,6 +967,9 @@ final class MeetingAutoDetector {
             self.recordingStopped()
             return
         }
+        // An explicit end seen before this recording belongs to an earlier call. A call that is
+        // still showing its end is read again at the next window snapshot.
+        self.records[pid]?.explicitCallEndedAt = nil
         if var watched = self.watchedRecording,
            watched.sessionID == nil, watched.pid == pid,
            watched.bundleIdentifier == application.bundleIdentifier, watched.incarnation == record.incarnation

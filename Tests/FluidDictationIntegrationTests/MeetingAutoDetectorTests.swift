@@ -251,6 +251,62 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.nudges, 1)
     }
 
+    func testPhaseOfAnEarlierMeetingTabDoesNotBlockTheNextMeeting() {
+        let h = DetectorHarness()
+        h.workspace.frontmostProcessID = 8
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        var first = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+        first.communicationCallState = .prejoin
+        first.communicationModuleID = "google-meet"
+        h.detector.handleBrowserTabURL(first, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleBrowserTabURL(.init(host: "meet.google.com", path: "/abc-defg-hij"), pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty, "An unreadable read of the same tab does not prove that the preview was joined")
+        first.callState = .ended
+        first.communicationCallState = .ended
+        h.detector.handleBrowserTabURL(first, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: false), at: h.clock.now())
+        h.advance(600)
+        // The next meeting is readable only by its address so far.
+        h.detector.handleBrowserTabURL(.init(host: "meet.google.com", path: "/xyz-abcd-efg"), pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testEndedPhaseOfAClosedCallWindowDoesNotBlockTheNextCall() {
+        let h = DetectorHarness()
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())
+        h.detector.handleWindowSnapshot([.init(processID: 300, windowID: 950, title: "Call", layer: 0, communicationCallState: .ended)], at: h.clock.now())
+        h.advance(600)
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())
+        h.detector.handleWindowSnapshot([.init(processID: 300, windowID: 951, title: "Call", layer: 0)], at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.detector.automaticTarget?.windowID, 951)
+    }
+
+    func testEndOfAnEarlierCallDoesNotAskDuringTheNextRecording() throws {
+        let h = DetectorHarness()
+        let episode = try XCTUnwrap(h.confirmTeams())
+        XCTAssertTrue(h.detector.startTapped(episodeID: episode))
+        h.detector.handleWindowSnapshot([.init(processID: 300, windowID: 950, title: "Call", layer: 0, communicationCallState: .ended)], at: h.clock.now())
+        h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+        h.detector.recordingStopped()
+        h.advance(600)
+        // The next call shows no readable phase, only its window and audio.
+        h.gate.isIdle = false
+        h.detector.handleWindowSnapshot([.init(processID: 300, windowID: 951, title: "Call", layer: 0)], at: h.clock.now())
+        h.detector.recordingStarted(sessionID: MeetingSessionID(), application: .init(
+            bundleIdentifier: "com.microsoft.teams2", processID: 300, displayName: "Teams"
+        ))
+        h.detector.handleAudioProcessActivity(true, pid: 300, at: h.clock.now())
+        h.flags.lastSpeechAt = h.clock.now()
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1, "The previous call's end must not end this recording")
+    }
+
     func testAutomaticSourcePublishesConfirmedTargetWithoutConsumingPrompt() throws {
         let h = DetectorHarness()
         var changes: [MeetingAutoDetector.ResolvedTarget?] = []
@@ -2132,6 +2188,22 @@ final class MeetingManualRecordingEndTests: XCTestCase {
             XCTAssertEqual(h.withdrawals, 1)
         }
     }
+
+    func testHoldPhaseEndsWithItsWindowSoTheEndQuestionCanFollow() {
+        let h = DetectorHarness()
+        self.synchronize(h, self.session())
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "us.zoom.xos", processID: 100), at: h.clock.now())
+        h.detector.handleWindowSnapshot([.init(processID: 100, windowID: 900, title: "Zoom Meeting", layer: 0,
+                                                communicationCallState: .onHold)], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(true, pid: 100, at: h.clock.now())
+        // The call window closes and the application lets go of its audio.
+        h.detector.handleWindowSnapshot([], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(false, pid: 100, at: h.clock.now())
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 1)
+    }
+
     func testEndWatchIncludesBothSystemAudioRepresentations() {
         let target = MeetingAutoDetector.ResolvedTarget(bundleIdentifier: "synthetic.call", pid: 321, windowID: 22)
         for mode in [MeetingCaptureMode.systemAudio, .onlineCall] {
