@@ -1674,7 +1674,7 @@
    "Sources/Fluid/UI/CustomDictionaryView.swift",
    "Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift",
    "Sources/Fluid/Services/PronunciationDictionaryStore.swift",
-   "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift",
+   "Sources/Fluid/Persistence/SettingsStore.swift",
    "Sources/Fluid/Localization/PichiLocalization.swift"
   ],
   "xctestDuplicates": [

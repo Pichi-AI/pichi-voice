@@ -109,8 +109,7 @@ def declaration(text, marker):
     return text[start:end]
 backend_key = next(line for line in settings.splitlines()
     if line.strip().startswith('static let privateAIBackendPreferenceDefaultsKey ='))
-update_keys = declaration(Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text(),
-    '    enum UpdateKeys {')
+update_keys = declaration(settings, '    enum UpdateKeys {')
 keys = declaration(settings, '    enum Keys {')
 (out / 'AdmissionSettingsKeyDependencies.swift').write_text('extension SettingsStore {\n'
     + backend_key + '\n' + update_keys + '\n' + keys + '\n}\n')

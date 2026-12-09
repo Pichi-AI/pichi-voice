@@ -50,7 +50,7 @@ enum MeetingProcessingCheckpoint { static let currentDiarizationFingerprint = "f
     swift += declaration(attribution, "nonisolated enum MeetingSpeakerAttributionError:") + "\n"
     swift += declaration(attribution, "nonisolated struct MeetingSpeakerAttributionPolicy:") + "\n"
 
-    settings = (ROOT / "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift").read_text()
+    settings = (ROOT / "Sources/Fluid/Persistence/SettingsStore.swift").read_text()
     swift = swift.replace("enum SettingsStore {", "enum SettingsStore {\n" + declaration(settings, "nonisolated struct CustomDictionaryEntry:"), 1)
     for marker in ["nonisolated enum MeetingProviderOptionsError", "nonisolated struct MeetingProviderOptions"]:
         swift += declaration(provider, marker) + "\n"

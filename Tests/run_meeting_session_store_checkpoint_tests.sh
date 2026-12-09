@@ -45,7 +45,7 @@ assert len(versions) == 1, 'The pipeline owns one authoritative version'
 Path(sys.argv[1]).write_text('nonisolated enum MeetingProcessingPipeline {\n    ' + versions[0] + '\n}\n')
 sys.path.insert(0, 'Tests')
 from Standalone.ProbeContractDependencies import declaration
-settings = Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+settings = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 support = Path('Tests/Support/StandaloneMeetingProcessingDependencies.swift').read_text()
 support = support.replace('enum SettingsStore {', 'enum SettingsStore {\n' + declaration(settings, '    nonisolated struct CustomDictionaryEntry:'), 1)
 Path(sys.argv[1]).with_name('ProcessingDependencies.swift').write_text(support)

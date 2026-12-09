@@ -550,9 +550,9 @@ retranscription = retranscription[:retranscription.index('    /// The language a
 choices_start = retranscription.index('    static var choices: [VoiceEngineLanguage] {')
 choices_end = retranscription.index('    static func displayName(for languageCode')
 retranscription = retranscription[:choices_start] + '    static var choices: [VoiceEngineLanguage] { [] }\n\n' + retranscription[choices_end:]
-metadata = Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+metadata = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 first = metadata.index('    nonisolated struct CustomDictionaryEntry:')
-metadata = metadata[first:metadata.index('\n    var customDictionaryEntries:', first)]
+metadata = metadata[first:metadata.index('\n    }\n', first) + len('\n    }\n')]
 Path(sys.argv[1]).with_name('ProductionNativeInputPresentations.swift').write_text('import AppKit\nimport SwiftUI\n'
     + 'extension SettingsStore {\n' + metadata + '\n}\n'
     + language_struct + '\n' + retranscription + '\n'

@@ -30,7 +30,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path.cwd()))
 from Tests.Standalone.ProbeContractDependencies import declaration
-entry = declaration(Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text(), '    nonisolated struct CustomDictionaryEntry:')
+entry = declaration(Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text(), '    nonisolated struct CustomDictionaryEntry:')
 Path(sys.argv[1]).with_name('DictionaryEntry.swift').write_text('import Foundation\nextension SettingsStore {\n' + entry + '\n}\n')
 source = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift').read_text()
 versions = [line.strip() for line in source.splitlines() if line.strip().startswith('nonisolated static let pipelineVersion =')]
