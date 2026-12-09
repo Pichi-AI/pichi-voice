@@ -8,7 +8,8 @@ Usage (python3 -S, standard library only):
 
 The caller resolves the container itself:
   xcrun simctl get_app_container <udid> ai.pichi.voice data
-This script never calls simctl and never writes outside
+This script never calls simctl. It accepts only a simulator app data container
+whose container metadata names the bundle id, and never writes outside
   <container>/Library/Application Support/<bundle id>/
 with one explicit exception: the DEBUG audio input folder the app reads
 (<container>/Library/Application Support/DebugAudioInput/), only for the
@@ -16,7 +17,9 @@ with one explicit exception: the DEBUG audio input folder the app reads
 
 Existing session files are never overwritten: identical bytes are reported as
 unchanged, different bytes abort the run before anything is written.
---clean removes the session directories (and the debug file) of the named sets only.
+--clean removes only files whose bytes still equal what the named sets stage, then
+their session folders once empty. Anything the app or a person changed or added is
+kept and listed, and the exit status is then 1.
 """
 import argparse
 import hashlib
@@ -24,9 +27,12 @@ import io
 import json
 import math
 import os
-import shutil
+import plistlib
+import re
 import struct
+import subprocess
 import sys
+import tempfile
 import wave
 
 BUNDLE_ID = "ai.pichi.voice"  # PICHI_BUNDLE_IDENTIFIER in Configuration/PichiBrand.xcconfig
@@ -34,6 +40,10 @@ SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_REPO = os.path.realpath(os.path.join(SCRIPT_DIR, "..", ".."))
 FIXTURES = os.path.join("Tests", "MobileUITests", "Fixtures")
 DEBUG_ROOT = "DebugAudioInput"  # read by IOSMeetingDebugFileInput, outside the bundle id folder
+REVISION = "{revision}"  # replaced by the git revision of the --repo checkout when printed
+UUID = "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+SIMULATOR_APP_CONTAINER = re.compile(".*/CoreSimulator/Devices/%s/data/Containers/Data/Application/%s" % (UUID, UUID))
+CONTAINER_METADATA = ".com.apple.mobile_container_manager.metadata.plist"
 
 
 def sid(n):
@@ -193,7 +203,7 @@ SETS = {
     "deletion": (set_deletion, ["navigation"], ["PICHI_RECORDING_DELETION_FIXTURE_STAGED=1"],
                  "F0000000-...001..004 derived from NavigationMeeting.json; the test deletes them"),
     "title": (set_title, [], ["PICHI_TITLE_FIXTURE_ID=" + sid(201), "PICHI_TITLE_ENGLISH_FIXTURE_ID=" + sid(202),
-                              "PICHI_TEST_REVISION=<git revision>"],
+                              "PICHI_TEST_REVISION=" + REVISION],
               "F0000000-...201 (ru, with place) and 202 (en), start 1700000000"),
     "debug-audio": (set_debug_audio, [], [],
                     "Application Support/DebugAudioInput/meeting.wav (120 s tone), DEBUG builds only; needs --allow-debug-audio-root"),
@@ -251,10 +261,65 @@ def destination(roots, key, rel):
 
 def write_atomic(dest, data):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = dest + ".staging-tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, dest)
+    # mkstemp opens a new random name exclusively, so no existing file or link at a fixed name is followed.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".staging-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def check_simulator_container(container, bundle_id):
+    """The resolved path must be a simulator app data container that belongs to bundle_id."""
+    if not SIMULATOR_APP_CONTAINER.fullmatch(container):
+        raise SystemExit("refusing a path that is not a simulator app data container "
+                         "(CoreSimulator/Devices/<UDID>/data/Containers/Data/Application/<UUID>): " + container)
+    try:
+        with open(os.path.join(container, CONTAINER_METADATA), "rb") as f:
+            metadata = plistlib.load(f)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        raise SystemExit("refusing a container without readable %s: %s" % (CONTAINER_METADATA, container))
+    owner = metadata.get("MCMMetadataIdentifier") if isinstance(metadata, dict) else None
+    if owner != bundle_id:
+        raise SystemExit("refusing a container of %r, not %r: %s" % (owner, bundle_id, container))
+
+
+def session_folders(plan):
+    """Folders below Meetings/ that the planned session files live in, deepest first."""
+    folders = set()
+    for _, rel, _ in plan.files:
+        parts = rel.split("/")[:-1]
+        for end in range(len(parts), 1, -1):
+            folders.add("/".join(parts[:end]))
+    return sorted(folders, key=lambda rel: rel.count("/"), reverse=True)
+
+
+def git_revision(repo):
+    try:
+        r = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    revision = r.stdout.strip()
+    return revision if r.returncode == 0 and re.fullmatch("[0-9a-f]{40}", revision) else None
+
+
+def runner_variables(names, repo):
+    """TEST_RUNNER_ assignments for the sets; a revision variable is left out when git cannot name one."""
+    out, notes = [], []
+    for e in sorted({e for n in names for e in SETS[n][2]}):
+        if REVISION in e:
+            revision = git_revision(repo)
+            if revision is None:
+                notes.append("set TEST_RUNNER_%s to the tested revision: %s is not a git checkout"
+                             % (e.split("=")[0], repo))
+                continue
+            e = e.replace(REVISION, revision)
+        out.append("TEST_RUNNER_" + e)
+    return out, notes
 
 
 def build_plan(repo, names):
@@ -292,8 +357,9 @@ def main(argv=None):
                 plan = build_plan(a.repo, [n])
                 for key, rel, data in plan.files + plan.debug_files:
                     print("    %s  (%d bytes)" % (rel, len(data)))
-                for e in env:
-                    print("    TEST_RUNNER_" + e)
+                variables, notes = runner_variables([n], a.repo)
+                for line in variables + notes:
+                    print("    " + line)
             elif req or env:
                 print("    requires: %s  env: %s" % (", ".join(req) or "-", " ".join("TEST_RUNNER_" + e for e in env) or "-"))
         return 0
@@ -303,8 +369,8 @@ def main(argv=None):
     container = os.path.realpath(a.container)
     if not os.path.isdir(os.path.join(container, "Library")):
         raise SystemExit("not an app data container (no Library folder): " + container)
-    if not a.no_simulator_check and "/CoreSimulator/Devices/" not in container:
-        raise SystemExit("refusing a container outside CoreSimulator/Devices (never a physical or user app)")
+    if not a.no_simulator_check:
+        check_simulator_container(container, a.bundle_id)
     plan = build_plan(a.repo, names)
     if plan.debug_files and not a.allow_debug_audio_root:
         raise SystemExit("set debug-audio writes Application Support/DebugAudioInput; pass --allow-debug-audio-root")
@@ -313,16 +379,33 @@ def main(argv=None):
     entries = [(destination(roots, k, rel), data) for k, rel, data in plan.files + plan.debug_files]
 
     if a.clean:
-        for sid_ in plan.session_ids:
-            d = destination(roots, "bundle", "Meetings/" + sid_)
-            if os.path.isdir(d):
-                shutil.rmtree(d)
+        # Only bytes this tool would write are removed; whatever the app or a person changed stays.
+        kept = []
+        for dest, data in entries:
+            if not os.path.lexists(dest):
+                continue
+            with open(dest, "rb") as f:
+                unchanged = f.read() == data
+            if unchanged:
+                os.remove(dest)
+                print("removed   ", dest)
+            else:
+                kept.append(dest)
+                print("kept      ", dest, "(changed since staging)")
+        for rel in session_folders(plan):
+            d = destination(roots, "bundle", rel)
+            if not os.path.isdir(d):
+                continue
+            if os.listdir(d):
+                kept.append(d)
+                print("kept      ", d, "(holds files the named sets do not stage)")
+            else:
+                os.rmdir(d)
                 print("removed   ", d)
-        for k, rel, _ in plan.debug_files:
-            d = destination(roots, k, rel)
-            if os.path.isfile(d):
-                os.remove(d)
-                print("removed   ", d)
+        if kept:
+            print("kept %d item(s) the named sets did not stage as they are; use a fresh simulator "
+                  "or remove them yourself" % len(kept), file=sys.stderr)
+            return 1
         return 0
 
     # Check every destination first so a conflict leaves nothing half staged.
@@ -337,9 +420,11 @@ def main(argv=None):
         else:
             write_atomic(dest, data)
             print("staged    ", dest)
-    env = sorted({e for n in names for e in SETS[n][2]})
-    if env:
-        print("runner environment: " + " ".join("TEST_RUNNER_" + e for e in env))
+    variables, notes = runner_variables(names, a.repo)
+    if variables:
+        print("runner environment: " + " ".join(variables))
+    for note in notes:
+        print(note)
     return 0
 
 
