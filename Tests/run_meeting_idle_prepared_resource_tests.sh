@@ -11,7 +11,7 @@ retire = source[source.index('    func retireIdleSpeechResidency()'):source.inde
 release = source[source.index('    private func releaseResidentProvider()'):source.index('    func activateModel(')]
 pipeline = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift').read_text()
 prefix = pipeline[pipeline.index('/// Optional prefix resources'):pipeline.index('@MainActor\nfinal class MeetingMemoryProcessingAttempt')]
-provider = Path('Sources/Fluid/Services/TranscriptionProvider.swift').read_text()
+provider = Path('Sources/Fluid/Services/TranscriptionProvider+Pichi.swift').read_text()
 marker = 'nonisolated struct TranscriptionExecutionStatus:'
 assert provider.count(marker) == 1, 'Expected one production execution-status declaration'
 start = provider.index(marker)

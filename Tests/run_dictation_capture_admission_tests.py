@@ -20,6 +20,7 @@ actual += between("    func beginStreamingDrainRecovery(sessionID: Int", "\n}\n\
 actual = actual.replace("    private ", "    ")
 combined = template.replace("// ACTUAL_ASR_ADMISSION_SOURCE", actual)
 protocol = (repo / "Sources/Fluid/Services/TranscriptionProvider.swift").read_text()
+protocol += "\n" + (repo / "Sources/Fluid/Services/TranscriptionProvider+Pichi.swift").read_text()
 evidence = (repo / "Sources/Fluid/Services/DictionaryLearningEvidence.swift").read_text()
 def declaration(marker, text=evidence):
     assert text.count(marker) == 1, f"Expected one production declaration of {marker}"
