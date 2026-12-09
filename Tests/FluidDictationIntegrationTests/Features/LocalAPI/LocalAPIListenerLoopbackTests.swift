@@ -9,6 +9,18 @@ final class LocalAPIListenerLoopbackTests: XCTestCase {
         XCTAssertEqual(LocalAPIServer.listenerParameters().requiredInterfaceType, .loopback)
     }
 
+    /// Ties the production start path to the loopback parameters, so a merge that builds the
+    /// listener from plain TCP parameters again fails here.
+    @MainActor
+    func testStartedServerListensOnLoopbackOnly() async throws {
+        let server = LocalAPIServer(router: LocalAPIRouter())
+        server.start(configuration: .init(enabled: true, port: 0))
+        let parameters = try XCTUnwrap(server.listenerParametersForTesting, "The enabled server did not create a listener")
+        XCTAssertEqual(parameters.requiredInterfaceType, .loopback)
+        await server.stop().value
+        XCTAssertNil(server.listenerParametersForTesting)
+    }
+
     func testLoopbackClientsStillConnectToARestrictedListener() throws {
         let queue = DispatchQueue(label: "local-api-loopback-test")
         let listener = try NWListener(using: LocalAPIServer.listenerParameters(), on: .any)

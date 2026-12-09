@@ -15,8 +15,7 @@ final class LocalAPIServer {
 
     init(router: LocalAPIRouter = LocalAPIRouter()) { self.router = router }
 
-    func start() {
-        let config = LocalAPI.Configuration.current
+    func start(configuration config: LocalAPI.Configuration = .current) {
         guard config.enabled else {
             DebugLogger.shared.info("Local API disabled", source: "LocalAPIServer")
             return
@@ -130,6 +129,7 @@ final class LocalAPIServer {
         return generation
     }
     var listenerGenerationForTesting: UUID? { self.listenerGeneration }
+    var listenerParametersForTesting: NWParameters? { self.listener?.parameters }
     func handleStateForTesting(_ state: NWListener.State, generation: UUID) {
         self.handleState(state, generation: generation)
     }
