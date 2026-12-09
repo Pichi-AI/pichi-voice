@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import PichiCallObservation
 import XCTest
@@ -11,7 +12,11 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
     var unavailablePID: Int32?
-    var onRead: (@Sendable (Int32) -> Void)?
+    private var readCallback: (@Sendable (Int32) -> Void)?
+    var onRead: (@Sendable (Int32) -> Void)? {
+        get { self.lock.withLock { self.readCallback } }
+        set { self.lock.withLock { self.readCallback = newValue } }
+    }
 
     init(bundle: String = "com.apple.Safari", url: String = "https://telemost.yandex.ru/j/fixture", leave: String = "Выйти из встречи") {
         self.bundle = bundle
@@ -26,10 +31,13 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
         let pid = application.processID ?? 0
         let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
         if pid == self.unavailablePID { completion(nil) }
-        else if let (label, version) = value {
+        else if let (label, frameID) = value {
             let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
                 controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
             if let evidence = modules.resolve(snapshot) {
+                // Stand-in AX identities distinguish two documents with exactly the same URL.
+                let frame = AXUIElementCreateApplication(pid_t(frameID))
+                let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
                 completion([.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: mach_absolute_time(), documentVersion: version)])
             } else { completion([]) }
         } else { completion([]) }
@@ -66,8 +74,13 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         let reopened = expectation(description: "Meet reopens the microphone")
         let actual = BindingStates([initialized, started, muted, reopened])
         let control = MeetingMicrophoneRecordingControl(gate: gate, publish: actual.appendState)
-        let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: MeetingCommunicationModuleHost.snapshot,
-            probe: probe, runningOwners: { [owner] }, handler: control.observe)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            runningOwners: { [owner] },
+            handler: control.observe
+        )
         let bound = expectation(description: "Read the connected call before mute")
         probe.onRead = { _ in bound.fulfill() }
         probe.configure([42: ("Turn off microphone", 1)])
