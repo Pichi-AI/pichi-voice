@@ -1677,6 +1677,229 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(persisted?.transcriptSegments.map(\.id), [first.id, second.id])
     }
 
+    /// A long meeting is mostly windows that add no word. On the retained streaming path such
+    /// a window only acknowledges its measured source time: the stored session keeps its
+    /// change stamp, no whole-session write is queued and the reading history is not rebuilt
+    /// or republished. A window that changes what the session claims is still content.
+    func testRetainedPCMSilentWindowsNeitherSaveNorRepublishHistory() async throws {
+        let suite = "RetainedPCMSilentWindows.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let disk = MeetingSessionStore(rootDirectory: directory)
+        let store = GatedHealthPersistenceStore(inner: disk)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+        func settle(_ detail: String, _ condition: () async -> Bool) async throws {
+            for _ in 0..<5_000 {
+                if await condition() { return }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            throw NSError(domain: "RetainedPCMSilentWindows", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+        }
+
+        var words = MeetingPCMTranscriptBatch(segments: [self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil)])
+        words.sourceTrack = microphone
+        try await processing.checkpoint(words)
+        try await settle("The stored words are shown and written") {
+            guard coordinator.liveTranscript.utterances.count == 1 else { return false }
+            return await store.snapshots.last?.transcriptSegments.count == 1
+        }
+        // Six seconds of voiced microphone audio on the session clock wait for their text.
+        try self.emitVoicedMicrophoneAudio(0..<6, of: session, through: capture)
+        try await settle("Captured speech waits for its own acknowledgement") {
+            coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.end > 5 }
+        }
+        var opening = MeetingPCMTranscriptBatch(segments: [])
+        opening.sourceTrack = microphone
+        // The stored word ends at one second, so only this window can release audio up to 1.5.
+        opening.protectedSourceIntervals = [0..<1.5]
+        try await processing.checkpoint(opening)
+        try await settle("The opening window is acknowledged") {
+            !coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.start < 1.5 - 0.000_001 }
+        }
+        XCTAssertTrue(coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.end > 5 })
+
+        let savesBefore = await store.snapshots.count
+        let revisionBefore = coordinator.liveTranscript.revision
+        let storedBefore = try XCTUnwrap(coordinator.currentSession)
+        var publications = 0
+        let observation = coordinator.$liveTranscript.dropFirst().sink { _ in publications += 1 }
+        defer { observation.cancel() }
+        for window in 15..<60 {
+            var silent = MeetingPCMTranscriptBatch(segments: [])
+            silent.sourceTrack = microphone
+            silent.protectedSourceIntervals = [Double(window) * 0.1..<Double(window + 1) * 0.1]
+            try await processing.checkpoint(silent)
+        }
+        try await settle("Each silent window still acknowledges its measured source interval") {
+            !coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.start < 6 - 0.000_001 }
+        }
+        XCTAssertEqual(coordinator.currentSession, storedBefore, "The session is untouched, including its change stamp")
+        XCTAssertEqual(publications, 0, "A window without stored content never republishes the reading history")
+        XCTAssertEqual(coordinator.liveTranscript.revision, revisionBefore)
+        let savesAfterSilence = await store.snapshots.count
+        XCTAssertEqual(savesAfterSilence, savesBefore, "A window without stored content never saves the session")
+
+        // A window that changes only what the session claims is content, not an acknowledgement.
+        var incomplete = MeetingPCMTranscriptBatch(segments: [], isComplete: false)
+        incomplete.sourceTrack = microphone
+        try await processing.checkpoint(incomplete)
+        try await settle("The changed claim is written") { await store.snapshots.last?.transcriptIsComplete == false }
+        let savesAfterClaim = await store.snapshots.count
+        XCTAssertEqual(savesAfterClaim, savesBefore + 1, "The silent windows and this one cost exactly the one write that carried a change")
+        let persisted = try await disk.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptIsComplete, false)
+        XCTAssertEqual(persisted?.transcriptSegments.count, 1)
+    }
+
+    /// A silent window can arrive while the history projection of an earlier word is still
+    /// running. It keeps its place behind that word: the speech evidence of its source time
+    /// stays until the word is shown, and one more coalesced projection pass releases it.
+    func testRetainedPCMSilentWindowBehindRunningProjectionKeepsItsOrder() async throws {
+        let suite = "RetainedPCMSilentWindowOrder.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        var application = self.makeMicrophoneTrack(chunks: [])
+        application.kind = .applicationAudio
+        capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+        func settle(_ detail: String, _ condition: () async -> Bool) async throws {
+            for _ in 0..<10_000 {
+                if await condition() { return }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            throw NSError(domain: "RetainedPCMSilentWindowOrder", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+        }
+        func word(from start: Double, on track: MeetingAudioTrack) -> MeetingTranscriptSegment {
+            MeetingTranscriptSegment(id: UUID(), start: .init(value: Int64((start * 1_000).rounded()), timescale: 1_000),
+                end: .init(value: Int64(((start + 0.5) * 1_000).rounded()), timescale: 1_000),
+                sourceTrackID: track.id, speakerID: nil, text: "Hello", revision: 1,
+                status: .final, overlap: .none, completeness: .complete)
+        }
+
+        // A long call: one pass over 4 000 stored words of the other side takes measurable
+        // time off the main actor, so a window delivered right behind a word finds it running.
+        // Words of the other source release no microphone evidence.
+        var history = MeetingPCMTranscriptBatch(segments: (0..<4_000).map { word(from: Double($0) * 0.9, on: application) })
+        history.sourceTrack = application
+        try await processing.checkpoint(history)
+        try await settle("The stored words of the call are shown") { coordinator.liveTranscript.utterances.count == 4_000 }
+
+        var arrivedBehindRunningProjection = false
+        for attempt in 0..<12 where !arrivedBehindRunningProjection {
+            // Two seconds of microphone speech: a word in the first one, nothing recognized in the second.
+            let start = Double(attempt) * 2
+            let silence = (start + 1)..<(start + 2)
+            func waitsInSilence(_ pending: MeetingPendingSpeechSnapshot) -> Bool {
+                pending.tokens.contains {
+                    $0.source == .you && $0.start < silence.upperBound - 0.000_001 && $0.end > silence.lowerBound + 0.000_001
+                }
+            }
+            try self.emitVoicedMicrophoneAudio(start..<(start + 2), of: session, through: capture)
+            try await settle("Captured speech of the silent second waits for its acknowledgement") {
+                waitsInSilence(coordinator.pendingSpeech)
+            }
+            let spoken = word(from: start, on: microphone)
+            var words = MeetingPCMTranscriptBatch(segments: [spoken])
+            words.sourceTrack = microphone
+            words.protectedSourceIntervals = [start..<(start + 1)]
+            var silent = MeetingPCMTranscriptBatch(segments: [])
+            silent.sourceTrack = microphone
+            silent.protectedSourceIntervals = [silence]
+
+            var publications = 0
+            var heldWhenWordWasShown: Bool?, wordShownWhenReleased: Bool?
+            let shown = coordinator.$liveTranscript.dropFirst().sink { next in
+                publications += 1
+                if heldWhenWordWasShown == nil, next.utterances.contains(where: { $0.id == spoken.id }) {
+                    heldWhenWordWasShown = waitsInSilence(coordinator.pendingSpeech)
+                }
+            }
+            let released = coordinator.$pendingSpeech.dropFirst().sink { next in
+                if wordShownWhenReleased == nil, !waitsInSilence(next) {
+                    wordShownWhenReleased = coordinator.liveTranscript.utterances.contains { $0.id == spoken.id }
+                }
+            }
+            // Both windows are queued before the delivery worker reaches the main actor, so
+            // the silent one is delivered as soon as the word has started its projection.
+            try await processing.checkpoint(words)
+            try await processing.checkpoint(silent)
+            try await settle("The silent window is acknowledged") { wordShownWhenReleased != nil }
+            shown.cancel()
+            released.cancel()
+            XCTAssertEqual(heldWhenWordWasShown, true,
+                           "Attempt \(attempt): the speech evidence of the silent window stays until the earlier word is shown")
+            XCTAssertEqual(wordShownWhenReleased, true,
+                           "Attempt \(attempt): the acknowledgement of a silent window never overtakes the word before it")
+            XCTAssertFalse(waitsInSilence(coordinator.pendingSpeech), "Attempt \(attempt): the silent window is released afterwards")
+            XCTAssertLessThanOrEqual(publications, 2, "Attempt \(attempt): a waiting window costs at most one more projection pass")
+            // One publication: the window arrived after the projection had finished and was
+            // acknowledged at once. Two: it waited behind the running projection and joined
+            // one more coalesced pass. Only that order is the subject of this test.
+            arrivedBehindRunningProjection = publications == 2
+        }
+        XCTAssertTrue(arrivedBehindRunningProjection,
+                      "No silent window arrived while the projection of the earlier word was running")
+    }
+
+    /// Voiced microphone audio on the session clock, in the 20 ms packets a capture callback delivers.
+    private func emitVoicedMicrophoneAudio(_ seconds: Range<Double>, of session: MeetingSession,
+                                           through capture: StubCaptureController) throws {
+        let clock = Double(session.timebase.startedHostTime) * Double(session.timebase.machTimebaseNumerator)
+            / Double(session.timebase.machTimebaseDenominator) / 1_000_000_000
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                                channels: 1, interleaved: false))
+        for frame in Int((seconds.lowerBound / 0.02).rounded())..<Int((seconds.upperBound / 0.02).rounded()) {
+            let start = Double(frame) * 0.02
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
+            buffer.frameLength = 320
+            try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.018 + 0.011 * Float(sin(start * 6 * .pi)), count: 320)
+            capture.emitLive(kind: .microphone, sampleBuffer: try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
+                from: buffer, presentationTime: CMTime(seconds: clock + start, preferredTimescale: 1_000_000_000))))
+        }
+    }
+
     func testTransientHealthTicksDoNotReplenishPersistenceWhileCanonicalCheckpointWaits() async throws {
         let settings = SettingsStore.shared
         let originalModel = settings.selectedSpeechModel, originalBackend = settings.meetingTranscriptionBackendID
@@ -4236,6 +4459,104 @@ final class MeetingRecoveryTests: XCTestCase {
                 let recovered = try await coordinator.retryProcessing(sessionID: session.id)
                 XCTAssertEqual(recovered.state, .completed)
                 XCTAssertEqual(processing.processCount, 2)
+            }
+        }
+    }
+
+    /// Live recognition that shed an interval keeps running, so nothing is deferred while the
+    /// meeting lasts. Stop then joins the live attempt and processes the saved audio once,
+    /// as it does after a deferral: the stored transcript is complete, and a failed pass keeps
+    /// the live text. Without saved audio the live result stays and is marked partial. A
+    /// route coverage gap is not a shed interval and keeps its live attempt.
+    func testShedIntervalTakesOneSavedAudioPassAtStop() async throws {
+        enum Scenario: CaseIterable { case shedEvent, shedStopReceipt, failedPass, noSavedAudio, routeGap }
+        for scenario in Scenario.allCases {
+            let suite = "ShedSavedAudioPass.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = MeetingSessionStore(rootDirectory: directory)
+            let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+            let track = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+            if scenario == .failedPass { processing.processError = MeetingCoordinatorError.noRecoverableAudio }
+            let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+                audioArbiter: StubArbiter(), settings: settings, registeredModelsExistOnDisk: { _ in true })
+            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+            var configuration = self.makeConfiguration()
+            configuration.audioStorageMode = .retainedFiles
+            configuration.speakerProcessingMode = .streaming
+            configuration.languageCode = "en"
+            let session = try await coordinator.startRecording(configuration: configuration)
+            let segment = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
+                end: .init(value: 1, timescale: 1), sourceTrackID: track.id, speakerID: nil,
+                text: "Live text", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            try await processing.checkpoint(.init(segments: [segment]))
+            let detail = AppLocalization.text("Transcription can be retried from the saved audio.")
+            func coverageReceipts(_ session: MeetingSession?) -> [MeetingSessionEvent] {
+                session?.events.filter { $0.kind == .transcriptCoverageIncomplete } ?? []
+            }
+            if scenario != .shedStopReceipt {
+                // Twice: one recording reports its coverage once, however many sources shed.
+                for _ in 0..<2 {
+                    capture.emit(scenario == .routeGap
+                        ? .interrupted(kind: .transcriptCoverageIncomplete, trackID: track.id, detail: detail)
+                        : .liveAudioShed(trackID: track.id, detail: detail))
+                }
+                await self.drainCaptureEvents()
+                XCTAssertEqual(coordinator.state, .recording(session.id), "\(scenario): the recording is not degraded")
+                XCTAssertEqual(coverageReceipts(coordinator.activeSession).map(\.detail), [detail], "\(scenario)")
+                XCTAssertEqual(coverageReceipts(coordinator.activeSession).first?.trackID, track.id, "\(scenario)")
+                XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false, "\(scenario)")
+                XCTAssertFalse(coordinator.activeSession?.events.contains { $0.kind == .liveTranscriptionDeferred } ?? true,
+                               "\(scenario): live recognition keeps running")
+                XCTAssertEqual(processing.cancelCount, 0, "\(scenario): the live attempt is untouched while recording")
+            }
+            var finalized = track
+            if scenario != .noSavedAudio {
+                finalized.chunks = [self.makeFinalizedChunk()]
+                var withAudio = session
+                withAudio.audioTracks = [finalized]
+                try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
+            }
+            // The Stop receipt alone carries a shed interval the session owner has not seen yet.
+            capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
+                liveCoverageIncomplete: scenario == .shedStopReceipt, liveAudioShed: scenario == .shedStopReceipt)
+            let result = try await coordinator.stopAndTranscribe()
+            let readBack = try await store.load(id: session.id)
+            XCTAssertEqual(result.transcriptSegments, [segment], "\(scenario): the live text is never lost")
+            XCTAssertEqual(readBack?.transcriptSegments, [segment], "\(scenario)")
+            XCTAssertEqual(readBack?.state, result.state, "\(scenario)")
+            XCTAssertFalse(result.events.contains { $0.kind == .liveTranscriptionDeferred }, "\(scenario)")
+            XCTAssertEqual(processing.processCount, 1, "\(scenario): Stop processes the session exactly once")
+            switch scenario {
+            case .shedEvent, .shedStopReceipt:
+                XCTAssertEqual(processing.cancelCount, 1, "\(scenario): the live attempt is joined before the saved-audio pass")
+                XCTAssertEqual(result.state, .completed, "\(scenario)")
+                XCTAssertEqual(result.transcriptIsComplete, true, "\(scenario): the saved audio covers the shed interval")
+                XCTAssertTrue(coverageReceipts(result).isEmpty, "\(scenario): the receipt ends with the pass that covers it")
+                XCTAssertEqual(readBack?.transcriptIsComplete, true, "\(scenario)")
+            case .failedPass:
+                XCTAssertEqual(processing.cancelCount, 1, "\(scenario)")
+                XCTAssertEqual(result.state, .interrupted, "\(scenario): the live text stays and the pass can be retried")
+                XCTAssertEqual(result.transcriptIsComplete, false, "\(scenario)")
+                XCTAssertEqual(coverageReceipts(result).count, 1, "\(scenario)")
+                XCTAssertTrue(result.hasRetryableAudio, "\(scenario)")
+                processing.processError = nil
+                let recovered = try await coordinator.retryProcessing(sessionID: session.id)
+                XCTAssertEqual(recovered.state, .completed, "\(scenario)")
+                XCTAssertEqual(recovered.transcriptIsComplete, true, "\(scenario)")
+                XCTAssertTrue(coverageReceipts(recovered).isEmpty, "\(scenario)")
+                XCTAssertEqual(processing.processCount, 2, "\(scenario)")
+            case .noSavedAudio, .routeGap:
+                XCTAssertEqual(processing.cancelCount, 0, "\(scenario): the live attempt is the only source of this transcript")
+                XCTAssertEqual(result.state, .completed, "\(scenario)")
+                XCTAssertEqual(result.transcriptIsComplete, false, "\(scenario)")
+                XCTAssertEqual(coverageReceipts(result).count, 1, "\(scenario)")
             }
         }
     }

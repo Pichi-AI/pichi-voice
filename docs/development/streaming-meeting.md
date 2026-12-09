@@ -57,8 +57,9 @@ flowchart TD
   run cooperatively in sequence. Two independent tasks must not compete for model residency.
 * A prepared ASR session and one diarizer remain inside their original resource scopes.
   The command controller joins both scopes on success, failure and cancellation.
-* PCM windows are at most 20 seconds; the transport charges queued and in-flight audio
-  against one 60-second budget. There is no complete AAC archive in streaming mode.
+* PCM windows are at most 20 seconds. Each source has its own transport, which charges
+  that source's queued and in-flight audio against its own 60-second budget. There is no
+  complete AAC archive in streaming mode.
 * Acoustic processing progress does not prove that ASR recognized the same prefix. The
   adapter reports an explicit ASR stability cursor, including sealed silence windows.
 * Privacy admission precedes display and persistence. The existing lexical tail can span
@@ -72,9 +73,89 @@ flowchart TD
   commands to their own worker. Eviction is acknowledged after publication, outside callbacks.
 
 The protected pending queue and attribution tail have independent word, text-byte and
-activity limits. A long pause alone is not a failure. Input gaps, exhausted budgets,
-unsupported native timings or failed inference stop the attempt explicitly and preserve
-completed protected text. There is no silent frame dropping or hidden full-audio fallback.
+activity limits. A long pause alone is not a failure. Invalid input, unsupported native
+timings, an exceeded word, text-byte or activity limit, a failed recognizer and an
+exhausted shed bound stop the attempt explicitly and preserve completed protected text.
+A full audio budget is not one of them: the source sheds a counted and reported interval,
+as described next. No frame is dropped without that report, and there is no hidden
+full-audio fallback.
+
+A source that cannot keep up is different: its transport budget or its two-second capture
+intake is full, but nothing is broken. That source sheds live audio instead of stopping
+the attempt:
+
+* The capture callback never waits and the writer already owns the audio, so the retained
+  recording is untouched. Only live recognition of the shed interval is lost.
+* The open ASR window is sealed when shedding starts. Admission resumes when the backlog
+  has drained to half the budget, and the first admitted packet starts a new measured
+  span, exactly as the first packet after a mute. Words and VAD queries cannot cross it.
+* Source activity does not see shed packets, on the desktop capture tee and in the iOS
+  microphone runtime alike, so no pending speech waits for text that live recognition
+  will not produce.
+* Each episode is logged once with its frames and audio duration (`overload
+  state=shedding`, then `state=recovered` or `state=ended` with `shedFrames` and `shedMs`).
+* The session takes the existing coverage receipt (`transcriptCoverageIncomplete`) and the
+  transcript is not labelled complete while the meeting lasts. Capture reports the episode
+  as a `liveAudioShed` event and repeats it in the Stop receipt.
+* With retained files Stop treats a shed interval like a deferred live attempt: it joins
+  the live attempt, which has consumed all its admitted audio by then, and processes the
+  saved audio once. A successful pass replaces the live text, covers the interval and ends
+  the receipt. A failed pass keeps the live text as an interrupted result that can be
+  retried. A recording without finalized audio keeps its live result, marked partial.
+* Memory-only streaming has no archive, so there the shed interval stays untranscribed
+  and the receipt is its only record. Non-streaming strict capture is different: its
+  archived consumer keeps the audio in RAM and replays the complete recording after Stop,
+  so its result has no missing interval.
+* The other source keeps running. Echo admission treats each source independently and
+  counts late evidence, so a shed on one source does not disable the other.
+* Echo suppression is unavailable for microphone words that fall inside the shed interval
+  of the application source. That interval has no application words, so the comparison
+  finds nothing to match, the verdict is "not echo", and such words are published as the
+  local user's. The same already holds for application words that arrive later than the
+  60-second echo history: they are counted as late evidence and no longer revise
+  microphone words. The incomplete-coverage receipt covers both cases, and the pass over
+  saved audio after Stop scores echo with both sources complete.
+
+Invalid PCM, a changed format, a cancelled attempt and a failed recognizer stay terminal.
+So does one episode that sheds more than 300 seconds of audio: with a 60-second budget
+and a 30-second resume mark, a worker that could not finish 30 seconds of audio in that
+time ran slower than a tenth of real time or made no progress.
+
+With retained streaming audio each processed window reaches the session owner through the
+protected text delivery described in [Recording reliability](recording-reliability.md).
+The cost of a window there follows what it changed, not the length of the meeting:
+
+* A window that adds or changes no stored segment, speaker revision, echo revision,
+  track, speaker or completeness only acknowledges source time. It leaves the session and
+  its change stamp alone, queues no whole-session write, rebuilds no segment index and
+  does not rebuild or republish the reading history. A changed preview still replaces the
+  previous partial of the same source.
+* Such a window is acknowledged at once only when no history projection is running or
+  owed. Behind a pending projection it waits for the words shown before it: it costs at
+  most one more coalesced projection pass, and its acknowledgement follows that pass.
+* A window with content merges into the session, hands the latest snapshot to the single
+  persistence owner and schedules the coalesced history projection, as before.
+* Skipping the write of a silent window loses nothing that is protected. Its
+  acknowledgement only releases pending speech evidence, the words of that source time
+  were handed to the persistence owner by the window that carried them, and the PCM
+  files stay authoritative.
+
+Memory-only streaming keeps its awaited checkpoint: every window there still waits for
+the store and for the history projection.
+
+The support log of a production build keeps one line per window, not one per progress step:
+
+* While a streaming scope is active, a utility task keeps one trivial hop to the main actor
+  outstanding and checks on it twice a second. A hop that waits more than two seconds logs
+  `main_actor_stall state=began` once and `state=ended durationMs=...` when it is served.
+  No stack is captured. Live recognition still enters the main actor for every window, so
+  a stall there delays recognition even though text delivery no longer waits for storage.
+* `phase=progress` lines and the begin and end lines of the spans that the streaming
+  worker repeats for every window (`asr.infer`, `voice.encode`) are verbose diagnostics.
+  Debug builds and builds with `FLUIDVOICE_DIAGNOSTICS` still write them, so tooling that
+  reads them needs such a build. The same spans in file processing, a retry or enrollment
+  run outside the streaming worker and stay in the support log, as do `nemotron.diarize`
+  and every one-off span. Window, finish, stop, overload and state lines are unchanged.
 
 ## Capture admission and interface work
 

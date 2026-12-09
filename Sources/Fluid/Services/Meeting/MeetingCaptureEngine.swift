@@ -351,7 +351,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             let result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
                                                  stoppedHostTime: stoppedHostTime,
                                                  transcriptionDeferred: activeCapture.continuity.transcriptionDeferred,
-                                                 liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete)
+                                                 liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete,
+                                                 liveAudioShed: activeCapture.continuity.liveAudioShed)
             if let runtimeFailure {
                 throw MeetingCaptureError.captureStopFailed(
                     runtimeFailure.localizedDescription,
@@ -664,6 +665,22 @@ nonisolated enum MeetingCaptureOwnershipGate {
         guard !candidateFailed else { return .failed }
         guard ownsExpectedOldStream, ownsPendingCandidate else { return .superseded }
         return .commit
+    }
+
+    enum RouteReplacementFailure: Equatable {
+        /// A non-transient error, or a producer that may still run: the recording ends.
+        case terminal
+        /// Stop, or a rebuild that already owns the stopped stream, needs nothing from the handoff.
+        case alreadyOwned
+        /// The handoff claims rebuild ownership of the stopped stream and reports the source lost.
+        case claimRebuild
+    }
+
+    /// A route handoff whose replacement failed after the old producer was stopped and drained.
+    static func routeReplacementFailure(mayRebuild: Bool, stopping: Bool, rebuilding: Bool) -> RouteReplacementFailure {
+        guard mayRebuild else { return .terminal }
+        guard !stopping, !rebuilding else { return .alreadyOwned }
+        return .claimRebuild
     }
 
     // Direct AEC3 may only be committed onto the exact producer generation it was reserved for,
@@ -1742,7 +1759,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                     guard publication == .commit else { return }
                     inputDetail = "Capture moved to the settled microphone \(replacementMicrophone.displayName)."
                 } catch {
-                    self.reportRouteReplacementFailure(error)
+                    if !self.recoverRouteReplacementFailure(error) { self.reportRouteReplacementFailure(error) }
                     return
                 }
             }
@@ -1943,10 +1960,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             self.stateLock.withLock {
                 if self.pendingStream === built.stream { self.pendingStream = nil }
             }
-            guard self.isCurrentRouteRevision(revision) else {
-                try? await built.stream.stopCapture()
-                return .superseded
-            }
+            // A failed start may still have allocated a producer; the recording now outlives this handoff.
+            try? await built.stream.stopCapture()
+            guard self.isCurrentRouteRevision(revision) else { return .superseded }
             throw error
         }
 
@@ -1982,7 +1998,8 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         guard publication == .commit else {
             try? await built.stream.stopCapture()
             if publication == .failed {
-                throw MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit.")
+                throw self.stateLock.withLock { self.pendingStreamFailure }
+                    ?? MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit.")
             }
             return .superseded
         }
@@ -2003,6 +2020,31 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 completion.resume(.failure("Timed out while retiring the previous capture stream."))
             }
         }
+    }
+
+    /// The retired stream is stopped and its callbacks drained. A retryable failure of its
+    /// replacement hands that stream to the rebuild flight, which re-elects the microphone on
+    /// every attempt, instead of ending the recording. Returns false only for a terminal failure.
+    private func recoverRouteReplacementFailure(_ error: Error) -> Bool {
+        let claim = self.stateLock.withLock { () -> (handled: Bool, stream: SCStream?, owner: UInt64?) in
+            switch MeetingCaptureOwnershipGate.routeReplacementFailure(
+                mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                    error, retiredStreamStopped: self.currentStreamStopped),
+                stopping: self.stopping, rebuilding: self.rebuilding
+            ) {
+            case .terminal: return (false, nil, nil)
+            case .alreadyOwned: return (true, nil, nil)
+            case .claimRebuild:
+                let owner = self.beginRebuildLocked()
+                self.rebuildGroup.enter()
+                return (true, self.stream, owner)
+            }
+        }
+        guard let stream = claim.stream, let owner = claim.owner else { return claim.handled }
+        self.invalidateAECForStreamRebuild()
+        self.eventHandler(.interrupted(kind: .sourceLost, trackID: nil, detail: error.localizedDescription))
+        self.runRebuildLoop(stoppedStream: stream, owner: owner, resettleRouteOnCommit: true)
+        return true
     }
 
     private func reportRouteReplacementFailure(_ error: Error) {
@@ -2070,7 +2112,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     /// Keeps the logical session and writers alive while a transiently stopped producer is absent.
     /// Stop cancels the owned delay, then joins this flight through rebuildGroup. A new stream is
     /// never published while the old stream or a different rebuild owns producer admission.
-    private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64) {
+    private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool = false) {
         let rebuildGroup = self.rebuildGroup
         self.stateLock.withLock {
             let task = Task { [weak self] in
@@ -2175,7 +2217,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                                 _ = self.endRebuildLocked(owner)
                                 return .commit
                             }
-                            if publication == .commit, inputChanged {
+                            // A failed route handoff already wrote its candidate's era at the splice
+                            // and no PCM followed it, so the committed input replaces that identity.
+                            if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
                                 _ = self.microphoneTranscriptGate.invalidate()
                                 // Publication and this sequenced command share the callback queue.
                                 // Only the committed input gets an era, before any of its PCM writes.
@@ -2209,9 +2253,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                             }
                             continue
                         }
-                        if inputChanged {
+                        if inputChanged || resettleRouteOnCommit {
                             // Reuse normal settled route protection to reopen the new microphone
                             // only after its unprotected era was queued and the output is rechecked.
+                            // A failed route handoff never applied its settled route either.
                             self.invalidateRawMicrophoneAdmissionAfterRouteChange()
                         }
                         let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
@@ -2358,7 +2403,9 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
     private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     private var stopping = false
     private var emittedUnexpectedStop = false
-    private var pcmFailure: Error?
+    // Separate from the stop flag: a deferral must never hide a later real session stop.
+    private var emittedLiveDeferral = false
+    private var timingLoss = MeetingLiveAudioShedMeter.timingLoss() // stateLock owned
     private var notificationObservers: [NSObjectProtocol] = []
 
     init(
@@ -2433,9 +2480,7 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
         let convertedTail: Result<Void, Error> = await withCheckedContinuation { continuation in
             self.sampleQueue.async {
                 do {
-                    if let failure = self.stateLock.withLock({ self.pcmFailure }) { throw failure }
-                    for measured in try self.sourceClock?.finish() ?? [] { self.deliverMeasuredSample(measured) }
-                    if let failure = self.stateLock.withLock({ self.pcmFailure }) { throw failure }
+                    for measured in try self.sourceClock?.finish() ?? [] { _ = self.deliverMeasuredSample(measured) }
                     continuation.resume(returning: .success(()))
                 } catch { continuation.resume(returning: .failure(error)) }
             }
@@ -2461,31 +2506,55 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
                 guard let nativeClock = self.session.synchronizationClock else {
                     throw MeetingRecordingClock.Failure.unprovenClock
                 }
+                var published = false
                 for measured in try sourceClock.offer(sampleBuffer, producerGeneration: 1, sourceClock: nativeClock) {
-                    self.deliverMeasuredSample(measured)
+                    published = self.deliverMeasuredSample(measured) || published
                 }
-            } catch { self.failTranscription(error) }
-        } else { self.deliverMeasuredSample(sampleBuffer) }
+                // A packet that only became pending is not yet audio: it may still be retired.
+                if published { _ = self.stateLock.withLock { self.timingLoss.resume() } }
+                if MeetingLiveAudioShedMeter.exceedsTimingLossEpisode(sourceClock.implausibleTiming.runSeconds) {
+                    self.failTranscription(MeetingRecordingClock.Failure.unprovenClock)
+                }
+            } catch { self.dropUntimedPacket(sampleBuffer, retired: sourceClock.takeRetired(), error: error) }
+        } else { _ = self.deliverMeasuredSample(sampleBuffer) }
     }
 
-    private func deliverMeasuredSample(_ sampleBuffer: CMSampleBuffer) {
+    /// The source clock drops the unproven packet and starts a new epoch at the next accepted
+    /// one. Each loss episode is reported once; only one longer than two seconds defers live
+    /// transcription.
+    private func dropUntimedPacket(_ sampleBuffer: CMSampleBuffer, retired: (frames: Int, sampleRate: Double)?, error: Error) {
+        let step = self.stateLock.withLock { () -> MeetingLiveAudioShedMeter.Step? in
+            guard !self.stopping else { return nil }
+            return self.timingLoss.shedUntimed(sampleBuffer, retired: retired)
+        }
+        switch step {
+        case .started:
+            self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.writer.trackID,
+                detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
+        case .exhausted: self.failTranscription(error)
+        case .continued, nil: break
+        }
+    }
+
+    private func deliverMeasuredSample(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard self.writer.enqueue(sampleBuffer) else {
             // A skipped native buffer would compress the streaming sample clock, even when
             // the gap is below the converter's discontinuity tolerance. Fail both sinks.
             self.failTranscription(MeetingCapturePCMError.transcriptionStopped)
-            return
+            return false
         }
         self.liveAudioHandler?(.microphone, sampleBuffer)
+        return true
     }
 
-    /// A failure of either tee sink ends this physical stream once. The recorded failure
-    /// also prevents Stop from flushing a misleadingly complete converted timeline.
-    /// A transient queue/timing error disables live interpretation, not the microphone.
-    /// Future valid packets keep their measured host time and remain eligible for PCM storage.
+    /// A failure of either tee sink, or a sustained timing loss, defers live transcription once
+    /// under its own flag, so a later real session stop is still reported. It disables live
+    /// interpretation, not the microphone: future valid packets keep their measured host time
+    /// and remain eligible for PCM storage.
     private func failTranscription(_ error: Error) {
         let emit = self.stateLock.withLock { () -> Bool in
-            guard !self.stopping, !self.emittedUnexpectedStop else { return false }
-            self.emittedUnexpectedStop = true
+            guard !self.stopping, !self.emittedLiveDeferral else { return false }
+            self.emittedLiveDeferral = true
             return true
         }
         if emit { self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.writer.trackID,
@@ -2628,6 +2697,8 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
     private let stateLock = NSLock()
     private let onSample: @Sendable (CMSampleBuffer) -> Void
     private let onTerminalStop: @Sendable (String) -> Void
+    private let onTimingLoss: @Sendable () -> Void
+    private var timingLoss = MeetingLiveAudioShedMeter.timingLoss() // stateLock owned
     private var stopping = false
     private var fullyRetired = false
     private var emittedTerminalStop = false
@@ -2643,7 +2714,8 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
         privacyGate: MeetingMicrophonePrivacyGate? = nil,
         clockContext: MeetingRecordingClockContext? = nil,
         onSample: @escaping @Sendable (CMSampleBuffer) -> Void,
-        onTerminalStop: @escaping @Sendable (String) -> Void
+        onTerminalStop: @escaping @Sendable (String) -> Void,
+        onTimingLoss: @escaping @Sendable () -> Void = {}
     ) throws {
         let session = AVCaptureSession()
         let output = AVCaptureAudioDataOutput()
@@ -2676,6 +2748,7 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
         self.deviceName = microphone.displayName
         self.onSample = onSample
         self.onTerminalStop = onTerminalStop
+        self.onTimingLoss = onTimingLoss
         super.init()
         let resolvedMicrophone = try MeetingAVCaptureMicrophoneResolver.resolve(microphone)
         guard let captureDeviceID = resolvedMicrophone.avCaptureDeviceID,
@@ -2789,14 +2862,32 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
                     throw MeetingRecordingClock.Failure.unprovenClock
                 }
                 let normalized = self.microphonePCMNormalizer.normalize(sampleBuffer)
-                for measured in try sourceClock.offer(normalized, producerGeneration: self.producerGeneration,
-                    sourceClock: nativeClock) {
-                    self.admitMicrophoneSample(measured)
+                let measured = try sourceClock.offer(normalized, producerGeneration: self.producerGeneration,
+                    sourceClock: nativeClock)
+                for sample in measured { self.admitMicrophoneSample(sample) }
+                // A packet that only became pending is not yet audio: it may still be retired.
+                if !measured.isEmpty { _ = self.stateLock.withLock { self.timingLoss.resume() } }
+                if MeetingLiveAudioShedMeter.exceedsTimingLossEpisode(sourceClock.implausibleTiming.runSeconds) {
+                    self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
                 }
             } catch {
-                self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
+                self.dropUntimedPacket(sampleBuffer, retired: sourceClock.takeRetired())
             }
         } else { self.admitMicrophoneSample(sampleBuffer) }
+    }
+
+    /// The source clock drops the unproven packet and starts a new epoch at the next accepted
+    /// one. Each loss episode is reported once; only one longer than two seconds stops this capture.
+    private func dropUntimedPacket(_ sampleBuffer: CMSampleBuffer?, retired: (frames: Int, sampleRate: Double)?) {
+        let step = self.stateLock.withLock { () -> MeetingLiveAudioShedMeter.Step? in
+            guard !self.stopping else { return nil }
+            return self.timingLoss.shedUntimed(sampleBuffer, retired: retired)
+        }
+        switch step {
+        case .started: self.onTimingLoss()
+        case .exhausted: self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
+        case .continued, nil: break
+        }
     }
 
     private func admitMicrophoneSample(_ sampleBuffer: CMSampleBuffer) {
@@ -2902,19 +2993,18 @@ final nonisolated class MeetingAVCaptureMicrophoneComponent: NSObject,
     private func attemptSupervisedRestart(reason: String) async {
         guard !(self.stateLock.withLock { self.stopping }) else { return }
         if let sourceClock = self.sourceClock {
-            let clockReady: Bool = await withCheckedContinuation { continuation in
+            let tailLost: Bool = await withCheckedContinuation { continuation in
                 self.sampleQueue.async {
+                    var lost = false
                     do {
                         for measured in try sourceClock.finish() { self.admitMicrophoneSample(measured) }
-                        self.producerGeneration &+= 1
-                        continuation.resume(returning: true)
-                    } catch { continuation.resume(returning: false) }
+                    } catch { lost = true }
+                    // The restarted producer starts a new epoch whether or not its predecessor's tail survived.
+                    self.producerGeneration &+= 1
+                    continuation.resume(returning: lost)
                 }
             }
-            guard clockReady else {
-                self.emitTerminalStopIfNeeded(detail: MeetingCapturePCMError.invalidPresentationTime.localizedDescription)
-                return
-            }
+            if tailLost { self.dropUntimedPacket(nil, retired: nil) }
             guard !(self.stateLock.withLock { self.stopping }) else { return }
         }
         let restarted = await self.startRunningOnControlQueue()
@@ -5163,7 +5253,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 {
                     self.gate.offerTerminalEventPreCommit()
                 }
-            case .configurationChanged, .overload:
+            case .configurationChanged, .overload, .timingLoss:
                 break
             }
             return
@@ -5194,7 +5284,30 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.eventHandler(.interrupted(kind: .voiceProcessingOverload, trackID: nil, detail: "Voice-processing microphone reported an overload."))
         case .engineStopped:
             self.beginDowngradeTransition(reason: "The voice-processing microphone engine stopped unexpectedly.")
+        case .timingLoss:
+            self.reportMicrophoneTimingLoss()
         }
+    }
+
+    /// A retired candidate cannot mark the transcript of its successor incomplete.
+    private func handleAVCaptureTimingLoss(generation: UInt64, token: MeetingAVCaptureAttemptToken) {
+        let current = self.stateLock.withLock {
+            MeetingAVCaptureFailureAdmission.accepts(
+                currentGeneration: self.transitionGeneration,
+                eventGeneration: generation,
+                activeToken: self.avCaptureFailureToken,
+                eventToken: token,
+                stopRequested: self.stopRequested
+            )
+        }
+        guard current else { return }
+        self.reportMicrophoneTimingLoss()
+    }
+
+    /// A dropped microphone packet is an explicit gap in the recording, not a capture failure.
+    private func reportMicrophoneTimingLoss() {
+        self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.microphoneWriter.trackID,
+            detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
     }
 
     private func handleAVCaptureFailureSignal(
@@ -5349,6 +5462,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                         generation: generation,
                         token: failureToken
                     )
+                },
+                onTimingLoss: { [weak self] in
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
                 }
             )
         } catch {
@@ -5696,6 +5812,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                             generation: generation,
                             token: failureToken
                         )
+                    },
+                    onTimingLoss: { [weak self] in
+                        self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
                     }
                 )
             } catch {
@@ -6550,6 +6669,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                         generation: generation,
                         token: token
                     )
+                },
+                onTimingLoss: { [weak self] in
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: token)
                 }
             )
         } catch {
@@ -6897,6 +7019,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
 /// Each source keeps its converter and physical clock; inference remains in the shared pipeline.
 /// No task is allocated per packet. Stop joins this bounded queue before concurrently closing
 /// both consumers, whose shared prepared model owner cannot retire until both tracks finish.
+/// A source whose intake or consumer is saturated sheds a counted interval of live audio and
+/// continues: the writer already owns that audio, the other source is unaffected, and the
+/// next admitted packet is a measured source boundary like the first packet after a mute.
 final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     /// One composition boundary for both microphone-only and online streaming capture. The
     /// returned owner handles converter epochs and finishes every prepared consumer together.
@@ -6942,17 +7067,20 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     private final nonisolated class Track: @unchecked Sendable {
         let kind: MeetingAudioTrackKind
         let consumer: any MeetingMemoryAudioConsuming
-        let gate = MeetingPCMIntakeGate()
+        let gate = MeetingPCMIntakeGate(closeOnRejection: false)
+        /// Guarded by the tee lock. Counts packets this intake gate could not admit.
+        var shed: MeetingLiveAudioShedMeter
         var converter: MeetingCapturePCMConverter
         var expectedNativeEnd: CMTime?
         let clockContext: MeetingRecordingClockContext?
         var expectedClockEnd: MeetingMediaTime?
         var clockProducerEpoch: UInt64?
         init(kind: MeetingAudioTrackKind, consumer: any MeetingMemoryAudioConsuming,
-             clockContext: MeetingRecordingClockContext?) throws {
+             clockContext: MeetingRecordingClockContext?, maximumShedSeconds: Double) throws {
             self.kind = kind
             self.consumer = consumer
             self.clockContext = clockContext
+            self.shed = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: maximumShedSeconds)
             self.converter = try MeetingCapturePCMConverter()
         }
     }
@@ -6971,9 +7099,11 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
          eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
          liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
          sampleAdmission: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Bool)? = nil,
-         clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext] = [:]) throws {
+         clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext] = [:],
+         maximumShedSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds) throws {
         self.tracks = try Dictionary(uniqueKeysWithValues: consumers.map { kind, consumer in
-            (kind, try Track(kind: kind, consumer: consumer, clockContext: clockContexts[kind]))
+            (kind, try Track(kind: kind, consumer: consumer, clockContext: clockContexts[kind],
+                             maximumShedSeconds: maximumShedSeconds))
         })
         self.origin = CMTime(seconds: AVAudioTime.seconds(forHostTime: originHostTime), preferredTimescale: 1_000_000_000)
         self.eventHandler = eventHandler
@@ -6985,14 +7115,33 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
     func offer(kind: MeetingAudioTrackKind, sample: CMSampleBuffer) {
         guard self.sampleAdmission?(kind, sample) != false else { return }
         var failure: Error?
+        var overloadNote: String?
+        var announcesCoverageLoss = false
         self.lock.withLock {
             guard self.accepting, self.terminalError == nil, let track = self.tracks[kind] else { return }
             let frames = CMSampleBufferGetNumSamples(sample)
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = try? MeetingPCMFormatContract(formatDescription: description),
-                  let reservation = track.gate.reserve(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate) else {
-                failure = MeetingMemoryAudioError.overload
+                  MeetingPCMIntakeGate.admits(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate) else {
+                failure = MeetingCapturePCMError.invalidBuffer
                 return
+            }
+            // A saturated conversion queue sheds this packet before any copy. Admission
+            // resumes at the gate's low-water mark; the capture callback never waits.
+            let reservation = track.shed.isShedding && !track.gate.isAtLowWater ? nil
+                : track.gate.reserve(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate)
+            guard let reservation else {
+                switch track.shed.shed(frames: frames, sampleRate: format.sampleRate) {
+                case .started:
+                    announcesCoverageLoss = track.shed.episodes == 1
+                    overloadNote = "capture_intake overload state=shedding track=\(track.kind) episode=\(track.shed.episodes)"
+                case .continued: break
+                case .exhausted: failure = MeetingMemoryAudioError.overload
+                }
+                return
+            }
+            if let recovered = track.shed.resume() {
+                overloadNote = "capture_intake overload state=recovered track=\(track.kind) episode=\(track.shed.episodes) \(recovered.logFields)"
             }
             guard let owned = MeetingLiveSampleCopy.copy(sample) else {
                 track.gate.release(reservation)
@@ -7007,7 +7156,16 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
                 } catch { self.fail(error) }
             }
         }
+        if let overloadNote { DebugLogger.shared.info(overloadNote, source: "MeetingMemoryAudio") }
+        if announcesCoverageLoss { self.announceLiveCoverageLoss() }
         if let failure { self.fail(failure) }
+    }
+
+    /// The session keeps recording and transcribing, and its transcript is not labelled
+    /// complete. This tee only serves recordings with saved audio, so Stop can process it.
+    private func announceLiveCoverageLoss() {
+        self.eventHandler(.liveAudioShed(trackID: nil,
+            detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
     }
 
     private func deliver(_ buffer: AVAudioPCMBuffer, pts: CMTime,
@@ -7062,7 +7220,12 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         // An earlier mute boundary may revoke PCM while the conversion queue is busy.
         // Recheck the measured output before either ASR or source VAD can consume it.
         guard self.sampleAdmission?(track.kind, sample) != false else { return }
-        guard track.consumer.enqueue(sample) else {
+        switch track.consumer.admit(sample) {
+        case .accepted: break
+        // The consumer withheld this packet from recognition and reports the episode itself.
+        // Source VAD must not see it either, or pending speech could never be resolved.
+        case .shed: return
+        case .rejected:
             throw track.consumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected) ?? .transcriptionStopped
         }
         // Preserve the converter's measured source PTS for both timeline mapping and VAD.
@@ -7098,7 +7261,12 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         let task = self.lock.withLock { () -> Task<Void, Error> in
             if let finishTask { return finishTask }
             self.accepting = false
+            // Stop can arrive while an intake gate is still above its low-water mark.
+            let openSheds = self.tracks.values.compactMap { track in
+                track.shed.resume().map { "capture_intake overload state=ended track=\(track.kind) episode=\(track.shed.episodes) \($0.logFields)" }
+            }
             let task = Task.detached { [self] in
+                for note in openSheds { DebugLogger.shared.info(note, source: "MeetingMemoryAudio") }
                 await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                     self.queue.async {
                         if self.lock.withLock({ self.terminalError == nil }) {
