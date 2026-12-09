@@ -302,7 +302,12 @@ nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
     }
 
     var jsonExport: Data {
-        get throws { try self.jsonExportData() }
+        get throws {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            return try encoder.encode(self)
+        }
     }
 
     var textExport: String {
@@ -320,47 +325,6 @@ nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
             metadata.append("Unlabeled audio ranges: \(self.speakerLabelingGaps.map(\.timestampRangeText).joined(separator: ", "))")
         }
         return metadata.joined(separator: "\n") + "\n\n---\n\n" + self.text
-    }
-
-    /// Shared bytes for direct service exports and immutable FileDocument snapshots.
-    var textExportData: Data {
-        Data(self.textExport.utf8)
-    }
-
-    func jsonExportData() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(self)
-    }
-}
-
-/// Stable UI state survives interface-language changes while transcription continues.
-/// Only these known catalog keys are localized; file names and transcript content remain data.
-nonisolated enum FileTranscriptionStatus: Equatable, Sendable {
-    case idle, preparingModels, modelsReady, analyzingAudio, identifyingSpeakers, complete
-    case transcribingAudio(durationSeconds: Int?)
-    case transcribing(percent: Int)
-    case transcribingSpeakerSegments(index: Int, total: Int)
-
-    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
-        switch self {
-        case .idle: return ""
-        case .preparingModels: return AppLocalization.text("Preparing ASR models...", language: language, bundle: bundle)
-        case .modelsReady: return AppLocalization.text("Models ready", language: language, bundle: bundle)
-        case .analyzingAudio: return AppLocalization.text("Analyzing audio file...", language: language, bundle: bundle)
-        case .identifyingSpeakers: return AppLocalization.text("Identifying speakers...", language: language, bundle: bundle)
-        case .complete: return AppLocalization.text("Complete!", language: language, bundle: bundle)
-        case let .transcribingAudio(durationSeconds):
-            if let durationSeconds {
-                return AppLocalization.format("Transcribing audio (%llds)...", language: language, bundle: bundle, arguments: [durationSeconds])
-            }
-            return AppLocalization.text("Transcribing audio...", language: language, bundle: bundle)
-        case let .transcribing(percent):
-            return AppLocalization.format("Transcribing... %lld%%", language: language, bundle: bundle, arguments: [percent])
-        case let .transcribingSpeakerSegments(index, total):
-            return AppLocalization.format("Transcribing speaker segments (%lld/%lld)...", language: language, bundle: bundle, arguments: [index, total])
-        }
     }
 }
 

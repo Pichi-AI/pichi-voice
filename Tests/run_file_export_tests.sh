@@ -11,6 +11,7 @@ python3 -S - "$task_test_dir/ProductionExport.swift" <<'PY'
 from pathlib import Path
 import sys
 service = Path('Sources/Fluid/Services/FileTranscriptionService.swift').read_text()
+pichi = Path('Sources/Fluid/Services/FileTranscriptionService+Pichi.swift').read_text()
 view = Path('Sources/Fluid/UI/FileTranscriptionView.swift').read_text()
 history = Path('Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift').read_text()
 def section(text, start, end):
@@ -27,7 +28,8 @@ def declaration(text, marker):
         end += 1
     return text[start:end]
 speaker_types = section(service, 'nonisolated struct SpeakerTranscriptSegment:', 'nonisolated struct SpeakerChunkTranscription:')
-result = section(service, 'nonisolated struct TranscriptionResult:', '/// Stable UI state')
+result = section(service, 'nonisolated struct TranscriptionResult:', '/// Service for transcribing complete audio/video files')
+result += section(pichi, 'nonisolated extension TranscriptionResult {', '/// Stable UI state')
 exports = section(service, '    /// Export transcription result to text file', '    /// Reset the service state')
 format_type = section(view, '    nonisolated enum ExportFormat:', '    private var selectedFileIsVideo:')
 document = section(view, 'nonisolated struct TranscriptionDocument:', '// MARK: - Preview')
