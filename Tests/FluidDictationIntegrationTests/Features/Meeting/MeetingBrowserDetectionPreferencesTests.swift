@@ -90,6 +90,21 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         }
     }
 
+    func testLaunchBootstrapDetectsEarlierUsageItself() throws {
+        // The entry point AppDelegate calls, with its own legacy usage detection.
+        try self.withSettings { defaults, settings in
+            settings.bootstrapOnboardingState(isTrueFirstOpen: true)
+            XCTAssertEqual(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled) as? Bool, true)
+            XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
+        }
+        try self.withSettings { defaults, settings in
+            defaults.set("custom-provider", forKey: SettingsStore.Keys.selectedProviderID)
+            settings.bootstrapOnboardingState(isTrueFirstOpen: true)
+            XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
+            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
+        }
+    }
+
     func testExplicitChoiceOnEarlierInstallationSurvivesRelaunch() throws {
         try self.withSettings { defaults, settings in
             XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
