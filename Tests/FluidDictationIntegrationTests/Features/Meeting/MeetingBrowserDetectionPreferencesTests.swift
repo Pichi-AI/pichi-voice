@@ -2,6 +2,8 @@
 import Foundation
 import XCTest
 
+/// Browser-tab meeting detection starts on only for a new installation. Installations that ran
+/// before keep it off, and an explicit choice in a profile always wins.
 @MainActor
 final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
     func testFreshInstallationEnablesBrowserDetectionInMeetingSetup() throws {
@@ -56,6 +58,25 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         }
     }
 
+    func testUpdateDoesNotRecordTheDefaultOnAnInstallationThatAlreadyStarted() throws {
+        // An earlier version already ran the first-launch bootstrap, finished or still in onboarding.
+        for onboardingCompleted in [true, false] {
+            try self.withSettings { defaults, settings in
+                defaults.set(onboardingCompleted, forKey: SettingsStore.Keys.onboardingCompleted)
+                SettingsStore.bootstrapOnboardingState(
+                    in: defaults,
+                    isTrueFirstOpen: true,
+                    hasLegacyUsageSignals: false,
+                    defaultLanguageID: "ru"
+                )
+
+                XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
+                XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled, "onboarding completed: \(onboardingCompleted)")
+                XCTAssertFalse(MeetingTranscriptionSetupDraft(settings: settings).browserDetectionEnabled)
+            }
+        }
+    }
+
     func testLegacyUsagePreventsEnablingBrowserInspectionOnFirstRecordedOpen() throws {
         try self.withSettings { defaults, settings in
             SettingsStore.bootstrapOnboardingState(
@@ -69,9 +90,60 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         }
     }
 
-    func testOnlyInstallationDefaultIsSharedBetweenProfiles() {
-        XCTAssertTrue(PrivateProfileDefaults.sharedDeviceKeys.contains(SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
-        XCTAssertFalse(PrivateProfileDefaults.sharedDeviceKeys.contains(SettingsStore.Keys.meetingAutoDetectBrowserEnabled))
+    func testExplicitChoiceOnEarlierInstallationSurvivesRelaunch() throws {
+        try self.withSettings { defaults, settings in
+            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
+            settings.meetingAutoDetectBrowserEnabled = true
+            XCTAssertTrue(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
+            settings.meetingAutoDetectBrowserEnabled = false
+            XCTAssertFalse(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
+            XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
+        }
+    }
+
+    func testNewInstallationDefaultReachesSignedInProfileWhileItsChoiceStaysPrivate() throws {
+        let originalProfile = PrivateProfileStorage.current
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MeetingBrowserDetectionPreferences-\(UUID().uuidString)", isDirectory: true)
+        let guestSuite = "MeetingBrowserDetectionPreferences.\(UUID().uuidString)"
+        let guestDefaults = try XCTUnwrap(UserDefaults(suiteName: guestSuite))
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        let identity = AccountIdentity(
+            issuer: "https://identity.invalid/meeting-browser",
+            subject: UUID().uuidString,
+            internalUserID: "synthetic"
+        )
+        let context = AccountContext(identity: identity, organizationID: "organization", workspaceID: "workspace", generation: UUID())
+        let account = try PrivateProfileStorage.proposed(context: context, generation: UUID(), legacyRootDirectory: root)
+        let accountDomain = AppBrand.storageNamespace + ".private-profile." + account.id
+        defer {
+            PrivateProfileStorage.select(originalProfile)
+            guestDefaults.removePersistentDomain(forName: guestSuite)
+            UserDefaults(suiteName: accountDomain)?.removePersistentDomain(forName: accountDomain)
+            try? FileManager.default.removeItem(at: root)
+        }
+        // Follows the selected profile like PrivateProfileDefaults.shared, over an isolated guest domain.
+        let defaults = PrivateProfileDefaults(guestDefaults: guestDefaults)
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+
+        PrivateProfileStorage.select(guest)
+        SettingsStore.bootstrapOnboardingState(
+            in: defaults,
+            isTrueFirstOpen: true,
+            hasLegacyUsageSignals: false,
+            defaultLanguageID: "ru"
+        )
+        PrivateProfileStorage.select(account)
+        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "the installation default reaches a signed-in profile")
+        settings.meetingAutoDetectBrowserEnabled = false
+        XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
+
+        PrivateProfileStorage.select(guest)
+        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "an account's opt-out stays in that profile")
+        XCTAssertNil(guestDefaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled))
+
+        PrivateProfileStorage.select(account)
+        XCTAssertFalse(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
     }
 
     private func withSettings(_ check: (UserDefaults, SettingsStore) -> Void) throws {

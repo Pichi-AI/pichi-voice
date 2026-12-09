@@ -2954,6 +2954,7 @@ final class SettingsStore: ObservableObject {
                                          hasLegacyUsageSignals: Bool, defaultLanguageID: String) {
         guard defaults.object(forKey: Keys.onboardingCompleted) == nil else { return }
         let shouldShowForThisInstall = isTrueFirstOpen && !hasLegacyUsageSignals
+        // Only a new installation adopts upstream's browser meeting detection default.
         if shouldShowForThisInstall {
             defaults.set(true, forKey: Keys.meetingAutoDetectBrowserDefaultEnabled)
         }

@@ -3,8 +3,8 @@ import Foundation
 import PichiCallObservation
 #endif
 
-/// Detection tier for a registry app. Tier 2 has a separate setting for checking the frontmost
-/// browser tab's URL and defaults on for new installations.
+/// Detection tier for a registry app. Tier 1 (native) is default-on; Tier 2 (browser) is an
+/// opt-in sub-toggle because it reads the frontmost tab's URL.
 nonisolated enum MeetingDetectionTier: Sendable, Equatable {
     case nativeTier1
     case browserTier2

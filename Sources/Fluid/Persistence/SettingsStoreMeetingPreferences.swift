@@ -334,12 +334,14 @@ extension SettingsStore {
         }
     }
 
-    /// An explicit profile choice takes precedence over the installation's first-run default.
+    /// Tier 2 browser-tab meeting auto-detection. It reads the frontmost tab's URL, which is never
+    /// stored or sent. Upstream treats a choice that was never made as on; Pichi does so only on an
+    /// installation whose first launch recorded that default, so earlier installations stay off.
     var meetingAutoDetectBrowserEnabled: Bool {
         get {
-            let key = Keys.meetingAutoDetectBrowserEnabled
-            if self.defaults.object(forKey: key) != nil { return self.defaults.bool(forKey: key) }
-            return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserDefaultEnabled)
+            let value = self.defaults.object(forKey: Keys.meetingAutoDetectBrowserEnabled)
+            if value == nil { return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserDefaultEnabled) }
+            return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserEnabled)
         }
         set {
             objectWillChange.send()

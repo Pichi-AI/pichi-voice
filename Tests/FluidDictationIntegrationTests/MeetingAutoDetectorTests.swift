@@ -2030,17 +2030,26 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertNil(MeetingAppRegistry.pickerRank(forBundleIdentifier: "com.apple.Music"))
     }
 
-    func testBrowserDetectionCanBeEnabledOnAnExistingInstallation() throws {
-        let suite = "MeetingBrowserDetection.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+    func testBrowserMeetingsAreDetectedUntilTheUserTurnsThatOff() {
+        let key = "MeetingAutoDetectBrowserEnabled"
+        // Pichi: upstream's default holds on a new installation. Earlier installations are
+        // covered by MeetingBrowserDetectionPreferencesTests.
+        let installationDefaultKey = "MeetingAutoDetectBrowserDefaultEnabled"
+        let defaults = UserDefaults.standard
+        let earlier = defaults.object(forKey: key)
+        let earlierInstallationDefault = defaults.object(forKey: installationDefaultKey)
+        defer {
+            if let earlier { defaults.set(earlier, forKey: key) } else { defaults.removeObject(forKey: key) }
+            defaults.set(earlierInstallationDefault, forKey: installationDefaultKey)
+        }
 
-        XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
-        settings.meetingAutoDetectBrowserEnabled = true
-        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
-        settings.meetingAutoDetectBrowserEnabled = false
-        XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
+        defaults.removeObject(forKey: key)
+        defaults.set(true, forKey: installationDefaultKey)
+        XCTAssertTrue(SettingsStore.shared.meetingAutoDetectBrowserEnabled, "never chosen means on")
+        SettingsStore.shared.meetingAutoDetectBrowserEnabled = false
+        XCTAssertFalse(SettingsStore.shared.meetingAutoDetectBrowserEnabled, "a stored off stays off")
+        SettingsStore.shared.meetingAutoDetectBrowserEnabled = true
+        XCTAssertTrue(SettingsStore.shared.meetingAutoDetectBrowserEnabled)
     }
 
     func testRegistryTierLookup() {
