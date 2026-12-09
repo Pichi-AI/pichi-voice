@@ -329,8 +329,11 @@ private actor SyntheticMeetingMicrophone: MeetingCaptureControlling {
             // Match production capture's live tee: VAD and pending-wave projection
             // must observe the same source clock as the strict PCM consumer.
             if let retainedWriter, !retainedWriter.enqueue(buffer) { throw MeetingMemoryAudioError.overload }
-            guard consumer.enqueue(buffer) else { throw MeetingMemoryAudioError.overload }
-            self.liveAudioHandler?(.microphone, buffer)
+            switch consumer.admit(buffer) {
+            case .accepted: self.liveAudioHandler?(.microphone, buffer)
+            case .shed: break
+            case .rejected: throw MeetingMemoryAudioError.overload
+            }
         }
     }
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {

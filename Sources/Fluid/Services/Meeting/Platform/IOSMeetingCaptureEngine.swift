@@ -596,16 +596,25 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
             self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
             return
         }
-        if let memoryConsumer, !memoryConsumer.enqueue(sample) {
-            let error = memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
-                ?? .transcriptionStopped
-            self.fail(error,
-                      kind: .writerBackpressure)
-            return
+        var liveRecognitionTookSample = true
+        if let memoryConsumer {
+            switch memoryConsumer.admit(sample) {
+            case .accepted: break
+            case .shed: liveRecognitionTookSample = false
+            case .rejected:
+                let error = memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
+                    ?? .transcriptionStopped
+                self.fail(error,
+                          kind: .writerBackpressure)
+                return
+            }
         }
         // Tee only after the selected sink accepted this PCM. The coordinator uses this for
         // scalar capture progress in strict mode, without starting a second recognizer.
-        self.liveAudioHandler?(.microphone, sample)
+        // A packet that live recognition shed is the same as on macOS: source activity must
+        // not see it, or pending speech would wait for text that will never arrive. The
+        // microphone itself is healthy, so the health below still advances.
+        if liveRecognitionTookSample { self.liveAudioHandler?(.microphone, sample) }
         let now = Date()
         let snapshot: MeetingTrackHealth? = self.lock.withLock {
             self.health.status = .healthy
