@@ -21,18 +21,42 @@ nonisolated enum S1MiniError: LocalizedError {
 /// No user-selected file is moved, replaced or returned as a removable app-owned file.
 nonisolated struct S1MiniModelStore: Sendable {
     typealias Download = @Sendable (URL, Int64, @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse)
+    typealias Digest = @Sendable (URL) throws -> String
     let directoryURL: URL
     let model: PrivateAIRegisteredModel
     let download: Download
+    let digest: Digest
 
     init(
         directoryURL: URL,
         model: PrivateAIRegisteredModel = S1MiniProviderFeature.modelDescriptor,
-        download: @escaping Download = Self.downloadArtifact
+        download: @escaping Download = Self.downloadArtifact,
+        digest: @escaping Digest = { try ParakeetArchiveInstaller.sha256(of: $0) }
     ) {
         self.directoryURL = directoryURL.standardizedFileURL
         self.model = model
         self.download = download
+        self.digest = digest
+    }
+
+    /// Device, inode, size and both change times of a regular file. A write, rename or
+    /// timestamp reset changes the status change time, which a process cannot set back.
+    struct FileIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modified: [Int]
+        let changed: [Int]
+
+        init?(_ url: URL) {
+            var status = stat()
+            guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+            self.device = status.st_dev
+            self.inode = status.st_ino
+            self.size = status.st_size
+            self.modified = [status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec]
+            self.changed = [status.st_ctimespec.tv_sec, status.st_ctimespec.tv_nsec]
+        }
     }
 
     private struct Receipt: Codable, Equatable {
@@ -134,7 +158,7 @@ nonisolated struct S1MiniModelStore: Sendable {
         try Task.checkCancellation()
         guard Self.hasExpectedFileSize(url, bytes: self.model.artifact.byteCount),
               let hash = self.model.artifact.sha256,
-              try ParakeetArchiveInstaller.sha256(of: url) == hash
+              try self.digest(url) == hash
         else { throw S1MiniError.integrity }
         try Task.checkCancellation()
     }

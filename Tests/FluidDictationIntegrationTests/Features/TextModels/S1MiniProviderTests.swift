@@ -125,6 +125,41 @@ final nonisolated class S1MiniProviderTests: XCTestCase {
         XCTAssertNil(loaded)
     }
 
+    func testReloadSkipsTheFullHashUntilTheModelFileChanges() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let installer = fixture.store()
+        _ = try await installer.prepare(progressHandler: nil)
+        let hashes = HashCounter()
+        let store = S1MiniModelStore(directoryURL: fixture.directory, model: fixture.model, download: installer.download) { url in
+            hashes.increment()
+            return try ParakeetArchiveInstaller.sha256(of: url)
+        }
+        let engine = TestEngine()
+        let provider = S1MiniIntegrationProvider(store: store, engine: engine)
+        func enhance() async throws {
+            _ = try await provider.enhanceDictation("hello", runtime: fixture.runtime(), context: fixture.context, maxOutputTokens: 32)
+        }
+        try await enhance()
+        XCTAssertEqual(hashes.count, 1, "The first load in a process hashes the whole file")
+        await provider.unloadCachedRuntime(reason: "idle")
+        try await enhance()
+        XCTAssertEqual(hashes.count, 1, "An unchanged file reloads without a second full hash")
+        await provider.unloadCachedRuntime(reason: "idle")
+        try fixture.bytes.write(to: store.modelURL)
+        try await enhance()
+        XCTAssertEqual(hashes.count, 2, "Rewriting the file, even with the same bytes, forces a full hash")
+        await provider.unloadCachedRuntime(reason: "idle")
+        try Data(repeating: 120, count: fixture.bytes.count).write(to: store.modelURL)
+        do {
+            try await enhance()
+            XCTFail("A changed file of the same size must fail its hash before loading")
+        } catch S1MiniError.integrity {}
+        XCTAssertEqual(hashes.count, 3)
+        let loads = await engine.loads
+        XCTAssertEqual(loads, 3, "The corrupt file never reaches the native runtime")
+    }
+
     func testCancellationJoinsDownloadAndLeavesNoPartialInstallation() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -563,6 +598,13 @@ final nonisolated class S1MiniProviderTests: XCTestCase {
             .init(selectedProviderID: "s1-mini", providerKey: "s1-mini", baseURL: "", model: self.model.id, apiKey: "",
                   localModelPath: path, usesStablePromptPrefixKVCache: false, usesFluid1Boost: false, contextTokenLimit: context)
         }
+    }
+
+    private final class HashCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func increment() { self.lock.withLock { self.value += 1 } }
+        var count: Int { self.lock.withLock { self.value } }
     }
 
     private actor DownloadProbe {
