@@ -317,6 +317,7 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
         }
 
         func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            // swiftlint:disable:next force_cast
             let cell = tableView.dequeueReusableCell(withIdentifier: "caption", for: indexPath) as! Cell
             guard let table = tableView as? Table else { return cell }
             let host: UIView & UIContentView
@@ -333,6 +334,7 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
         }
 
         private func configuration(at index: Int) -> UIHostingConfiguration<AnyView, EmptyView> {
+            // swiftlint:disable:next force_unwrapping
             let input = self.input!
             let item = items[index]
             let isTail = index == tailIndex
