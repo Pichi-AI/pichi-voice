@@ -16,7 +16,12 @@ private final class FakeClock: MeetingClockProviding {
 private final class FakeWorkspaceEvents: WorkspaceEventsProviding {
     var onEvent: ((WorkspaceEvent) -> Void)?
     var frontmostProcessID: Int32?
-    func start(isRegistryApp: @escaping (String) -> Bool, onBackfill: @escaping ([WorkspaceEvent]) -> Void) {}
+    /// Applications already running, reported like the live monitor's backfill.
+    var running: [WorkspaceEvent] = []
+    func start(isRegistryApp: @escaping (String) -> Bool, onBackfill: @escaping ([WorkspaceEvent]) -> Void) {
+        let backfill = self.running.filter { isRegistryApp($0.bundleIdentifier) }
+        if !backfill.isEmpty { onBackfill(backfill) }
+    }
     func stop() {}
 }
 
@@ -305,6 +310,21 @@ final class MeetingAutoDetectorTests: XCTestCase {
         h.flags.lastSpeechAt = h.clock.now()
         h.detector.tick(at: h.clock.now())
         XCTAssertEqual(h.nudges, 1, "The previous call's end must not end this recording")
+    }
+
+    func testCallRunningAcrossSleepIsDetectedAgainWithoutSwitchingApplications() {
+        let h = DetectorHarness()
+        h.workspace.running = [.init(kind: .launched, bundleIdentifier: "us.zoom.xos", processID: 100)]
+        h.workspace.frontmostProcessID = 100
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        h.detector.disarmAndClearTransientState()
+        h.advance(600)
+        h.detector.rearmAfterTransientDisarm()
+        h.detector.handleWindowSnapshot([.init(processID: 100, windowID: 900, title: "Zoom Meeting", layer: 0)], at: h.clock.now())
+        h.detector.handleAudioProcessActivity(true, pid: 100, at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.detector.automaticTarget?.windowID, 900)
     }
 
     func testAutomaticSourcePublishesConfirmedTargetWithoutConsumingPrompt() throws {

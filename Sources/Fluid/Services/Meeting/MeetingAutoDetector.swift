@@ -1253,6 +1253,18 @@ final class MeetingAutoDetector {
         }
     }
 
+    /// Wake, unlock or a return to this user session. The disarm forgot every running app and no
+    /// launch or activation event follows, so arm them again the way `start()` does and treat
+    /// the app in front as activated: a call it is already in can then be detected.
+    func rearmAfterTransientDisarm() {
+        guard self.pollTask != nil || self.externallyDriven else { return }
+        self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
+            self?.handleBackfill(backfill)
+        }
+        guard let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] else { return }
+        self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
+    }
+
     private var transientDisarmObservers: [NSObjectProtocol] = []
 
     private func installTransientDisarmObservers() {
@@ -1268,10 +1280,20 @@ final class MeetingAutoDetector {
                 MainActor.assumeIsolated { self?.disarmAndClearTransientState() }
             },
         ]
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            self.transientDisarmObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.rearmAfterTransientDisarm() }
+            })
+        }
         self.transientDisarmObservers.append(
             DistributedNotificationCenter.default().addObserver(
                 forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.disarmAndClearTransientState() } }
+        )
+        self.transientDisarmObservers.append(
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.rearmAfterTransientDisarm() } }
         )
     }
 
