@@ -8,7 +8,8 @@ nonisolated enum LocalParakeetModelLoader {
         case missingProPreprocessor
 
         var errorDescription: String? {
-            "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it."
+            // Pichi: localized and branded; the parent's English text stays the catalog key.
+            AppBrand.text("The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it.")
         }
     }
 
