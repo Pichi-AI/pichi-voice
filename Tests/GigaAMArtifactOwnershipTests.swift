@@ -5,6 +5,8 @@ import PichiGigaAM
 // catalog descriptor/filesExist and progress relay compile without projection.
 nonisolated enum AppBrand {
     static var modelsDirectory: URL { URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true) }
+    // The provider's default compiled-graph cache lives under the installation caches; clearCache removes it.
+    static var cachesDirectory: URL { self.modelsDirectory.appendingPathComponent("Caches", isDirectory: true) }
 }
 nonisolated enum PrivateProfileDefaults {
     static var shared: UserDefaults { preconditionFailure("Tests must use explicit in-memory preferences") }

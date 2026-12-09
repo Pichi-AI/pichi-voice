@@ -65,7 +65,7 @@ public actor GigaAMArtifactTestGate {
 
 public actor GigaAMRuntime {
     public nonisolated static var encoderFeatureAPIAvailable: Bool { GigaAMArtifactTestCapabilities.encoderFeatureAPIAvailable }
-    public init() throws {}
+    public init(compiledModelCacheDirectory: URL? = nil) throws {}
     public var executionStatus: GigaAMExecutionStatus? { nil }
     public var isReady: Bool { false }
     public var supportsAdaptivePreview: Bool { false }
