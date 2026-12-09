@@ -1061,6 +1061,11 @@ final class MeetingRecoveryTests: XCTestCase {
             XCTAssertEqual(preparedConfigurations.isEmpty, saveAudio, "Only the strict path prepares speaker resources before capture")
             XCTAssertTrue(preparedConfigurations.allSatisfy { $0.asrModel == model.rawValue && $0.effectiveSpeakerProcessingMode == .streaming })
             capture.stopResult = .init(tracks: [microphone, application], stoppedAt: recording.startedAt.addingTimeInterval(2))
+            let rendered = expectation(description: "Protected speakers from both tracks are displayed")
+            let observation = coordinator.$liveTranscript
+                .first { $0.utterances.count == 2 }
+                .sink { _ in rendered.fulfill() }
+            defer { observation.cancel() }
             for track in [microphone, application] {
                 let speaker = MeetingSessionSpeaker(id: UUID(), displayName: "Participant",
                     diarizationClusterID: "synthetic-\(track.kind.rawValue)", trackKind: track.kind,
@@ -1070,6 +1075,8 @@ final class MeetingRecoveryTests: XCTestCase {
                     text: "Live protected phrase", revision: 0, status: .final, overlap: .none, completeness: .complete)
                 try await processing.checkpoint(.init(segments: [segment], speakers: [speaker]))
             }
+            // Retained streaming acknowledges queue admission before updating the view.
+            await fulfillment(of: [rendered], timeout: 5)
             let live = try XCTUnwrap(coordinator.activeSession)
             XCTAssertEqual(live.state, .recording)
             XCTAssertEqual(live.transcriptSegments.count, 2)
