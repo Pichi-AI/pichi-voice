@@ -46,38 +46,33 @@ struct MeetingLiveBubbleScrollList: View {
     /// Unversioned preview/test callers retain value-based invalidation, including corrections.
     var presentationRevision: UInt64? = nil
 
-    @Environment(\.theme) private var theme
-    @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isPinnedToBottom = true
-    @State private var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
-    @State private var renderedParagraphRevision: UInt64 = 0
-    @Namespace private var scrollViewport
-    private let bottomAnchor = "meeting.liveTranscript.bottom"
+    @Environment(\.theme) var theme
+    @Environment(\.locale) var locale
+    @Environment(\.dynamicTypeSize) var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var isPinnedToBottom = true
+    @State var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
+    @State var renderedParagraphRevision: UInt64 = 0
+    @Namespace var scrollViewport
+    let bottomAnchor = "meeting.liveTranscript.bottom"
 
-    private enum PresentationKey: Equatable {
+    enum PresentationKey: Equatable {
         case revision(UInt64)
         case rows([MeetingLiveBubbleComposer.Row])
     }
 
-    private var presentationKey: PresentationKey {
+    var presentationKey: PresentationKey {
         if let presentationRevision { return .revision(presentationRevision) }
         return .rows(self.rows)
     }
 
-    private struct RowInsertionKey: Equatable {
-        let count: Int
-        let lastID: UUID?
-    }
-
-    private var inlinePending: MeetingPendingSpeechSnapshot {
+    var inlinePending: MeetingPendingSpeechSnapshot {
         var snapshot = self.pending
         snapshot.tokens = snapshot.tokens.filter { $0.source == self.rows.last?.speaker }
         return snapshot
     }
 
-    private var separatePending: MeetingPendingSpeechSnapshot {
+    var separatePending: MeetingPendingSpeechSnapshot {
         var snapshot = self.pending
         snapshot.tokens = snapshot.tokens.filter { $0.source != self.rows.last?.speaker }
         return snapshot
@@ -112,7 +107,7 @@ struct MeetingLiveBubbleScrollList: View {
         #endif
     }
 
-    private func latestButton(action: @escaping () -> Void) -> some View {
+    func latestButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "chevron.down")
                 .font(.fluidSystem(size: 12, weight: .semibold))
@@ -126,123 +121,6 @@ struct MeetingLiveBubbleScrollList: View {
         .accessibilityIdentifier("meeting.liveTranscript.latest")
         .padding(6)
     }
-
-    #if !os(iOS)
-    private var legacyViewport: some View {
-        // Bubbles group word-sized rows into reading paragraphs like the document, so a
-        // new word grows the tail bubble and a new paragraph fades in.
-        let insertionKey = RowInsertionKey(count: self.paragraphs.count, lastID: self.paragraphs.last?.id)
-        return ScrollViewReader { proxy in
-            ZStack(alignment: .bottomTrailing) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                        if self.documentStyle {
-                            ForEach(self.paragraphs) { paragraph in
-                                MeetingLiveParagraphRow(paragraph: paragraph,
-                                    hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
-                                    interfaceLanguageID: self.locale.identifier,
-                                    isTail: paragraph.id == self.paragraphs.last?.id,
-                                    pending: paragraph.id == self.paragraphs.last?.id ? self.inlinePending : .empty)
-                                    .equatable()
-                                    .id(paragraph.id)
-                                    .transition(.opacity)
-                            }
-                        } else {
-                            ForEach(self.paragraphs) { paragraph in
-                                MeetingLiveBubbleRow(paragraph: paragraph,
-                                    hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
-                                    interfaceLanguageID: self.locale.identifier,
-                                    isTail: paragraph.id == self.paragraphs.last?.id,
-                                    pending: paragraph.id == self.paragraphs.last?.id ? self.inlinePending : .empty)
-                                    .equatable()
-                                    .id(paragraph.id)
-                                    .transition(.opacity)
-                            }
-                        }
-                        if !self.separatePending.tokens.isEmpty {
-                            MeetingPendingSpeechView(pending: self.separatePending)
-                                .padding(.top, self.theme.metrics.spacing.xs)
-                        }
-                        Color.clear.frame(height: 1).id(self.bottomAnchor).accessibilityHidden(true)
-                    }
-                    .background {
-                        if #available(iOS 18, macOS 15, *) {
-                            EmptyView()
-                        } else {
-                            GeometryReader { geometry in
-                                Color.clear.preference(
-                                    key: MeetingCaptionScrollTracking.GeometryKey.self,
-                                    value: .init(contentBottom: geometry.frame(in: .named(self.scrollViewport)).maxY,
-                                                 contentHeight: geometry.size.height,
-                                                 contentOffset: -geometry.frame(in: .named(self.scrollViewport)).minY)
-                                )
-                            }
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                    }
-                }
-                .task(id: self.presentationKey) {
-                    do {
-                        let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
-                        try Task.checkCancellation()
-                        self.paragraphs = composed
-                        self.renderedParagraphRevision &+= 1
-                    } catch is CancellationError { }
-                    catch { assertionFailure("Caption presentation failed: \(error)") }
-                }
-                .accessibilityIdentifier("meeting.liveTranscript.viewport")
-                .animation(self.documentStyle || self.reduceMotion ? nil : .easeInOut(duration: 0.2), value: insertionKey)
-                .modifier(MeetingCaptionScrollTracking(
-                    viewport: self.scrollViewport, isPinnedToBottom: self.$isPinnedToBottom,
-                    onLayoutChange: { self.scrollToBottomIfPinned(proxy: proxy) }
-                ))
-                .onChange(of: self.renderedParagraphRevision) {
-                    // Detached composition may finish after the source update's layout.
-                    // Follow the newly rendered paragraph IDs, not the preceding document.
-                    self.scrollToBottomIfPinned(proxy: proxy)
-                }
-                .onChange(of: self.pending) {
-                    self.scrollToBottomIfPinned(proxy: proxy)
-                }
-                .onChange(of: self.dynamicTypeSize) {
-                    self.scrollToBottomIfPinned(proxy: proxy)
-                }
-                .onChange(of: self.locale.identifier) {
-                    self.scrollToBottomIfPinned(proxy: proxy)
-                }
-                .onAppear { self.scrollToBottomIfPinned(proxy: proxy) }
-
-                if !self.isPinnedToBottom {
-                    self.latestButton {
-                        self.isPinnedToBottom = true
-                        self.scrollToBottom(proxy: proxy, animated: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private func scrollToBottomIfPinned(proxy: ScrollViewProxy) {
-        // Match the shared command workspace: wait for wrapped text's rendered height,
-        // then recheck user intent instead of capturing a stale follow decision.
-        guard self.isPinnedToBottom else { return }
-        DispatchQueue.main.async {
-            guard self.isPinnedToBottom else { return }
-            self.scrollToBottom(proxy: proxy, animated: false)
-        }
-    }
-
-    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        guard animated, !self.reduceMotion else {
-            proxy.scrollTo(self.bottomAnchor, anchor: .bottom)
-            return
-        }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            proxy.scrollTo(self.bottomAnchor, anchor: .bottom)
-        }
-    }
-    #endif
 }
 
 struct MeetingLiveBubbleRow: View, Equatable {

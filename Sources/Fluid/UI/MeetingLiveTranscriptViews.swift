@@ -134,6 +134,130 @@ struct MeetingLiveTranscriptScrollList: View {
     }
 }
 
+#if !os(iOS)
+extension MeetingLiveBubbleScrollList {
+    private struct RowInsertionKey: Equatable {
+        let count: Int
+        let lastID: UUID?
+    }
+
+    var legacyViewport: some View {
+        // Bubbles group word-sized rows into reading paragraphs like the document, so a
+        // new word grows the tail bubble and a new paragraph fades in.
+        let insertionKey = RowInsertionKey(count: self.paragraphs.count, lastID: self.paragraphs.last?.id)
+        return ScrollViewReader { proxy in
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                        if self.documentStyle {
+                            ForEach(self.paragraphs) { paragraph in
+                                MeetingLiveParagraphRow(paragraph: paragraph,
+                                    hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
+                                    interfaceLanguageID: self.locale.identifier,
+                                    isTail: paragraph.id == self.paragraphs.last?.id,
+                                    pending: paragraph.id == self.paragraphs.last?.id ? self.inlinePending : .empty)
+                                    .equatable()
+                                    .id(paragraph.id)
+                                    .transition(.opacity)
+                            }
+                        } else {
+                            ForEach(self.paragraphs) { paragraph in
+                                MeetingLiveBubbleRow(paragraph: paragraph,
+                                    hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
+                                    interfaceLanguageID: self.locale.identifier,
+                                    isTail: paragraph.id == self.paragraphs.last?.id,
+                                    pending: paragraph.id == self.paragraphs.last?.id ? self.inlinePending : .empty)
+                                    .equatable()
+                                    .id(paragraph.id)
+                                    .transition(.opacity)
+                            }
+                        }
+                        if !self.separatePending.tokens.isEmpty {
+                            MeetingPendingSpeechView(pending: self.separatePending)
+                                .padding(.top, self.theme.metrics.spacing.xs)
+                        }
+                        Color.clear.frame(height: 1).id(self.bottomAnchor).accessibilityHidden(true)
+                    }
+                    .background {
+                        if #available(iOS 18, macOS 15, *) {
+                            EmptyView()
+                        } else {
+                            GeometryReader { geometry in
+                                Color.clear.preference(
+                                    key: MeetingCaptionScrollTracking.GeometryKey.self,
+                                    value: .init(contentBottom: geometry.frame(in: .named(self.scrollViewport)).maxY,
+                                                 contentHeight: geometry.size.height,
+                                                 contentOffset: -geometry.frame(in: .named(self.scrollViewport)).minY)
+                                )
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .task(id: self.presentationKey) {
+                    do {
+                        let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
+                        try Task.checkCancellation()
+                        self.paragraphs = composed
+                        self.renderedParagraphRevision &+= 1
+                    } catch is CancellationError { }
+                    catch { assertionFailure("Caption presentation failed: \(error)") }
+                }
+                .accessibilityIdentifier("meeting.liveTranscript.viewport")
+                .animation(self.documentStyle || self.reduceMotion ? nil : .easeInOut(duration: 0.2), value: insertionKey)
+                .modifier(MeetingCaptionScrollTracking(
+                    viewport: self.scrollViewport, isPinnedToBottom: self.$isPinnedToBottom,
+                    onLayoutChange: { self.scrollToBottomIfPinned(proxy: proxy) }
+                ))
+                .onChange(of: self.renderedParagraphRevision) {
+                    // Detached composition may finish after the source update's layout.
+                    // Follow the newly rendered paragraph IDs, not the preceding document.
+                    self.scrollToBottomIfPinned(proxy: proxy)
+                }
+                .onChange(of: self.pending) {
+                    self.scrollToBottomIfPinned(proxy: proxy)
+                }
+                .onChange(of: self.dynamicTypeSize) {
+                    self.scrollToBottomIfPinned(proxy: proxy)
+                }
+                .onChange(of: self.locale.identifier) {
+                    self.scrollToBottomIfPinned(proxy: proxy)
+                }
+                .onAppear { self.scrollToBottomIfPinned(proxy: proxy) }
+
+                if !self.isPinnedToBottom {
+                    self.latestButton {
+                        self.isPinnedToBottom = true
+                        self.scrollToBottom(proxy: proxy, animated: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func scrollToBottomIfPinned(proxy: ScrollViewProxy) {
+        // Match the shared command workspace: wait for wrapped text's rendered height,
+        // then recheck user intent instead of capturing a stale follow decision.
+        guard self.isPinnedToBottom else { return }
+        DispatchQueue.main.async {
+            guard self.isPinnedToBottom else { return }
+            self.scrollToBottom(proxy: proxy, animated: false)
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        guard animated, !self.reduceMotion else {
+            proxy.scrollTo(self.bottomAnchor, anchor: .bottom)
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            proxy.scrollTo(self.bottomAnchor, anchor: .bottom)
+        }
+    }
+}
+#endif
+
 /// iOS 17 has no scroll-geometry callback. This adapter measures the same scroll viewport
 /// through preferences; rendering, IDs, follow actions and transcript ownership remain shared.
 struct MeetingCaptionScrollTracking: ViewModifier {
