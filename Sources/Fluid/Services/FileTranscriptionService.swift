@@ -729,12 +729,11 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                     throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not resample audio: %@", error.localizedDescription))
                 }
 
-                // Keep short files and final tails. The existing ASR minimum is met with
-                // trailing silence, without dropping source audio or changing its duration.
                 guard !samples.isEmpty else {
                     currentFrame += AVAudioFramePosition(framesToRead)
                     continue
                 }
+                // Match dictation: preserve short speech while meeting the ASR minimum.
                 if samples.count < Int(sampleRate) {
                     samples.append(contentsOf: repeatElement(Float(0), count: Int(sampleRate) - samples.count))
                 }
@@ -758,7 +757,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
             if allTranscriptions.isEmpty, self.privateOperations.isCurrent {
                 DebugLogger.shared.warning(
-                    "No audio chunks produced recognized text",
+                    "No transcription text was produced for this file",
                     source: "FileTranscriptionService"
                 )
             }
