@@ -13,7 +13,7 @@ import tempfile
 repo = Path(__file__).resolve().parent.parent
 tracker_path = Path(sys.argv[1]) if len(sys.argv) > 1 else repo / 'Sources/Fluid/Services/AutomaticDictionaryCorrectionTracker.swift'
 tracker = tracker_path.read_text()
-settings = (repo / 'Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+settings = (repo / 'Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 
 def block(source, marker):
     start = source.index(marker)

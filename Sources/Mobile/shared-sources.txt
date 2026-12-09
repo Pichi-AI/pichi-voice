@@ -28,10 +28,11 @@ Sources/Fluid/Networking/CompactSpeechModelArchiveTransport.swift
 Sources/Fluid/Networking/ModelDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveInstaller.swift
+Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift
 Sources/Fluid/Persistence/SettingsStore+NemotronLanguage.swift
+Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift
+Sources/Fluid/Persistence/SettingsStore+PichiPreferences.swift
 Sources/Fluid/Persistence/SettingsStore.swift
-Sources/Fluid/Persistence/SettingsStoreKeys.swift
-Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift
 Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift
 Sources/Fluid/Services/ASRActivityLease.swift
 Sources/Fluid/Services/ASRService+iOS.swift

@@ -1657,8 +1657,8 @@
   "harnessLines": 0,
   "harness": [],
   "productionSources": 5,
-  "productionSourcesUpstreamOwned": 3,
-  "literalsMatchingUpstreamFiles": 29,
+  "productionSourcesUpstreamOwned": 4,
+  "literalsMatchingUpstreamFiles": 30,
   "primary": "A",
   "secondary": {
    "B": 10
@@ -1674,7 +1674,7 @@
    "Sources/Fluid/UI/CustomDictionaryView.swift",
    "Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift",
    "Sources/Fluid/Services/PronunciationDictionaryStore.swift",
-   "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift",
+   "Sources/Fluid/Persistence/SettingsStore.swift",
    "Sources/Fluid/Localization/PichiLocalization.swift"
   ],
   "xctestDuplicates": [

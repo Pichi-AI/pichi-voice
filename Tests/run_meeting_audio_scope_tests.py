@@ -30,7 +30,7 @@ model_declarations = "\n".join(declaration(models, marker) for marker in (
 validation = (ROOT / "Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift").read_text()
 configuration_validation = declaration(validation, "nonisolated extension MeetingCaptureConfiguration {")
 recording_source = (ROOT / "Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift").read_text()
-preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift").read_text()
+preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift").read_text()
 view = (ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift").read_text()
 # The GUI builders are private. Bind this executable actual-source policy probe to each
 # actual launch path as a source-consistency check, without manufacturing a SwiftUI run.

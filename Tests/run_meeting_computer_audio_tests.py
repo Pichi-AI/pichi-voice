@@ -86,7 +86,7 @@ struct MeetingAudioTrack {
     swift += (ROOT / "Sources/Fluid/Localization/AppLocalization.swift").read_text() + "\n"
     recovery = (ROOT / "Sources/Fluid/Services/Meeting/MeetingScreenCaptureRecoveryPolicy.swift").read_text()
     swift += "enum MeetingScreenCaptureRecoveryPolicy {\n" + declaration(recovery, "static func isPermissionFailure(") + "\n}\n"
-    preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift").read_text()
+    preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift").read_text()
     swift += "@MainActor final class SettingsStore {\nvar meetingSpeakerLabelsEnabled = true\nvar meetingSaveAudio = true\nvar meetingPIIRedactionEnabled = false\n"
     swift += declaration(preferences, "func meetingSpeakerProcessingMode(for mode:") + "\n"
     swift += declaration(preferences, "func applyingMeetingRecordingPreferences(") + "\n}\n"
