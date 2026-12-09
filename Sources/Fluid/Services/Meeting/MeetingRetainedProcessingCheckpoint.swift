@@ -53,14 +53,19 @@ nonisolated struct MeetingRetainedProcessingCheckpoint: Sendable {
 
     /// The guard precedes even filesystem observation. Strict mode neither creates nor reads
     /// audio-working-state files, including a stale file from a different storage-mode snapshot.
-    func read(session: MeetingSession) throws -> Value? {
-        let value = try self.read(session: session, matchingLanguageCode: session.languageCode)
-        // Dictionary rules are deliberately absent from the authenticated plaintext header.
-        // Until rule recovery is available, never resume with an empty or current dictionary.
-        if value?.pin.configuration.customDictionaryRewritingEnabled == true {
-            throw Failure.changedConfiguration
-        }
-        return value
+    func read(session: MeetingSession, availableDictionary: [SettingsStore.CustomDictionaryEntry] = []) throws -> Value? {
+        guard let value = try self.read(session: session, matchingLanguageCode: session.languageCode) else { return nil }
+        guard value.pin.configuration.customDictionaryRewritingEnabled else { return value }
+
+        // The authenticated header contains only the rules' digest. Recover the rules
+        // in memory after validating the whole snapshot, including their order and IDs.
+        let prior = value.pin
+        let verified = try prior.configuration.restoringDictionary(availableDictionary)
+        let pin = Pin(schema: prior.schema, sessionID: prior.sessionID, backendID: prior.backendID,
+                      backendVersion: prior.backendVersion, configuration: verified,
+                      piiRedactionEnabled: prior.piiRedactionEnabled, privacyFingerprint: prior.privacyFingerprint)
+        return Value(pin: pin, inputFingerprint: value.inputFingerprint, ownerVoiceIdentity: value.ownerVoiceIdentity,
+                     runtimeFingerprint: value.runtimeFingerprint, payload: value.payload)
     }
 
     /// Retry admission needs the authenticated inference language independently of the visible
