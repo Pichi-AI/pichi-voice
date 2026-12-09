@@ -118,18 +118,18 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         }
     }
 
-    func testLexicalComparisonKeysSimilarityAndBounds() {
-        func comparison(_ heard: String, _ canonical: String, _ variants: [String]) -> GigaAMDictionaryLexicalEvidence.Comparison {
-            GigaAMDictionaryLexicalEvidence.compare(heard: heard, canonical: canonical, observedVariants: variants)!
+    func testLexicalComparisonKeysSimilarityAndBounds() throws {
+        func comparison(_ heard: String, _ canonical: String, _ variants: [String]) throws -> GigaAMDictionaryLexicalEvidence.Comparison {
+            try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: heard, canonical: canonical, observedVariants: variants))
         }
-        let unchanged = comparison("Xyqra Voice", "XyqroVoice", ["Xyqra Voice"])
+        let unchanged = try comparison("Xyqra Voice", "XyqroVoice", ["Xyqra Voice"])
         XCTAssertTrue(unchanged.changedSourceComponents == ["Xyqra"])
         XCTAssertTrue(unchanged.changedTargetComponents == ["XyqroVoice"])
         XCTAssertTrue(unchanged.matchesObservedVariant && unchanged.observedSimilarity == 1)
-        XCTAssertTrue(comparison("clod", "Claude", ["clod"]).canonicalSimilarity == 1)
-        XCTAssertTrue(comparison("клод", "Claude", ["clod"]).canonicalSimilarity == 1)
-        XCTAssertTrue(comparison("CatGPT", "ChatGPT", ["Cat GPT"]).canonicalSimilarity >= 0.8)
-        XCTAssertTrue(comparison("Pichivoice", "PichiVoice", []).changedSourceComponents.isEmpty)
+        XCTAssertTrue(try comparison("clod", "Claude", ["clod"]).canonicalSimilarity == 1)
+        XCTAssertTrue(try comparison("клод", "Claude", ["clod"]).canonicalSimilarity == 1)
+        XCTAssertTrue(try comparison("CatGPT", "ChatGPT", ["Cat GPT"]).canonicalSimilarity >= 0.8)
+        XCTAssertTrue(try comparison("Pichivoice", "PichiVoice", []).changedSourceComponents.isEmpty)
         XCTAssertTrue(GigaAMDictionaryLexicalEvidence.compare(heard: String(repeating: "x", count: 81), canonical: "Example", observedVariants: []) == nil)
         XCTAssertTrue(GigaAMDictionaryLexicalEvidence.compare(heard: "one two three four five", canonical: "Example", observedVariants: []) == nil)
     }
@@ -165,9 +165,9 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         XCTAssertTrue(!stem("one two three four five", "Claude", ["one two three four five"]))
     }
 
-    func testLexicalSourceComponentDropsAndProtectedContent() {
-        func comparison(_ heard: String, _ canonical: String, _ variants: [String]) -> GigaAMDictionaryLexicalEvidence.Comparison {
-            GigaAMDictionaryLexicalEvidence.compare(heard: heard, canonical: canonical, observedVariants: variants)!
+    func testLexicalSourceComponentDropsAndProtectedContent() throws {
+        func comparison(_ heard: String, _ canonical: String, _ variants: [String]) throws -> GigaAMDictionaryLexicalEvidence.Comparison {
+            try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: heard, canonical: canonical, observedVariants: variants))
         }
         for heard in ["Alfadesk", "Alfa Desktop", "AlfaAI", "alfaai", "Alphabet", "клоткот", "Clod a"] {
             let canonical = heard.hasPrefix("Al") || heard.hasPrefix("al") ? "Alpha" : "Claude"
@@ -194,7 +194,7 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         XCTAssertTrue(GigaAMDictionaryLexicalEvidence.dropsSourceComponents(heard: "Alfa Desktop Pro", canonical: "Alpha Desktop"))
         for pair in [("не зови", "зови"), ("мне", "тебе"), ("Call model 4", "Call model 5"), ("don't call", "call"),
                      ("you help me", "me help you"), ("couldn't call", "call")] {
-            XCTAssertTrue(comparison(pair.0, pair.1, [pair.0]).protectsContent)
+            XCTAssertTrue(try comparison(pair.0, pair.1, [pair.0]).protectsContent)
         }
     }
 
@@ -270,7 +270,7 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             features: acronymAudio, modelKey: model, words: noEvidence.words, entries: [])
         XCTAssertTrue(protectedAcronym.text == acronymSource.text, "Audio without the recorded spelling cannot remove a conjunction")
         var vetoTerm = acronym; vetoTerm.negatives = [reference]
-        let vetoPrepared = GigaAMEncoderDictionary.PreparedTerm(term: vetoTerm, cohorts: acronymPrepared.words[0].cohorts)
+        let vetoPrepared = try GigaAMEncoderDictionary.PreparedTerm(term: vetoTerm, cohorts: XCTUnwrap(acronymPrepared.words.first).cohorts)
         let vetoResult = try await GigaAMEncoderDictionary.correct(transcript: acronymSource,
             features: acronymAudio, modelKey: model, words: [vetoPrepared], entries: [])
         XCTAssertTrue(vetoResult.text == acronymSource.text, "A matching negative still vetoes a recorded acronym")
@@ -283,8 +283,8 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         let after = GigaAMEncoderDictionary.Term(entryID: before.entryID, label: before.label, modelKey: model,
             references: [slow, slow, slow, distractor, reference, reference, reference], observedVariants: [])
         let afterPrepared = try GigaAMEncoderDictionary.prepare(terms: [after], modelKey: model)
-        let stable = afterPrepared.words.first?.cohorts.first { $0.references == [reference, reference, reference] }
-        XCTAssertTrue(stable != nil, "A newly retained reference cannot displace an unchanged compatible triple")
+        let stable = try XCTUnwrap(afterPrepared.words.first?.cohorts.first { $0.references == [reference, reference, reference] },
+            "A newly retained reference cannot displace an unchanged compatible triple")
         let stabilitySource = self.transcript("Sable", [("Sable", 0, 0.24)])
         let priorResult = try await GigaAMEncoderDictionary.correct(transcript: stabilitySource,
             features: reference, modelKey: model, words: beforePrepared.words, entries: [])
@@ -292,8 +292,8 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             features: reference, modelKey: model, words: afterPrepared.words, entries: [])
         XCTAssertTrue(priorResult.text == "Stable" && laterResult.text == "Stable",
             "A new unrelated reference cannot regress an existing valid acoustic correction")
-        let safeMatch = try GigaAMAcousticMatcher.matchEncoder(query: reference, references: stable!.references,
-            calibration: stable!.calibration, negativeReferences: [reference])
+        let safeMatch = try GigaAMAcousticMatcher.matchEncoder(query: reference, references: stable.references,
+            calibration: stable.calibration, negativeReferences: [reference])
         XCTAssertTrue(safeMatch?.accepted == false, "Stable cohorts still obey the negative veto")
         let prefixOnlyAudio = try self.features([0, 1, 2, 3, 4, 5, 20, 21, 22, 23])
         let truncatedSource = try await GigaAMEncoderDictionary.correct(
@@ -354,7 +354,7 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             frameRange: 0..<10, distance: 0.147, acceptanceDistance: 0.3, spellingSupport: 1, canonicalSupport: 1, additionalComponentSupport: true)
         XCTAssertTrue(GigaAMEncoderDictionary.arbitrate([prefix, scalarPrefix]).accepted.isEmpty,
             "A scalar spelling prefix does not authorize compound dominance")
-        let truncated = GigaAMDictionaryLexicalEvidence.compare(heard: "Alpha", canonical: "Alpha Desktop", observedVariants: ["Alpha"])!
+        let truncated = try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: "Alpha", canonical: "Alpha Desktop", observedVariants: ["Alpha"]))
         XCTAssertTrue(truncated.phoneticSimilarity == 1 && truncated.canonicalSimilarity < 0.8)
         let aliasExpansion = GigaAMEncoderDictionary.AcceptedSpan(entryID: fullID, label: "Alpha Desktop", wordRange: 0...0,
             frameRange: 0..<10, distance: 0.001, acceptanceDistance: 0.3, spellingSupport: truncated.phoneticSimilarity,
@@ -377,7 +377,7 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             "A full candidate erasing Pro from Alfa Desktop Pro cannot remove a clean short candidate before its own veto")
         for base in ["Alpha", "Claude"] {
             let expanded = base + " AI"
-            let spelling = GigaAMDictionaryLexicalEvidence.compare(heard: base, canonical: expanded, observedVariants: [base])!
+            let spelling = try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: base, canonical: expanded, observedVariants: [base]))
             XCTAssertTrue(spelling.canonicalSimilarity == 1, "Reproduce the unsafe consonant-only score")
             let componentProof = GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: base, canonical: expanded)
             XCTAssertTrue(!componentProof, "A vowel-only component still needs actual source text")
@@ -420,16 +420,17 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             frameRange: 10..<16, distance: 0.01, acceptanceDistance: 0.3, spellingSupport: 1)
         XCTAssertTrue(GigaAMEncoderDictionary.arbitrate([prefix, disjoint]).accepted.isEmpty,
             "One merged ASR word cannot be overwritten by one of two disjoint spoken dictionary terms")
-        XCTAssertTrue(GigaAMDictionaryLexicalEvidence.compare(heard: "в Alfa", canonical: "Alpha", observedVariants: [])!.protectsContent)
-        XCTAssertTrue(GigaAMDictionaryLexicalEvidence.compare(heard: "Alfa to", canonical: "Alpha", observedVariants: [])!.protectsContent)
+        XCTAssertTrue(try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: "в Alfa", canonical: "Alpha", observedVariants: [])).protectsContent)
+        XCTAssertTrue(try XCTUnwrap(GigaAMDictionaryLexicalEvidence.compare(heard: "Alfa to", canonical: "Alpha", observedVariants: [])).protectsContent)
         let laterWindow = try GigaAMEncoderWindow(offset: 20, ownership: 20..<20.24, features: reference)
         let repeated = try await GigaAMEncoderDictionary.correct(
             transcript: self.transcript("Alfa Alfa", [("Alfa", 0, 0.24), ("Alfa", 20, 20.24)]),
             windows: [laterWindow], modelKey: model, words: prepared.words, entries: [])
         XCTAssertTrue(repeated.text == "Alfa Alpha" && repeated.accepted.count == 1 && repeated.accepted[0].wordRange == 1...1)
-        XCTAssertTrue(repeated.accepted[0].frameOffset == 500 && repeated.accepted[0].absoluteFrameRange.lowerBound >= 500)
-        XCTAssertTrue(repeated.accepted[0].canonicalSupport > 0, "Current-source canonical evidence survives window mapping")
-        XCTAssertTrue(repeated.accepted[0].additionalComponentSupport, "Direct component proof survives window mapping")
+        let repeatedSpan = try XCTUnwrap(repeated.accepted.first)
+        XCTAssertTrue(repeatedSpan.frameOffset == 500 && repeatedSpan.absoluteFrameRange.lowerBound >= 500)
+        XCTAssertTrue(repeatedSpan.canonicalSupport > 0, "Current-source canonical evidence survives window mapping")
+        XCTAssertTrue(repeatedSpan.additionalComponentSupport, "Direct component proof survives window mapping")
         let claimedAcrossWindow = try await GigaAMEncoderDictionary.correct(
             transcript: self.transcript("Do Alfa", [("Do", 19.8, 19.96), ("Alfa", 20, 20.24)]),
             windows: [laterWindow], modelKey: model, words: prepared.words,
@@ -446,7 +447,8 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         let window0 = try GigaAMEncoderWindow(offset: 0, ownership: 0..<0.24, features: reference)
         let same = try await GigaAMEncoderDictionary.correct(transcript: self.transcript("🙂 Alfa!", [("Alfa!", 0, 0.24)]),
             windows: [window0], modelKey: model, words: prepared.words, entries: [])
-        XCTAssertTrue(same.text == result.text && same.accepted.count == result.accepted.count && same.accepted[0].distance == result.accepted[0].distance)
+        XCTAssertTrue(same.text == result.text && same.accepted.count == result.accepted.count)
+        XCTAssertEqual(try XCTUnwrap(same.accepted.first).distance, try XCTUnwrap(result.accepted.first).distance)
         let crossPrefix = GigaAMEncoderDictionary.AcceptedSpan(entryID: prefixID, label: "Alpha", wordRange: 5...5,
             frameRange: 250..<260, distance: 0.146, acceptanceDistance: 0.3, spellingSupport: 1)
         let crossFull = GigaAMEncoderDictionary.AcceptedSpan(entryID: fullID, label: "Alpha Desktop", wordRange: 5...5,
