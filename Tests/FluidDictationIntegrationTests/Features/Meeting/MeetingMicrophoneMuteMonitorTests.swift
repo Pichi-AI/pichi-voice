@@ -764,7 +764,7 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
         }
     }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                 modules: MeetingCommunicationModuleSnapshot,
+                 allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let (mic, phase, window, alsoPreview, handler) = self.lock.withLock {
             self.requestedBounds.append(boundWindowID)

@@ -99,7 +99,10 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
                 }
                 continue
             }
-            guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count) else { continue }
+            // Meet nests its own microphone thirteen levels below the web area.
+            // Keep the node, attribute and time budgets shared with the bounded reader.
+            guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count,
+                                                           maximumDepth: browserURL == nil ? 12 : 16) else { continue }
             let next = ancestors + (try reader.identifier(node).map { [$0] } ?? [])
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }
