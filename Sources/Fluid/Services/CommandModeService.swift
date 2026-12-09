@@ -619,8 +619,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                     NotchContentState.shared.addCommandMessage(role: .status, content: statusText)
                 }
 
-                // Check if we need confirmation for destructive commands
-                if SettingsStore.shared.commandModeConfirmBeforeExecute, self.isDestructiveCommand(tc.command) {
+                // Ask before any command that is not provably read-only
+                if SettingsStore.shared.commandModeConfirmBeforeExecute, Self.requiresConfirmation(tc.command) {
                     self.pendingCommand = PendingCommand(
                         id: tc.id,
                         command: tc.command,
@@ -743,45 +743,56 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
     }
 
-    private func isDestructiveCommand(_ command: String) -> Bool {
-        let cmd = command.lowercased()
-
-        // Commands that start with these are destructive
-        let destructivePrefixes = [
-            "rm ", "rm\t", "rmdir ", "rm -", // delete
-            "mv ", "mv\t", // move/rename
-            "sudo ", // elevated privileges
-            "kill ", "pkill ", "killall ", // terminate processes
-            "chmod ", "chown ", "chgrp ", // change permissions/ownership
-            "dd ", // disk operations
-            "mkfs", "format", // filesystem formatting
-            "> ", // overwrite file
-            "truncate ", // truncate file
-            "shred ", // secure delete
+    /// Commands run without confirmation only when every shell segment is a known read-only
+    /// command. Anything the parser cannot prove read-only asks, including redirection, command or
+    /// process substitution, subshells, background jobs and chaining into a non-listed command.
+    /// Command output feeds the next model turn, so a denylist would let text the model read choose
+    /// an unconfirmed write, deletion or upload.
+    nonisolated static func requiresConfirmation(_ command: String) -> Bool {
+        let readOnlyCommands: Set<String> = [
+            "ls", "cat", "head", "tail", "grep", "rg", "pwd", "which", "stat", "wc", "file", "mdfind", "date",
+            "echo", "find", "git",
         ]
+        // Characters that redirect, substitute, group, escape or run code inside zsh globs.
+        let rejectedCharacters = CharacterSet(charactersIn: "<>`()\\!")
+        if command.unicodeScalars.contains(where: { rejectedCharacters.contains($0) }) { return true }
+        if command.contains("$(") || command.contains("${") { return true }
+        // Unbalanced quotes leave the real segment boundaries unknown.
+        if command.filter({ $0 == "'" }).count % 2 != 0 || command.filter({ $0 == "\"" }).count % 2 != 0 { return true }
 
-        // Check if command starts with any destructive prefix
-        if destructivePrefixes.contains(where: { cmd.hasPrefix($0) }) {
-            return true
+        // Separators inside quotes are split too. That only adds segments, each of which must
+        // still start with a listed command, so it can make the check stricter but never looser.
+        let chained = command.replacingOccurrences(of: "&&", with: ";").replacingOccurrences(of: "||", with: ";")
+        if chained.contains("&") { return true }
+        let segments = chained.components(separatedBy: CharacterSet(charactersIn: ";|\n\r"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !segments.isEmpty else { return true }
+
+        for segment in segments {
+            let words = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard let name = words.first, readOnlyCommands.contains(name) else { return true }
+            let arguments = words.dropFirst()
+            switch name {
+            case "find":
+                // BSD find can delete, run commands or write files through these primaries.
+                if ["-delete", "-exec", "-ok", "-fprint", "-fls"].contains(where: { segment.contains($0) }) { return true }
+            case "git":
+                // Only the inspection subcommands, with no global options before them.
+                guard let subcommand = arguments.first, ["status", "log", "diff"].contains(subcommand) else { return true }
+                if ["--output", "--ext-diff", "--textconv"].contains(where: { segment.contains($0) }) { return true }
+            case "rg":
+                // ripgrep runs a preprocessor or hostname program named by these options.
+                if segment.contains("--pre") || segment.contains("--hostname-bin") { return true }
+            case "file":
+                // file -C compiles and writes a magic database.
+                if arguments.contains(where: { ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("C")) || $0.hasPrefix("--compile") }) {
+                    return true
+                }
+            default:
+                break
+            }
         }
-
-        // Check for destructive patterns anywhere in piped commands
-        let destructivePatterns = [
-            "| rm ", "| sudo ", "| dd ",
-            "; rm ", "; sudo ",
-            "&& rm ", "&& sudo ",
-            "xargs rm", "xargs -I",
-        ]
-
-        if destructivePatterns.contains(where: { cmd.contains($0) }) {
-            return true
-        }
-
-        // rm with flags like -rf, -r, -f anywhere
-        if cmd.contains("rm -") {
-            return true
-        }
-
         return false
     }
 
