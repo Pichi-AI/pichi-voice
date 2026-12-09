@@ -32,9 +32,7 @@ final class LocalAPIServer {
                 return
             }
 
-            let parameters = NWParameters.tcp
-
-            let listener = try NWListener(using: parameters, on: port)
+            let listener = try NWListener(using: Self.listenerParameters(), on: port)
             let generation = UUID()
             listener.newConnectionHandler = { [weak self] connection in
                 guard Self.isLoopback(connection.endpoint) else {
@@ -63,6 +61,14 @@ final class LocalAPIServer {
         } catch {
             DebugLogger.shared.error("Local API failed to start: \(error.localizedDescription)", source: "LocalAPIServer")
         }
+    }
+
+    /// Listen on the loopback interface only, so the port is neither reachable nor visible from the
+    /// network. The per-connection loopback check stays as a second guard.
+    nonisolated static func listenerParameters() -> NWParameters {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        return parameters
     }
 
     /// Stop admission immediately, then retain and join only this server's retiring routes.
