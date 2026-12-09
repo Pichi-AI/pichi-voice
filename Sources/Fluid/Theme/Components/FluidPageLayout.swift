@@ -63,12 +63,6 @@ private struct FluidPageActions<Actions: View>: ViewModifier {
         // AppKit rehosts actions. The native glass can retain an older scheme.
         let pageTheme = self.theme
         let pageColorScheme = pageTheme.palette.nativeColorScheme(fallback: pageTheme.variant ?? self.colorScheme)
-        #if os(macOS)
-        ToolbarAppearanceTrace.emit(kind: "page-action-input", source: "FluidPageActions", payload: [
-            "colorScheme": pageColorScheme == .dark ? "dark" : "light",
-            "visible": self.isVisible, "enabled": self.enabled,
-        ])
-        #endif
         return content.toolbar {
             if self.isVisible, self.enabled {
                 // Keep page actions separate from the shared trailing controls.
@@ -129,12 +123,11 @@ extension View {
     // Native glass can choose an appearance independently of the app palette.
     // Color.primary resets inherited brand ink; HierarchicalShapeStyle.primary
     // would merely reuse that inherited foreground style.
-    func fluidToolbarIcon(foreground: Color? = nil, file: StaticString = #fileID, line: UInt = #line) -> some View {
+    func fluidToolbarIcon(foreground: Color? = nil) -> some View {
         self.modifier(FluidToolbarIconStyle(foreground: foreground))
             .font(.system(size: 17, weight: .medium))
             .imageScale(.medium)
             .frame(width: 22, height: 22)
-            .traceToolbarAppearance(file: file, line: line)
     }
 
     func fluidPageContent(width: FluidPageLayout.Width = .standard, alignment: Alignment = .leading) -> some View {

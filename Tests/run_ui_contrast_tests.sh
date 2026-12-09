@@ -651,7 +651,10 @@ if paired:
     first = page_layout.index('    private func pairedActions(')
     page_method = page_layout[first:page_layout.index('\n    }', first) + len('\n    }')]
     first = page_layout.index('        let pageTheme = self.theme')
-    page_capture = page_layout[first:page_layout.index('\n        #if os(macOS)', first)] + '\n'
+    # The capture ends where the page action toolbar begins; historical revisions still trace first.
+    page_capture_end = ('\n        #if os(macOS)' if 'ToolbarAppearanceTrace.emit(' in page_layout
+                        else '\n        return content.toolbar {')
+    page_capture = page_layout[first:page_layout.index(page_capture_end, first)] + '\n'
     assert '.buttonStyle(FluidOutlinedButtonStyle())' in page_method
     assert '.environment(\\.theme, theme)' in page_method
     assert '.sharedBackgroundVisibility(.hidden)' in page_layout
@@ -823,7 +826,6 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/ProductionParticipantSheet.swift" \
     "$task_test_dir/ProductionNativeInputPresentations.swift" \
     "$task_test_dir/ToolbarPageLayout.swift" \
-    Sources/Fluid/Theme/Components/ToolbarAppearanceTrace.swift \
     Sources/Fluid/Theme/Components/WindowSizingComponents.swift "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift -o "$task_test_dir/tests"
 # Keep the existing full-suite executable and its bundle context unchanged.
 # The focused caption pass uses the same binary with real compiled resources.
