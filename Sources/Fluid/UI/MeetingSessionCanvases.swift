@@ -619,7 +619,7 @@ struct MeetingResultCanvas: View {
                 }
 
                 if self.visibleDocumentSection == .summary {
-                    MeetingSummaryView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
                 } else {
                     if let warning = self.session.microphoneEchoWarning {
