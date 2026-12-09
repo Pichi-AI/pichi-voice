@@ -26,7 +26,7 @@ def main() -> None:
         layout = declaration(ui, "enum MeetingPromptLayout")
         (work / "Controller.swift").write_text("import AppKit\nimport Combine\nimport SwiftUI\n" + layout + "\n@MainActor\n" + controller)
         services = (ROOT / "Sources/Fluid/Services/AppServices.swift").read_text()
-        callback = declaration(services, "detector.onAutomaticTargetChanged =")
+        callback = declaration(services, "detector.onAutomaticTargetChanged =") + "\n" + declaration(services, "detector.onRearmed =")
         gate = declaration(services, "static func recordingSessionID(") + "\n" + declaration(services, "static func meetingEndWatchApplication(") + "\n" + declaration(services, "static func synchronizeMeetingEndWatch(")
         can_stop = declaration(services, "private func canStopMeetingAfterEndConfirmation(").replace("private func", "func", 1)
         stop = declaration(services, "private func stopMeetingAfterEndConfirmation(").replace("private func", "func", 1)

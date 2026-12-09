@@ -77,6 +77,8 @@ final class MeetingAutoDetector {
     var onHealthChanged: ((Health) -> Void)?
     /// Independent of prompt presentation/consumption; selecting a source never starts capture.
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
+    /// After a re-arm. The disarm dropped the end watch of a recording that may still be running.
+    var onRearmed: (() -> Void)?
     /// The login session's state, read before a re-arm. Replaced by tests.
     var sessionInfo: () -> [String: Any] = { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
     private(set) var automaticTarget: ResolvedTarget?
@@ -1301,6 +1303,7 @@ final class MeetingAutoDetector {
         if let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] {
             self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
         }
+        self.onRearmed?()
     }
 
     /// CGSession keys: the screen is not locked and this session owns the console. The unlock
