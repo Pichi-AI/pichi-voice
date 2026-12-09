@@ -166,6 +166,7 @@ Sources/Fluid/Services/Meeting/Platform/MeetingMemoryAudioArchive.swift
 Sources/Fluid/Services/ParakeetRealtimeProvider.swift
 Sources/Fluid/Services/ParakeetSpeechModelBackend.swift
 Sources/Fluid/Services/ParakeetSpeechModelCatalog.swift
+Sources/Fluid/Services/ParakeetSpeechModelCatalog+Pichi.swift
 Sources/Fluid/Services/ParakeetVocabularyStore.swift
 Sources/Fluid/Services/GigaAMDictionaryAcoustics.swift
 Sources/Fluid/Services/GigaAMDictionaryLexicalEvidence.swift
