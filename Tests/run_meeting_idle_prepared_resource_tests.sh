@@ -29,6 +29,7 @@ xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/ASRActivityLease.swift \
     Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift \
+    Sources/Fluid/Services/Meeting/MeetingIdlePreparedResource.swift \
     "$task_test_dir/ActualIdleSpeechRetirement.swift" \
     Tests/MeetingIdlePreparedResourceTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests"
