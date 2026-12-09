@@ -256,8 +256,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             let manager = FileManager.default
             try manager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
             try Self.validateOwnedDirectory(destinationRoot)
-            let stage = destinationRoot.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
-            try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+            PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
+            let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
             relay.report(.preparingDownload)
             let totalBytes = descriptor.artifacts.compactMap(\.byteCount).reduce(0, +)
@@ -312,23 +312,16 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         }
     }
 
+    /// Own stage folders, including backups named by builds before atomic publication.
+    private static let stagePrefixes = [".download-", ".import-", ".backup-"]
+
     /// Shared publication for downloads and local imports. The verified complete folder
-    /// replaces only its catalog ID after cancellation checks and rolls back on failure.
+    /// replaces only its catalog ID after cancellation checks, in one atomic rename.
     private static func publish(_ stage: URL, descriptor: GigaAMModelDescriptor, destinationRoot: URL) throws -> URL {
         try Self.validateOwnedDirectory(destinationRoot)
-        let manager = FileManager.default
         let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
         try Self.validateOwnedDirectory(target)
-        let backup = destinationRoot.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
-        let replacing = manager.fileExists(atPath: target.path)
-        if replacing { try manager.moveItem(at: target, to: backup) }
-        do {
-            try manager.moveItem(at: stage, to: target)
-        } catch {
-            if replacing { try? manager.moveItem(at: backup, to: target) }
-            throw error
-        }
-        if replacing { try? manager.removeItem(at: backup) }
+        try PichiStagedModelDirectory.publish(stage, to: target)
         return target
     }
 
@@ -350,8 +343,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
             try Self.validateOwnedDirectory(target)
             if target.standardizedFileURL.path != source.standardizedFileURL.path {
-                let stage = destinationRoot.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
-                try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+                PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
+                let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".import-")
                 defer { try? manager.removeItem(at: stage) }
                 for name in descriptor.artifacts.map(\.path) {
                     try Task.checkCancellation()

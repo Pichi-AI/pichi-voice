@@ -146,6 +146,25 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.descriptor.id])
     }
 
+    func testDownloadReplacesIncompleteFolderInPlaceAndRemovesOnlyStaleOwnStages() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let outside = fixture.directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let target = fixture.directory.appendingPathComponent(fixture.descriptor.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("incomplete".utf8).write(to: target.appendingPathComponent("leftover.bin"))
+        let leftovers = try StagedLeftovers(in: fixture.directory, prefixes: [".download-", ".import-", ".backup-"], outside: outside)
+        let installed = try await fixture.store().ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.appendingPathComponent("leftover.bin").path),
+                       "The incomplete folder is replaced, not merged")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)),
+                       Set([fixture.descriptor.id] + leftovers.kept), "No stage or backup of this install, and no stale stage, remains")
+        leftovers.assertOutsideUntouched()
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

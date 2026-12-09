@@ -90,8 +90,8 @@ nonisolated struct S1MiniModelStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         try self.validateOwnedDirectory()
-        let stage = self.directoryURL.appendingPathComponent(".install-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        PichiStagedModelDirectory.removeStale(in: self.directoryURL, prefixes: [".install-", ".replaced-"])
+        let stage = try PichiStagedModelDirectory.create(in: self.directoryURL, prefix: ".install-")
         defer { try? fm.removeItem(at: stage) }
 
         // An AsyncStream owns progress delivery. Drain its single consumer before returning,
@@ -172,16 +172,7 @@ nonisolated struct S1MiniModelStore: Sendable {
         let fm = FileManager.default
         let target = self.modelURL.deletingLastPathComponent()
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let backup = self.directoryURL.appendingPathComponent(".replaced-\(UUID().uuidString)", isDirectory: true)
-        let replacesExisting = fm.fileExists(atPath: target.path)
-        if replacesExisting { try fm.moveItem(at: target, to: backup) }
-        do {
-            try fm.moveItem(at: stage, to: target)
-            if replacesExisting { try? fm.removeItem(at: backup) }
-        } catch {
-            if replacesExisting { try? fm.moveItem(at: backup, to: target) }
-            throw error
-        }
+        try PichiStagedModelDirectory.publish(stage, to: target)
     }
 
     private static func downloadArtifact(

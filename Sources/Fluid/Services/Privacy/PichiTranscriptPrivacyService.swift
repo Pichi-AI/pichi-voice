@@ -48,8 +48,8 @@ actor PichiTranscriptPrivacyModelStore {
             }
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             try Self.validateOwned(root)
-            let stage = root.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
-            try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+            PichiStagedModelDirectory.removeStale(in: root, prefixes: [".download-", ".backup-"])
+            let stage = try PichiStagedModelDirectory.create(in: root, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
             var completed: Int64 = 0
             for artifact in descriptor.artifacts {
@@ -71,15 +71,7 @@ actor PichiTranscriptPrivacyModelStore {
             try descriptor.verify(in: stage)
             try Task.checkCancellation()
             try Self.validateOwned(destination)
-            let backup = root.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
-            let replaced = manager.fileExists(atPath: destination.path)
-            if replaced { try manager.moveItem(at: destination, to: backup) }
-            do { try manager.moveItem(at: stage, to: destination) }
-            catch {
-                if replaced { try? manager.moveItem(at: backup, to: destination) }
-                throw error
-            }
-            if replaced { try? manager.removeItem(at: backup) }
+            try PichiStagedModelDirectory.publish(stage, to: destination)
             progress(1)
             return destination
         }

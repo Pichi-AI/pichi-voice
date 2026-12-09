@@ -73,6 +73,25 @@ final nonisolated class S1MiniProviderTests: XCTestCase {
         XCTAssertFalse(rootContents.contains { $0.hasPrefix(".install-") || $0.hasPrefix(".replaced-") })
     }
 
+    func testInstallReplacesIncompleteFolderInPlaceAndRemovesOnlyStaleOwnStages() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let outside = try PichiStagedModelDirectoryTests.temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let store = fixture.store()
+        let versionFolder = store.modelURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: versionFolder, withIntermediateDirectories: true)
+        try Data("truncated".utf8).write(to: store.modelURL)
+        let leftovers = try StagedLeftovers(in: fixture.directory, prefixes: [".install-", ".replaced-"], outside: outside)
+        XCTAssertFalse(store.isInstalled())
+        _ = try await store.prepare(progressHandler: nil)
+        XCTAssertTrue(store.isInstalled())
+        XCTAssertEqual(try Data(contentsOf: store.modelURL), fixture.bytes)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)),
+                       Set([fixture.model.id] + leftovers.kept), "No stage or backup of this install, and no stale stage, remains")
+        leftovers.assertOutsideUntouched()
+    }
+
     func testCorruptDownloadedFileNeverBecomesInstalled() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix="pichi-gigaam-artifact-ownership-") as t
             *isolation, "-module-cache-path", str(temporary / "ModuleCache"), "-I", str(temporary),
             "-L", str(temporary), "-lPichiGigaAM", "-Xlinker", "-rpath", "-Xlinker", str(temporary),
             str(provider), str(progress_source),
+            str(repo / "Sources/Fluid/Services/PichiStagedModelDirectory.swift"),
             str(repo / "Sources/Fluid/Services/DictionaryAudioInspection.swift"),
             str(repo / "Sources/Fluid/Services/DictionaryLearningEvidence.swift"),
             # DictionaryLearningEvidence validates correction ranges through the 101 replacement plan.

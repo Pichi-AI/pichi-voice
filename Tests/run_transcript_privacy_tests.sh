@@ -26,6 +26,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     -Xlinker -rpath -Xlinker "$task_frameworks" \
     Sources/Fluid/Services/Privacy/TranscriptTextRedacting.swift \
     Sources/Fluid/Services/Privacy/PichiTranscriptPrivacyService.swift \
+    Sources/Fluid/Services/PichiStagedModelDirectory.swift \
     "$task_test_dir/ProgressiveFileDownloader.swift" \
     Tests/TranscriptPrivacyResourceTests.swift \
     -o "$task_test_dir/privacy-resource-tests"
