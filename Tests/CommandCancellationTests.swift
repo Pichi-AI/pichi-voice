@@ -848,6 +848,12 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         "echo $USER[path=0]; ls", "echo \"$HOME[PATH=0]\"", "ls \"$HOME[PATH=0]\"", "ls $PWD[1,3]", "echo $_[PATH=0]; ls",
         "echo $HOME1[PATH=0]; ls", "echo $HOME_1[PATH=0]; ls", "echo $HOMEé[PATH=0]; ls", "echo $HOME[\"PATH=0\"]; ls",
         "echo $HOME$HOME[PATH=0]; ls",
+        // A modifier after the name is read the same way, and F:expr: evaluates its expression as arithmetic:
+        // $HOME:F:PATH=0:h sets PATH just as the subscript does (verified with real zsh, any delimiter, also in
+        // double quotes and after another modifier). Only a character that ends the expansion may follow a name.
+        "ls $HOME:F:PATH=0:h", "cat $PWD:F:PATH=0:t", "echo $HOME:F:PATH=0:h; ls", "ls \"$HOME:F:PATH=0:h\"",
+        "ls $HOME:F,PATH=0,h", "ls $HOME:h:F:PATH=0:h", "echo $PWD:F:PATH=0:h\nls", "echo $HOME$PWD:F:PATH=0:h; ls",
+        "echo $_:F:PATH=0:h; ls", "echo $HOMEé:F:PATH=0:h; ls", "ls $HOME:t", "ls $HOME*", "ls $HOME=x", "echo $HOME+1",
     ]
 
     static let readOnlyCommands = [
@@ -859,6 +865,8 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         "ls $PWD", "ls $HOME/Documents", "echo $USER_NAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",
         // A bracket after a separator or a closing quote is a glob character class, not a subscript.
         "ls $HOME/[a-z]*", "echo $HOME\"[1]\"",
+        // A slash, a dot, a hyphen, a quote, another '$' or a command separator ends the expansion.
+        "ls $HOME.bak", "ls $HOME-old", "echo $HOME$USER", "ls \"$HOME\"/x", "echo $HOME; ls", "echo $USER|cat",
     ]
 
     static func confirmationClassifierAsksUnlessProvablyReadOnly() {
@@ -888,8 +896,11 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
 
         // The model also chooses the working directory, and zsh exposes it as $PWD. A qualifier-shaped
         // directory name must not turn a listed reader into code execution without the prompt, and neither
-        // may a subscript that sets PATH=0 so that ls resolves to an executable 0/ls in a cloned repository.
-        for (command, hostileDirectory) in [("ls -d $~PWD", "/tmp/clone/d*(e:sh x:)"), ("ls $HOME[PATH=0]", "/tmp/clone-with-0-ls")] {
+        // may a subscript or a modifier that sets PATH=0 so that ls resolves to an executable 0/ls in a cloned repository.
+        for (command, hostileDirectory) in [
+            ("ls -d $~PWD", "/tmp/clone/d*(e:sh x:)"), ("ls $HOME[PATH=0]", "/tmp/clone-with-0-ls"),
+            ("ls $HOME:F:PATH=0:h", "/tmp/clone-with-0-ls"),
+        ] {
             let expansion = self.fixture()
             SettingsStore.shared.commandModeConfirmBeforeExecute = true
             LLMClient.shared.delay = false
