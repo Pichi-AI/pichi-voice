@@ -86,6 +86,8 @@ final nonisolated class FileLogger: @unchecked Sendable {
     private var backupLogURL: URL
     private let maxLogFileSize: UInt64 = 1 * 1024 * 1024 // 1 MB limit per log file
     private let maxLogFileAge: TimeInterval = 72 * 60 * 60 // Rotate every 72 hours
+    private static let filePermissions = 0o600
+    private static let directoryPermissions = 0o700
     private static var crashFileDescriptor: Int32 = -1
     private static var crashHandlersInstalled = false
     private static let sigAbrtLine = Array("[CRASH] Fatal signal SIGABRT\n".utf8)
@@ -119,6 +121,7 @@ final nonisolated class FileLogger: @unchecked Sendable {
         self.queue.sync {
             guard self.acceptsWrites else { return }
             self.createLogDirectoryIfNeeded()
+            self.restrictLogPermissions()
             self.rotateIfNeeded(force: false)
             self.prepareCrashLogging()
             self.appendRunMetadata()
@@ -186,6 +189,7 @@ final nonisolated class FileLogger: @unchecked Sendable {
                 self.acceptsWrites = profile.isReadable
                 if profile.isReadable {
                     self.createLogDirectoryIfNeeded()
+                    self.restrictLogPermissions()
                     self.rotateIfNeeded(force: false)
                     self.prepareCrashLogging()
                     self.appendRunMetadata()
@@ -200,7 +204,11 @@ final nonisolated class FileLogger: @unchecked Sendable {
     private func createLogDirectoryIfNeeded() {
         guard !self.fileManager.fileExists(atPath: self.logDirectory.path) else { return }
         do {
-            try self.fileManager.createDirectory(at: self.logDirectory, withIntermediateDirectories: true)
+            try self.fileManager.createDirectory(
+                at: self.logDirectory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: Self.directoryPermissions]
+            )
         } catch {
             // If the directory cannot be created, fall back to /tmp
         }
@@ -211,7 +219,7 @@ final nonisolated class FileLogger: @unchecked Sendable {
         self.rotateIfNeeded(force: false)
         let data = (line + "\n").data(using: .utf8) ?? Data()
         if !self.fileManager.fileExists(atPath: self.logFileURL.path) {
-            self.fileManager.createFile(atPath: self.logFileURL.path, contents: data)
+            self.fileManager.createFile(atPath: self.logFileURL.path, contents: data, attributes: [.posixPermissions: Self.filePermissions])
             self.prepareCrashLogging()
             return
         }
@@ -272,8 +280,22 @@ final nonisolated class FileLogger: @unchecked Sendable {
         try? self.fileManager.moveItem(at: self.logFileURL, to: self.backupLogURL)
         let revision = RuntimeBuildProvenance.sanitizedSourceRevision(Bundle.main.object(forInfoDictionaryKey: "AppSourceRevision"))
         let header = "[ROTATION] \(Self.versionFields) SourceRevision=\(revision)\n"
-        self.fileManager.createFile(atPath: self.logFileURL.path, contents: Data(header.utf8), attributes: [.posixPermissions: 0o600])
+        self.fileManager.createFile(atPath: self.logFileURL.path, contents: Data(header.utf8), attributes: [.posixPermissions: Self.filePermissions])
+        // The move keeps the mode of the file it moved, which an older build may have created 0644.
+        self.restrictLogPermissions()
         self.prepareCrashLogging()
+    }
+
+    /// The log is private to the user on every path: creation, rotation and files an older build left behind.
+    private func restrictLogPermissions() {
+        let entries: [(URL, Int)] = [
+            (self.logDirectory, Self.directoryPermissions),
+            (self.logFileURL, Self.filePermissions),
+            (self.backupLogURL, Self.filePermissions),
+        ]
+        for (url, permissions) in entries where self.fileManager.fileExists(atPath: url.path) {
+            try? self.fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+        }
     }
 
     private func prepareCrashLogging() {
