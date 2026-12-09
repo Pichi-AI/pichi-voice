@@ -667,6 +667,22 @@ nonisolated enum MeetingCaptureOwnershipGate {
         return .commit
     }
 
+    enum RouteReplacementFailure: Equatable {
+        /// A non-transient error, or a producer that may still run: the recording ends.
+        case terminal
+        /// Stop, or a rebuild that already owns the stopped stream, needs nothing from the handoff.
+        case alreadyOwned
+        /// The handoff claims rebuild ownership of the stopped stream and reports the source lost.
+        case claimRebuild
+    }
+
+    /// A route handoff whose replacement failed after the old producer was stopped and drained.
+    static func routeReplacementFailure(mayRebuild: Bool, stopping: Bool, rebuilding: Bool) -> RouteReplacementFailure {
+        guard mayRebuild else { return .terminal }
+        guard !stopping, !rebuilding else { return .alreadyOwned }
+        return .claimRebuild
+    }
+
     // Direct AEC3 may only be committed onto the exact producer generation it was reserved for,
     // while that producer is running and no rebuild owns it.
     // Keep the existing capture/processing contract explicit during integration.
@@ -2011,14 +2027,18 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     /// every attempt, instead of ending the recording. Returns false only for a terminal failure.
     private func recoverRouteReplacementFailure(_ error: Error) -> Bool {
         let claim = self.stateLock.withLock { () -> (handled: Bool, stream: SCStream?, owner: UInt64?) in
-            guard MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
-                error, retiredStreamStopped: self.currentStreamStopped
-            ) else { return (false, nil, nil) }
-            // Stop, or a rebuild that already owns the stopped stream, needs nothing from this task.
-            guard !self.stopping, !self.rebuilding else { return (true, nil, nil) }
-            let owner = self.beginRebuildLocked()
-            self.rebuildGroup.enter()
-            return (true, self.stream, owner)
+            switch MeetingCaptureOwnershipGate.routeReplacementFailure(
+                mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                    error, retiredStreamStopped: self.currentStreamStopped),
+                stopping: self.stopping, rebuilding: self.rebuilding
+            ) {
+            case .terminal: return (false, nil, nil)
+            case .alreadyOwned: return (true, nil, nil)
+            case .claimRebuild:
+                let owner = self.beginRebuildLocked()
+                self.rebuildGroup.enter()
+                return (true, self.stream, owner)
+            }
         }
         guard let stream = claim.stream, let owner = claim.owner else { return claim.handled }
         self.invalidateAECForStreamRebuild()
@@ -2197,7 +2217,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                                 _ = self.endRebuildLocked(owner)
                                 return .commit
                             }
-                            if publication == .commit, inputChanged {
+                            // A failed route handoff already wrote its candidate's era at the splice
+                            // and no PCM followed it, so the committed input replaces that identity.
+                            if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
                                 _ = self.microphoneTranscriptGate.invalidate()
                                 // Publication and this sequenced command share the callback queue.
                                 // Only the committed input gets an era, before any of its PCM writes.

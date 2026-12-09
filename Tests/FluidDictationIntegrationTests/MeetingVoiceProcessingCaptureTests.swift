@@ -1270,6 +1270,53 @@ final class MeetingScreenCaptureRecoveryTests: XCTestCase {
         }
     }
 
+    func testRouteHandoffFailureClaimsTheRebuildOnlyWhenNothingElseOwnsTheStream() {
+        let retryable = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStartMicrophoneCapture.rawValue)
+        let permanent = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+        func disposition(_ error: Error, stopped: Bool = true, stopping: Bool = false, rebuilding: Bool = false)
+            -> MeetingCaptureOwnershipGate.RouteReplacementFailure {
+            MeetingCaptureOwnershipGate.routeReplacementFailure(
+                mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: stopped),
+                stopping: stopping, rebuilding: rebuilding)
+        }
+        // The new default microphone fails to start transiently: source lost, then the rebuild flight.
+        XCTAssertEqual(disposition(retryable), .claimRebuild)
+        // A non-transient error, or an old producer that may still run, still ends the recording.
+        XCTAssertEqual(disposition(permanent), .terminal)
+        XCTAssertEqual(disposition(permanent, stopping: true, rebuilding: true), .terminal)
+        XCTAssertEqual(disposition(retryable, stopped: false), .terminal)
+        // Stop during the handoff, or a rebuild that already owns the stopped stream, joins that owner:
+        // a second claim would enter the rebuild group twice.
+        XCTAssertEqual(disposition(retryable, stopping: true), .alreadyOwned)
+        XCTAssertEqual(disposition(retryable, rebuilding: true), .alreadyOwned)
+        XCTAssertEqual(disposition(retryable, stopping: true, rebuilding: true), .alreadyOwned)
+    }
+
+    func testRebuildAfterAFailedHandoffReplacesTheCandidateEraWithTheCommittedInput() throws {
+        // The handoff wrote the headset era at its splice, then the headset dropped out and the
+        // rebuild committed the built-in microphone. No PCM followed the candidate era, so the
+        // committed input replaces its identity at the same edge instead of inheriting it.
+        var track = MeetingAudioTrack(
+            id: UUID(), kind: .microphone, sourceIdentifier: "built-in", sourceDisplayName: "Built-in",
+            format: nil,
+            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+            health: .waiting, chunks: []
+        )
+        track.captureEras = [
+            MeetingCaptureEra(method: .screenCaptureKit, deviceUID: "built-in", deviceName: "Built-in",
+                              roleAtElection: .unknown, echoProtection: .unprotected, startSeconds: 0),
+            MeetingCaptureEra(method: .screenCaptureKit, deviceUID: "headset", deviceName: "Headset",
+                              roleAtElection: .unknown, echoProtection: .unprotected, startSeconds: 12),
+        ]
+        let builtIn = MeetingMicrophoneIdentity(
+            captureDeviceID: "built-in", coreAudioUID: "built-in", displayName: "Built-in", role: .shared
+        )
+        MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(to: &track, microphone: builtIn, startSeconds: nil)
+        let eras = try XCTUnwrap(track.captureEras)
+        XCTAssertEqual(eras.map(\.deviceUID), ["built-in", "built-in"])
+        XCTAssertEqual(eras.last?.startSeconds, 12, "Audio after the failed handoff belongs to the committed input")
+    }
+
     func testRecoveryContinuesAfterFourthAttemptWithBoundedBackoffAndState() {
         var backoff = MeetingCaptureRecoveryBackoff()
         XCTAssertEqual((0..<6).map { _ in backoff.nextDelayNanoseconds() }, [500_000_000, 1_000_000_000, 2_000_000_000, 4_000_000_000, 5_000_000_000, 5_000_000_000])
