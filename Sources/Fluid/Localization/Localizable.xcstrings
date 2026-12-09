@@ -71574,6 +71574,23 @@
         }
       }
     },
+    "The server couldn’t accept this message. Check its length. Your draft is still here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server couldn’t accept this message. Check its length. Your draft is still here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер не принял сообщение. Проверьте его длину. Ваш черновик сохранён."
+          }
+        }
+      }
+    },
     "Feedback is temporarily unavailable. Please try again later. Your draft is still here.": {
       "extractionState": "manual",
       "localizations": {
