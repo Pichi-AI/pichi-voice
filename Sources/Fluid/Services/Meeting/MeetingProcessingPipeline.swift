@@ -1617,8 +1617,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         }
         // Only explicitly retained audio has a durable inference input. Load and authenticate
         // its frozen pin off-main before consulting mutable settings or acquiring model scopes.
+        let availableDictionary = self.dictionaryEntriesProvider()
         let pinTask = Task.detached(priority: .utility) {
-            try MeetingRetainedProcessingCheckpoint(sessionDirectory: sessionDirectory).read(session: session)?.pin
+            try MeetingRetainedProcessingCheckpoint(sessionDirectory: sessionDirectory)
+                .read(session: session, availableDictionary: availableDictionary)?.pin
         }
         let retainedPin = try await withTaskCancellationHandler { try await pinTask.value } onCancel: { pinTask.cancel() }
         try Task.checkCancellation()
@@ -1626,9 +1628,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             || retainedPin.configuration.recordingTimePolicy != session.timebase.recordingTimePolicy {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
-        // A resumed pin owns its original rules. The checkpoint reader rejects a digest
-        // whose ephemeral rules are unavailable; current settings never repair that pin.
-        let dictionaryEntries = retainedPin?.configuration.customDictionaryEntries ?? self.dictionaryEntriesProvider()
+        // The reader recovers a pin's ephemeral rules only when their digest matches.
+        let dictionaryEntries = retainedPin?.configuration.customDictionaryEntries ?? availableDictionary
 
         // The selection is read exactly once, here, and every later decision in this attempt uses
         // the local copy. Re-reading the preference after an await could split one attempt across

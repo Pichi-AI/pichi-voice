@@ -275,6 +275,64 @@ final class MeetingParakeetNemotronBackendTests: XCTestCase {
         XCTAssertGreaterThan(bundle.evidence.units.last?.analysisStart ?? 0, seconds - 30)
     }
 
+    func testRetainedBackendPreservesSpeakerAndWordBoundariesOnDenseClockSpans() async throws {
+        var chunk = self.makePCMChunk(sequence: 0, start: 100, end: 116)
+        let clockSpans = (0..<1_024).map { index -> MeetingAudioClockSpan in
+            let start = MeetingMediaTime(value: Int64(6_400 + index), timescale: 64)
+            let end = MeetingMediaTime(value: Int64(6_401 + index), timescale: 64)
+            let frame = Double(index * 250)
+            return .init(frameStart: frame, frameEnd: frame + 250, hostStart: start, hostEnd: end)
+        }
+        chunk.clockMapping = .init(frameCount: 256_000, spans: clockSpans)
+        let track = self.makeMicTrack(chunks: [chunk], eraStart: 100)
+        var session = self.makeSession(mode: .inRoom, tracks: [track])
+        session.timebase.recordingTimePolicy = .hostMonotonicV1
+        session.transcriptTimeDomain = .meetingRelative
+        session.transcriptPresentationOrigin = chunk.presentationStart
+        let configuration = MeetingFinalProcessingConfiguration(languageCode: "en", recordingTimePolicy: .hostMonotonicV1)
+        let runtime = FakeRuntime()
+        let materializer = FakeMaterializer()
+        let backend = self.makeBackend(runtime: runtime, materializer: materializer)
+        let plan = try backend.plan(self.makeRequest(session: session,
+            directory: self.makeTempSessionDirectory(), configuration: configuration))
+        let manifest = try self.makeManifest(plan: plan, observations: [
+            .init(trackID: track.id, chunkID: chunk.id): self.makeObserved(chunk, duration: 16)
+        ])
+        let epoch = try XCTUnwrap(manifest.track(track.id)?.epochs.first)
+        XCTAssertEqual(epoch.spanIDs.count, 1_024)
+
+        var frames = [Int](repeating: 250, count: 1_024)
+        frames[511] = 200
+        frames[512] = 300
+        materializer.customSpanSampleCounts[epoch.id] = frames
+        let boundary = 127_950.0 / 16_000
+        let left = boundary - 0.01
+        let right = boundary + 0.01
+        runtime.diarizerFactory.segmentsByEpoch[epoch.id] = [.init(slotIndex: 0, start: left, end: right)]
+        runtime.asrSession.responses = [.init(text: "left right", words: [
+            .init(text: "left", start: left, end: boundary),
+            .init(text: "right", start: boundary, end: right)
+        ])]
+
+        let outcome = try await backend.execute(plan: plan, manifest: manifest, progress: { _ in })
+        guard case let .canonicalEvidence(bundle) = outcome else { return XCTFail("Expected canonical evidence") }
+        let leftWord = try XCTUnwrap(bundle.evidence.units.first)
+        let rightWord = try XCTUnwrap(bundle.evidence.units.last)
+        XCTAssertEqual(bundle.evidence.units.map(\.text), ["left", "right"])
+        XCTAssertEqual(leftWord.analysisEnd, 8, accuracy: 1e-8)
+        XCTAssertEqual(rightWord.analysisStart, 8, accuracy: 1e-8)
+        XCTAssertEqual(leftWord.analysisSpanIDs, [epoch.spanIDs[511]])
+        XCTAssertEqual(rightWord.analysisSpanIDs, [epoch.spanIDs[512]])
+        let activity = try XCTUnwrap(bundle.evidence.speakerActivity.first)
+        XCTAssertEqual(activity.start, leftWord.analysisStart, accuracy: 1e-8)
+        XCTAssertEqual(activity.end, rightWord.analysisEnd, accuracy: 1e-8)
+        let assembled = try MeetingTranscriptAssembler().assemble(.init(plan: plan, manifest: manifest,
+            evidence: bundle.evidence, coverageReceipts: bundle.coverageReceipts, echoVerdicts: [:]))
+        XCTAssertEqual(assembled.segments.map(\.text), ["left", "right"])
+        XCTAssertTrue(assembled.isComplete)
+
+    }
+
     func testOverlappingASRContextKeepsOneBoundaryWordWithNativeTimes() async throws {
         let chunk = self.makePCMChunk(sequence: 0, start: 100, end: 145)
         let track = self.makeMicTrack(chunks: [chunk], eraStart: 100)
