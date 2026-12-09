@@ -3326,13 +3326,17 @@ final class MeetingSessionCoordinator: ObservableObject {
                         )
                 ))
             }
-            if !result.isComplete, result.coverageGaps.isEmpty {
+            // Input dropped before the writer is missing from the saved audio as well, so no
+            // later pass or retry can cover it, and the receipt must not promise that.
+            if !result.isComplete || lostCaptureInput, result.coverageGaps.isEmpty {
                 session.events.append(MeetingSessionEvent(
                     id: UUID(),
                     occurredAt: Date(),
                     kind: .transcriptCoverageIncomplete,
                     trackID: nil,
-                    detail: liveCoverageIncomplete
+                    detail: lostCaptureInput
+                        ? "Some captured audio was lost before it reached the saved recording."
+                        : liveCoverageIncomplete
                         ? AppLocalization.text("Transcription can be retried from the saved audio.")
                         : "Some recognized text could not be safely placed on the meeting timeline."
                 ))

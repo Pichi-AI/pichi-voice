@@ -64,6 +64,10 @@ tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:'
 prepare = declaration(tee, '    static func prepare(')
 assert tee.count('    @MainActor\n' + prepare) == 1, 'prepare keeps its own main-actor attribute'
 tee = tee.replace('    @MainActor\n' + prepare, '')
+# The call-mode runtime reports VPIO tap and AVCapture component timing loss through one method.
+call_runtime = declaration(engine, 'private final nonisolated class VoiceProcessingMeetingRuntime:')
+call_loss = declaration(call_runtime, 'private func reportMicrophoneTimingLoss(')
+probe = probe.replace('// PRODUCTION_CALL_TIMING_LOSS', call_loss)
 root.joinpath('MacCaptureTee.swift').write_text(probe.replace('// PRODUCTION_CALLBACKS', callbacks) + '\n' + tee)
 ios = pathlib.Path('Sources/Fluid/Services/Meeting/Platform/IOSMeetingCaptureEngine.swift').read_text()
 stop_probe = pathlib.Path('Tests/Support/MeetingCaptureStopProbe.swift').read_text()

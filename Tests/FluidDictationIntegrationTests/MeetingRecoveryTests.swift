@@ -4561,6 +4561,89 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
+    /// A microphone packet the recording clock cannot place is dropped before the writer, so the saved
+    /// audio lacks it as well. The writer counts that input as dropped. Whichever pass produces the
+    /// stored transcript (the batch pass, the saved-audio pass after a shed or a deferral, the live
+    /// attempt, or a later retry), the transcript stays incomplete with one receipt that does not
+    /// promise recovery from the saved audio.
+    func testCaptureTimingLossKeepsEverySavedTranscriptIncomplete() async throws {
+        enum Scenario: CaseIterable { case afterRecording, shedThenLoss, lossThenShed, streamingLiveAttempt, deferral }
+        let lossDetail = AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")
+        let lostInputDetail = "Some captured audio was lost before it reached the saved recording."
+        func coverageReceipts(_ session: MeetingSession?) -> [MeetingSessionEvent] {
+            session?.events.filter { $0.kind == .transcriptCoverageIncomplete } ?? []
+        }
+        for scenario in Scenario.allCases {
+            let suite = "CaptureTimingLoss.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = MeetingSessionStore(rootDirectory: directory)
+            let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+            let track = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+            let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+                audioArbiter: StubArbiter(), settings: settings, registeredModelsExistOnDisk: { _ in true })
+            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+            var configuration = self.makeConfiguration()
+            configuration.audioStorageMode = .retainedFiles
+            configuration.speakerProcessingMode = scenario == .afterRecording ? nil : .streaming
+            configuration.languageCode = "en"
+            let session = try await coordinator.startRecording(configuration: configuration)
+            let segment = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
+                end: .init(value: 1, timescale: 1), sourceTrackID: track.id, speakerID: nil,
+                text: "Live text", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            if scenario != .afterRecording { try await processing.checkpoint(.init(segments: [segment])) }
+            // What the capture runtime reports for one loss episode: the live receipt and the
+            // writer's dropped-input count.
+            var lost = track.health
+            lost.status = .healthy
+            lost.droppedSampleCount = 1
+            let shed = MeetingCaptureEvent.liveAudioShed(trackID: track.id,
+                detail: AppLocalization.text("Transcription can be retried from the saved audio."))
+            if scenario == .shedThenLoss { capture.emit(shed) }
+            capture.emit(.interrupted(kind: .transcriptCoverageIncomplete, trackID: track.id, detail: lossDetail))
+            capture.emit(.trackHealth(trackID: track.id, health: lost))
+            if scenario == .lossThenShed { capture.emit(shed) }
+            await self.drainCaptureEvents()
+            XCTAssertEqual(coordinator.state, .recording(session.id), "\(scenario): the recording continues")
+            XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false, "\(scenario)")
+            var finalized = track
+            finalized.health = lost
+            finalized.chunks = [self.makeFinalizedChunk()]
+            var withAudio = session
+            withAudio.audioTracks = [finalized]
+            try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
+            capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
+                transcriptionDeferred: scenario == .deferral, liveCoverageIncomplete: true,
+                liveAudioShed: scenario == .shedThenLoss || scenario == .lossThenShed)
+            let result = try await coordinator.stopAndTranscribe()
+            let readBack = try await store.load(id: session.id)
+            XCTAssertEqual(result.state, .completed, "\(scenario)")
+            XCTAssertEqual(processing.processCount, 1, "\(scenario): Stop processes the session exactly once")
+            XCTAssertEqual(processing.cancelCount, [.afterRecording, .streamingLiveAttempt].contains(scenario) ? 0 : 1,
+                           "\(scenario): a shed or a deferral joins the live attempt and takes the saved-audio pass")
+            XCTAssertEqual(result.transcriptIsComplete, false, "\(scenario): the saved audio cannot cover the lost packets")
+            XCTAssertTrue(result.hasIncompleteTranscriptCoverage, "\(scenario)")
+            XCTAssertEqual(coverageReceipts(result).map(\.detail), [lostInputDetail], "\(scenario)")
+            XCTAssertEqual(readBack?.transcriptIsComplete, false, "\(scenario)")
+            XCTAssertEqual(coverageReceipts(readBack).map(\.detail), [lostInputDetail], "\(scenario)")
+            XCTAssertEqual(readBack?.audioTracks.first?.health.droppedSampleCount, 1, "\(scenario)")
+
+            let retried = try await coordinator.retryProcessing(sessionID: session.id)
+            let retriedReadBack = try await store.load(id: session.id)
+            XCTAssertEqual(retried.state, .completed, "\(scenario)")
+            XCTAssertEqual(retried.transcriptIsComplete, false, "\(scenario): a retry from saved audio cannot recover them")
+            XCTAssertEqual(coverageReceipts(retried).map(\.detail), [lostInputDetail], "\(scenario)")
+            XCTAssertEqual(retriedReadBack?.transcriptIsComplete, false, "\(scenario)")
+            XCTAssertEqual(coverageReceipts(retriedReadBack).count, 1, "\(scenario)")
+        }
+    }
+
     /// Deferred speech must not start the live recognizer: it would begin the very model installation or
     /// inference whose failure deferred it. A non-English meeting with an unregistered live route makes a
     /// start visible without loading any engine: the recognizer would replace the deferral availability.

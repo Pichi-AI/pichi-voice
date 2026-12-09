@@ -2521,12 +2521,14 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
 
     /// The source clock drops the unproven packet and starts a new epoch at the next accepted
     /// one. Each loss episode is reported once; only one longer than two seconds defers live
-    /// transcription.
+    /// transcription. The saved recording lacks every dropped packet, so each one is counted
+    /// as dropped input of the track.
     private func dropUntimedPacket(_ sampleBuffer: CMSampleBuffer, retired: (frames: Int, sampleRate: Double)?, error: Error) {
         let step = self.stateLock.withLock { () -> MeetingLiveAudioShedMeter.Step? in
             guard !self.stopping else { return nil }
             return self.timingLoss.shedUntimed(sampleBuffer, retired: retired)
         }
+        if step != nil { self.writer.recordSkippedInput() }
         switch step {
         case .started:
             self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.writer.trackID,
@@ -5305,7 +5307,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
     }
 
     /// A dropped microphone packet is an explicit gap in the recording, not a capture failure.
+    /// The saved audio lacks it too, so the episode counts as dropped input of the track.
     private func reportMicrophoneTimingLoss() {
+        self.microphoneWriter.recordSkippedInput()
         self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.microphoneWriter.trackID,
             detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
     }

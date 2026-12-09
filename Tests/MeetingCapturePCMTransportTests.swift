@@ -268,13 +268,30 @@ struct MeetingCapturePCMTransportTests {
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete] && !tee.hasDeferredLiveTranscription,
             "transient timing loss is reported once and keeps live transcription")
         try require(writer.calls == 0 && events.snapshot.1 == 0, "an unproven packet reaches neither the file nor live text")
+        try require(writer.skipped == 19, "every dropped packet is counted as dropped input of the saved recording")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 19 * 4_800))
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete], "exactly two seconds of loss stay a per-packet loss")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 20 * 4_800))
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 21 * 4_800))
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete, .liveTranscriptionDeferred],
             "more than two seconds without a published packet defer live transcription once, and never stop the recording")
-        print("Desktop source callback: untimed packets are dropped, reported once and escalate only when sustained passed.")
+        try require(writer.skipped == 22, "packets dropped while live transcription is deferred are still lost input")
+        tee.closeForStop()
+        tee.deliver(try nativeSample(frames: 4_800, startFrame: 22 * 4_800))
+        try require(writer.skipped == 22, "a packet after Stop began is not part of the recording")
+        print("Desktop source callback: untimed packets are dropped, counted, reported once and escalate only when sustained passed.")
+    }
+
+    /// The call-mode runtime learns of a VPIO tap or AVCapture component loss once per episode. It
+    /// counts the lost input on the microphone writer and publishes the live receipt.
+    static func testCallTimingLossCountsLostInput() throws {
+        let writer = MeetingMacCaptureWriterProbe(rejectCall: 0)
+        let events = MeetingMacCaptureEventProbe()
+        let runtime = MeetingCallTimingLossProbe(writer: writer, event: { events.record($0) })
+        runtime.report()
+        try require(writer.skipped == 1 && writer.calls == 0, "a reported loss episode is counted on the microphone writer")
+        try require(events.snapshot.0 == [.transcriptCoverageIncomplete], "the live receipt is published with it")
+        print("Call-mode timing loss: the episode counts as lost input and keeps its live receipt passed.")
     }
 
     /// Capture timing loss reuses the shed meter: one report per loss episode, so a loss that a
@@ -404,6 +421,7 @@ struct MeetingCapturePCMTransportTests {
             throw NSError(domain: "ExpectedImmediateExhaustion", code: 1)
         }
         try testTimingLossEpisodes()
+        try testCallTimingLossCountsLostInput()
 
         for interleaved in [false, true] {
             let original = pcm(frames: 1024, sampleRate: 48_000, channels: 2, interleaved: interleaved)

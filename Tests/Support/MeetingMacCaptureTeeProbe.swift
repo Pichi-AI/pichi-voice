@@ -7,6 +7,7 @@ import Foundation
 final nonisolated class MeetingMacCaptureWriterProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var callCount = 0
+    private var skippedCount = 0
     let rejectCall: Int
     let trackID = UUID()
     let beforeEnqueue: (@Sendable () -> Void)?
@@ -19,6 +20,8 @@ final nonisolated class MeetingMacCaptureWriterProbe: @unchecked Sendable {
         return index != rejectCall
     }
     var calls: Int { lock.withLock { callCount } }
+    func recordSkippedInput() { lock.withLock { skippedCount += 1 } }
+    var skipped: Int { lock.withLock { skippedCount } }
 }
 
 final nonisolated class MeetingMacCaptureTeeProbe: @unchecked Sendable {
@@ -69,4 +72,18 @@ final nonisolated class MeetingMacCaptureEventProbe: @unchecked Sendable {
     }
     func presented() { lock.withLock { presentations += 1 } }
     var snapshot: ([MeetingMacCaptureTeeProbe.Interruption], Int) { lock.withLock { (events, presentations) } }
+}
+
+/// The voice-processing runtime reports a timing-loss episode of its VPIO tap or AVCapture
+/// component through one method; the runner inserts it unchanged.
+final nonisolated class MeetingCallTimingLossProbe: @unchecked Sendable {
+    private let microphoneWriter: MeetingMacCaptureWriterProbe
+    private let eventHandler: @Sendable (MeetingMacCaptureTeeProbe.Event) -> Void
+    init(writer: MeetingMacCaptureWriterProbe, event: @escaping @Sendable (MeetingMacCaptureTeeProbe.Event) -> Void) {
+        self.microphoneWriter = writer
+        self.eventHandler = event
+    }
+    func report() { self.reportMicrophoneTimingLoss() }
+
+    // PRODUCTION_CALL_TIMING_LOSS
 }
