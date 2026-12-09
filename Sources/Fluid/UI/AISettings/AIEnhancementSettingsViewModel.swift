@@ -17,6 +17,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         init(_ value: AIEnhancementSettingsViewModel) { self.value = value }
     }
     private static var profileOwners: [WeakOwner] = []
+    /// A read-only lifetime diagnostic: live owners plus registrations not yet pruned.
+    static var profileOwnerRegistrationCount: Int { self.profileOwners.count }
     private var privateRequests: [UUID: (cancel: () -> Void, join: () async -> Void)] = [:]
     private var profileRetired = false
 
@@ -194,6 +196,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         self.openAIBaseURL = ""
         self.selectedProviderID = settings.selectedProviderID
 
+        // View recreation must not retain dead weak registrations until logout.
+        Self.profileOwners.removeAll { $0.value == nil }
         Self.profileOwners.append(WeakOwner(self))
         self.profileTransitionCancellable = NotificationCenter.default.publisher(for: SettingsStore.privateProfileWillChange)
             .sink { [weak self] _ in self?.clearForPrivateProfileTransition() }
