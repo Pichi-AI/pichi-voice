@@ -241,6 +241,7 @@ nonisolated struct MeetingPendingSpeechProjection {
                     self.tokenSupport[self.nextID] = speech
                     self.snapshot.revision &+= 1
                     self.reportedCapacity = false
+                    // swiftlint:disable:next force_unwrapping
                     self.emit(.created, source: source, tokens: [self.snapshot.tokens.last!])
                 } else if let index = self.snapshot.tokens.lastIndex(where: { $0.source == source }) {
                     // Preserve the same bounded display token and its complete outstanding
@@ -287,6 +288,7 @@ nonisolated struct MeetingPendingSpeechProjection {
         // Full reading history must not turn each preview into a text scan and token
         // retirement pass over the whole meeting. Pending capture itself stays bounded.
         let pendingBounds = Dictionary(grouping: self.snapshot.tokens, by: \.source).mapValues { tokens in
+            // swiftlint:disable:next force_unwrapping
             (start: tokens.map(\.start).min()!, end: tokens.map(\.end).max()!)
         }
         for utterance in visible.utterances {
@@ -619,6 +621,7 @@ final nonisolated class MeetingPendingSpeechCapture: @unchecked Sendable {
             for frame in Swift.stride(from: 0, to: count, by: stride) {
                 var value: Float = 0
                 for channel in 0..<channels {
+                    // swiftlint:disable:next force_unwrapping
                     let data = buffers[interleaved ? 0 : channel].mData!.assumingMemoryBound(to: Float.self)
                     value += data[interleaved ? frame * channels + channel : frame] / Float(channels)
                 }
