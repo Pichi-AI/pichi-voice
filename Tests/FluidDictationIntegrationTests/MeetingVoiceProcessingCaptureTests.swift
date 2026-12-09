@@ -1248,6 +1248,28 @@ final class MeetingScreenCaptureRecoveryTests: XCTestCase {
         XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.isPermissionFailure(NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.internalError.rawValue)))
     }
 
+    func testRouteHandoffFailureAfterTheOldStreamStoppedJoinsTheRebuildFlight() {
+        // A Bluetooth handoff changes the default microphone mid-call. When the replacement stream
+        // fails transiently, the stopped stream is rebuilt instead of the recording ending.
+        for error: Error in [
+            NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStartMicrophoneCapture.rawValue),
+            NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.systemStoppedStream.rawValue),
+            MeetingCaptureError.microphoneUnavailable,
+        ] {
+            XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: true))
+            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: false),
+                "A producer that may still run cannot be replaced by the rebuild flight")
+        }
+        for error: Error in [
+            NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError), // era metadata could not be saved
+            MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit."),
+        ] {
+            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: true),
+                "Non-transient handoff failures still end the recording")
+        }
+    }
+
     func testRecoveryContinuesAfterFourthAttemptWithBoundedBackoffAndState() {
         var backoff = MeetingCaptureRecoveryBackoff()
         XCTAssertEqual((0..<6).map { _ in backoff.nextDelayNanoseconds() }, [500_000_000, 1_000_000_000, 2_000_000_000, 4_000_000_000, 5_000_000_000, 5_000_000_000])

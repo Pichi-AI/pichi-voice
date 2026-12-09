@@ -30,6 +30,13 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
         }
     }
 
+    /// A route-driven replacement runs after the old producer was stopped and drained. A transient
+    /// failure there is the same situation as an unexpected stream stop and takes the same rebuild
+    /// flight. A producer that may still run, or a non-transient error, still ends the recording.
+    static func routeReplacementMayRebuild(_ error: Error, retiredStreamStopped: Bool) -> Bool {
+        retiredStreamStopped && self.shouldRetry(error)
+    }
+
     /// Called only for a published producer, on the callback queue before its first PCM command.
     /// Failed/rejected candidates cannot replace the identity of the last recorded capture era.
     static func applyRecoveredMicrophoneEra(

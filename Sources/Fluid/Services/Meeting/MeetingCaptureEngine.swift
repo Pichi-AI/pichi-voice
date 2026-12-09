@@ -1743,7 +1743,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                     guard publication == .commit else { return }
                     inputDetail = "Capture moved to the settled microphone \(replacementMicrophone.displayName)."
                 } catch {
-                    self.reportRouteReplacementFailure(error)
+                    if !self.recoverRouteReplacementFailure(error) { self.reportRouteReplacementFailure(error) }
                     return
                 }
             }
@@ -1944,10 +1944,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             self.stateLock.withLock {
                 if self.pendingStream === built.stream { self.pendingStream = nil }
             }
-            guard self.isCurrentRouteRevision(revision) else {
-                try? await built.stream.stopCapture()
-                return .superseded
-            }
+            // A failed start may still have allocated a producer; the recording now outlives this handoff.
+            try? await built.stream.stopCapture()
+            guard self.isCurrentRouteRevision(revision) else { return .superseded }
             throw error
         }
 
@@ -1983,7 +1982,8 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         guard publication == .commit else {
             try? await built.stream.stopCapture()
             if publication == .failed {
-                throw MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit.")
+                throw self.stateLock.withLock { self.pendingStreamFailure }
+                    ?? MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit.")
             }
             return .superseded
         }
@@ -2004,6 +2004,27 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 completion.resume(.failure("Timed out while retiring the previous capture stream."))
             }
         }
+    }
+
+    /// The retired stream is stopped and its callbacks drained. A retryable failure of its
+    /// replacement hands that stream to the rebuild flight, which re-elects the microphone on
+    /// every attempt, instead of ending the recording. Returns false only for a terminal failure.
+    private func recoverRouteReplacementFailure(_ error: Error) -> Bool {
+        let claim = self.stateLock.withLock { () -> (handled: Bool, stream: SCStream?, owner: UInt64?) in
+            guard MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                error, retiredStreamStopped: self.currentStreamStopped
+            ) else { return (false, nil, nil) }
+            // Stop, or a rebuild that already owns the stopped stream, needs nothing from this task.
+            guard !self.stopping, !self.rebuilding else { return (true, nil, nil) }
+            let owner = self.beginRebuildLocked()
+            self.rebuildGroup.enter()
+            return (true, self.stream, owner)
+        }
+        guard let stream = claim.stream, let owner = claim.owner else { return claim.handled }
+        self.invalidateAECForStreamRebuild()
+        self.eventHandler(.interrupted(kind: .sourceLost, trackID: nil, detail: error.localizedDescription))
+        self.runRebuildLoop(stoppedStream: stream, owner: owner, resettleRouteOnCommit: true)
+        return true
     }
 
     private func reportRouteReplacementFailure(_ error: Error) {
@@ -2071,7 +2092,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     /// Keeps the logical session and writers alive while a transiently stopped producer is absent.
     /// Stop cancels the owned delay, then joins this flight through rebuildGroup. A new stream is
     /// never published while the old stream or a different rebuild owns producer admission.
-    private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64) {
+    private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool = false) {
         let rebuildGroup = self.rebuildGroup
         self.stateLock.withLock {
             let task = Task { [weak self] in
@@ -2210,9 +2231,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                             }
                             continue
                         }
-                        if inputChanged {
+                        if inputChanged || resettleRouteOnCommit {
                             // Reuse normal settled route protection to reopen the new microphone
                             // only after its unprotected era was queued and the output is rechecked.
+                            // A failed route handoff never applied its settled route either.
                             self.invalidateRawMicrophoneAdmissionAfterRouteChange()
                         }
                         let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
