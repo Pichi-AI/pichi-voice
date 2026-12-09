@@ -54,20 +54,22 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
 
         var microphoneUnits: [MeetingPositionedEchoUnit] = []
         var applicationUnits: [MeetingPositionedEchoUnit] = []
-        let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
-        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(
-            units: evidence.units.filter { $0.quarantineReason(in: manifest) == nil },
-            activityByEpoch: activityByEpoch
-        )
-
-        for unit in evidence.units {
+        let index = MeetingEvidenceSpanIndex(manifest)
+        let admitted = try evidence.units.filter {
             try Task.checkCancellation()
-            guard let track = manifest.track(unit.trackID),
-                  unit.quarantineReason(in: manifest) == nil,
+            return $0.quarantineReason(in: index) == nil
+        }
+        let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
+        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(units: admitted,
+            activityByEpoch: activityByEpoch)
+
+        for unit in admitted {
+            try Task.checkCancellation()
+            guard let kind = index.trackKinds[unit.trackID],
                   let firstSpanID = unit.analysisSpanIDs.first,
                   let lastSpanID = unit.analysisSpanIDs.last,
-                  let firstSpan = track.spans.first(where: { $0.id == firstSpanID }),
-                  let lastSpan = track.spans.first(where: { $0.id == lastSpanID })
+                  let firstSpan = index.spansByID[firstSpanID],
+                  let lastSpan = index.spansByID[lastSpanID]
             else { continue }
             let presentation = MeetingAnalysisInterval(
                 start: firstSpan.presentationMapping.presentationTime(forAnalysisTime: unit.analysisStart),
@@ -76,7 +78,7 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
             guard presentation.isValid else { continue }
             let positioned = MeetingPositionedEchoUnit(id: unit.id, trackID: unit.trackID,
                 text: unit.text, presentation: presentation)
-            switch track.kind {
+            switch kind {
             case .applicationAudio:
                 // An application unit outside its own speaker activity can never become a visible
                 // duplicate target, so it is not echo evidence either (the assembler proves this).

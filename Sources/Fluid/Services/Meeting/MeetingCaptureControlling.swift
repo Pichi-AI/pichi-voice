@@ -129,8 +129,14 @@ nonisolated enum MeetingCaptureEvent: Sendable {
 final nonisolated class MeetingCaptureContinuityState: @unchecked Sendable {
     private let lock = NSLock()
     private var deferred = false
+    private var coverageIncomplete = false
     func observe(_ event: MeetingCaptureEvent) {
-        if case .interrupted(.liveTranscriptionDeferred, _, _) = event { self.lock.withLock { self.deferred = true } }
+        switch event {
+        case .interrupted(.liveTranscriptionDeferred, _, _): self.lock.withLock { self.deferred = true }
+        case .interrupted(.transcriptCoverageIncomplete, _, _): self.lock.withLock { self.coverageIncomplete = true }
+        default: break
+        }
     }
     var transcriptionDeferred: Bool { self.lock.withLock { self.deferred } }
+    var liveCoverageIncomplete: Bool { self.lock.withLock { self.coverageIncomplete } }
 }

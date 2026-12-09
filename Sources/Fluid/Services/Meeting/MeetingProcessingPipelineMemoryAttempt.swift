@@ -33,7 +33,7 @@ final class MeetingMemoryProcessingAttempt {
     private let redactorIdentity: String?
     private var privacyPreparation: Task<Void, Error>?
     let privacyContext: MeetingTranscriptPrivacyContext?
-    let checkpoint: @MainActor (MeetingPCMTranscriptBatch) async throws -> Void
+    let checkpoint: @MainActor @Sendable (MeetingPCMTranscriptBatch) async throws -> Void
     let preview: (@MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void)?
     let confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
     var trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?
@@ -47,30 +47,11 @@ final class MeetingMemoryProcessingAttempt {
     var streamingTracks: [MeetingAudioTrackID: MeetingAudioTrack] = [:]
     var streamingProgress: [MeetingAudioTrackID: @Sendable (MeetingStreamingPCMObservation) async throws -> Void] = [:]
     var streamingConsumers: [MeetingAudioTrackID: any MeetingMemoryAudioConsuming] = [:]
-    let publicationGate = MeetingProcessingSerializationGate()
     var sourceTimelines: [MeetingAudioTrackID: MeetingPCMSourceTimeline] = [:]
-    private var publishedSourceThroughSamples: [MeetingAudioTrackID: Int] = [:]
     var echoAdmission: MeetingStreamingEchoAdmission?
     var streamingFailureTask: Task<Void, Never>?
-
-    func observeEcho(_ observation: MeetingStreamingPCMObservation, track: MeetingAudioTrack) async throws -> MeetingStreamingPCMObservation {
-        guard let echoAdmission else { return observation }
-        let result: MeetingStreamingPCMObservation
-        do { result = try await echoAdmission.observe(track: track, observation: observation) }
-        catch let error as MeetingStreamingEchoAdmission.Failure {
-            // This enum has scalar cases only. Never log the observation or raw words.
-            DebugLogger.shared.warning("echo_admission_failure reason=\(String(describing: error))", source: "MeetingStreamingPCM")
-            throw error
-        }
-        if let revisions = await echoAdmission.pendingRevisionBatch() { try await publish(revisions) }
-        return result
-    }
-
-    func sealEcho(trackID: MeetingAudioTrackID) async throws {
-        guard let echoAdmission else { return }
-        try await echoAdmission.markSealed(trackID: trackID)
-        if let revisions = await echoAdmission.pendingRevisionBatch() { try await publish(revisions) }
-    }
+    var delivery: MeetingProtectedPCMDelivery?
+    lazy var streamingPublication = MeetingStreamingPublication(checkpoint: self.checkpoint, delivery: self.delivery)
 
     func cancelStreamingAfterFailure() async {
         if let task = streamingFailureTask { await task.value; return }
@@ -86,69 +67,6 @@ final class MeetingMemoryProcessingAttempt {
         await task.value
     }
 
-    func projectedPreview(_ partial: MeetingLivePartial?, trackID: MeetingAudioTrackID) throws -> MeetingLivePartial? {
-        guard var partial, let timeline = sourceTimelines[trackID] else { return partial }
-        guard let start = timeline.mapTime(partial.start) else { throw MeetingPCMSourceTimeline.Failure.invalidTimestamp }
-        partial.start = start
-        if let end = partial.end {
-            guard let mapped = timeline.mapEndTime(end) else { throw MeetingPCMSourceTimeline.Failure.invalidTimestamp }
-            partial.end = mapped
-        }
-        return partial
-    }
-
-    func projectedBatch(_ input: MeetingPCMTranscriptBatch) throws -> MeetingPCMTranscriptBatch {
-        guard let track = input.sourceTrack, let timeline = sourceTimelines[track.id] else { return input }
-        var batch = input
-        for index in batch.segments.indices {
-            let native = batch.segments[index].nativeTiming
-            guard let start = timeline.mapTime(native?.start ?? batch.segments[index].start.seconds),
-                  let end = timeline.mapEndTime(native?.end ?? batch.segments[index].end.seconds), end > start else {
-                throw MeetingPCMSourceTimeline.Failure.invalidTimestamp
-            }
-            batch.segments[index].start = .init(value: Int64((start * 1_000_000).rounded()), timescale: 1_000_000)
-            batch.segments[index].end = .init(value: Int64((end * 1_000_000).rounded()), timescale: 1_000_000)
-            // The stored native envelope is defined in meeting presentation time, as
-            // in canonical assembly. Keep full precision while mapping the genuine bounds;
-            // inference state/activity retain their unchanged compact source clock.
-            if native != nil { batch.segments[index].nativeTiming = .init(start: start, end: end) }
-        }
-        batch.livePreview = try projectedPreview(batch.livePreview, trackID: track.id)
-        if let through = batch.protectedSourceThroughSample {
-            // Projection is pure. Advance the publication cursor only after the protected
-            // checkpoint below joins, so a failed/cancelled save can be retried intact.
-            let from = self.publishedSourceThroughSamples[track.id] ?? 0
-            if through > from {
-                batch.protectedSourceIntervals = try timeline.measuredIntervals(fromSample: from, throughSample: through)
-            }
-            batch.protectedSourceThroughSample = nil
-        }
-        return batch
-    }
-
-    func controller(for trackID: MeetingAudioTrackID) throws -> MeetingStreamingPCMController {
-        guard let controller = streamingControllers[trackID] else { throw MeetingStreamingPCMControllerError.invalidScope }
-        return controller
-    }
-
-    func publish(_ batch: MeetingPCMTranscriptBatch) async throws {
-        try await publicationGate.acquire()
-        do {
-            var safe = try projectedBatch(batch)
-            if let echoAdmission { safe = try await echoAdmission.admitting(safe) }
-            if !safe.segments.isEmpty || !safe.speakers.isEmpty || !safe.speakerRevisions.isEmpty
-                || !safe.echoRevisions.isEmpty || safe.protectedSourceThroughSample != nil || !safe.protectedSourceIntervals.isEmpty {
-                try await checkpoint(safe)
-                if let track = batch.sourceTrack, let through = batch.protectedSourceThroughSample {
-                    self.publishedSourceThroughSamples[track.id] = max(self.publishedSourceThroughSamples[track.id] ?? 0, through)
-                }
-            }
-            await publicationGate.release()
-        } catch {
-            await publicationGate.release()
-            throw error
-        }
-    }
     init(request: MeetingBackendRequest, descriptor: MeetingBackendDescriptor, runtime: any MeetingParakeetNemotronRunning,
          archive: MeetingMemoryAudioArchive,
          redactor: (any TranscriptTextRedacting)?,
@@ -191,6 +109,115 @@ final class MeetingMemoryProcessingAttempt {
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         guard !task.isCancelled else { throw CancellationError() }
         try Task.checkCancellation()
+    }
+}
+
+/// Orders echo revisions and protected source-time acknowledgements off the UI executor.
+actor MeetingStreamingPublication {
+    private let checkpoint: @MainActor @Sendable (MeetingPCMTranscriptBatch) async throws -> Void
+    private let delivery: MeetingProtectedPCMDelivery?
+    private let publicationGate = MeetingProcessingSerializationGate()
+    private var sourceTimelines: [MeetingAudioTrackID: MeetingPCMSourceTimeline] = [:]
+    private var publishedSourceThroughSamples: [MeetingAudioTrackID: Int] = [:]
+    private var streamingControllers: [MeetingAudioTrackID: MeetingStreamingPCMController] = [:]
+    private var echoAdmission: MeetingStreamingEchoAdmission?
+
+    init(checkpoint: @escaping @MainActor @Sendable (MeetingPCMTranscriptBatch) async throws -> Void,
+         delivery: MeetingProtectedPCMDelivery?) {
+        self.checkpoint = checkpoint
+        self.delivery = delivery
+    }
+
+    func configure(controllers: [MeetingAudioTrackID: MeetingStreamingPCMController],
+                   timelines: [MeetingAudioTrackID: MeetingPCMSourceTimeline],
+                   echo: MeetingStreamingEchoAdmission?) {
+        self.streamingControllers = controllers
+        self.sourceTimelines = timelines
+        self.echoAdmission = echo
+    }
+
+    func observeEcho(_ observation: MeetingStreamingPCMObservation, track: MeetingAudioTrack) async throws -> MeetingStreamingPCMObservation {
+        guard let echoAdmission else { return observation }
+        let result: MeetingStreamingPCMObservation
+        do { result = try await echoAdmission.observe(track: track, observation: observation) }
+        catch let error as MeetingStreamingEchoAdmission.Failure {
+            // This enum has scalar cases only. Never log the observation or raw words.
+            DebugLogger.shared.warning("echo_admission_failure reason=\(String(describing: error))", source: "MeetingStreamingPCM")
+            throw error
+        }
+        if let revisions = await echoAdmission.pendingRevisionBatch() { try await publish(revisions) }
+        return result
+    }
+
+    func sealEcho(trackID: MeetingAudioTrackID) async throws {
+        guard let echoAdmission else { return }
+        try await echoAdmission.markSealed(trackID: trackID)
+        if let revisions = await echoAdmission.pendingRevisionBatch() { try await publish(revisions) }
+    }
+
+    func projectedPreview(_ partial: MeetingLivePartial?, trackID: MeetingAudioTrackID) throws -> MeetingLivePartial? {
+        guard var partial, let timeline = sourceTimelines[trackID] else { return partial }
+        guard let start = timeline.mapTime(partial.start) else { throw MeetingPCMSourceTimeline.Failure.invalidTimestamp }
+        partial.start = start
+        if let end = partial.end {
+            guard let mapped = timeline.mapEndTime(end) else { throw MeetingPCMSourceTimeline.Failure.invalidTimestamp }
+            partial.end = mapped
+        }
+        return partial
+    }
+
+    func projectedBatch(_ input: MeetingPCMTranscriptBatch) throws -> MeetingPCMTranscriptBatch {
+        guard let track = input.sourceTrack, let timeline = sourceTimelines[track.id] else { return input }
+        var batch = input
+        for index in batch.segments.indices {
+            let native = batch.segments[index].nativeTiming
+            guard let start = timeline.mapTime(native?.start ?? batch.segments[index].start.seconds),
+                  let end = timeline.mapEndTime(native?.end ?? batch.segments[index].end.seconds), end > start else {
+                throw MeetingPCMSourceTimeline.Failure.invalidTimestamp
+            }
+            batch.segments[index].start = .init(value: Int64((start * 1_000_000).rounded()), timescale: 1_000_000)
+            batch.segments[index].end = .init(value: Int64((end * 1_000_000).rounded()), timescale: 1_000_000)
+            // The stored native envelope is defined in meeting presentation time, as
+            // in canonical assembly. Keep full precision while mapping the genuine bounds;
+            // inference state/activity retain their unchanged compact source clock.
+            if native != nil { batch.segments[index].nativeTiming = .init(start: start, end: end) }
+        }
+        batch.livePreview = try projectedPreview(batch.livePreview, trackID: track.id)
+        if let through = batch.protectedSourceThroughSample {
+            // Projection is pure. Advance the publication cursor only after the protected
+            // sink accepts the batch, so a refused batch cannot advance delivery coverage.
+            let from = self.publishedSourceThroughSamples[track.id] ?? 0
+            if through > from {
+                batch.protectedSourceIntervals = try timeline.measuredIntervals(fromSample: from, throughSample: through)
+            }
+            batch.protectedSourceThroughSample = nil
+        }
+        return batch
+    }
+
+    func controller(for trackID: MeetingAudioTrackID) throws -> MeetingStreamingPCMController {
+        guard let controller = streamingControllers[trackID] else { throw MeetingStreamingPCMControllerError.invalidScope }
+        return controller
+    }
+
+    func publish(_ batch: MeetingPCMTranscriptBatch) async throws {
+        try await publicationGate.acquire()
+        do {
+            var safe = try projectedBatch(batch)
+            if let echoAdmission { safe = try await echoAdmission.admitting(safe) }
+            if !safe.segments.isEmpty || !safe.speakers.isEmpty || !safe.speakerRevisions.isEmpty
+                || !safe.echoRevisions.isEmpty || safe.protectedSourceThroughSample != nil || !safe.protectedSourceIntervals.isEmpty {
+                if let delivery { try delivery.checkpoint(safe) }
+                else { try await checkpoint(safe) }
+                if let track = batch.sourceTrack, let through = batch.protectedSourceThroughSample {
+                    self.publishedSourceThroughSamples[track.id] = max(self.publishedSourceThroughSamples[track.id] ?? 0, through)
+                }
+            }
+            await publicationGate.release()
+        } catch {
+            await publicationGate.release()
+            throw error
+        }
     }
 }
 
@@ -405,6 +432,18 @@ extension MeetingProcessingPipeline {
             checkpoint: checkpoint, preview: trackPreview,
             frozenPrivacyProvider: { privacyRedactor })
         self.memoryAttempts[session.id]?.trackConfidentlyNonSpeech = trackConfidentlyNonSpeech
+    }
+
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            privacyRedactor: (any TranscriptTextRedacting)?,
+                            delivery: MeetingProtectedPCMDelivery,
+                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws {
+        try await self.prepareMemoryAudioAttempt(session: session, sessionDirectory: sessionDirectory,
+            checkpoint: { try delivery.checkpoint($0) }, preview: nil,
+            frozenPrivacyProvider: { privacyRedactor })
+        let attempt = self.memoryAttempts[session.id]
+        attempt?.trackConfidentlyNonSpeech = trackConfidentlyNonSpeech
+        attempt?.delivery = delivery
     }
 
     func memoryConsumer(for sessionID: UUID, track: MeetingAudioTrack,

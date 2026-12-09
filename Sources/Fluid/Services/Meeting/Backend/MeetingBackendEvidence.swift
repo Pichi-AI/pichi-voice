@@ -273,31 +273,35 @@ nonisolated extension MeetingFinalTranscriptEvidence {
         against plan: MeetingBackendPlan,
         manifest: MeetingAnalysisManifest
     ) throws -> Self {
+        try self.validatedForAssembly(against: plan, spanIndex: MeetingEvidenceSpanIndex(manifest))
+    }
+
+    @discardableResult
+    func validatedForAssembly(against plan: MeetingBackendPlan, spanIndex: MeetingEvidenceSpanIndex) throws -> Self {
         try self.validated(against: plan)
         for unit in self.units {
-            guard let track = manifest.track(unit.trackID) else {
+            try Task.checkCancellation()
+            guard spanIndex.trackKinds[unit.trackID] != nil else {
                 throw MeetingBackendEvidenceError.unknownSourceTrack(unitID: unit.id)
             }
-            guard track.epochs.contains(where: { $0.id == unit.analysisEpochID }) else {
+            guard spanIndex.epochIntervals[unit.analysisEpochID] != nil else {
                 throw MeetingBackendEvidenceError.unknownAnalysisEpoch(unitID: unit.id)
             }
-            let spanIDs = Set(track.spans.map(\.id))
-            guard unit.analysisSpanIDs.allSatisfy(spanIDs.contains) else {
+            guard unit.analysisSpanIDs.allSatisfy({ spanIndex.spansByID[$0]?.trackID == unit.trackID }) else {
                 throw MeetingBackendEvidenceError.unknownAnalysisSpan(unitID: unit.id)
             }
         }
         for (index, activity) in self.speakerActivity.enumerated() {
-            guard let track = manifest.track(activity.token.analysisEpochID.trackID) else {
+            try Task.checkCancellation()
+            guard spanIndex.trackKinds[activity.token.analysisEpochID.trackID] != nil else {
                 throw MeetingBackendEvidenceError.activityTokenOutOfScope(index: index)
             }
-            guard let epoch = track.epochs.first(where: {
-                $0.id == activity.token.analysisEpochID
-            }) else {
+            guard let interval = spanIndex.epochIntervals[activity.token.analysisEpochID] else {
                 throw MeetingBackendEvidenceError.activityEpochUnknown(index: index)
             }
             let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-            guard activity.start >= epoch.analysisInterval.start - tolerance,
-                  activity.end <= epoch.analysisInterval.end + tolerance
+            guard activity.start >= interval.start - tolerance,
+                  activity.end <= interval.end + tolerance
             else {
                 throw MeetingBackendEvidenceError.activityOutsideEpoch(index: index)
             }
@@ -326,11 +330,31 @@ nonisolated enum MeetingUnitQuarantineReason: String, Codable, CaseIterable {
     case presentationMappingInvalid
 }
 
+/// Immutable lookup for validating many text units against the same canonical manifest.
+nonisolated struct MeetingEvidenceSpanIndex {
+    let trackKinds: [MeetingAudioTrackID: MeetingAudioTrackKind]
+    let spansByID: [String: MeetingAnalysisSpan]
+    let positionsByEpoch: [MeetingAnalysisEpochID: [String: Int]]
+    let epochIntervals: [MeetingAnalysisEpochID: MeetingAnalysisInterval]
+
+    init(_ manifest: MeetingAnalysisManifest) {
+        self.trackKinds = Dictionary(manifest.tracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        self.spansByID = Dictionary(manifest.allSpans.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let epochs = manifest.tracks.flatMap(\.epochs)
+        self.epochIntervals = Dictionary(epochs.map { ($0.id, $0.analysisInterval) }, uniquingKeysWith: { first, _ in first })
+        self.positionsByEpoch = Dictionary(epochs.map { epoch in
+            let positions = Dictionary(epoch.spanIDs.enumerated().map { ($0.element, $0.offset) },
+                uniquingKeysWith: { first, _ in first })
+            return (epoch.id, positions)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
 nonisolated extension MeetingFinalTextUnit {
     /// The timing/provenance quarantine classification for this unit, or `nil` when its bounds
     /// and span provenance are sound. Requires scope validation to have passed: unknown span or
     /// epoch references are errors there, never reasons here.
-    func quarantineReason(in manifest: MeetingAnalysisManifest) -> MeetingUnitQuarantineReason? {
+    func quarantineReason(in index: MeetingEvidenceSpanIndex) -> MeetingUnitQuarantineReason? {
         guard MeetingEvidenceInterval.isValid(start: self.analysisStart, end: self.analysisEnd) else {
             return .invalidTiming
         }
@@ -339,31 +363,30 @@ nonisolated extension MeetingFinalTextUnit {
         {
             return .invalidConfidence
         }
-        guard let track = manifest.track(self.trackID) else { return nil }
-        let spansByID = Dictionary(track.spans.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let referenced = self.analysisSpanIDs.compactMap { spansByID[$0] }
-        guard referenced.count == self.analysisSpanIDs.count,
-              referenced.allSatisfy({ $0.analysisEpochID == self.analysisEpochID })
+        guard index.trackKinds[self.trackID] != nil else { return nil }
+        let referenced = self.analysisSpanIDs.compactMap { index.spansByID[$0] }
+        guard let firstSpan = referenced.first, let lastSpan = referenced.last,
+              referenced.count == self.analysisSpanIDs.count,
+              referenced.allSatisfy({ $0.trackID == self.trackID && $0.analysisEpochID == self.analysisEpochID })
         else { return .analysisEpochMismatch }
 
         // The span set must be one contiguous run inside its epoch's analysis-ordered span list:
         // that is what proves the unit never bridges a missing or inadmissible span, since the
         // manifest removes exactly those from analysis time and breaks the epoch across them.
-        guard let epoch = track.epochs.first(where: { $0.id == self.analysisEpochID }),
-              let firstIndex = epoch.spanIDs.firstIndex(of: self.analysisSpanIDs[0]),
-              firstIndex + self.analysisSpanIDs.count <= epoch.spanIDs.count,
-              Array(epoch.spanIDs[firstIndex..<(firstIndex + self.analysisSpanIDs.count)]) == self.analysisSpanIDs
+        guard let positions = index.positionsByEpoch[self.analysisEpochID],
+              let firstPosition = positions[firstSpan.id],
+              self.analysisSpanIDs.enumerated().allSatisfy({ positions[$0.element] == firstPosition + $0.offset })
         else { return .spansNotContiguousWithinEpoch }
 
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard self.analysisStart >= referenced[0].analysisInterval.start - tolerance,
-              self.analysisStart < referenced[0].analysisInterval.end - tolerance,
-              self.analysisEnd <= referenced[referenced.count - 1].analysisInterval.end + tolerance,
-              self.analysisEnd > referenced[referenced.count - 1].analysisInterval.start + tolerance
+        guard self.analysisStart >= firstSpan.analysisInterval.start - tolerance,
+              self.analysisStart < firstSpan.analysisInterval.end - tolerance,
+              self.analysisEnd <= lastSpan.analysisInterval.end + tolerance,
+              self.analysisEnd > lastSpan.analysisInterval.start + tolerance
         else { return .spansDoNotCoverUnitInterval }
-        let presentationStart = referenced[0].presentationMapping
+        let presentationStart = firstSpan.presentationMapping
             .presentationTime(forAnalysisTime: self.analysisStart)
-        let presentationEnd = referenced[referenced.count - 1].presentationMapping
+        let presentationEnd = lastSpan.presentationMapping
             .presentationTime(forAnalysisTime: self.analysisEnd)
         guard MeetingEvidenceInterval.isValid(start: presentationStart, end: presentationEnd) else {
             return .presentationMappingInvalid
