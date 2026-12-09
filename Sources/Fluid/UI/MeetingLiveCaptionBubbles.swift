@@ -1134,11 +1134,14 @@ struct MeetingLiveBubbleRow: View, Equatable {
 
     /// Words of one paragraph flow in the bubble; a partial word keeps the partial color.
     private var flowingText: Text {
+        // `rows` builds a new array on every read; bind it once so a long bubble stays linear.
+        let rows = self.rows
+        let allPartial = rows.allSatisfy(\.isPartial)
         var text = AttributedString()
-        for (index, row) in self.rows.enumerated() {
+        for (index, row) in rows.enumerated() {
             var fragment = AttributedString(MeetingLiveCaptionParagraphs.Paragraph.separator(
-                after: index > 0 ? self.rows[index - 1].text : nil, before: row.text) + row.text)
-            if row.isPartial && !self.isPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
+                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
+            if row.isPartial && !allPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
             text.append(fragment)
         }
         return Text(text)

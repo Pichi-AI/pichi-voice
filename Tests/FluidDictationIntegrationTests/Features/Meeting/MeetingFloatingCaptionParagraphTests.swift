@@ -16,6 +16,22 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         XCTAssertEqual(MeetingLiveCaptionParagraphs.Paragraph(rows: [final, partial]).text(includingPartials: false), "план")
     }
 
+    /// A bubble is skipped by `.equatable()` when it compares equal, so a word appended
+    /// to the same paragraph must make the bubble unequal or the panel shows stale text.
+    func testParagraphBubbleChangesWhenItsParagraphGainsAWord() {
+        let first = MeetingLiveBubbleComposer.Row(id: UUID(), speaker: .you, text: "Ёжик", isPartial: false, showsLabel: true)
+        let second = MeetingLiveBubbleComposer.Row(id: UUID(), speaker: .you, text: "идёт", isPartial: false, showsLabel: false)
+        func bubble(_ rows: [MeetingLiveBubbleComposer.Row]) -> MeetingLiveBubbleRow {
+            MeetingLiveBubbleRow(paragraph: .init(rows: rows), hidesPartialFromAccessibility: true,
+                interfaceLanguageID: "ru", isTail: true, pending: .empty)
+        }
+        let grown = bubble([first, second])
+        XCTAssertEqual(bubble([first]).row, grown.row, "The bubble keeps the paragraph's identity row")
+        XCTAssertNotEqual(bubble([first]), grown)
+        XCTAssertEqual(grown, bubble([first, second]))
+        XCTAssertEqual(grown.continuation, [second])
+    }
+
     func testWordRowsComposeIntoOneParagraphPerReadingTurn() {
         let snapshot = Self.history(words: 3_000, partial: "следующее слово")
         let rows = MeetingLiveBubbleComposer.rows(for: snapshot)
@@ -60,6 +76,31 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         XCTAssertNotNil(floating.settle { $0.documentHeight > floatingStart.documentHeight })
         let followed = try XCTUnwrap(floating.followWithCaptureTicks(), "The pinned panel follows the appended words")
         XCTAssertGreaterThan(followed.documentHeight, opened.documentHeight)
+
+        // The microphone protects a word under its preview: a new tail paragraph starts.
+        next.utterances.append(.init(id: UUID(), speaker: .you, text: "ровно", start: Double(3_049) * 0.25, end: Double(3_049) * 0.25 + 0.2))
+        next.revision += 1
+        floating.source.snapshot = next
+        XCTAssertNotNil(floating.settle { _ in floating.tailText()?.contains("ровно") == true },
+            "The new tail paragraph shows the protected word")
+        let started = try XCTUnwrap(floating.followWithCaptureTicks())
+
+        // The normal streaming case: protected words join the existing tail bubble, which
+        // keeps its identity and grows by several lines without a capture tick.
+        let added = (0..<10).map { "продолжение\($0)" }
+        for (index, word) in added.enumerated() {
+            let start = Double(3_050 + index) * 0.25
+            next.utterances.append(.init(id: UUID(), speaker: .you, text: word, start: start, end: start + 0.2))
+        }
+        next.revision += 1
+        floating.source.snapshot = next
+        let grown = try XCTUnwrap(floating.settle { _ in floating.tailText()?.contains(added[added.count - 1]) == true },
+            "The tail bubble shows words appended to its paragraph")
+        XCTAssertTrue(try XCTUnwrap(floating.tailText()).hasPrefix("ровно"), "The words grow the same bubble")
+        XCTAssertGreaterThan(grown.documentHeight, started.documentHeight + 20, "The tail bubble grew by whole lines")
+        // The grown bubble is already realized, so one update follows it exactly.
+        XCTAssertEqual(grown.visibleMaxY, grown.documentHeight, accuracy: 2,
+            "The pinned panel follows a growing tail bubble without waiting for a capture tick")
         XCTAssertFalse(floating.window.isVisible)
         XCTAssertFalse(floating.window.isKeyWindow)
     }
@@ -172,6 +213,14 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
             let visible = scroll.contentView.bounds
             let bottom = document.isFlipped ? visible.maxY : document.frame.height - visible.minY
             return .init(documentHeight: document.frame.height, visibleHeight: visible.height, visibleMaxY: bottom)
+        }
+
+        /// The text the tail bubble's native caption view currently holds.
+        func tailText() -> String? {
+            func texts(in view: NSView) -> [NSTextView] {
+                ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(texts(in:))
+            }
+            return texts(in: self.view).last { $0.accessibilityIdentifier() == "meeting.inlineCaption.text" }?.string
         }
 
         func close() { self.window.close() }
