@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 source = Path('Sources/Fluid/Services/Meeting/Backend/MeetingProductionParakeetNemotronRuntime.swift').read_text()
 start = source.index('/// Buffered providers decode each growing prefix again.')
-end = source.index('/// Small attempt-local identity evidence', start)
+end = source.index('#if arch(arm64)\n\n/// Shared-weight Nemotron factory', start)
 Path(sys.argv[1]).write_text('import Foundation\n' + source[start:end])
 PY
 swiftc -swift-version 6 -parse-as-library -module-cache-path "$pichi_build/ModuleCache" \

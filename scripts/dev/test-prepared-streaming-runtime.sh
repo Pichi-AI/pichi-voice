@@ -31,7 +31,7 @@ query = next(line for line in source.splitlines() if line.startswith('typealias 
 Path(sys.argv[1]).write_text('import Foundation\n' + query + '\n' + source[start:end] + helper)
 runtime = Path('Sources/Fluid/Services/Meeting/Backend/MeetingProductionParakeetNemotronRuntime.swift').read_text()
 start = runtime.index('nonisolated struct MeetingPCMPreviewPacing')
-end = runtime.index('/// Small attempt-local identity evidence')
+end = runtime.index('#if arch(arm64)\n\n/// Shared-weight Nemotron factory')
 start_loop = runtime.index('    func recognizeProgressivePCMPhase(')
 end_loop = runtime.index('    func pcmSpeechObservation(', start_loop)
 # The ASR loop itself is the production source. The two downstream assembly methods are small
@@ -124,8 +124,9 @@ pure += re.search(r'    static let maximumDistance:[^\n]+', matcher).group(0) + 
 pure += re.search(r'    static let ambiguityMargin:[^\n]+', matcher).group(0) + '\n'
 pure += declaration(matcher, '    static func distance(') + declaration(matcher, '    static func validLinks(') + '}\n'
 pure += 'nonisolated enum MeetingPCMRuntimeDiagnostics {\n'
-pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', runtime).group(0) + '\n'
-pure += declaration(runtime, '    static func ownerVerificationObserver(') + '}\n'
+diagnostics = Path('Sources/Fluid/Services/Meeting/Backend/MeetingPCMRuntimeDiagnostics.swift').read_text()
+pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', diagnostics).group(0) + '\n'
+pure += declaration(diagnostics, '    static func ownerVerificationObserver(') + '}\n'
 Path(sys.argv[3]).write_text('import Foundation\n' + pure)
 provider = Path('Sources/Fluid/Services/TranscriptionProvider.swift').read_text()
 word_start = provider.index('nonisolated struct ASRWordTiming:')
