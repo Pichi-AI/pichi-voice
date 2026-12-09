@@ -55,7 +55,8 @@ inroom = declaration(engine, 'private final nonisolated class InRoomMicrophoneCa
 # clock-aware MeetingMultiTrackCaptureTee. It now hands each measured buffer to the writer and the live handler,
 # and defers live transcription (never the recording) when either sink rejects.
 callbacks = '\n'.join(declaration(inroom, marker) for marker in [
-    'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription('])
+    'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription(',
+    'private func handleUnexpectedSessionEvent('])
 probe = pathlib.Path('Tests/Support/MeetingMacCaptureTeeProbe.swift').read_text()
 tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:')
 # prepare(session:...) composes the session, consumer factory and privacy gate (120). This transport probe

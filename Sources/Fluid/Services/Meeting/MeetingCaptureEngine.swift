@@ -2359,7 +2359,8 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
     private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     private var stopping = false
     private var emittedUnexpectedStop = false
-    private var pcmFailure: Error?
+    // Separate from the stop flag: a deferral must never hide a later real session stop.
+    private var emittedLiveDeferral = false
     private var notificationObservers: [NSObjectProtocol] = []
 
     init(
@@ -2434,9 +2435,7 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
         let convertedTail: Result<Void, Error> = await withCheckedContinuation { continuation in
             self.sampleQueue.async {
                 do {
-                    if let failure = self.stateLock.withLock({ self.pcmFailure }) { throw failure }
                     for measured in try self.sourceClock?.finish() ?? [] { self.deliverMeasuredSample(measured) }
-                    if let failure = self.stateLock.withLock({ self.pcmFailure }) { throw failure }
                     continuation.resume(returning: .success(()))
                 } catch { continuation.resume(returning: .failure(error)) }
             }
@@ -2485,8 +2484,8 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
     /// Future valid packets keep their measured host time and remain eligible for PCM storage.
     private func failTranscription(_ error: Error) {
         let emit = self.stateLock.withLock { () -> Bool in
-            guard !self.stopping, !self.emittedUnexpectedStop else { return false }
-            self.emittedUnexpectedStop = true
+            guard !self.stopping, !self.emittedLiveDeferral else { return false }
+            self.emittedLiveDeferral = true
             return true
         }
         if emit { self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.writer.trackID,

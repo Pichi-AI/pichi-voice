@@ -253,6 +253,38 @@ struct MeetingCapturePCMTransportTests {
         print("Desktop source callback: writer rejection defers live transcription once, Stop race and closed intake passed.")
     }
 
+    static func testDesktopDeferralKeepsSessionStopVisible() async throws {
+        // A deferral after a refused writer enqueue used to set the same once-only flag as a
+        // real session stop, so a later AVCaptureSession error was swallowed.
+        let writer = MeetingMacCaptureWriterProbe(rejectCall: 1)
+        let events = MeetingMacCaptureEventProbe()
+        let tee = MeetingMacCaptureTeeProbe(writer: writer,
+            event: { events.record($0) }, live: { _, _ in events.presented() })
+        tee.deliver(try nativeSample(frames: 512, startFrame: 0))
+        tee.deliver(try nativeSample(frames: 512, startFrame: 512))
+        try require(events.snapshot.0 == [.liveTranscriptionDeferred], "the refused enqueue defers live transcription once")
+        tee.sessionEvent(AVCaptureSession.runtimeErrorNotification)
+        tee.sessionEvent(AVCaptureSession.didStopRunningNotification)
+        try require(events.snapshot.0 == [.liveTranscriptionDeferred, .captureStoppedUnexpectedly],
+            "a real session stop after a deferral is still reported, once")
+
+        let stoppedFirst = MeetingMacCaptureEventProbe()
+        let stoppedTee = MeetingMacCaptureTeeProbe(writer: MeetingMacCaptureWriterProbe(rejectCall: 2),
+            event: { stoppedFirst.record($0) }, live: { _, _ in stoppedFirst.presented() })
+        stoppedTee.sessionEvent(AVCaptureSession.wasInterruptedNotification)
+        stoppedTee.deliver(try nativeSample(frames: 512, startFrame: 0))
+        stoppedTee.deliver(try nativeSample(frames: 512, startFrame: 512))
+        try require(stoppedFirst.snapshot.0 == [.captureStoppedUnexpectedly, .liveTranscriptionDeferred],
+            "each flag guards only its own event")
+        let closed = MeetingMacCaptureEventProbe()
+        let closedTee = MeetingMacCaptureTeeProbe(writer: MeetingMacCaptureWriterProbe(rejectCall: 1),
+            event: { closed.record($0) }, live: { _, _ in closed.presented() })
+        closedTee.closeForStop()
+        closedTee.sessionEvent(AVCaptureSession.didStopRunningNotification)
+        try require(closed.snapshot.0.isEmpty, "a normal Stop reports no unexpected stop")
+        print("Desktop source callback: deferral and session stop are reported independently passed.")
+    }
+
     static func main() async throws {
         try await testSourceTimeline()
         try await testMultiTrackCaptureTee()
@@ -261,6 +293,7 @@ struct MeetingCapturePCMTransportTests {
         if ProcessInfo.processInfo.environment["PICHI_SOURCE_TIMELINE_TESTS_ONLY"] == "1" { return }
         try await testCaptureStopBoundary()
         try await testDesktopWriterRejection()
+        try await testDesktopDeferralKeepsSessionStopVisible()
         try await testCaptureBeforePreparation()
 
         let gate = MeetingPCMIntakeGate(maximumBytes: 16_000 * 4, maximumSeconds: 1)
