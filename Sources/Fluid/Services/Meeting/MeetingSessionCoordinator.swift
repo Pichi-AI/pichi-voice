@@ -201,6 +201,30 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Capture events may be invalidated before a joined stop; its durable text drain still owns
     /// this token until recognition/privacy finalization and terminal persistence have completed.
     private var memoryCheckpointGeneration: UUID?
+    private var retainedPCMDelivery: MeetingProtectedPCMDelivery?
+    private var retainedPCMProjection: Task<Void, Never>?
+    private var retainedPCMDisplayDirty = false
+    private var retainedPCMPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]
+    private var retainedPCMAcknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement] = [:]
+
+    private struct PCMDisplayAcknowledgement {
+        var throughSample: Int?
+        var intervals: [Range<TimeInterval>] = []
+
+        mutating func append(_ batch: MeetingPCMTranscriptBatch) {
+            if let through = batch.protectedSourceThroughSample { self.throughSample = max(self.throughSample ?? 0, through) }
+            for interval in batch.protectedSourceIntervals {
+                if let last = self.intervals.last, interval.lowerBound >= last.lowerBound, interval.lowerBound <= last.upperBound {
+                    self.intervals[self.intervals.count - 1] = last.lowerBound..<max(last.upperBound, interval.upperBound)
+                } else {
+                    self.intervals.append(interval)
+                }
+            }
+            // These ranges only retire waveform annotations. The saved transcript and
+            // audio remain authoritative if a stalled presenter misses older annotations.
+            if self.intervals.count > 1_024 { self.intervals.removeFirst(self.intervals.count - 1_024) }
+        }
+    }
     private var operationGeneration: UUID?
     private var stopRequestedAt: (sessionID: MeetingSessionID, date: Date, hostTime: UInt64)?
     /// A joined capture can outlive the processing generation during termination. Retain
@@ -1022,37 +1046,57 @@ final class MeetingSessionCoordinator: ObservableObject {
             if Self.usesPCMProcessing(configuration), !speechDeferredAtStart {
               do {
                 self.memoryCheckpointGeneration = generation
-                _ = try await self.processing.prepareMemoryAudio(
-                    session: session, sessionDirectory: sessionDirectory, privacyRedactor: recordingRedactor, checkpoint: { [weak self] batch in
-                    guard let self, self.memoryCheckpointGeneration == generation else { throw CancellationError() }
-                    try await self.checkpointMemoryTranscript(batch, sessionID: session.id, generation: generation)
-                }, trackPreview: { [weak self] kind, partial in
-                    guard let self, self.memoryCheckpointGeneration == generation,
-                          self.activeSession?.id == session.id else { throw CancellationError() }
-                    let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
-                    self.liveTranscript = self.liveTranscript.settingPartial(partial, for: source)
-                    self.liveTranscript.revision += 1
-                    self.liveTranscript.availability = .available
-                    self.reconcilePendingSpeech()
-                    // This is an accepted protected display value, not durable history or a
-                    // rendered frame. Optional chaining also avoids metadata work when off.
-                    MeetingTimelineTrace.shared?.record("protected_live_publication", fields: [
-                        "sessionID": session.id.uuidString, "generation": generation.uuidString,
-                        "stage": "pcm-protected-preview", "source": source == .you ? "you" : "them",
-                        "transcriptRevision": String(self.liveTranscript.revision),
-                        "partialPresent": String(self.liveTranscript.partials[source] != nil),
-                        "partialID": self.liveTranscript.partials[source]?.id.uuidString ?? "unavailable",
-                        "sourceStartSeconds": self.liveTranscript.partials[source].map { String($0.start) } ?? "unavailable",
-                        "sourceEndSeconds": self.liveTranscript.partials[source]?.end.map { String($0) } ?? "unavailable",
-                        "utf16Count": String(self.liveTranscript.partials[source]?.text.utf16.count ?? 0),
-                        "publicationScope": "accepted-coordinator-assignment-not-render-frame"])
-                }, trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
-                    await pendingSpeechCapture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
-                        start: start, end: end) ?? false
-                })
+                if session.audioStorageMode != .memoryOnly, configuration.effectiveSpeakerProcessingMode == .streaming {
+                    let id = session.id
+                    let delivery = MeetingProtectedPCMDelivery(consume: { [weak self] event in
+                        guard let self else { throw CancellationError() }
+                        try self.acceptRetainedPCM(event, sessionID: id, generation: generation)
+                    }, failed: { [weak self] error in
+                        guard !(error is CancellationError), let self else { return }
+                        self.handleCaptureEvent(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
+                            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")),
+                            generation: generation)
+                    })
+                    self.retainedPCMDelivery = delivery
+                    try await self.processing.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
+                        privacyRedactor: recordingRedactor, delivery: delivery,
+                        trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
+                            await pendingSpeechCapture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
+                                start: start, end: end) ?? false
+                        })
+                } else {
+                    _ = try await self.processing.prepareMemoryAudio(
+                        session: session, sessionDirectory: sessionDirectory, privacyRedactor: recordingRedactor, checkpoint: { [weak self] batch in
+                        guard let self, self.memoryCheckpointGeneration == generation else { throw CancellationError() }
+                        try await self.checkpointMemoryTranscript(batch, sessionID: session.id, generation: generation)
+                    }, trackPreview: { [weak self] kind, partial in
+                        guard let self, self.memoryCheckpointGeneration == generation,
+                              self.activeSession?.id == session.id else { throw CancellationError() }
+                        let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+                        self.liveTranscript = self.liveTranscript.settingPartial(partial, for: source)
+                        self.liveTranscript.revision += 1
+                        self.liveTranscript.availability = .available
+                        self.reconcilePendingSpeech()
+                        // This is an accepted protected display value, not durable history or a
+                        // rendered frame. Optional chaining also avoids metadata work when off.
+                        MeetingTimelineTrace.shared?.record("protected_live_publication", fields: [
+                            "sessionID": session.id.uuidString, "generation": generation.uuidString,
+                            "stage": "pcm-protected-preview", "source": source == .you ? "you" : "them",
+                            "transcriptRevision": String(self.liveTranscript.revision),
+                            "partialPresent": String(self.liveTranscript.partials[source] != nil),
+                            "partialID": self.liveTranscript.partials[source]?.id.uuidString ?? "unavailable",
+                            "sourceStartSeconds": self.liveTranscript.partials[source].map { String($0.start) } ?? "unavailable",
+                            "sourceEndSeconds": self.liveTranscript.partials[source]?.end.map { String($0) } ?? "unavailable",
+                            "utf16Count": String(self.liveTranscript.partials[source]?.text.utf16.count ?? 0),
+                            "publicationScope": "accepted-coordinator-assignment-not-render-frame"])
+                    }, trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
+                        await pendingSpeechCapture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
+                            start: start, end: end) ?? false
+                    })
+                }
               } catch {
                 if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
-                await self.processing.cancelMemoryAudio(sessionID: session.id)
+                await self.finishMemoryCheckpointDrain(sessionID: session.id)
                 self.memoryCheckpointGeneration = nil
                 speechDeferredAtStart = true
               }
@@ -2632,11 +2676,18 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.updatedAt = Date()
         self.activeSession = session
         let storeBegan = MeetingPCMRuntimeDiagnostics.beginDetailed(.stopInitialStore)
-        await self.flushQueuedPersistence()
-        // Capture finalization takes priority over persistence availability.
-        self.mergeLatestMemoryCheckpoint(into: &session)
-        let persisted = (try? await self.store.save(session)) != nil
-        MeetingPCMRuntimeDiagnostics.completedDetailed(.stopInitialStore, since: storeBegan, succeeded: persisted)
+        let detachedRetainedPCM = session.audioStorageMode == .retainedFiles && session.effectiveSpeakerProcessingMode == .streaming
+        if detachedRetainedPCM {
+            // Capture still owns the microphone. Queue the status update and close
+            // capture before waiting for any optional transcript writes.
+            self.enqueuePersistence(session)
+            MeetingPCMRuntimeDiagnostics.completedDetailed(.stopInitialStore, since: storeBegan, succeeded: true)
+        } else {
+            await self.flushQueuedPersistence()
+            self.mergeLatestMemoryCheckpoint(into: &session)
+            let persisted = (try? await self.store.save(session)) != nil
+            MeetingPCMRuntimeDiagnostics.completedDetailed(.stopInitialStore, since: storeBegan, succeeded: persisted)
+        }
 
         let stopResult: MeetingCaptureStopResult
         do {
@@ -2664,6 +2715,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             throw error
         }
         let teardownBegan = MeetingPCMRuntimeDiagnostics.beginDetailed(.liveTeardown)
+        await self.finishRetainedPCMDelivery()
         await self.tearDownLiveTranscription()
         MeetingPCMRuntimeDiagnostics.completedDetailed(.liveTeardown, since: teardownBegan)
         guard self.operationGeneration == generation else { throw CancellationError() }
@@ -2674,6 +2726,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         self.captureGeneration = nil
         self.degradeReason = nil
+        if detachedRetainedPCM { await self.flushQueuedPersistence() }
         self.mergeLatestMemoryCheckpoint(into: &session)
         self.memoryCheckpointGeneration = nil
         Self.apply(stopResult, to: &session)
@@ -2725,6 +2778,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func finishMemoryCheckpointDrain(sessionID: MeetingSessionID) async {
         await self.processing.cancelMemoryAudio(sessionID: sessionID)
+        await self.finishRetainedPCMDelivery()
         self.memoryCheckpointGeneration = nil
     }
 
@@ -2805,7 +2859,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         } onCancel: { projection.cancel() }
     }
 
-    private func checkpointMemoryTranscript(_ batch: MeetingPCMTranscriptBatch, sessionID: UUID, generation: UUID) async throws {
+    private func applyMemoryTranscript(_ batch: MeetingPCMTranscriptBatch, sessionID: UUID, generation: UUID) throws -> MeetingSession {
         guard self.memoryCheckpointGeneration == generation, var session = self.activeSession, session.id == sessionID else { throw CancellationError() }
         if let track = batch.sourceTrack, !session.audioTracks.contains(where: { $0.id == track.id }) { session.audioTracks.append(track) }
         var indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
@@ -2836,6 +2890,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.transcriptIsComplete = (session.transcriptIsComplete ?? true) && batch.isComplete
         session.updatedAt = Date()
         self.activeSession = session
+        return session
+    }
+
+    private func checkpointMemoryTranscript(_ batch: MeetingPCMTranscriptBatch, sessionID: UUID, generation: UUID) async throws {
+        var session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
         await self.persistence.flush()
         guard self.memoryCheckpointGeneration == generation, let latest = self.activeSession,
               latest.id == sessionID else { throw CancellationError() }
@@ -2887,6 +2946,104 @@ final class MeetingSessionCoordinator: ObservableObject {
                 source: track.kind == .microphone ? .you : .them,
                 intervals: batch.protectedSourceIntervals, transcriptRevision: snapshot.revision)
         }
+    }
+
+    private func acceptRetainedPCM(_ event: MeetingProtectedPCMDelivery.Event, sessionID: UUID, generation: UUID) throws {
+        guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else { throw CancellationError() }
+        switch event {
+        case let .checkpoint(batch):
+            let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
+            // A newer queued snapshot already contains all admitted words and revisions.
+            if session.state != .preparing { self.enqueuePersistence(session) }
+            guard self.canShowRetainedPCM(generation: generation) else { return }
+            if let kind = batch.sourceTrack?.kind {
+                let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+                let preview = batch.livePreview.flatMap { value in
+                    MeetingTranscriptSegment.textContainsLexicalContent(value.text) || value.containsPrivacyReplacement ? value : nil
+                }
+                self.stageRetainedPCMPartial(preview, for: source)
+                if batch.protectedSourceThroughSample != nil || !batch.protectedSourceIntervals.isEmpty {
+                    self.retainedPCMAcknowledgements[source, default: .init()].append(batch)
+                }
+            }
+            self.retainedPCMDisplayDirty = true
+            if self.retainedPCMProjection == nil {
+                self.retainedPCMProjection = Task { [weak self] in
+                    await self?.projectRetainedPCM(sessionID: sessionID, generation: generation)
+                }
+            }
+        case let .preview(kind, partial):
+            guard self.canShowRetainedPCM(generation: generation) else { return }
+            let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+            self.stageRetainedPCMPartial(partial, for: source)
+            // Preview-only changes never rebuild the reading history. The projection
+            // owner publishes any newer preview once its corresponding history is ready.
+            if self.retainedPCMProjection == nil {
+                let preview = self.liveTranscript.settingPartial(partial, for: source)
+                self.showRetainedPCM(preview)
+            }
+        }
+    }
+
+    private func stageRetainedPCMPartial(_ partial: MeetingLivePartial?, for source: MeetingLiveSpeaker) {
+        var snapshot = MeetingLiveTranscriptSnapshot.empty
+        snapshot.partials = self.retainedPCMPartials
+        self.retainedPCMPartials = snapshot.settingPartial(partial, for: source).partials
+    }
+
+    private func canShowRetainedPCM(generation: UUID) -> Bool {
+        self.captureGeneration == generation && self.isRecording
+            && self.activeSession?.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) != true
+    }
+
+    private func showRetainedPCM(_ value: MeetingLiveTranscriptSnapshot) {
+        var snapshot = value
+        snapshot.revision = self.liveTranscript.revision + 1
+        snapshot.availability = .available
+        self.liveTranscript = snapshot
+        self.reconcilePendingSpeech()
+    }
+
+    private func projectRetainedPCM(sessionID: UUID, generation: UUID) async {
+        defer { self.retainedPCMProjection = nil }
+        while self.retainedPCMDisplayDirty, !Task.isCancelled, self.canShowRetainedPCM(generation: generation),
+              let session = self.activeSession, session.id == sessionID {
+            self.retainedPCMDisplayDirty = false
+            let partials = self.retainedPCMPartials
+            let acknowledgements = self.retainedPCMAcknowledgements
+            self.retainedPCMAcknowledgements.removeAll(keepingCapacity: true)
+            guard var snapshot = try? await Self.protectedLiveHistory(
+                session: session, revision: 0, preview: nil
+            ), !Task.isCancelled, self.canShowRetainedPCM(generation: generation) else { return }
+            snapshot.partials = self.retainedPCMDisplayDirty ? partials : self.retainedPCMPartials
+            self.showRetainedPCM(snapshot)
+            if let capture = self.pendingSpeechCapture {
+                for (source, acknowledgement) in acknowledgements {
+                    if let through = acknowledgement.throughSample {
+                        self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
+                            throughSample: through, transcriptRevision: self.liveTranscript.revision)
+                    }
+                    if !acknowledgement.intervals.isEmpty {
+                        self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
+                            intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishRetainedPCMDelivery() async {
+        guard let delivery = self.retainedPCMDelivery else { return }
+        // Stop waits for already admitted protected text. A pending projection
+        // has no durable state and must never hold up capture or finalization.
+        self.retainedPCMProjection?.cancel()
+        await delivery.finish()
+        await self.retainedPCMProjection?.value
+        guard self.retainedPCMDelivery === delivery else { return }
+        self.retainedPCMDelivery = nil
+        self.retainedPCMDisplayDirty = false
+        self.retainedPCMPartials.removeAll()
+        self.retainedPCMAcknowledgements.removeAll()
     }
 
     private func reconcilePendingSpeech() {
@@ -3306,17 +3463,20 @@ final class MeetingSessionCoordinator: ObservableObject {
                 let previousCleanup = self.pendingSpeechTeardownTask
                 let publication = self.livePrivacyPublication
                 let processing = self.processing, id = session.id
+                let delivery = self.retainedPCMDelivery
+                self.retainedPCMProjection?.cancel()
                 self.pendingSpeechTeardownTask = Task {
                     await previousCleanup?.value
                     await pending?.stopAndWait()
                     await publication.stop()
                     await live?.stop()
                     await processing.cancelMemoryAudio(sessionID: id)
+                    await delivery?.finish()
                 }
                 self.liveTranscript.availability = .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later."))
                 self.liveTranscript.partials.removeAll()
                 session.transcriptIsComplete = false
-                self.memoryCheckpointGeneration = nil
+                if delivery == nil { self.memoryCheckpointGeneration = nil }
             }
             if kind == .metadataPersistenceRecovered {
                 if self.degradeReason == .metadata, session.state == .preparing { self.degradeReason = nil }

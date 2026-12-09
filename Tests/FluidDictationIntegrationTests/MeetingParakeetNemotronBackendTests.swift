@@ -3416,13 +3416,15 @@ extension MeetingParakeetNemotronBackendTests {
         let timeline = try MeetingPCMSourceTimeline(originSeconds: 100)
         try timeline.record(sourceStartSample: 0, frameCount: frames, presentationTime: 110)
         fixture.attempt.sourceTimelines[track.id] = timeline
+        await fixture.attempt.streamingPublication.configure(controllers: [:], timelines: fixture.attempt.sourceTimelines, echo: nil)
         let segment = try XCTUnwrap(batch.segments.first)
         XCTAssertEqual(segment.end.seconds, 1.001)
         XCTAssertNil(timeline.mapEndTime(segment.end.seconds), "Rounded UI time exceeds the last measured PCM frame")
         let partial = try XCTUnwrap(batch.speechPreview(id: UUID()))
         XCTAssertEqual(partial.start, start)
         XCTAssertEqual(partial.end, end)
-        let projected = try XCTUnwrap(fixture.attempt.projectedPreview(partial, trackID: track.id))
+        let mappedPreview = try await fixture.attempt.streamingPublication.projectedPreview(partial, trackID: track.id)
+        let projected = try XCTUnwrap(mappedPreview)
         XCTAssertEqual(projected.start, 10 + start, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(projected.end), 10 + end, accuracy: 1e-9)
 
@@ -3434,7 +3436,7 @@ extension MeetingParakeetNemotronBackendTests {
         let pendingPreview = try XCTUnwrap(pending.safeBatch.livePreview)
         XCTAssertEqual(pendingPreview.start, start)
         XCTAssertEqual(pendingPreview.end, end)
-        XCTAssertNoThrow(try fixture.attempt.projectedBatch(pending.safeBatch))
+        _ = try await fixture.attempt.streamingPublication.projectedBatch(pending.safeBatch)
         await state.cancel()
 
         var legacy = batch
@@ -3497,6 +3499,7 @@ extension MeetingParakeetNemotronBackendTests {
             try timeline.record(sourceStartSample: 16_000, frameCount: 16_000, presentationTime: 113)
             fixture.attempt.sourceTimelines[track.id] = timeline
         }
+        await fixture.attempt.streamingPublication.configure(controllers: [:], timelines: fixture.attempt.sourceTimelines, echo: nil)
         for track in fixture.session.audioTracks {
             var first = MeetingPCMTranscriptBatch(segments: [])
             first.sourceTrack = track
@@ -3504,16 +3507,19 @@ extension MeetingParakeetNemotronBackendTests {
             fixture.publication.beforeApply = { batch in
                 XCTAssertEqual(batch.protectedSourceIntervals, [10..<11])
                 XCTAssertNil(batch.protectedSourceThroughSample)
-                XCTAssertEqual(try fixture.attempt.projectedBatch(first).protectedSourceIntervals, [10..<11],
+                let retriedIntervals = try await fixture.attempt.streamingPublication.projectedBatch(first).protectedSourceIntervals
+                XCTAssertEqual(retriedIntervals, [10..<11],
                                "A checkpoint cannot acknowledge its own source before publication joins")
             }
-            try await fixture.attempt.publish(first)
+            try await fixture.attempt.streamingPublication.publish(first)
             fixture.publication.beforeApply = nil
-            XCTAssertTrue(try fixture.attempt.projectedBatch(first).protectedSourceIntervals.isEmpty)
+            let alreadyPublished = try await fixture.attempt.streamingPublication.projectedBatch(first).protectedSourceIntervals
+            XCTAssertTrue(alreadyPublished.isEmpty)
             var next = first
             next.protectedSourceThroughSample = 32_000
-            XCTAssertEqual(try fixture.attempt.projectedBatch(next).protectedSourceIntervals, [13..<14])
-            try await fixture.attempt.publish(next)
+            let nextIntervals = try await fixture.attempt.streamingPublication.projectedBatch(next).protectedSourceIntervals
+            XCTAssertEqual(nextIntervals, [13..<14])
+            try await fixture.attempt.streamingPublication.publish(next)
         }
         XCTAssertEqual(fixture.publication.receivedBatches.count, 4, "Coverage-only empty ASR windows still reach the real publication boundary")
         XCTAssertTrue(fixture.publication.receivedBatches.allSatisfy { $0.segments.isEmpty })
@@ -3530,16 +3536,19 @@ extension MeetingParakeetNemotronBackendTests {
         try timeline.record(sourceStartSample: 0, frameCount: 16_000, presentationTime: 0)
         try timeline.record(sourceStartSample: 16_000, frameCount: 16_000, presentationTime: 4)
         fixture.attempt.sourceTimelines[track.id] = timeline
+        await fixture.attempt.streamingPublication.configure(controllers: [:], timelines: fixture.attempt.sourceTimelines, echo: nil)
         var batch = MeetingPCMTranscriptBatch(segments: [])
         batch.sourceTrack = track
         batch.protectedSourceThroughSample = 32_000
         fixture.publication.beforeApply = { _ in throw CancellationError() }
-        do { try await fixture.attempt.publish(batch); XCTFail("The synthetic checkpoint is cancelled") }
+        do { try await fixture.attempt.streamingPublication.publish(batch); XCTFail("The synthetic checkpoint is cancelled") }
         catch { XCTAssertTrue(error is CancellationError) }
         fixture.publication.beforeApply = nil
-        XCTAssertEqual(try fixture.attempt.projectedBatch(batch).protectedSourceIntervals, [0..<1, 4..<5])
-        try await fixture.attempt.publish(batch)
-        XCTAssertTrue(try fixture.attempt.projectedBatch(batch).protectedSourceIntervals.isEmpty)
+        let firstIntervals = try await fixture.attempt.streamingPublication.projectedBatch(batch).protectedSourceIntervals
+        XCTAssertEqual(firstIntervals, [0..<1, 4..<5])
+        try await fixture.attempt.streamingPublication.publish(batch)
+        let drainedIntervals = try await fixture.attempt.streamingPublication.projectedBatch(batch).protectedSourceIntervals
+        XCTAssertTrue(drainedIntervals.isEmpty)
         XCTAssertEqual(fixture.publication.receivedBatches.count, 1)
     }
 
@@ -3978,12 +3987,12 @@ private final class OnlinePipelinePublication {
     var preview: [MeetingAudioTrackKind: MeetingLivePartial] = [:]
     var previewSources = Set<MeetingAudioTrackKind>()
     var persistentStore: MeetingSessionStore?
-    var beforeApply: ((MeetingPCMTranscriptBatch) throws -> Void)?
+    var beforeApply: ((MeetingPCMTranscriptBatch) async throws -> Void)?
     var collectBatches = false
     var receivedBatches: [MeetingPCMTranscriptBatch] = []
     init(_ session: MeetingSession) { self.session = session }
     func apply(_ batch: MeetingPCMTranscriptBatch) async throws {
-        try self.beforeApply?(batch)
+        try await self.beforeApply?(batch)
         var indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
         for segment in batch.segments {
             if let index = indices[segment.id] { session.transcriptSegments[index] = segment }

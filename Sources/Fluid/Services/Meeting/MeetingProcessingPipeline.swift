@@ -25,6 +25,10 @@ protocol MeetingProcessingControlling: AnyObject {
                             checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
                             trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
                             trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            privacyRedactor: (any TranscriptTextRedacting)?,
+                            delivery: MeetingProtectedPCMDelivery,
+                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
     func cancelMemoryAudio(sessionID: MeetingSessionID) async
     func process(
         session: MeetingSession,
@@ -34,6 +38,15 @@ protocol MeetingProcessingControlling: AnyObject {
 }
 
 extension MeetingProcessingControlling {
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            privacyRedactor: (any TranscriptTextRedacting)?,
+                            delivery: MeetingProtectedPCMDelivery,
+                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws {
+        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
+            privacyRedactor: privacyRedactor, checkpoint: { try delivery.checkpoint($0) },
+            trackPreview: { try delivery.preview($0, $1) }, trackConfidentlyNonSpeech: trackConfidentlyNonSpeech)
+    }
+
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
                             privacyRedactor: (any TranscriptTextRedacting)?,
                             checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,

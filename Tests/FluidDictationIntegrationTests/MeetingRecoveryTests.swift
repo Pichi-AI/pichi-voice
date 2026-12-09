@@ -1521,6 +1521,103 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertTrue(saved?.failures.isEmpty == true)
     }
 
+    func testProtectedPCMDeliveryKeepsCanonicalOrderWhenPresentationIsStalled() async throws {
+        let entered = PermissionPreflightGate(), release = PermissionPreflightGate()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        let words = (0..<3).map { _ in self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil) }
+        var committed: [UUID] = []
+        let delivery = MeetingProtectedPCMDelivery(capacity: 2, consume: { event in
+            guard case let .checkpoint(batch) = event else { return }
+            if committed.isEmpty {
+                await entered.open()
+                await release.wait()
+            }
+            committed.append(contentsOf: batch.segments.map(\.id))
+        }, failed: { error in XCTFail("Unexpected delivery error: \(error)") })
+        self.addTeardownBlock { await release.open(); await delivery.finish() }
+        try delivery.checkpoint(.init(segments: [words[0]]))
+        await entered.wait()
+        try delivery.checkpoint(.init(segments: [words[1]]))
+        for _ in 0..<100 { try delivery.preview(.applicationAudio, nil) }
+        try delivery.checkpoint(.init(segments: [words[2]]))
+        XCTAssertTrue(committed.isEmpty, "Checkpoint admission does not wait for the presenter")
+        XCTAssertThrowsError(try delivery.checkpoint(.init(segments: [words[2]]))) {
+            XCTAssertEqual($0 as? MeetingProtectedPCMDelivery.Failure, .saturated)
+        }
+        await release.open()
+        await delivery.finish()
+        XCTAssertEqual(committed, words.map(\.id), "Every admitted checkpoint drains in order even when admission closes")
+    }
+
+    func testRetainedPCMContinuesAndStopsCaptureWhileTranscriptStorageIsBlocked() async throws {
+        let suite = "RetainedPCMStorageIndependence.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let disk = MeetingSessionStore(rootDirectory: directory)
+        let store = GatedHealthPersistenceStore(inner: disk)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        var application = self.makeMicrophoneTrack(chunks: [])
+        application.kind = .applicationAudio
+        capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await store.release()
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(processing.preparedSession?.id, session.id)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+
+        await store.arm()
+        let first = self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil)
+        var firstBatch = MeetingPCMTranscriptBatch(segments: [first])
+        firstBatch.sourceTrack = microphone
+        try await processing.checkpoint(firstBatch)
+        try await store.waitUntilHeld()
+        let second = self.makeTranscriptSegment(sourceTrackID: application.id, speakerID: nil)
+        var secondBatch = MeetingPCMTranscriptBatch(segments: [second])
+        secondBatch.sourceTrack = application
+        try await processing.checkpoint(secondBatch)
+        for _ in 0..<2_000 {
+            if coordinator.liveTranscript.utterances.count == 2 { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertEqual(Set(coordinator.liveTranscript.utterances.map(\.id)), Set([first.id, second.id]))
+        let whileHeld = try await disk.load(id: session.id)
+        XCTAssertTrue(whileHeld?.transcriptSegments.isEmpty == true)
+
+        capture.stopResult = .init(tracks: [microphone, application], stoppedAt: session.startedAt.addingTimeInterval(5))
+        let stoppedCapture = PermissionPreflightGate()
+        capture.onStop = { await stoppedCapture.open() }
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<2_000 {
+            if await stoppedCapture.hasOpened() { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let captureClosed = await stoppedCapture.hasOpened()
+        XCTAssertTrue(captureClosed, "A blocked transcript save cannot hold the microphone open")
+        await store.release()
+        let completed = try await stop.value
+        XCTAssertEqual(completed.transcriptSegments.map(\.id), [first.id, second.id])
+        let persisted = try await disk.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptSegments.map(\.id), [first.id, second.id])
+    }
+
     func testTransientHealthTicksDoNotReplenishPersistenceWhileCanonicalCheckpointWaits() async throws {
         let settings = SettingsStore.shared
         let originalModel = settings.selectedSpeechModel, originalBackend = settings.meetingTranscriptionBackendID
