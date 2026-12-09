@@ -43,7 +43,8 @@ With retained streaming audio, echo admission, timestamp projection and PCM
 controller commands run off the UI executor. Protected text enters a bounded
 ordered mailbox. The model does not wait for a snapshot save or for the full
 reading-history projection. A single persistence owner saves the latest
-snapshot, and at most one live projection is active. Preview updates are
+snapshot, and at most one live projection is active. A window that only
+acknowledges source time queues neither a save nor a projection. Preview updates are
 coalesced and yield to canonical checkpoints. If the text mailbox saturates,
 it drains the accepted checkpoints and defers the remaining inference. The PCM
 files are still authoritative.
