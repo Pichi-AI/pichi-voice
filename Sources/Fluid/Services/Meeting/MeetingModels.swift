@@ -1311,6 +1311,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     var automaticTitle: MeetingAutomaticTitle? = nil
     /// Optional for schema-1 history. A previous recording's location is never inferred.
     var location: MeetingLocation? = nil
+    var communicationModuleID: String? = nil
     var languageCode: String
     var mode: MeetingCaptureMode
     var platform: MeetingPlatformProfile?

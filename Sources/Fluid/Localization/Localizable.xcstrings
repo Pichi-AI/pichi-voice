@@ -26197,23 +26197,6 @@
         }
       }
     },
-    "Include app and macOS versions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Include app and macOS versions"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить версии приложения и macOS"
-          }
-        }
-      }
-    },
     "Include beta releases": {
       "localizations": {
         "en": {
@@ -73304,6 +73287,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Правая ⇧"
+          }
+        }
+      }
+    },
+    "Video call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видеоконференция"
+          }
+        }
+      }
+    },
+    "Not about a meeting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not about a meeting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не про встречу"
+          }
+        }
+      }
+    },
+    "Other video call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other video call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Другая ВКС"
+          }
+        }
+      }
+    },
+    "Filled in from today’s recording. Change it if it’s wrong.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filled in from today’s recording. Change it if it’s wrong."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заполнено по сегодняшней записи. Если неверно, выберите другую."
+          }
+        }
+      }
+    },
+    "Include app version, macOS and models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include app version, macOS and models"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить версии приложения, macOS и модели"
           }
         }
       }
