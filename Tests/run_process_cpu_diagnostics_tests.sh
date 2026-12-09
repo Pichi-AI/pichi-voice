@@ -25,7 +25,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
 python3 - "$task_test_dir/WhisperDiagnostics.swift" <<'PY'
 from pathlib import Path
 import sys
-source = Path('Sources/Fluid/Services/WhisperProvider.swift').read_text()
+source = Path('Sources/Fluid/Services/WhisperDiagnostics.swift').read_text()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path('Tests').resolve()))
 from run_meeting_backup_refresh_tests import declaration

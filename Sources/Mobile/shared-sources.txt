@@ -184,6 +184,7 @@ Sources/Fluid/Services/SpeechModelPreparationOperation.swift
 Sources/Fluid/Services/TranscriptionExecutor.swift
 Sources/Fluid/Services/TranscriptionProvider.swift
 Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
+Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
 Sources/Fluid/Theme/AppTheme.swift
 Sources/Fluid/Theme/Components/FluidDropdown.swift
