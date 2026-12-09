@@ -60,7 +60,7 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics defaults off; the basic daily activity policy is separate.
+    // Detailed analytics defaults on; the basic daily activity policy is separate.
     @State private var shareDetailedAnalytics: Bool = AnalyticsConfig.fromBundle().isConfigured && SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
     @State private var pendingDetailedAnalyticsValue: Bool? = nil

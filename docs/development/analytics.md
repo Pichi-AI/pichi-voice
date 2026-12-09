@@ -37,7 +37,7 @@ PostHog project ingestion tokens are public client credentials for sending event
 
 - In a configured Mac distribution, the first launch of a build that supports installation analytics queues one installation event and attempts delivery immediately. Existing copies enter the same flow on the first launch after updating. Network failures retain the original event for retry. The installation ID is a random UUID stored in an installation-level SQLite database. Signing in or out keeps that ID. Installation events include a Boolean guest flag and app version, with no account or hardware details. The first event reflects the local mode at launch, which can precede automatic account restoration. A confirmed change of mode sends a separate event using the same ID.
 - Daily active-use signals remain profile-scoped and are uploaded after the local week ends. The upstream beta policy also sends aggregate timing distributions if the installed bundle version contains the beta marker.
-- Detailed collection defaults to off when the legacy `ShareAnonymousAnalytics` preference is absent. Existing explicit saved `true` or `false` choices keep their meaning, including settings backup restores. Enabling detailed collection uses the existing settings consent flow. Disabling it advances the consent generation, cancels uploads and securely removes queued detailed events and aggregates. Installation events, basic daily activity and beta aggregates continue.
+- Detailed collection defaults to on when the legacy `ShareAnonymousAnalytics` preference is absent. Existing explicit saved `true` or `false` choices keep their meaning, including settings backup restores. Re-enabling detailed collection uses the existing settings consent flow. Disabling it advances the consent generation, cancels uploads and securely removes queued detailed events and aggregates. Installation events, basic daily activity and beta aggregates continue.
 - Requests use an ephemeral session without shared cookies, credentials or cache. Redirects are refused.
 - [Anonymous events](https://posthog.com/docs/data/anonymous-vs-identified-events) carry a random ID scoped to either the local app profile or the installation and `$process_person_profile: false`. There are no person updates. Geographic enrichment is disabled and no IP address is added to the payload; the destination necessarily sees the network connection's source address.
 - Only typed events and approved property keys are captured. Audio, transcripts, selected text, prompts, AI output, dictionaries, filenames/paths, recording URLs, window titles, customer names and email addresses have no capture API. Events carry `app_product: desktop_voice` and the trusted `app_bundle_id` so desktop usage can be separated from the existing Pichi web project without capturing imported brand names.
@@ -69,7 +69,7 @@ successful Record Again. It is a daily aggregate that becomes eligible for
 upload when the local date changes. Rejected starts and duplicate start
 requests are excluded. The metric covers adoption; success of saving audio
 and transcription, elapsed recording time and cloud upload are separate
-product outcomes. Detailed charts cover profiles that opted in.
+product outcomes. Detailed charts cover profiles that have not turned detailed analytics off.
 
 This collection is implemented in the macOS app. iPhone and iPad require
 mobile target integration and matching privacy disclosures before activation.
