@@ -98,6 +98,20 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
     }
 
     @MainActor
+    func testFallbackSharesOneTextBudgetAcrossPhraseSizedSegments() throws {
+        var source = self.session()
+        let limit = MeetingResultTranscriptProjection.Document.maximumCharactersPerPage
+        for index in source.transcriptSegments.indices {
+            source.transcriptSegments[index].text = String(repeating: "ё", count: limit - 1)
+        }
+        let preview = try XCTUnwrap(MeetingStoredTranscriptRows(session: source))
+        XCTAssertTrue(preview.hasMore)
+        XCTAssertEqual(preview.segments.map { $0.text.count }, [limit - 1, 1])
+        XCTAssertEqual(preview.segments.map(\.id), source.transcriptSegments.prefix(2).map(\.id))
+        XCTAssertEqual(source.transcriptSegments[1].text.count, limit - 1)
+    }
+
+    @MainActor
     func testLongHistoryPageContinuesOriginalCorrectionAndPlaybackTurn() async throws {
         var source = self.session()
         let prototype = source.transcriptSegments[0]

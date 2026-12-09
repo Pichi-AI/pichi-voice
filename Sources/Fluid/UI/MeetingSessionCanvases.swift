@@ -1367,7 +1367,13 @@ struct MeetingFailureCanvas: View {
 /// The saved words are readable even while the asynchronous speaker grouping is loading.
 /// Use the current session on every render so a previous profile's rows cannot survive.
 struct MeetingStoredTranscriptRows: View {
-    let segments: [MeetingTranscriptSegment]
+    struct Segment: Identifiable {
+        let id: MeetingTranscriptSegmentID
+        let start: MeetingMediaTime
+        let text: String
+    }
+
+    let segments: [Segment]
     let hasMore: Bool
     @Environment(\.theme) private var theme
 
@@ -1376,13 +1382,23 @@ struct MeetingStoredTranscriptRows: View {
         let source = session.transcriptSegments
         let indices = source.indices.filter { !source[$0].isEcho && source[$0].hasReadableContent }
         guard !indices.isEmpty else { return nil }
-        let limit = MeetingResultTranscriptProjection.Document.maximumRowsPerPage
-        self.segments = indices.sorted {
+        typealias Document = MeetingResultTranscriptProjection.Document
+        let ordered = indices.sorted {
             (source[$0].start, source[$0].end, $0) < (source[$1].start, source[$1].end, $1)
-        }.prefix(limit).map { source[$0] }
-        self.hasMore = indices.count > limit || self.segments.contains {
-            $0.text.count > MeetingResultTranscriptProjection.Document.maximumCharactersPerPage
         }
+        var available = Document.maximumCharactersPerPage
+        var preview: [Segment] = []
+        var truncated = false
+        for index in ordered.prefix(Document.maximumRowsPerPage) {
+            guard available > 0 else { break }
+            let member = source[index]
+            let visible = member.text.prefix(available)
+            preview.append(.init(id: member.id, start: member.start, text: String(visible)))
+            available -= visible.count
+            truncated = visible.endIndex < member.text.endIndex
+        }
+        self.segments = preview
+        self.hasMore = truncated || preview.count < ordered.count
     }
 
     var body: some View {
@@ -1391,7 +1407,7 @@ struct MeetingStoredTranscriptRows: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                     Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
                         .font(self.theme.typography.codeCaption)
-                    MeetingParagraphText(text: String(segment.text.prefix(MeetingResultTranscriptProjection.Document.maximumCharactersPerPage)))
+                    MeetingParagraphText(text: segment.text)
                 }
             }
             if self.hasMore {
