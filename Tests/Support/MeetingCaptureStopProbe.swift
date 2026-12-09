@@ -12,6 +12,7 @@ struct MeetingCaptureStopResult: Sendable {
     var stoppedHostTime: UInt64? = nil
     var transcriptionDeferred: Bool = false
     var liveCoverageIncomplete: Bool = false
+    var liveAudioShed: Bool = false
 }
 // PRODUCTION_CAPTURE_ERROR
 // PRODUCTION_CAPTURE_CONTINUITY
@@ -295,7 +296,9 @@ extension MeetingCapturePCMTransportTests {
         }
         // The production continuity receipt maps capture events to the Stop result, independent of
         // MainActor delivery: deferred only, coverage incomplete only, both, none, and repeats.
-        for (deferred, coverage) in [(false, false), (true, false), (false, true), (true, true)] {
+        // A shed interval is its own receipt and always implies incomplete live coverage.
+        for (deferred, coverage, shed) in [(false, false, false), (true, false, false), (false, true, false),
+                                           (true, true, false), (false, false, true), (true, false, true)] {
             for repeats in [1, 3] {
                 let id = UUID(), runtimeGate = MeetingCaptureStopLatch(), consumerGate = MeetingCaptureStopLatch()
                 await runtimeGate.release(); await consumerGate.release()
@@ -305,11 +308,13 @@ extension MeetingCapturePCMTransportTests {
                 for _ in 0..<repeats {
                     if deferred { await desktop.observe(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: "")) }
                     if coverage { await desktop.observe(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil, detail: "")) }
+                    if shed { await desktop.observe(.liveAudioShed(trackID: nil, detail: "")) }
                     await desktop.observe(.interrupted(kind: .writerBackpressure, trackID: nil, detail: ""))
                 }
                 let result = try await desktop.stop(sessionID: id)
                 try require(result.transcriptionDeferred == deferred, "Stop carries the deferral receipt exactly when it was observed")
-                try require(result.liveCoverageIncomplete == coverage, "Stop carries the coverage receipt exactly when it was observed")
+                try require(result.liveCoverageIncomplete == (coverage || shed), "Stop carries the coverage receipt exactly when it was observed")
+                try require(result.liveAudioShed == shed, "Stop carries the shed receipt exactly when it was observed")
             }
         }
         print("Capture Stop: actual iOS/desktop methods preserve joined audio boundaries, shared cancellation and partial failures across 9 cases.")

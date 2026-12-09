@@ -133,6 +133,9 @@ nonisolated enum MeetingCaptureEvent: Sendable {
     #endif
     case chunkFinalized(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk, format: MeetingAudioFormat)
     case interrupted(kind: MeetingInterruptionKind, trackID: MeetingAudioTrackID?, detail: String?)
+    /// Live recognition shed an interval that the recording kept, and continues. The session
+    /// stores the coverage receipt with this detail; Stop takes one pass over saved audio.
+    case liveAudioShed(trackID: MeetingAudioTrackID?, detail: String)
     /// `ack` is `nil` for downgrades — the mic is already dead, no race to gate on.
     case captureMethodChanged(trackID: MeetingAudioTrackID, method: MeetingAudioTrackCaptureMethod, ack: MeetingCaptureMethodChangeAck?)
 }
@@ -143,13 +146,16 @@ final nonisolated class MeetingCaptureContinuityState: @unchecked Sendable {
     private let lock = NSLock()
     private var deferred = false
     private var coverageIncomplete = false
+    private var shed = false
     func observe(_ event: MeetingCaptureEvent) {
         switch event {
         case .interrupted(.liveTranscriptionDeferred, _, _): self.lock.withLock { self.deferred = true }
         case .interrupted(.transcriptCoverageIncomplete, _, _): self.lock.withLock { self.coverageIncomplete = true }
+        case .liveAudioShed: self.lock.withLock { self.coverageIncomplete = true; self.shed = true }
         default: break
         }
     }
     var transcriptionDeferred: Bool { self.lock.withLock { self.deferred } }
     var liveCoverageIncomplete: Bool { self.lock.withLock { self.coverageIncomplete } }
+    var liveAudioShed: Bool { self.lock.withLock { self.shed } }
 }

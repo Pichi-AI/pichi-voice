@@ -3882,11 +3882,12 @@ extension MeetingParakeetNemotronBackendTests {
     /// One shed episode through the production path: the capture tee, the pipeline's streaming
     /// consumer and the session owner. Only the devices and the model are replaced. A held
     /// recognizer fills the 60-second budget and ten seconds are shed. After it recovers the
-    /// same attempt keeps transcribing, the session reports incomplete coverage once, and
-    /// its stored transcript is not labelled complete. The microphone delivers its first
-    /// packet one second after the recording origin, so the admitted minute covers seconds
-    /// 1 to 61 of the recording, the shed interval 61 to 71, and later audio starts at 71.
-    func testShedEpisodeReachesTheSessionAndLiveTranscriptionContinues() async throws {
+    /// same attempt keeps transcribing and the session reports incomplete coverage once.
+    /// The recording kept the shed interval, so Stop joins the live attempt and takes one
+    /// pass over the saved audio: the stored transcript is complete. The microphone delivers
+    /// its first packet one second after the recording origin, so the admitted minute covers
+    /// seconds 1 to 61 of the recording, the shed interval 61 to 71, and later audio starts at 71.
+    func testShedEpisodeKeepsLiveTranscriptionAndStopProcessesSavedAudioOnce() async throws {
         let suite = "OnlineShedCoordinator.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let settings = SettingsStore(defaults: defaults)
@@ -3929,7 +3930,8 @@ extension MeetingParakeetNemotronBackendTests {
         // The recognizer makes no progress. Sixty seconds fill the budget and ten are shed.
         try await Self.offerMicrophone(capture, halfSeconds: 0..<140)
         try await Self.onlineSettle("The shed episode reaches the session") { coverageEvents(coordinator.activeSession).count == 1 }
-        XCTAssertEqual(capture.interruptions, [.transcriptCoverageIncomplete], "One episode is reported once and nothing is deferred")
+        XCTAssertEqual(capture.shedReports, 1, "One episode is reported once")
+        XCTAssertEqual(capture.interruptions, [], "Nothing is deferred and no other interruption is raised")
         XCTAssertEqual(coverageEvents(coordinator.activeSession).first?.trackID, track.id,
                        "The streaming consumer of this source reported the episode, not the capture intake")
         XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false)
@@ -3952,25 +3954,45 @@ extension MeetingParakeetNemotronBackendTests {
             return XCTFail("The live transcript stays available after a shed interval")
         }
         XCTAssertEqual(coordinator.state, .recording(started.id))
-        XCTAssertEqual(capture.interruptions, [.transcriptCoverageIncomplete])
+        XCTAssertEqual(capture.shedReports, 1)
+        XCTAssertEqual(capture.interruptions, [])
         XCTAssertNotNil(pipeline.memoryAttempts[started.id])
 
+        // The writer kept the whole recording. This capture has no writer, so the test supplies
+        // its finalized audio, and the saved-audio pass returns the words of the shed interval.
+        let chunk = self.makeChunk(sequence: 0, start: 1, end: 96)
+        let chunkURL = chunk.fileURL(relativeTo: try await store.sessionDirectory(for: started.id))
+        try FileManager.default.createDirectory(at: chunkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 7, count: Int(chunk.byteCount)).write(to: chunkURL)
+        capture.savedAudio = [chunk]
+        processing.savedAudioWords = (0..<20).map { index in
+            let start = 61.25 + Double(index) * 0.5
+            return MeetingTranscriptSegment(id: UUID(), start: .init(value: Int64(start * 1_000), timescale: 1_000),
+                end: .init(value: Int64((start + 0.25) * 1_000), timescale: 1_000), sourceTrackID: track.id, speakerID: nil,
+                text: "saved", revision: 0, status: .final, overlap: .none, completeness: .complete)
+        }
         let completed = try await coordinator.stopAndTranscribe()
         XCTAssertEqual(completed.state, .completed)
-        XCTAssertEqual(completed.transcriptIsComplete, false, "A transcript with a shed interval is never labelled complete")
-        XCTAssertEqual(coverageEvents(completed).count, 1)
+        XCTAssertEqual(processing.savedAudioPasses.count, 1,
+                       "Stop joins the live attempt and processes the saved audio exactly once")
+        let liveWords = try XCTUnwrap(processing.savedAudioPasses.first)
+        XCTAssertEqual(liveWords.count, 170,
+                       "The live text, with the Stop tail, is stored before the pass and stays if the pass fails")
+        XCTAssertTrue(liveWords.allSatisfy { $0 < 61.25 || $0 > 70.75 })
+        XCTAssertEqual(completed.transcriptIsComplete, true, "The saved audio covers the shed interval")
+        XCTAssertEqual(coverageEvents(completed).count, 0, "The receipt ends with the pass that covers it")
         XCTAssertFalse(completed.events.contains { $0.kind == .liveTranscriptionDeferred })
-        XCTAssertEqual(capture.interruptions, [.transcriptCoverageIncomplete])
+        XCTAssertEqual(capture.interruptions, [])
         let final = wordStarts(completed)
-        XCTAssertEqual(final.count, 170, "The minute before the interval and the 25 seconds after it, with the Stop tail")
-        XCTAssertTrue(final.allSatisfy { $0 < 61.25 || $0 > 70.75 })
+        XCTAssertEqual(final.count, 190, "The live words and the twenty words of the shed interval")
+        XCTAssertEqual(final.filter { $0 >= 61.25 && $0 <= 70.75 }.count, 20)
         XCTAssertEqual(final.first ?? -1, 1, accuracy: 0.01)
         XCTAssertEqual(final.last ?? 0, 95.5, accuracy: 0.01)
         let loaded = try await store.load(id: started.id)
         let stored = try XCTUnwrap(loaded)
         XCTAssertEqual(stored.state, .completed)
-        XCTAssertEqual(stored.transcriptIsComplete, false)
-        XCTAssertEqual(coverageEvents(stored).count, 1)
+        XCTAssertEqual(stored.transcriptIsComplete, true)
+        XCTAssertEqual(coverageEvents(stored).count, 0)
         XCTAssertEqual(wordStarts(stored), final)
         XCTAssertEqual(runtime.evidence.count("scope-open"), 1, "One live attempt served the whole recording")
         XCTAssertEqual(runtime.evidence.count("scope-cleaned"), 1)
@@ -4311,11 +4333,16 @@ private actor OnlinePipelineHold {
 /// the attempt is registered with the synthetic runtime, as `onlinePipelineFixture` does, and
 /// carries the coordinator's own protected text delivery and non-speech query, bound the way
 /// `MeetingProcessingPipeline.prepareMemoryAudio(session:sessionDirectory:privacyRedactor:delivery:trackConfidentlyNonSpeech:)` binds them.
+/// A pass over saved audio needs file-backed model inference. It is replaced by the words the
+/// test supplies, added to what the session already stores.
 @MainActor
 private final class OnlineCoordinatorProcessing: MeetingProcessingControlling {
     let pipeline: MeetingProcessingPipeline
     private let runtime: OnlinePipelineRuntime
     private(set) var attemptID: UUID?
+    var savedAudioWords: [MeetingTranscriptSegment] = []
+    /// The word starts the session stored when each saved-audio pass began.
+    private(set) var savedAudioPasses: [[Double]] = []
     init(pipeline: MeetingProcessingPipeline, runtime: OnlinePipelineRuntime) {
         self.pipeline = pipeline
         self.runtime = runtime
@@ -4359,7 +4386,16 @@ private final class OnlineCoordinatorProcessing: MeetingProcessingControlling {
 
     func process(session: MeetingSession, sessionDirectory: URL,
                  progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
-        try await self.pipeline.process(session: session, sessionDirectory: sessionDirectory, progress: progress)
+        // The pipeline reuses a registered live attempt. Without one it reads the saved audio.
+        guard self.pipeline.memoryAttempts[session.id] == nil, session.hasRetryableAudio else {
+            return try await self.pipeline.process(session: session, sessionDirectory: sessionDirectory, progress: progress)
+        }
+        self.savedAudioPasses.append(session.transcriptSegments.map(\.start.seconds))
+        let attempt = MeetingProcessingAttempt(id: UUID(), startedAt: session.startedAt, completedAt: Date(), stage: .completed,
+            pipelineVersion: 13, asrProvider: "synthetic", asrModel: "synthetic", languageCode: session.languageCode,
+            diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil)
+        return MeetingProcessingResult(speakers: session.speakers,
+            segments: session.transcriptSegments + self.savedAudioWords, attempt: attempt)
     }
 }
 
@@ -4371,6 +4407,8 @@ private final nonisolated class OnlineTeeCapture: MeetingCaptureControlling, @un
     private let lock = NSLock()
     private let continuity = MeetingCaptureContinuityState()
     private var interruptionKinds: [MeetingInterruptionKind] = []
+    private var shedReportCount = 0
+    private var savedChunks: [MeetingAudioChunk] = []
     private var active: (tee: MeetingMultiTrackCaptureTee, track: MeetingAudioTrack, clock: MeetingRecordingClockContext, epoch: UInt64)?
 
     init(consumerFactory: @escaping MeetingCaptureEngine.MemoryConsumerFactory) { self.consumerFactory = consumerFactory }
@@ -4378,6 +4416,13 @@ private final nonisolated class OnlineTeeCapture: MeetingCaptureControlling, @un
     var recordingTimePolicy: MeetingRecordingTimePolicy? { .hostMonotonicV1 }
     /// Every interruption the capture side emitted, before the session owner deduplicates.
     var interruptions: [MeetingInterruptionKind] { self.lock.withLock { self.interruptionKinds } }
+    /// How often the capture side reported a shed interval.
+    var shedReports: Int { self.lock.withLock { self.shedReportCount } }
+    /// The finalized audio a writer would hand back at Stop. This capture has no writer.
+    var savedAudio: [MeetingAudioChunk] {
+        get { self.lock.withLock { self.savedChunks } }
+        set { self.lock.withLock { self.savedChunks = newValue } }
+    }
     var input: (tee: MeetingMultiTrackCaptureTee, clock: MeetingRecordingClockContext, epoch: UInt64)? {
         self.lock.withLock { self.active.map { ($0.tee, $0.clock, $0.epoch) } }
     }
@@ -4395,6 +4440,7 @@ private final nonisolated class OnlineTeeCapture: MeetingCaptureControlling, @un
         let observed: @Sendable (MeetingCaptureEvent) -> Void = { [weak self] event in
             continuity.observe(event)
             if case let .interrupted(kind, _, _) = event { self?.lock.withLock { self?.interruptionKinds.append(kind) } }
+            if case .liveAudioShed = event { self?.lock.withLock { self?.shedReportCount += 1 } }
             eventHandler(event)
         }
         let clock = try MeetingRecordingClock(timebase: session.timebase).source(track.id)
@@ -4416,9 +4462,11 @@ private final nonisolated class OnlineTeeCapture: MeetingCaptureControlling, @un
         try await active.tee.finish()
         var track = active.track
         track.health.status = .stopped
+        track.chunks = self.savedAudio
         return MeetingCaptureStopResult(tracks: [track], stoppedAt: Date(),
             transcriptionDeferred: self.continuity.transcriptionDeferred,
-            liveCoverageIncomplete: self.continuity.liveCoverageIncomplete)
+            liveCoverageIncomplete: self.continuity.liveCoverageIncomplete,
+            liveAudioShed: self.continuity.liveAudioShed)
     }
 
     func shutdownForTermination() async {

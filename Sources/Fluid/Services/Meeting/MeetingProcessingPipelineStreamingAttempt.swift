@@ -235,8 +235,9 @@ extension MeetingProcessingPipeline {
                     }
                 }, liveCoverageLost: {
                     // Live recognition continues after a shed interval. The session takes the
-                    // existing coverage receipt, so its transcript is never labelled complete.
-                    eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: track.id,
+                    // coverage receipt, so its transcript is never labelled complete, and a
+                    // recording with saved audio is processed from it once after Stop.
+                    eventHandler(.liveAudioShed(trackID: track.id,
                         detail: retainsAudio
                             ? AppLocalization.text("Transcription can be retried from the saved audio.")
                             : AppLocalization.text("Some recorded audio was not transcribed.")))

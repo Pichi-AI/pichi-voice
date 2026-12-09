@@ -1855,6 +1855,8 @@ nonisolated struct MeetingCaptureStopResult: Sendable {
     var stoppedHostTime: UInt64? = nil
     var transcriptionDeferred: Bool = false
     var liveCoverageIncomplete: Bool = false
+    /// Live recognition shed an interval of this recording and kept running.
+    var liveAudioShed: Bool = false
 }
 
 nonisolated struct MeetingProcessingResult: Codable, Sendable {

@@ -95,12 +95,17 @@ the attempt:
 * Each episode is logged once with its frames and audio duration (`overload
   state=shedding`, then `state=recovered` or `state=ended` with `shedFrames` and `shedMs`).
 * The session takes the existing coverage receipt (`transcriptCoverageIncomplete`) and the
-  transcript is not labelled complete. With retained files it can be retried from the
-  saved audio. A shed interval alone does not start the automatic saved-audio processing
-  that follows a deferred live attempt after Stop. Memory-only streaming has no archive,
-  so there the shed interval stays untranscribed and the receipt is its only record.
-  Non-streaming strict capture is different: its archived consumer keeps the audio in RAM
-  and replays the complete recording after Stop, so its result has no missing interval.
+  transcript is not labelled complete while the meeting lasts. Capture reports the episode
+  as a `liveAudioShed` event and repeats it in the Stop receipt.
+* With retained files Stop treats a shed interval like a deferred live attempt: it joins
+  the live attempt, which has consumed all its admitted audio by then, and processes the
+  saved audio once. A successful pass replaces the live text, covers the interval and ends
+  the receipt. A failed pass keeps the live text as an interrupted result that can be
+  retried. A recording without finalized audio keeps its live result, marked partial.
+* Memory-only streaming has no archive, so there the shed interval stays untranscribed
+  and the receipt is its only record. Non-streaming strict capture is different: its
+  archived consumer keeps the audio in RAM and replays the complete recording after Stop,
+  so its result has no missing interval.
 * The other source keeps running. Echo admission treats each source independently and
   counts late evidence, so a shed on one source does not disable the other.
 * Echo suppression is unavailable for microphone words that fall inside the shed interval
@@ -108,7 +113,8 @@ the attempt:
   finds nothing to match, the verdict is "not echo", and such words are published as the
   local user's. The same already holds for application words that arrive later than the
   60-second echo history: they are counted as late evidence and no longer revise
-  microphone words. The incomplete-coverage receipt covers both cases.
+  microphone words. The incomplete-coverage receipt covers both cases, and the pass over
+  saved audio after Stop scores echo with both sources complete.
 
 Invalid PCM, a changed format, a cancelled attempt and a failed recognizer stay terminal.
 So does one episode that sheds more than 300 seconds of audio: with a 60-second budget

@@ -351,7 +351,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             let result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
                                                  stoppedHostTime: stoppedHostTime,
                                                  transcriptionDeferred: activeCapture.continuity.transcriptionDeferred,
-                                                 liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete)
+                                                 liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete,
+                                                 liveAudioShed: activeCapture.continuity.liveAudioShed)
             if let runtimeFailure {
                 throw MeetingCaptureError.captureStopFailed(
                     runtimeFailure.localizedDescription,
@@ -7039,10 +7040,10 @@ final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
         if let failure { self.fail(failure) }
     }
 
-    /// The same receipt as withheld microphone frames: the session keeps recording and
-    /// transcribing, and its transcript is not labelled complete.
+    /// The session keeps recording and transcribing, and its transcript is not labelled
+    /// complete. This tee only serves recordings with saved audio, so Stop can process it.
     private func announceLiveCoverageLoss() {
-        self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil,
+        self.eventHandler(.liveAudioShed(trackID: nil,
             detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
     }
 

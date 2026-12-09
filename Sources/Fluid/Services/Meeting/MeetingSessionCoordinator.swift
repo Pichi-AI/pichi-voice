@@ -205,6 +205,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var retainedPCMDisplayDirty = false
     private var retainedPCMPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]
     private var retainedPCMAcknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement] = [:]
+    /// The recording whose live recognition shed an interval and kept running.
+    private var liveAudioShedSessionID: MeetingSessionID?
 
     private struct PCMDisplayAcknowledgement {
         var throughSample: Int?
@@ -2752,7 +2754,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         try? await self.store.save(session)
         let liveDeferred = session.audioStorageMode != .memoryOnly
             && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
-        let recoverSavedPCM = joinedDeferredPCM && liveDeferred && session.hasRetryableAudio
+        // A shed interval is in the saved audio too. The live attempt has consumed all its
+        // admitted input by now: join it and take the same single pass a deferral takes.
+        // Without saved audio the live result stays and is marked partial.
+        let shedSavedPCM = detachedRetainedPCM && !joinedDeferredPCM && session.hasRetryableAudio
+            && (stopResult.liveAudioShed || self.liveAudioShedSessionID == session.id)
+        if shedSavedPCM { await self.processing.cancelMemoryAudio(sessionID: session.id) }
+        let recoverSavedPCM = shedSavedPCM || (joinedDeferredPCM && liveDeferred && session.hasRetryableAudio)
         let processed = try await self.process(
             session,
             generation: generation,
@@ -3562,6 +3570,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.state = .recording(session.id)
                 self.degradeReason = nil
             }
+        case let .liveAudioShed(trackID, detail):
+            // Live recognition continues. The session takes the coverage receipt now, and
+            // Stop processes the saved audio once when the recording kept it.
+            self.liveAudioShedSessionID = session.id
+            self.handleCaptureEvent(.interrupted(kind: .transcriptCoverageIncomplete, trackID: trackID, detail: detail),
+                                    generation: generation)
+            return
         case let .interrupted(kind, trackID, detail):
             if kind == .transcriptCoverageIncomplete {
                 if session.events.contains(where: { $0.kind == kind }) { return }

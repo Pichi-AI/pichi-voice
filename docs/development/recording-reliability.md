@@ -57,9 +57,9 @@ files are still authoritative.
 | Metadata/index unavailable or slow | Continue | Keep audio and conservative in-memory provenance; retry metadata |
 | PCM queue temporarily saturated | Accept later valid audio | Record dropped-input health and measured gaps; never claim complete coverage |
 | Optional live queue saturated | Continue | Discard only optional copies; defer recognition |
-| Streaming recognizer falls behind its budget | Continue | Shed a counted interval of live audio, resume at half the budget, record it as a measured gap and mark live coverage incomplete; defer recognition only if one episode exceeds the shed bound |
+| Streaming recognizer falls behind its budget | Continue | Shed a counted interval of live audio, resume at half the budget, record it as a measured gap and mark live coverage incomplete; defer recognition only if one episode exceeds the shed bound. With retained files Stop processes the saved audio once |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
-| User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Deferred retained streaming tries saved audio once. If recovery fails, keep the protected partial and offer retry |
+| User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,

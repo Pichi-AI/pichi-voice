@@ -98,6 +98,7 @@ private final nonisolated class CaptureEventProbe: @unchecked Sendable {
     private var kinds: [String] = []
     func record(_ event: MeetingCaptureEvent) {
         if case let .interrupted(kind, _, _) = event { lock.withLock { kinds.append(String(describing: kind)) } }
+        if case .liveAudioShed = event { lock.withLock { kinds.append("liveAudioShed") } }
     }
     var snapshot: [String] { lock.withLock { kinds } }
 }
@@ -237,8 +238,8 @@ extension MeetingCapturePCMTransportTests {
         try await awaitShed("The conversion queue is held inside the first admission") { stalled.hasEntered }
         for index in 1..<25 { tee.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
         tee.offer(kind: .applicationAudio, sample: try input(start: 2.4, frames: 1_600))
-        try require(events.snapshot == ["transcriptCoverageIncomplete"],
-            "A full intake gate reports incomplete live coverage once and does not defer live transcription")
+        try require(events.snapshot == ["liveAudioShed"],
+            "A full intake gate reports its shed interval once and does not defer live transcription")
         release.signal()
         await tee.drainEnqueuedPackets()
         for index in 25..<27 { tee.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
@@ -248,7 +249,7 @@ extension MeetingCapturePCMTransportTests {
             "Two seconds are admitted, half a second is shed as one source gap, and later audio is admitted again")
         try require(application.snapshot.0 == 1_600 && application.snapshot.3 == 1 && stalled.snapshot.finishes == 1,
             "The other source keeps its own intake, and Stop joins both consumers")
-        try require(events.snapshot == ["transcriptCoverageIncomplete"], "A recovered intake never ends live transcription")
+        try require(events.snapshot == ["liveAudioShed"], "A recovered intake never ends live transcription")
 
         // An intake that never drains ends live transcription at its shed bound.
         let hold = DispatchSemaphore(value: 0)
@@ -258,9 +259,9 @@ extension MeetingCapturePCMTransportTests {
         bounded.offer(kind: .microphone, sample: try input(start: 0, frames: 1_600))
         try await awaitShed("The bounded intake is held") { never.hasEntered }
         for index in 1..<22 { bounded.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
-        try require(terminalEvents.snapshot == ["transcriptCoverageIncomplete"], "Audio up to the shed bound is withheld")
+        try require(terminalEvents.snapshot == ["liveAudioShed"], "Audio up to the shed bound is withheld")
         bounded.offer(kind: .microphone, sample: try input(start: 2.2, frames: 1_600))
-        try require(terminalEvents.snapshot == ["transcriptCoverageIncomplete", "liveTranscriptionDeferred"],
+        try require(terminalEvents.snapshot == ["liveAudioShed", "liveTranscriptionDeferred"],
             "One packet above the shed bound defers live transcription")
         hold.signal()
         do { try await bounded.finish(); try require(false, "An exhausted intake cannot complete") }
