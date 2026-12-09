@@ -139,7 +139,10 @@ class StageMobileUIFixturesTests(unittest.TestCase):
         self.write_metadata(other, 'com.example.other')
         unlabelled = self.applications / '0A1B2C3D-0000-4000-8000-00000000A003'
         (unlabelled / 'Library').mkdir(parents=True)
-        for container in (device_data, other, unlabelled):
+        malformed = self.applications / '0A1B2C3D-0000-4000-8000-00000000A004'
+        (malformed / 'Library').mkdir(parents=True)
+        (malformed / stage.CONTAINER_METADATA).write_bytes(b'<?xml version="1.0"?><plist><dict>')
+        for container in (device_data, other, unlabelled, malformed):
             with self.subTest(container=container.name):
                 with self.assertRaises(SystemExit):
                     self.stage('--set', 'location', container=container)
@@ -205,6 +208,19 @@ class StageMobileUIFixturesTests(unittest.TestCase):
         self.assertEqual(note.read_text(), 'added by hand')
         self.assertEqual(debug.read_bytes(), b'own recording')
         self.assertEqual(output.count('kept '), 4)
+
+    def test_a_folder_in_place_of_a_staged_file_is_refused_and_kept(self):
+        self.stage('--set', 'location')
+        session = self.session_file('LocationMeeting.json')
+        session.unlink()
+        session.mkdir()
+        with self.assertRaises(SystemExit):
+            self.stage('--set', 'location')
+        with redirect_stderr(io.StringIO()):
+            code, output = self.stage('--set', 'location', '--clean')
+        self.assertEqual(code, 1)
+        self.assertTrue(session.is_dir())
+        self.assertIn('kept ', output)
 
     def test_title_variables_carry_the_checkout_revision(self):
         code, output = self.stage('--set', 'title')

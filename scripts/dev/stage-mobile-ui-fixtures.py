@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+import xml.parsers.expat
 
 BUNDLE_ID = "ai.pichi.voice"  # PICHI_BUNDLE_IDENTIFIER in Configuration/PichiBrand.xcconfig
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -281,7 +282,7 @@ def check_simulator_container(container, bundle_id):
     try:
         with open(os.path.join(container, CONTAINER_METADATA), "rb") as f:
             metadata = plistlib.load(f)
-    except (OSError, ValueError, plistlib.InvalidFileException):
+    except (OSError, ValueError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError):
         raise SystemExit("refusing a container without readable %s: %s" % (CONTAINER_METADATA, container))
     owner = metadata.get("MCMMetadataIdentifier") if isinstance(metadata, dict) else None
     if owner != bundle_id:
@@ -340,7 +341,7 @@ def main(argv=None):
     p.add_argument("--allow-debug-audio-root", action="store_true",
                    help="permit the sibling Application Support/DebugAudioInput folder (set debug-audio only)")
     p.add_argument("--no-simulator-check", action="store_true",
-                   help="skip the CoreSimulator path check (only for self-checks on a fake container)")
+                   help="skip the simulator container path and bundle id checks (only for self-checks on a fake container)")
     a = p.parse_args(argv)
 
     names = expand(a.sets) if a.sets else []
@@ -384,14 +385,16 @@ def main(argv=None):
         for dest, data in entries:
             if not os.path.lexists(dest):
                 continue
-            with open(dest, "rb") as f:
-                unchanged = f.read() == data
+            unchanged = False
+            if os.path.isfile(dest):
+                with open(dest, "rb") as f:
+                    unchanged = f.read() == data
             if unchanged:
                 os.remove(dest)
                 print("removed   ", dest)
             else:
                 kept.append(dest)
-                print("kept      ", dest, "(changed since staging)")
+                print("kept      ", dest, "(not the staged bytes)")
         for rel in session_folders(plan):
             d = destination(roots, "bundle", rel)
             if not os.path.isdir(d):
@@ -410,7 +413,9 @@ def main(argv=None):
 
     # Check every destination first so a conflict leaves nothing half staged.
     for dest, data in entries:
-        if os.path.exists(dest):
+        if os.path.lexists(dest):
+            if not os.path.isfile(dest):
+                raise SystemExit("refusing to replace something that is not a file: " + dest)
             with open(dest, "rb") as f:
                 if f.read() != data:
                     raise SystemExit("refusing to overwrite different existing file (run --clean or use a fresh simulator): " + dest)
