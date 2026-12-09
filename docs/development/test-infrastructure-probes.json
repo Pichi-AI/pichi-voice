@@ -1657,8 +1657,8 @@
   "harnessLines": 0,
   "harness": [],
   "productionSources": 5,
-  "productionSourcesUpstreamOwned": 3,
-  "literalsMatchingUpstreamFiles": 29,
+  "productionSourcesUpstreamOwned": 4,
+  "literalsMatchingUpstreamFiles": 30,
   "primary": "A",
   "secondary": {
    "B": 10
