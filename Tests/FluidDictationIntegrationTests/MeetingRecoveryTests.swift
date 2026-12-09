@@ -251,7 +251,9 @@ final class MeetingRecoveryTests: XCTestCase {
             capture: capture,
             processing: StubProcessingController(),
             audioArbiter: StubArbiter(),
-            validateRecordingModels: { SettingsStore.shared.fluidMeetEnabled = false }
+            validateRecordingModels: { SettingsStore.shared.fluidMeetEnabled = false },
+            // The hook runs only while the selected model is missing; downloaded models in the run's home must not skip it.
+            registeredModelsExistOnDisk: { _ in false }
         )
         do {
             _ = try await coordinator.startRecording(configuration: self.makeConfiguration())

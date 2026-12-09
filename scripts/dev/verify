@@ -71,7 +71,7 @@ L2_ONLY_TESTS = (
 # makes no network request for a model, and L1 still exercises these tests. The list was taken from the log of a full
 # run: the tests of MeetingRecoveryTests and MeetingSessionCoordinatorTests that log "Starting model preparation for
 # Parakeet TDT v2" (the real provider, no fake) and the Silero VAD download of CustomDictionaryManualEntryTests. The
-# stale-start test above stays in the main run on purpose, because it needs the empty home.
+# stale-start test above now injects a missing model, so it no longer depends on the home and stays in the main run.
 # MeetingRecoveryTests/testFluidMeetSettingsSectionsRenderWithoutSideEffects starts no model and stays in the main run.
 # Its settings sheet asks MeetingDiarizationModelStore to prepare in the background; before the hosted-test guard in
 # prepareInBackground that started the real Nemotron download and held the ordinary model admission, so the exclusive
