@@ -2521,14 +2521,15 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
 
     /// The source clock drops the unproven packet and starts a new epoch at the next accepted
     /// one. Each loss episode is reported once; only one longer than two seconds defers live
-    /// transcription. The saved recording lacks every dropped packet, so each one is counted
-    /// as dropped input of the track.
+    /// transcription. The saved recording lacks the dropped packets too, so the episode is counted
+    /// once as dropped input of the track: a long loss must not cost a session save per packet.
     private func dropUntimedPacket(_ sampleBuffer: CMSampleBuffer, retired: (frames: Int, sampleRate: Double)?, error: Error) {
-        let step = self.stateLock.withLock { () -> MeetingLiveAudioShedMeter.Step? in
-            guard !self.stopping else { return nil }
-            return self.timingLoss.shedUntimed(sampleBuffer, retired: retired)
+        let (step, opensEpisode) = self.stateLock.withLock { () -> (MeetingLiveAudioShedMeter.Step?, Bool) in
+            guard !self.stopping else { return (nil, false) }
+            let opensEpisode = !self.timingLoss.isShedding
+            return (self.timingLoss.shedUntimed(sampleBuffer, retired: retired), opensEpisode)
         }
-        if step != nil { self.writer.recordSkippedInput() }
+        if opensEpisode { self.writer.recordSkippedInput() }
         switch step {
         case .started:
             self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.writer.trackID,

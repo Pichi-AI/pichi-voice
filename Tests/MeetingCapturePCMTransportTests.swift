@@ -268,17 +268,17 @@ struct MeetingCapturePCMTransportTests {
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete] && !tee.hasDeferredLiveTranscription,
             "transient timing loss is reported once and keeps live transcription")
         try require(writer.calls == 0 && events.snapshot.1 == 0, "an unproven packet reaches neither the file nor live text")
-        try require(writer.skipped == 19, "every dropped packet is counted as dropped input of the saved recording")
+        try require(writer.skipped == 1, "a loss episode is counted once as dropped input of the saved recording")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 19 * 4_800))
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete], "exactly two seconds of loss stay a per-packet loss")
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 20 * 4_800))
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 21 * 4_800))
         try require(events.snapshot.0 == [.transcriptCoverageIncomplete, .liveTranscriptionDeferred],
             "more than two seconds without a published packet defer live transcription once, and never stop the recording")
-        try require(writer.skipped == 22, "packets dropped while live transcription is deferred are still lost input")
+        try require(writer.skipped == 1, "a continuing episode is not counted again, also after live transcription was deferred")
         tee.closeForStop()
         tee.deliver(try nativeSample(frames: 4_800, startFrame: 22 * 4_800))
-        try require(writer.skipped == 22, "a packet after Stop began is not part of the recording")
+        try require(writer.skipped == 1, "a packet after Stop began is not part of the recording")
         print("Desktop source callback: untimed packets are dropped, counted, reported once and escalate only when sustained passed.")
     }
 
