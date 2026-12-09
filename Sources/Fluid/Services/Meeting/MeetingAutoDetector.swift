@@ -675,13 +675,15 @@ final class MeetingAutoDetector {
 
     /// Zoom requires a meeting/webinar-titled window (the home window never qualifies); Teams and
     /// Webex have no generically nameable meeting window, so presence + frontmost-at-edge is the
-    /// whole attribution for them.
+    /// whole attribution for them. Explicit call phases must name one window; otherwise the
+    /// frontmost matching window is taken, as in the parent: Teams keeps its main window open
+    /// beside the call window.
     private func matchingNativeWindow(_ windows: [WindowSnapshot], bundleIdentifier: String) -> WindowSnapshot? {
         let explicit = windows.filter { $0.communicationCallState == .inCall || $0.communicationCallState == .onHold }
         if explicit.count == 1 { return explicit[0] }
         guard explicit.isEmpty else { return nil }
         let matching = windows.filter { MeetingCommunicationModuleHost.matchesNativeWindow($0, bundleIdentifier: bundleIdentifier) }
-        return matching.count == 1 ? matching[0] : nil
+        return matching.first
     }
 
     private func publishHealth(_ health: Health) {

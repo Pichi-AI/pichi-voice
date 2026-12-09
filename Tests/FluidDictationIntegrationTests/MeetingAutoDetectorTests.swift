@@ -312,6 +312,16 @@ final class MeetingAutoDetectorTests: XCTestCase {
         XCTAssertEqual(h.nudges, 1, "The previous call's end must not end this recording")
     }
 
+    func testTeamsMainAndCallWindowsStillGiveWindowEvidence() {
+        let h = DetectorHarness()
+        h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: "com.microsoft.teams2", processID: 300), at: h.clock.now())
+        // Front to back, as the window server lists them; neither window has a readable phase.
+        h.detector.handleWindowSnapshot([951, 950].map { .init(processID: 300, windowID: $0, title: nil, layer: 0) }, at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.detector.automaticTarget?.windowID, 951)
+    }
+
     func testCallRunningAcrossSleepIsDetectedAgainWithoutSwitchingApplications() {
         let h = DetectorHarness()
         h.workspace.running = [.init(kind: .launched, bundleIdentifier: "us.zoom.xos", processID: 100)]
