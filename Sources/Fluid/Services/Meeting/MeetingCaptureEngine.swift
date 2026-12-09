@@ -2110,214 +2110,222 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool = false) {
         let rebuildGroup = self.rebuildGroup
         self.stateLock.withLock {
-            let task = Task { [weak self] in
-                defer {
-                    if let self {
-                        self.stateLock.withLock {
-                            if self.rebuildOwner == owner {
-                                _ = self.endRebuildLocked(owner)
-                                self.rebuildTask = nil
-                            }
+            let task = self.makeRebuildTask(stoppedStream: stoppedStream, owner: owner,
+                                            resettleRouteOnCommit: resettleRouteOnCommit, rebuildGroup: rebuildGroup)
+            self.rebuildTask = task
+            if self.stopping || self.rebuildOwner != owner { task.cancel() }
+        }
+    }
+
+    /// The rebuild flight. runRebuildLoop calls this with stateLock held, so the task is created under the lock
+    /// exactly as before and Stop can cancel it as soon as the lock is released.
+    private func makeRebuildTask(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool,
+                                 rebuildGroup: DispatchGroup) -> Task<Void, Never> {
+        Task { [weak self] in
+            defer {
+                if let self {
+                    self.stateLock.withLock {
+                        if self.rebuildOwner == owner {
+                            _ = self.endRebuildLocked(owner)
+                            self.rebuildTask = nil
                         }
                     }
-                    rebuildGroup.leave()
                 }
-                guard let self else { return }
-                var backoff = MeetingCaptureRecoveryBackoff()
-                while true {
-                    let mayContinue = self.stateLock.withLock {
-                        !self.stopping && self.rebuildOwner == owner
-                    }
-                    guard mayContinue else { return }
-                    do { try await backoff.waitForRetry() } catch { return }
-                    guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                rebuildGroup.leave()
+            }
+            guard let self else { return }
+            var backoff = MeetingCaptureRecoveryBackoff()
+            while true {
+                let mayContinue = self.stateLock.withLock {
+                    !self.stopping && self.rebuildOwner == owner
+                }
+                guard mayContinue else { return }
+                do { try await backoff.waitForRetry() } catch { return }
+                guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
 
-                    var candidate: SCStream?
-                    do {
-                        let attempt = self.stateLock.withLock { (microphone: self.activeMicrophone, revision: self.outputRouteRevision) }
-                        let microphone: MeetingMicrophoneIdentity
-                        let inputChanged: Bool
-                        if self.includeMicrophone {
-                            switch await MeetingCaptureDeviceElection.transition(from: attempt.microphone) {
-                            case .unavailable:
-                                // The default input may be between devices after unplugging a headset.
-                                // Keep this owner alive, but never retry the removed device indefinitely.
-                                continue
-                            case let .unchanged(election):
-                                microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
-                                inputChanged = false
-                            case let .changed(election):
-                                microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
-                                inputChanged = true
-                            }
-                        } else {
-                            microphone = attempt.microphone
-                            inputChanged = false
-                        }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        let microphoneBoundary: MeetingMediaTime?
-                        if inputChanged {
-                            // Old producer is stopped and admission is closed. Drain accepted samples
-                            // before sealing its chunks, without writing an era for a mere candidate.
-                            self.performOnCallbackQueueSynchronously {}
-                            _ = await self.applicationWriter.beginSplice()
-                            microphoneBoundary = await self.microphoneWriter.beginSplice()
-                        } else {
-                            microphoneBoundary = nil
-                        }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        let built = try await Self.buildStream(
-                            audioSource: self.audioSource, microphone: microphone, includeMicrophone: self.includeMicrophone,
-                            allowApplicationRelaunch: true
-                        )
-                        guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        built.delegateProxy.owner = self
-                        try self.attachOutputs(to: built.stream)
-                        let candidateRegistered = self.stateLock.withLock { () -> Bool in
-                            guard !self.stopping,
-                                  self.rebuildOwner == owner,
-                                  self.stream === stoppedStream
-                            else { return false }
-                            self.pendingStream = built.stream
-                            self.pendingStreamFailed = false
-                            self.pendingStreamFailure = nil
-                            return true
-                        }
-                        guard candidateRegistered else { return }
-                        candidate = built.stream
-                        try await built.stream.startCapture()
-
-                        var publication = MeetingCaptureStreamPublication.superseded
-                        self.performOnCallbackQueueSynchronously {
-                            publication = self.stateLock.withLock { () -> MeetingCaptureStreamPublication in
-                                let decision = MeetingCaptureOwnershipGate.mayPublishReplacement(
-                                    authorizedRevision: attempt.revision,
-                                    currentRevision: self.outputRouteRevision,
-                                    stopping: self.stopping,
-                                    candidateFailed: self.pendingStreamFailed,
-                                    ownsExpectedOldStream: self.stream === stoppedStream && self.rebuildOwner == owner,
-                                    ownsPendingCandidate: self.pendingStream === built.stream
-                                )
-                                guard decision == .commit else {
-                                    return decision
-                                }
-                                self.stream = built.stream
-                                self.currentStreamStopped = false
-                                self.streamGeneration &+= 1
-                                self.activeMicrophone = microphone
-                                self.scope = built.scope
-                                self.delegateProxy = built.delegateProxy
-                                self.pendingStream = nil
-                                _ = self.endRebuildLocked(owner)
-                                return .commit
-                            }
-                            // A failed route handoff already wrote its candidate's era at the splice
-                            // and no PCM followed it, so the committed input replaces that identity.
-                            if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
-                                _ = self.microphoneTranscriptGate.invalidate()
-                                // Publication and this sequenced command share the callback queue.
-                                // Only the committed input gets an era, before any of its PCM writes.
-                                self.microphoneWriter.enqueueMetadata(
-                                    failClosed: true,
-                                    mutate: { track in
-                                        MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(
-                                            to: &track, microphone: microphone,
-                                            startSeconds: microphoneBoundary?.seconds
-                                        )
-                                    }
-                                ) { [weak self] result in
-                                    if case .failure = result { self?.handleAECTerminalFailure(.metadataPersistence) }
-                                }
-                            }
-                        }
-                        guard publication == .commit else {
-                            let candidateFailure = self.stateLock.withLock { self.pendingStreamFailure }
-                            if let retirementFailure = await self.retireRecoveryCandidate(built.stream) {
-                                self.reportRebuildFailure(retirementFailure, owner: owner)
-                                return
-                            }
-                            if publication == .superseded {
-                                guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
-                                continue // Route/input changed during start; elect again under the same owner.
-                            }
-                            if let failure = candidateFailure,
-                               !MeetingScreenCaptureRecoveryPolicy.shouldRetry(failure) {
-                                self.reportRebuildFailure(failure, owner: owner)
-                                return
-                            }
+                var candidate: SCStream?
+                do {
+                    let attempt = self.stateLock.withLock { (microphone: self.activeMicrophone, revision: self.outputRouteRevision) }
+                    let microphone: MeetingMicrophoneIdentity
+                    let inputChanged: Bool
+                    if self.includeMicrophone {
+                        switch await MeetingCaptureDeviceElection.transition(from: attempt.microphone) {
+                        case .unavailable:
+                            // The default input may be between devices after unplugging a headset.
+                            // Keep this owner alive, but never retry the removed device indefinitely.
                             continue
+                        case let .unchanged(election):
+                            microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
+                            inputChanged = false
+                        case let .changed(election):
+                            microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
+                            inputChanged = true
                         }
-                        if inputChanged || resettleRouteOnCommit {
-                            // Reuse normal settled route protection to reopen the new microphone
-                            // only after its unprotected era was queued and the output is rechecked.
-                            // A failed route handoff never applied its settled route either.
-                            self.invalidateRawMicrophoneAdmissionAfterRouteChange()
+                    } else {
+                        microphone = attempt.microphone
+                        inputChanged = false
+                    }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    let microphoneBoundary: MeetingMediaTime?
+                    if inputChanged {
+                        // Old producer is stopped and admission is closed. Drain accepted samples
+                        // before sealing its chunks, without writing an era for a mere candidate.
+                        self.performOnCallbackQueueSynchronously {}
+                        _ = await self.applicationWriter.beginSplice()
+                        microphoneBoundary = await self.microphoneWriter.beginSplice()
+                    } else {
+                        microphoneBoundary = nil
+                    }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    let built = try await Self.buildStream(
+                        audioSource: self.audioSource, microphone: microphone, includeMicrophone: self.includeMicrophone,
+                        allowApplicationRelaunch: true
+                    )
+                    guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    built.delegateProxy.owner = self
+                    try self.attachOutputs(to: built.stream)
+                    let candidateRegistered = self.stateLock.withLock { () -> Bool in
+                        guard !self.stopping,
+                              self.rebuildOwner == owner,
+                              self.stream === stoppedStream
+                        else { return false }
+                        self.pendingStream = built.stream
+                        self.pendingStreamFailed = false
+                        self.pendingStreamFailure = nil
+                        return true
+                    }
+                    guard candidateRegistered else { return }
+                    candidate = built.stream
+                    try await built.stream.startCapture()
+
+                    var publication = MeetingCaptureStreamPublication.superseded
+                    self.performOnCallbackQueueSynchronously {
+                        publication = self.stateLock.withLock { () -> MeetingCaptureStreamPublication in
+                            let decision = MeetingCaptureOwnershipGate.mayPublishReplacement(
+                                authorizedRevision: attempt.revision,
+                                currentRevision: self.outputRouteRevision,
+                                stopping: self.stopping,
+                                candidateFailed: self.pendingStreamFailed,
+                                ownsExpectedOldStream: self.stream === stoppedStream && self.rebuildOwner == owner,
+                                ownsPendingCandidate: self.pendingStream === built.stream
+                            )
+                            guard decision == .commit else {
+                                return decision
+                            }
+                            self.stream = built.stream
+                            self.currentStreamStopped = false
+                            self.streamGeneration &+= 1
+                            self.activeMicrophone = microphone
+                            self.scope = built.scope
+                            self.delegateProxy = built.delegateProxy
+                            self.pendingStream = nil
+                            _ = self.endRebuildLocked(owner)
+                            return .commit
                         }
-                        let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
-                        let shouldRearmAEC = self.stateLock.withLock {
-                            self.routeDisposition == .supportedSpeaker
-                                && !self.stopping
-                                && !self.rebuilding
-                                && !self.currentStreamStopped
-                                && self.currentStreamOwnershipLocked() == committedOwnership
-                        }
-                        if shouldRearmAEC {
-                            let rearmGateEpoch = self.microphoneTranscriptGate.invalidationEpoch
-                            do {
-                                try await self.installAECForSupportedSpeaker(revision: committedOwnership.routeRevision)
-                            } catch {
-                                // Recovery compensation must finish before a newer route can reopen
-                                // admission. Do not await this chain from the rebuild flight: an
-                                // older route task may be waiting for rebuildGroup to finish. Stop
-                                // drains the chain before completing the capture shutdown.
-                                self.routeProtectionTasks.enqueue { [weak self] in
-                                    guard let self else { return }
-                                    do {
-                                        if try await self.resumeDirectMicrophone(
-                                            .unfiltered,
-                                            revision: committedOwnership.routeRevision,
-                                            expectedOwnership: committedOwnership,
-                                            expectedGateEpoch: rearmGateEpoch
-                                        ) {
-                                            self.eventHandler(.interrupted(
-                                                kind: .microphoneChanged,
-                                                trackID: self.microphoneWriter.trackID,
-                                                detail: "Speaker-route AEC could not restart after stream recovery; microphone speech continues without echo filtering."
-                                            ))
-                                        }
-                                    } catch {
-                                        self.handleAECTerminalFailure(.metadataPersistence)
-                                    }
+                        // A failed route handoff already wrote its candidate's era at the splice
+                        // and no PCM followed it, so the committed input replaces that identity.
+                        if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
+                            _ = self.microphoneTranscriptGate.invalidate()
+                            // Publication and this sequenced command share the callback queue.
+                            // Only the committed input gets an era, before any of its PCM writes.
+                            self.microphoneWriter.enqueueMetadata(
+                                failClosed: true,
+                                mutate: { track in
+                                    MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(
+                                        to: &track, microphone: microphone,
+                                        startSeconds: microphoneBoundary?.seconds
+                                    )
                                 }
+                            ) { [weak self] result in
+                                if case .failure = result { self?.handleAECTerminalFailure(.metadataPersistence) }
                             }
                         }
-                        let stillRecovered = self.stateLock.withLock {
-                            !self.stopping
-                                && !self.rebuilding
-                                && !self.currentStreamStopped
-                                && self.currentStreamOwnershipLocked() == committedOwnership
-                        }
-                        if stillRecovered {
-                            self.eventHandler(.interrupted(kind: .sourceRecovered, trackID: nil, detail: nil))
-                        }
-                        return
-                    } catch {
-                        // A start failure may still have allocated a producer. Retire it before
-                        // another attempt, retaining pending ownership until stop completes.
-                        if let candidate, let retirementFailure = await self.retireRecoveryCandidate(candidate) {
+                    }
+                    guard publication == .commit else {
+                        let candidateFailure = self.stateLock.withLock { self.pendingStreamFailure }
+                        if let retirementFailure = await self.retireRecoveryCandidate(built.stream) {
                             self.reportRebuildFailure(retirementFailure, owner: owner)
                             return
                         }
-                        guard MeetingScreenCaptureRecoveryPolicy.shouldRetry(error) else {
-                            self.reportRebuildFailure(error, owner: owner)
+                        if publication == .superseded {
+                            guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                            continue // Route/input changed during start; elect again under the same owner.
+                        }
+                        if let failure = candidateFailure,
+                           !MeetingScreenCaptureRecoveryPolicy.shouldRetry(failure) {
+                            self.reportRebuildFailure(failure, owner: owner)
                             return
                         }
+                        continue
+                    }
+                    if inputChanged || resettleRouteOnCommit {
+                        // Reuse normal settled route protection to reopen the new microphone
+                        // only after its unprotected era was queued and the output is rechecked.
+                        // A failed route handoff never applied its settled route either.
+                        self.invalidateRawMicrophoneAdmissionAfterRouteChange()
+                    }
+                    let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
+                    let shouldRearmAEC = self.stateLock.withLock {
+                        self.routeDisposition == .supportedSpeaker
+                            && !self.stopping
+                            && !self.rebuilding
+                            && !self.currentStreamStopped
+                            && self.currentStreamOwnershipLocked() == committedOwnership
+                    }
+                    if shouldRearmAEC {
+                        let rearmGateEpoch = self.microphoneTranscriptGate.invalidationEpoch
+                        do {
+                            try await self.installAECForSupportedSpeaker(revision: committedOwnership.routeRevision)
+                        } catch {
+                            // Recovery compensation must finish before a newer route can reopen
+                            // admission. Do not await this chain from the rebuild flight: an
+                            // older route task may be waiting for rebuildGroup to finish. Stop
+                            // drains the chain before completing the capture shutdown.
+                            self.routeProtectionTasks.enqueue { [weak self] in
+                                guard let self else { return }
+                                do {
+                                    if try await self.resumeDirectMicrophone(
+                                        .unfiltered,
+                                        revision: committedOwnership.routeRevision,
+                                        expectedOwnership: committedOwnership,
+                                        expectedGateEpoch: rearmGateEpoch
+                                    ) {
+                                        self.eventHandler(.interrupted(
+                                            kind: .microphoneChanged,
+                                            trackID: self.microphoneWriter.trackID,
+                                            detail: "Speaker-route AEC could not restart after stream recovery; microphone speech continues without echo filtering."
+                                        ))
+                                    }
+                                } catch {
+                                    self.handleAECTerminalFailure(.metadataPersistence)
+                                }
+                            }
+                        }
+                    }
+                    let stillRecovered = self.stateLock.withLock {
+                        !self.stopping
+                            && !self.rebuilding
+                            && !self.currentStreamStopped
+                            && self.currentStreamOwnershipLocked() == committedOwnership
+                    }
+                    if stillRecovered {
+                        self.eventHandler(.interrupted(kind: .sourceRecovered, trackID: nil, detail: nil))
+                    }
+                    return
+                } catch {
+                    // A start failure may still have allocated a producer. Retire it before
+                    // another attempt, retaining pending ownership until stop completes.
+                    if let candidate, let retirementFailure = await self.retireRecoveryCandidate(candidate) {
+                        self.reportRebuildFailure(retirementFailure, owner: owner)
+                        return
+                    }
+                    guard MeetingScreenCaptureRecoveryPolicy.shouldRetry(error) else {
+                        self.reportRebuildFailure(error, owner: owner)
+                        return
                     }
                 }
             }
-            self.rebuildTask = task
-            if self.stopping || self.rebuildOwner != owner { task.cancel() }
         }
     }
 
