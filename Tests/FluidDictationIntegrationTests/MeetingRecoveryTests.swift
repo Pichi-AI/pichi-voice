@@ -1677,6 +1677,111 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(persisted?.transcriptSegments.map(\.id), [first.id, second.id])
     }
 
+    /// A long meeting is mostly windows that add no word. On the retained streaming path such
+    /// a window only acknowledges its measured source time: the stored session keeps its
+    /// change stamp, no whole-session write is queued and the reading history is not rebuilt
+    /// or republished. A window that changes what the session claims is still content.
+    func testRetainedPCMSilentWindowsNeitherSaveNorRepublishHistory() async throws {
+        let suite = "RetainedPCMSilentWindows.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let disk = MeetingSessionStore(rootDirectory: directory)
+        let store = GatedHealthPersistenceStore(inner: disk)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+        func settle(_ detail: String, _ condition: () async -> Bool) async throws {
+            for _ in 0..<5_000 {
+                if await condition() { return }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            throw NSError(domain: "RetainedPCMSilentWindows", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+        }
+
+        var words = MeetingPCMTranscriptBatch(segments: [self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil)])
+        words.sourceTrack = microphone
+        try await processing.checkpoint(words)
+        try await settle("The stored words are shown and written") {
+            guard coordinator.liveTranscript.utterances.count == 1 else { return false }
+            return await store.snapshots.last?.transcriptSegments.count == 1
+        }
+        // Six seconds of voiced microphone audio on the session clock wait for their text.
+        let clock = Double(session.timebase.startedHostTime) * Double(session.timebase.machTimebaseNumerator)
+            / Double(session.timebase.machTimebaseDenominator) / 1_000_000_000
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                                channels: 1, interleaved: false))
+        for frame in 0..<300 {
+            let start = Double(frame) * 0.02
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
+            buffer.frameLength = 320
+            try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.018 + 0.011 * Float(sin(start * 6 * .pi)), count: 320)
+            capture.emitLive(kind: .microphone, sampleBuffer: try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
+                from: buffer, presentationTime: CMTime(seconds: clock + start, preferredTimescale: 1_000_000_000))))
+        }
+        try await settle("Captured speech waits for its own acknowledgement") {
+            coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.end > 5 }
+        }
+        var opening = MeetingPCMTranscriptBatch(segments: [])
+        opening.sourceTrack = microphone
+        // The stored word ends at one second, so only this window can release audio up to 1.5.
+        opening.protectedSourceIntervals = [0..<1.5]
+        try await processing.checkpoint(opening)
+        try await settle("The opening window is acknowledged") {
+            !coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.start < 1.5 - 0.000_001 }
+        }
+        XCTAssertTrue(coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.end > 5 })
+
+        let savesBefore = await store.snapshots.count
+        let revisionBefore = coordinator.liveTranscript.revision
+        let storedBefore = try XCTUnwrap(coordinator.currentSession)
+        var publications = 0
+        let observation = coordinator.$liveTranscript.dropFirst().sink { _ in publications += 1 }
+        defer { observation.cancel() }
+        for window in 15..<60 {
+            var silent = MeetingPCMTranscriptBatch(segments: [])
+            silent.sourceTrack = microphone
+            silent.protectedSourceIntervals = [Double(window) * 0.1..<Double(window + 1) * 0.1]
+            try await processing.checkpoint(silent)
+        }
+        try await settle("Each silent window still acknowledges its measured source interval") {
+            !coordinator.pendingSpeech.tokens.contains { $0.source == .you && $0.start < 6 - 0.000_001 }
+        }
+        XCTAssertEqual(coordinator.currentSession, storedBefore, "The session is untouched, including its change stamp")
+        XCTAssertEqual(publications, 0, "A window without stored content never republishes the reading history")
+        XCTAssertEqual(coordinator.liveTranscript.revision, revisionBefore)
+        let savesAfterSilence = await store.snapshots.count
+        XCTAssertEqual(savesAfterSilence, savesBefore, "A window without stored content never saves the session")
+
+        // A window that changes only what the session claims is content, not an acknowledgement.
+        var incomplete = MeetingPCMTranscriptBatch(segments: [], isComplete: false)
+        incomplete.sourceTrack = microphone
+        try await processing.checkpoint(incomplete)
+        try await settle("The changed claim is written") { await store.snapshots.last?.transcriptIsComplete == false }
+        let savesAfterClaim = await store.snapshots.count
+        XCTAssertEqual(savesAfterClaim, savesBefore + 1, "The silent windows and this one cost exactly the one write that carried a change")
+        let persisted = try await disk.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptIsComplete, false)
+        XCTAssertEqual(persisted?.transcriptSegments.count, 1)
+    }
+
     func testTransientHealthTicksDoNotReplenishPersistenceWhileCanonicalCheckpointWaits() async throws {
         let settings = SettingsStore.shared
         let originalModel = settings.selectedSpeechModel, originalBackend = settings.meetingTranscriptionBackendID

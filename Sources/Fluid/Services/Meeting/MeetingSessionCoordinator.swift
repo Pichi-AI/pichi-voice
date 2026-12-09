@@ -2973,10 +2973,21 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else { throw CancellationError() }
         switch event {
         case let .checkpoint(batch):
-            let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
-            // A newer queued snapshot already contains all admitted words and revisions.
-            if session.state != .preparing { self.enqueuePersistence(session) }
+            // A silent or still-held window stores nothing: it only acknowledges measured
+            // source time. Its cost must not grow with the meeting, so it takes no segment
+            // index, no queued whole-session write and no rebuilt reading history.
+            let storesNothing = self.retainedPCMStoresNothing(batch)
+            if !storesNothing {
+                let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
+                // A newer queued snapshot already contains all admitted words and revisions.
+                if session.state != .preparing { self.enqueuePersistence(session) }
+            }
             guard self.canShowRetainedPCM(generation: generation) else { return }
+            // The shown history already holds every stored word when nothing was stored
+            // and no projection is running or owed. A window behind a pending projection
+            // keeps its order: its acknowledgement follows the words shown before it.
+            let historyIsCurrent = storesNothing && self.retainedPCMProjection == nil
+                && !self.retainedPCMDisplayDirty && self.liveTranscript.availability == .available
             if let kind = batch.sourceTrack?.kind {
                 let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
                 let preview = batch.livePreview.flatMap { value in
@@ -2986,6 +2997,16 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if batch.protectedSourceThroughSample != nil || !batch.protectedSourceIntervals.isEmpty {
                     self.retainedPCMAcknowledgements[source, default: .init()].append(batch)
                 }
+                if historyIsCurrent {
+                    let shown = self.liveTranscript.settingPartial(preview, for: source)
+                    if shown.partials != self.liveTranscript.partials { self.showRetainedPCM(shown) }
+                }
+            }
+            if historyIsCurrent {
+                let acknowledgements = self.retainedPCMAcknowledgements
+                self.retainedPCMAcknowledgements.removeAll(keepingCapacity: true)
+                self.acknowledgeRetainedPCM(acknowledgements)
+                return
             }
             self.retainedPCMDisplayDirty = true
             if self.retainedPCMProjection == nil {
@@ -3002,6 +3023,32 @@ final class MeetingSessionCoordinator: ObservableObject {
             if self.retainedPCMProjection == nil {
                 let preview = self.liveTranscript.settingPartial(partial, for: source)
                 self.showRetainedPCM(preview)
+            }
+        }
+    }
+
+    /// Whether applying the batch would leave the stored session as it is. Track, words,
+    /// revisions, speakers, time domain and the completeness claim are everything
+    /// `applyMemoryTranscript` writes besides the change stamp.
+    private func retainedPCMStoresNothing(_ batch: MeetingPCMTranscriptBatch) -> Bool {
+        guard batch.segments.isEmpty, batch.speakerRevisions.isEmpty, batch.echoRevisions.isEmpty,
+              let session = self.activeSession, session.transcriptTimeDomain == .meetingRelative,
+              session.transcriptIsComplete == ((session.transcriptIsComplete ?? true) && batch.isComplete)
+        else { return false }
+        if let track = batch.sourceTrack, !session.audioTracks.contains(where: { $0.id == track.id }) { return false }
+        return batch.mergingSpeakers(into: session.speakers) == session.speakers
+    }
+
+    private func acknowledgeRetainedPCM(_ acknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement]) {
+        guard let capture = self.pendingSpeechCapture else { return }
+        for (source, acknowledgement) in acknowledgements {
+            if let through = acknowledgement.throughSample {
+                self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
+                    throughSample: through, transcriptRevision: self.liveTranscript.revision)
+            }
+            if !acknowledgement.intervals.isEmpty {
+                self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
+                    intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
             }
         }
     }
@@ -3038,18 +3085,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             ), !Task.isCancelled, self.canShowRetainedPCM(generation: generation) else { return }
             snapshot.partials = self.retainedPCMDisplayDirty ? partials : self.retainedPCMPartials
             self.showRetainedPCM(snapshot)
-            if let capture = self.pendingSpeechCapture {
-                for (source, acknowledgement) in acknowledgements {
-                    if let through = acknowledgement.throughSample {
-                        self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
-                            throughSample: through, transcriptRevision: self.liveTranscript.revision)
-                    }
-                    if !acknowledgement.intervals.isEmpty {
-                        self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
-                            intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
-                    }
-                }
-            }
+            self.acknowledgeRetainedPCM(acknowledgements)
         }
     }
 
