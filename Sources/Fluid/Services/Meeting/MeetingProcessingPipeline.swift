@@ -25,6 +25,10 @@ protocol MeetingProcessingControlling: AnyObject {
                             checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
                             trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
                             trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            privacyRedactor: (any TranscriptTextRedacting)?,
+                            delivery: MeetingProtectedPCMDelivery,
+                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
     func cancelMemoryAudio(sessionID: MeetingSessionID) async
     func process(
         session: MeetingSession,
@@ -34,6 +38,15 @@ protocol MeetingProcessingControlling: AnyObject {
 }
 
 extension MeetingProcessingControlling {
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            privacyRedactor: (any TranscriptTextRedacting)?,
+                            delivery: MeetingProtectedPCMDelivery,
+                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws {
+        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
+            privacyRedactor: privacyRedactor, checkpoint: { try delivery.checkpoint($0) },
+            trackPreview: { try delivery.preview($0, $1) }, trackConfidentlyNonSpeech: trackConfidentlyNonSpeech)
+    }
+
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
                             privacyRedactor: (any TranscriptTextRedacting)?,
                             checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
@@ -1604,8 +1617,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         }
         // Only explicitly retained audio has a durable inference input. Load and authenticate
         // its frozen pin off-main before consulting mutable settings or acquiring model scopes.
+        let availableDictionary = self.dictionaryEntriesProvider()
         let pinTask = Task.detached(priority: .utility) {
-            try MeetingRetainedProcessingCheckpoint(sessionDirectory: sessionDirectory).read(session: session)?.pin
+            try MeetingRetainedProcessingCheckpoint(sessionDirectory: sessionDirectory)
+                .read(session: session, availableDictionary: availableDictionary)?.pin
         }
         let retainedPin = try await withTaskCancellationHandler { try await pinTask.value } onCancel: { pinTask.cancel() }
         try Task.checkCancellation()
@@ -1613,9 +1628,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             || retainedPin.configuration.recordingTimePolicy != session.timebase.recordingTimePolicy {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
-        // A resumed pin owns its original rules. The checkpoint reader rejects a digest
-        // whose ephemeral rules are unavailable; current settings never repair that pin.
-        let dictionaryEntries = retainedPin?.configuration.customDictionaryEntries ?? self.dictionaryEntriesProvider()
+        // The reader recovers a pin's ephemeral rules only when their digest matches.
+        let dictionaryEntries = retainedPin?.configuration.customDictionaryEntries ?? availableDictionary
 
         // The selection is read exactly once, here, and every later decision in this attempt uses
         // the local copy. Re-reading the preference after an await could split one attempt across

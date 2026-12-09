@@ -154,7 +154,8 @@ private final nonisolated class MeetingPCMConversionRun {
     var spanFrameCounts: [Int] = []
     var nativeSampleRate: Double { self.spans[0].observed.decoded.sampleRate }
     private var index = 0
-    private var current: (file: AVAudioFile, url: URL, end: AVAudioFramePosition)?
+    private var source: (file: AVAudioFile, url: URL)?
+    private var spanEnd: AVAudioFramePosition?
 
     init(spans: [MeetingAnalysisSpan], directory: URL) { self.spans = spans; self.directory = directory }
 
@@ -176,7 +177,7 @@ private final nonisolated class MeetingPCMConversionRun {
         while self.index < self.spans.count {
             try Task.checkCancellation()
             let span = self.spans[self.index]
-            if self.current == nil {
+            if self.source == nil {
                 if let encoding = span.chunk.analysisEncoding, encoding != .linearPCMFloat32CAFV1 {
                     throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
                 }
@@ -192,28 +193,39 @@ private final nonisolated class MeetingPCMConversionRun {
                       file.length == observed.frameCount else {
                     throw MeetingEpochMaterializationError.decodedFactsChanged(spanID: span.id, detail: "replay format changed")
                 }
-                let first = AVAudioFramePosition((span.sourceLocalInterval.start * observed.sampleRate).rounded(.down))
-                let last = min(file.length, AVAudioFramePosition((span.sourceLocalInterval.end * observed.sampleRate).rounded(.up)))
+                self.source = (file, url)
+            }
+            guard let source = self.source else { continue }
+            if self.spanEnd == nil {
+                let sampleRate = span.observed.decoded.sampleRate
+                let first = AVAudioFramePosition((span.sourceLocalInterval.start * sampleRate).rounded(.down))
+                let last = min(source.file.length, AVAudioFramePosition((span.sourceLocalInterval.end * sampleRate).rounded(.up)))
                 guard last > first else { throw MeetingEpochMaterializationError.emptySlice(spanID: span.id) }
                 self.spanFrameCounts.append(Int(last - first))
-                file.framePosition = first
-                self.current = (file, url, last)
+                source.file.framePosition = first
+                self.spanEnd = last
             }
-            guard let current = self.current else { continue }
-            if current.file.framePosition >= current.end {
-                try self.verify(span, url: current.url)
-                self.current = nil
+            guard let end = self.spanEnd else { continue }
+            if source.file.framePosition >= end {
+                self.spanEnd = nil
                 self.index += 1
+                // Every read from this consecutive chunk group precedes its closing digest.
+                // The unlinked derivative becomes available only after all groups verify.
+                if self.index == self.spans.count || self.spans[self.index].chunk != span.chunk
+                    || self.spans[self.index].observed != span.observed {
+                    try self.verify(span, url: source.url)
+                    self.source = nil
+                }
                 continue
             }
-            let count = AVAudioFrameCount(min(Int64(maximumFrames), current.end - current.file.framePosition))
-            guard let input = AVAudioPCMBuffer(pcmFormat: current.file.processingFormat, frameCapacity: count),
+            let count = AVAudioFrameCount(min(Int64(maximumFrames), end - source.file.framePosition))
+            guard let input = AVAudioPCMBuffer(pcmFormat: source.file.processingFormat, frameCapacity: count),
                   let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: self.nativeSampleRate,
                                              channels: 1, interleaved: false),
                   let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else {
                 throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
             }
-            try current.file.read(into: input, frameCount: count)
+            try source.file.read(into: input, frameCount: count)
             guard input.frameLength > 0, let channels = input.floatChannelData,
                   let target = mono.floatChannelData?[0] else {
                 throw MeetingEpochMaterializationError.decodedFactsChanged(spanID: span.id, detail: "replay short read")

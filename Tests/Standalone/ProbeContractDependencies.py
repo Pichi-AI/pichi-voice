@@ -15,6 +15,12 @@ def declaration(source, marker):
         end += 1
     return source[start:end]
 
+def meeting_checkpoint_failure():
+    """Production error contract without opening retained-audio storage."""
+    source = (ROOT / "Sources/Fluid/Services/Meeting/MeetingRetainedProcessingCheckpoint.swift").read_text()
+    failure = declaration(source, "    enum Failure: LocalizedError {")
+    return "\nnonisolated enum MeetingRetainedProcessingCheckpoint {\n" + failure + "\n}\n"
+
 def array_literal(source, marker):
     start = source.index('[', source.index(marker) + len(marker))
     depth, end = 1, start + 1
