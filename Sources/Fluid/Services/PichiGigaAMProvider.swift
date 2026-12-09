@@ -428,6 +428,16 @@ nonisolated protocol PichiGigaAMInferenceRuntime: AnyObject, Sendable {
 extension GigaAMRuntime: PichiGigaAMInferenceRuntime {}
 
 final class PichiGigaAMProvider: TranscriptionProvider {
+    /// Compiled graphs of the public Core ML model are derived from verified weights, not
+    /// user data, so they live in the installation's caches and survive relaunches there.
+    static var compiledModelCacheDirectory: URL {
+        AppBrand.cachesDirectory.appendingPathComponent("GigaAMCompiledModels", isDirectory: true)
+    }
+
+    static func makeRuntime() throws -> GigaAMRuntime {
+        try GigaAMRuntime(compiledModelCacheDirectory: self.compiledModelCacheDirectory)
+    }
+
     struct FinalizationMetrics {
         let nativeMilliseconds: Int
         let referencePreparationMilliseconds: Int
@@ -599,7 +609,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         let admittedSelection = try self.admittedSource?.selection
             ?? (self.expectedModelFingerprint == nil ? self.modelStore.selectedArtifact() : nil)
         self.preparedDefaultCPUReason = admittedSelection?.fallbackReason
-        let runtime = try GigaAMRuntime()
+        let runtime = try Self.makeRuntime()
         self.lifecycleGeneration += 1
         let generation = self.lifecycleGeneration
         self.runtime = runtime

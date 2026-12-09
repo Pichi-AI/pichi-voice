@@ -27,7 +27,11 @@ final class GigaAMCoreMLInference {
         var encoderValues: [Float]?
     }
 
-    private let compiledURL: URL
+    private var compiledURL: URL
+    /// Private graphs are removed with this object; cached graphs outlive it.
+    private var ownsCompiledGraph: Bool
+    /// Replaces a reused cached graph that Core ML cannot open. Used at most once.
+    private var rebuildCachedGraph: (() throws -> GigaAMCompiledModelStore.CompiledGraph)?
     private let featureFrameCount: Int
     private var model: MLModel?
     private var logitsName: String?
@@ -41,12 +45,32 @@ final class GigaAMCoreMLInference {
         }
         self.featureFrameCount = featureFrameCount
         store.sweepAbandonedEntries()
-        self.compiledURL = try store.adoptCompiled(try MLModel.compileModel(at: packageURL))
+        self.compiledURL = try store.adoptCompiled(try store.compile(packageURL))
+        self.ownsCompiledGraph = true
+    }
+
+    /// A derived graph kept in the store's cache directory. `stage` writes its source package.
+    init(cachedGraph key: GigaAMCompiledModelStore.CacheKey, featureFrameCount: Int,
+         store: GigaAMCompiledModelStore, stage: @escaping (URL) throws -> Void) throws {
+        guard featureFrameCount == 599 || (2_199...8_000).contains(featureFrameCount) else {
+            throw GigaAMError.incompatibleModel
+        }
+        self.featureFrameCount = featureFrameCount
+        let graph = try store.compiledGraph(for: key, stage: stage)
+        self.compiledURL = graph.url
+        self.ownsCompiledGraph = graph.isPrivate
+        if graph.reused {
+            // A damaged entry is discarded and compiled again instead of failing the load.
+            self.rebuildCachedGraph = {
+                store.discard(graph.url)
+                return try store.compiledGraph(for: key, stage: stage)
+            }
+        }
     }
 
     deinit {
         self.model = nil
-        try? FileManager.default.removeItem(at: self.compiledURL)
+        if self.ownsCompiledGraph { try? FileManager.default.removeItem(at: self.compiledURL) }
     }
 
     func load(gpu: Bool) throws {
@@ -60,7 +84,18 @@ final class GigaAMCoreMLInference {
         try Task.checkCancellation()
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
-        let model = try MLModel(contentsOf: self.compiledURL, configuration: configuration)
+        let model: MLModel
+        do {
+            model = try MLModel(contentsOf: self.compiledURL, configuration: configuration)
+        } catch {
+            guard let rebuild = self.rebuildCachedGraph, !(error is CancellationError) else { throw error }
+            self.rebuildCachedGraph = nil
+            let fresh = try rebuild()
+            self.compiledURL = fresh.url
+            self.ownsCompiledGraph = fresh.isPrivate
+            try Task.checkCancellation()
+            model = try MLModel(contentsOf: self.compiledURL, configuration: configuration)
+        }
         let inputs = model.modelDescription.inputDescriptionsByName
         guard inputs["features"]?.multiArrayConstraint?.shape.map(\.intValue) == [1, GigaAMFrontend.melCount, self.featureFrameCount],
               inputs["features"]?.multiArrayConstraint?.dataType == .float32,

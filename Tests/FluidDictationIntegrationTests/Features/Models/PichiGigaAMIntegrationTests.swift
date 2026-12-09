@@ -590,6 +590,18 @@ final class PichiGigaAMIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testProviderRuntimeKeepsCompiledGraphsInTheInstallationCaches() async throws {
+        let runtime = try PichiGigaAMProvider.makeRuntime()
+        let configured = await runtime.compiledModelCacheDirectory
+        let cache = try XCTUnwrap(configured, "without a cache directory every prepare compiles both graphs again")
+        let caches = AppBrand.cachesDirectory.standardizedFileURL.path + "/"
+        XCTAssertTrue(cache.standardizedFileURL.path.hasPrefix(caches), "scoped to this installation's storage namespace")
+        XCTAssertFalse(cache.standardizedFileURL.path.hasPrefix(AppBrand.applicationSupportDirectory.standardizedFileURL.path + "/"),
+                       "a derived public model is not kept with user data")
+        XCTAssertFalse(cache.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path),
+                       "the temporary directory never keeps a graph across launches")
+    }
+
     func testGigaAMIsRussianUniversalAndUsesItsOwnProvider() throws {
         let model = SettingsStore.SpeechModel.gigaam
         XCTAssertFalse(model.isWhisperModel)
