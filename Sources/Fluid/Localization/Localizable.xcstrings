@@ -30587,6 +30587,24 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
+    "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудиопроцессор Fluid Speech Pro отсутствует в приложении. Переустановите FluidVoice, чтобы восстановить его."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
     "Meeting language": {
       "extractionState": "manual",
       "localizations": {
