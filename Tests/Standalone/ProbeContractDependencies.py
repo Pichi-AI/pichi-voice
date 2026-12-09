@@ -56,12 +56,6 @@ def meeting_metadata():
     while profiles_marker in factory:
         begin = factory.index(profiles_marker)
         factory = factory[:begin] + factory[factory.index("\n        ]\n", begin) + len("\n        ]\n"):]
-    # Strict PCM/device admission is not consulted by these backup UI handlers.
-    # Omit its stored restriction payload as well as its callbacks, rather than
-    # introducing fake artifact identities, display names or admission validators.
-    while "pcmAdmissionRestrictions:" in factory:
-        clause = "pcmAdmissionRestrictions: " + array_literal(factory, "pcmAdmissionRestrictions:")
-        factory = factory.replace(clause + ",", "").replace(clause, "")
     factory += "\n" + declaration(factory_source, "extension MeetingBackendID {") + "\n"
     backend_source = (ROOT / "Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackend.swift").read_text()
     metadata = "\n".join(declaration(backend_source, marker) for marker in (
@@ -74,17 +68,11 @@ def meeting_metadata():
         "nonisolated struct MeetingBackendDescriptor:",
     ))
     # PCM admission is exercised by the native backend tests, not these UI handlers.
-    # Keep UI metadata fields/initializer; omit strict-PCM payload and validators below.
+    # Keep UI metadata fields/initializer; omit strict-PCM validators below.
     for marker in ("    func validatePCMInput(configuration:", "    func validatePCMInput(_ request:",
                    "    func validateSpeakerProcessingMode(configuration:"):
         while marker in metadata:
             metadata = metadata.replace(declaration(metadata, marker), "")
-    metadata = "\n".join(line for line in metadata.splitlines() if not any(
-        fragment in line for fragment in (
-            "let pcmAdmissionRestrictions:", "pcmAdmissionRestrictions: [MeetingPCMAdmissionRestriction]",
-            "self.pcmAdmissionRestrictions =",
-        )
-    ))
     language_source = (ROOT / "Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift").read_text()
     whisper_marker = "    nonisolated static let whisperSupportedLanguageCodes: Set<String> = "
     whisper_languages = array_literal(language_source, whisper_marker)

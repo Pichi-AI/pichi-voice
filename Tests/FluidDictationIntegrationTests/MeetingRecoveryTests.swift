@@ -4692,54 +4692,6 @@ final class MeetingRecoveryTests: XCTestCase {
             .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
-    /// A PCM configuration restriction is a measured limit of live PCM inference. It refuses the strict
-    /// no-file policy before any preparation, but a retained recording keeps capturing with deferred speech.
-    func testPCMConfigurationRestrictionRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
-        let restriction = MeetingPCMAdmissionRestriction(physicalDeviceModel: "fixture-tablet-v1", operatingSystemVersion: "99.4.2",
-            asrArtifactFingerprint: "fixture-asr-export@sha256:exact-identity", speakerLabelsEnabled: true,
-            piiRedactionEnabled: false, modelDisplayName: "Synthetic model", alternativeModelDisplayName: "Synthetic alternative")
-        let backend = MeetingBackendID.whisperTiny
-        let restricted = MeetingBackendError.unsupportedPCMConfiguration(backend: backend, restriction: restriction)
-        for storage in [MeetingAudioStorageMode.memoryOnly, .retainedFiles] {
-            let settingsName = "RestrictedPCM.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: settingsName))
-            defer { defaults.removePersistentDomain(forName: settingsName) }
-            let settings = SettingsStore(defaults: defaults)
-            settings.selectedSpeechModel = .whisperTiny
-            let dir = self.makeTempDirectory()
-            defer { try? FileManager.default.removeItem(at: dir) }
-            let capture = StubCaptureController()
-            let microphone = self.makeMicrophoneTrack(chunks: [])
-            capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
-            let arbiter = StubArbiter()
-            let coordinator = MeetingSessionCoordinator(
-                store: MeetingSessionStore(rootDirectory: dir), capture: capture,
-                processing: RestrictedPCMProcessingController(error: restricted), audioArbiter: arbiter, settings: settings,
-                validateRecordingModels: { }, prepareRecordingDependencies: { _ in })
-            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
-            var configuration = self.makeConfiguration(title: "Restricted PCM")
-            configuration.audioStorageMode = storage
-            configuration.transcriptionBackendID = backend.rawValue
-            switch storage {
-            case .memoryOnly:
-                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse the restricted configuration") }
-                catch { XCTAssertEqual(error as? MeetingBackendError, restricted) }
-                XCTAssertEqual(capture.startCount, 0)
-                XCTAssertEqual(capture.preflightCount, 0)
-                XCTAssertEqual(arbiter.acquireCount, 0)
-                XCTAssertFalse(coordinator.isRecording)
-            case .retainedFiles:
-                let session = try await coordinator.startRecording(configuration: configuration)
-                XCTAssertEqual(session.state, .recordingDegraded)
-                XCTAssertTrue(session.events.contains { $0.kind == .liveTranscriptionDeferred })
-                XCTAssertEqual(capture.startCount, 1, "Retained audio keeps recording")
-                XCTAssertTrue(coordinator.isRecording)
-                XCTAssertFalse(coordinator.hasPendingStart)
-            }
-            XCTAssertFalse(coordinator.hasPendingStart)
-        }
-    }
-
     // MARK: - Test 6: salvage current behavior pin
 
     func testMissingChunkFileIsRetainedAsFailedNotDropped() async throws {
@@ -11376,18 +11328,6 @@ private final class StubProcessingController: MeetingProcessingControlling {
 }
 
 @MainActor
-/// Refuses recording input with a fixed backend error, like a backend with a measured PCM restriction.
-private final class RestrictedPCMProcessingController: MeetingProcessingControlling {
-    let error: Error
-    init(error: Error) { self.error = error }
-    func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor? {
-        throw self.error
-    }
-    func process(session: MeetingSession, sessionDirectory: URL, progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
-        throw MeetingProcessingError.noRecoverableAudio
-    }
-}
-
 private final class RestartCheckingProcessingController: MeetingProcessingControlling {
     var sawCleanWorkingState = false
     func process(session: MeetingSession, sessionDirectory: URL,
