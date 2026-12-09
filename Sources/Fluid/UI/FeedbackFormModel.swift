@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import PichiCallObservation
 
 enum FeedbackMeetingPlatform: Hashable {
     case notAboutMeeting
@@ -63,18 +64,18 @@ final class FeedbackFormModel: ObservableObject {
     let meetingPlatforms: [FeedbackMeetingPlatformOption]
     private let session: URLSession
     private let composeEmail: FeedbackDelivery.MailComposer
-    private let loadRecentMeeting: () async -> FeedbackMeetingContext?
+    private let loadRecentMeeting: @MainActor () async -> FeedbackMeetingContext?
 
     init(
         delivery: FeedbackDelivery? = nil,
         session: URLSession = .shared,
-        meetingPlatforms: [FeedbackMeetingPlatformOption] = FeedbackMeetingPlatformOption.available,
-        loadRecentMeeting: @escaping () async -> FeedbackMeetingContext? = FeedbackMeetingContext.loadToday,
+        meetingPlatforms: [FeedbackMeetingPlatformOption]? = nil,
+        loadRecentMeeting: @escaping @MainActor () async -> FeedbackMeetingContext? = FeedbackMeetingContext.loadToday,
         composeEmail: @escaping FeedbackDelivery.MailComposer = FeedbackDelivery.openMailDraft
     ) {
         self.delivery = delivery ?? FeedbackDelivery.configured
         self.session = session
-        self.meetingPlatforms = meetingPlatforms
+        self.meetingPlatforms = meetingPlatforms ?? FeedbackMeetingPlatformOption.available
         self.loadRecentMeeting = loadRecentMeeting
         self.composeEmail = composeEmail
     }
