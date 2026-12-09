@@ -33,22 +33,29 @@ def main():
     args = parser.parse_args()
     source = (ROOT / VIEW).read_text()
     wrapper_source = (ROOT / WRAPPER).read_text()
+    wrapper_marker = "struct MeetingSummaryWorkflowView: View"
+    template_marker = "struct MeetingSummaryView: View"
     if args.baseline_ref:
         source = subprocess.check_output(["git", "show", f"{args.baseline_ref}:{VIEW}"], cwd=ROOT, text=True)
         try:
             wrapper_source = subprocess.check_output(["git", "show", f"{args.baseline_ref}:{WRAPPER}"], cwd=ROOT, text=True,
                                                      stderr=subprocess.DEVNULL)
         except subprocess.CalledProcessError:
+            # Before the wrapper had its own file, MeetingSummaryView.swift held the
+            # workflow switch as MeetingSummaryView and the parent view as
+            # TemplateMeetingSummaryView.
             wrapper_source = source
+            wrapper_marker = "struct MeetingSummaryView: View"
+            template_marker = "struct TemplateMeetingSummaryView: View"
 
-    wrapper = declaration(wrapper_source, "struct MeetingSummaryWorkflowView: View")
+    wrapper = declaration(wrapper_source, wrapper_marker)
     assert 'Picker("Summary format", selection: self.workflowSelection)' in wrapper, "The original UI must have a reachable user choice"
     assert "switch self.presentedWorkflow" in wrapper
     assert "case .grounded:" in wrapper and "PichiMeetingSummaryView(session:" in wrapper
     assert "case .templates:" in wrapper and re.search(r"(?<!Pichi)MeetingSummaryView\(session:", wrapper)
     assert '@AppStorage("MeetingSummaryWorkflow", store: PrivateProfileDefaults.shared) private var workflow = MeetingSummaryWorkflow.grounded' in wrapper
     assert "controller: self.templateController" in wrapper
-    template = declaration(source, "struct MeetingSummaryView: View")
+    template = declaration(source, template_marker)
     assert "self.kindPicker" in declaration(template, "private var configurationPanel:")
     assert "self.customPromptEditor" in declaration(template, "private var configurationPanel:")
     assert "ForEach(MeetingSummaryKind.allCases)" in declaration(template, "private var kindPicker:")
