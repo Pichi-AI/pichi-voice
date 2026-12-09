@@ -327,7 +327,17 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     }
 
     private func generateWithProvenance(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration, asr: ASRService) async throws -> PichiMeetingSummaryGeneration {
-        try await MeetingSummaryActivityCoordinator.shared.withSummary(activity: asr) {
+        // A non-loopback provider runs no model on this Mac. Like the parent's cloud
+        // summaries it takes only the summary gate, so dictation keeps working and
+        // local models stay loaded. Loopback servers keep exclusive residency.
+        guard configuration.usesLoopbackEndpoint else {
+            return try await MeetingSummaryActivityCoordinator.shared.withRemoteSummary {
+                try await self.generator.generateWithProvenance(session: session, configuration: configuration) { [weak self] index, total in
+                    await self?.updateProgress(index: index, total: total)
+                }
+            }
+        }
+        return try await MeetingSummaryActivityCoordinator.shared.withSummary(activity: asr) {
             try await asr.withMeetingModelResidency(attemptID: UUID()) {
                 try asr.markMeetingSummaryPhase()
                 return try await self.generator.generateWithProvenance(session: session, configuration: configuration) { [weak self] index, total in
