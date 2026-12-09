@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift"
+PROJECTION = ROOT / "Sources/Fluid/UI/MeetingViewPrivateProjection.swift"
 
 
 def declaration(source: str, marker: str) -> str:
@@ -152,9 +153,7 @@ def main() -> None:
     capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
     application_resolver = declaration(capture, "static func resolveRecordingApplication(")
     recording_start = declaration(source, "private func startRecording()")
-    private_projection = "@MainActor\n" + declaration(source, "private final class MeetingViewPrivateProjection:")
-    private_projection = private_projection.replace("private final class MeetingViewPrivateProjection:",
-                                                     "final class MeetingViewPrivateProjection:", 1)
+    private_projection = "@MainActor\n" + declaration(PROJECTION.read_text(), "final class MeetingViewPrivateProjection:")
     detection_save = "\n".join(declaration(source, marker) for marker in (
         "if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled",
         "if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled",

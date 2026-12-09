@@ -69,7 +69,8 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     swift += source + '\n' + snapshot + '\n@MainActor\n' + controller
     page = (ROOT / 'Sources/Fluid/UI/MeetingTranscriptionView.swift').read_text()
     swift += '\n@MainActor\n' + declaration(page, 'struct MeetingTranscriptionSetupDraft:')
-    swift += '\n@MainActor\n' + declaration(page, 'private final class MeetingViewPrivateProjection:').replace('private final class', 'final class', 1)
+    projection = (ROOT / 'Sources/Fluid/UI/MeetingViewPrivateProjection.swift').read_text()
+    swift += '\n@MainActor\n' + declaration(projection, 'final class MeetingViewPrivateProjection:')
     swift += '\nenum MeetingCaptureSourceCatalog {\n' + declaration((ROOT / 'Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift').read_text(), 'static func resolveRecordingApplication(') + '\n}\n'
 
     swift += '\n' + declaration(page, 'nonisolated struct MeetingApplicationOption:')
