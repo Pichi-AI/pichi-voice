@@ -37,8 +37,8 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             distribution.feedbackEmail = valid
             XCTAssertNoThrow(try distribution.validate(), valid)
         }
-        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "hello@pichi.ai")
-        XCTAssertEqual(FeedbackDelivery.configured, .email("hello@pichi.ai"))
+        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
+        XCTAssertEqual(FeedbackDelivery.configured, .email("pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com"))
     }
 
     func testDeliveryAcceptsOnlyWhatItCanHandle() {
@@ -87,7 +87,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             }
             XCTAssertEqual(outcome, .handedToMail)
             XCTAssertEqual(drafts.count, 1)
-            XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
+            XCTAssertEqual(drafts.first?.0, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
             XCTAssertEqual(drafts.first?.1, "\(AppBrand.appName): \(AppLocalization.text(FeedbackCategory.idea.rawValue))")
             XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .english), "\(AppBrand.appName): Suggest an idea")
             XCTAssertEqual(drafts.first?.2, "Example report" + (details.map { "\n\n" + $0 } ?? ""))
