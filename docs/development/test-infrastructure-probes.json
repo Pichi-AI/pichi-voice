@@ -1657,8 +1657,8 @@
   "harnessLines": 0,
   "harness": [],
   "productionSources": 5,
-  "productionSourcesUpstreamOwned": 4,
-  "literalsMatchingUpstreamFiles": 30,
+  "productionSourcesUpstreamOwned": 3,
+  "literalsMatchingUpstreamFiles": 29,
   "primary": "A",
   "secondary": {
    "B": 10
@@ -1674,7 +1674,7 @@
    "Sources/Fluid/UI/CustomDictionaryView.swift",
    "Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift",
    "Sources/Fluid/Services/PronunciationDictionaryStore.swift",
-   "Sources/Fluid/Persistence/SettingsStore.swift",
+   "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift",
    "Sources/Fluid/Localization/PichiLocalization.swift"
   ],
   "xctestDuplicates": [
@@ -2253,7 +2253,7 @@
    "Tests/Support/StandaloneBrandPackageStore.swift",
    "Tests/Support/write_attribution_standalone_types.py"
   ],
-  "productionSources": 21,
+  "productionSources": 20,
   "productionSourcesUpstreamOwned": 10,
   "literalsMatchingUpstreamFiles": 0,
   "primary": "A",
@@ -3039,7 +3039,7 @@
   "scriptLines": 110,
   "harnessLines": 0,
   "harness": [],
-  "productionSources": 4,
+  "productionSources": 5,
   "productionSourcesUpstreamOwned": 4,
   "literalsMatchingUpstreamFiles": 19,
   "primary": "A",
@@ -3052,6 +3052,7 @@
   "protects": "Защищает от записи звука не того приложения: область источника звука (системный звук или выбранное приложение), совместимость старых настроек и запуск из меню бара.",
   "productionFiles": [
    "Sources/Fluid/Services/Meeting/MeetingModels.swift",
+   "Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift",
    "Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift",
    "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift",
    "Sources/Fluid/Services/AppServices+MeetingMenuBar.swift"

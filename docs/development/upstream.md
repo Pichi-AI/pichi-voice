@@ -19,6 +19,8 @@ Apply the least-change principle to every change, including existing features an
 
 Fix shared defects within the existing mechanism with regression coverage; keeping the upstream architecture does not require retaining a known bug. Consider a generally applicable fix for upstream contribution while preserving the repository's read-only upstream boundary.
 
+Pichi members of a parent type go to `<ParentFile>+Pichi.swift` beside the parent file (for example `ParakeetSpeechModelCatalog+Pichi.swift`, `TranscriptionProvider+Pichi.swift`). A Pichi type moved out of a parent file goes to a file named after that type. When a moved Pichi extension needs a parent `private` member, remove only the word `private` and record the line in [least-change refactoring](least-change-refactoring.md).
+
 Tests follow the same boundary. Do not move or edit an upstream file, test or production code, only to make a test pass or to isolate it. Put new test code in Pichi files, and new macOS test files under `Tests/FluidDictationIntegrationTests/Features/<feature>/`, which needs no project edit ([testing policy](testing.md#test-ownership-and-storage)). An exception needs the owner's approval and is listed here with its reason:
 
 | Upstream file | Test-only change | Reason | Approved |
