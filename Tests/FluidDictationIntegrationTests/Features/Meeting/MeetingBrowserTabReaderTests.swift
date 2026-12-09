@@ -64,6 +64,22 @@ final class MeetingBrowserTabReaderTests: XCTestCase {
         XCTAssertEqual(other, self.meeting)
     }
 
+    func testBreakerTrippedWhileTheCallPageLoadsProbesBeforeTheConfirmDeadline() async {
+        let clock = ReaderClock()
+        let micEdge = clock.now
+        let script = ScriptedBrowserReads([.timedOut, .timedOut, .found(self.meeting)])
+        let reader = AXBrowserTabReader(now: { clock.now }, read: { _ in script.next() }, log: { _ in })
+        var found: BrowserTabURL?
+        var elapsed: TimeInterval = 0
+        // The detector reads the browser about every 3 s while a mic edge can still confirm.
+        while found == nil, elapsed + 3 <= MeetingAutoDetector.confirmDeadlineSeconds {
+            elapsed += 3
+            clock.now = micEdge.addingTimeInterval(elapsed)
+            found = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        }
+        XCTAssertEqual(found, self.meeting, "The call whose page load tripped the breaker can still be confirmed")
+    }
+
     func testRepeatedReadsAreLoggedOnlyWhenTheOutcomeChanges() async {
         let other = BrowserTabURL(host: "example.com", path: "/")
         let script = ScriptedBrowserReads([.found(other), .found(other), .found(other), .found(self.meeting), .found(self.meeting), .found(other)])

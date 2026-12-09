@@ -979,7 +979,9 @@ final class AXBrowserTabReader: BrowserTabReading {
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private static let circuitBreakerThreshold = 2
 
-    static let circuitBreakerCooldownSeconds: TimeInterval = 60
+    /// Below the detector's 30 s confirm deadline minus a poll, so a breaker that trips while a
+    /// call page loads still gets its single probe in time to confirm that call.
+    static let circuitBreakerCooldownSeconds: TimeInterval = 15
 
     private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax", qos: .utility)
     private var timeoutCounts: [String: Int] = [:]
