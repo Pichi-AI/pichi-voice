@@ -49,7 +49,9 @@ final class MeetingAutoDetector {
         if host.hasPrefix("teams.") { return "Microsoft Teams" }
         if host.contains("whereby.com") { return "Whereby" }
         if host == "meet.jit.si" { return "Jitsi" }
-        return nil
+        let address = key.dropFirst(4)
+        let path = address.firstIndex(of: "/").map { String(address[$0...]) } ?? ""
+        return MeetingCommunicationModuleHost.serviceName(host: host, path: path)
     }
 
     enum PromptCTA: String, Equatable, Sendable { case record, setup }
@@ -75,6 +77,10 @@ final class MeetingAutoDetector {
     var onHealthChanged: ((Health) -> Void)?
     /// Independent of prompt presentation/consumption; selecting a source never starts capture.
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
+    /// After a re-arm. The disarm dropped the end watch of a recording that may still be running.
+    var onRearmed: (() -> Void)?
+    /// The login session's state, read before a re-arm. Replaced by tests.
+    var sessionInfo: () -> [String: Any] = { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
     private(set) var automaticTarget: ResolvedTarget?
 
     private struct CandidateRecord {
@@ -94,6 +100,10 @@ final class MeetingAutoDetector {
         var hasLiveWindow = false
         var windowLostAt: Date?
         var communicationCallState: CommunicationCallState?
+        /// The windows or tab the explicit phase was read from. The phase lapses with them.
+        var communicationCallStateSources: Set<String> = []
+        /// Last time a browser tab showed the explicit phase.
+        var communicationCallStateReadAt: Date?
         var explicitCallEndedAt: Date?
     }
 
@@ -174,6 +184,8 @@ final class MeetingAutoDetector {
     private var lastHealth: Health?
     private var audioQueryUnknown = false
     private var lastEndWatchStatus: String?
+    /// When each app was last in front before a disarm cleared the records.
+    private var frontmostBeforeDisarm: [Int32: (bundleIdentifier: String, at: Date)] = [:]
 
     init(
         workspaceEvents: any WorkspaceEventsProviding,
@@ -240,6 +252,7 @@ final class MeetingAutoDetector {
         self.titleEnrichmentGeneration.removeAll()
         self.removeTransientDisarmObservers()
         self.lastLoggedRejectionByPID.removeAll()
+        self.frontmostBeforeDisarm = [:]
     }
 
     func pollTick(runGeneration: UInt64? = nil) async {
@@ -595,17 +608,26 @@ final class MeetingAutoDetector {
         for pid in self.records.keys where self.records[pid]?.tier == .nativeTier1 {
             guard let bundleIdentifier = self.records[pid]?.bundleIdentifier else { continue }
             let ownedWindows = snapshots.filter { $0.processID == pid && $0.layer == 0 }
-            let matched = self.matchingNativeWindow(ownedWindows, bundleIdentifier: bundleIdentifier)
+            let matched = self.matchingNativeWindow(
+                ownedWindows, bundleIdentifier: bundleIdentifier, current: self.records[pid]?.windowEvidenceWindowID
+            )
             // The selected connected window owns the phase, even if a preview remains open.
             // Otherwise an earlier prejoin value can suppress the actual call indefinitely.
-            let explicit: [CommunicationCallState]
-            if let state = matched?.communicationCallState, state != .indeterminate { explicit = [state] }
-            else { explicit = ownedWindows.compactMap(\.communicationCallState).filter { $0 != .indeterminate } }
+            let explicitWindows: [WindowSnapshot]
+            if let matched, matched.communicationCallState.map({ $0 != .indeterminate }) == true { explicitWindows = [matched] }
+            else { explicitWindows = ownedWindows.filter { $0.communicationCallState.map { $0 != .indeterminate } == true } }
+            let explicit = explicitWindows.compactMap(\.communicationCallState)
             if Set(explicit).count == 1, let state = explicit.first {
                 self.records[pid]?.communicationCallState = state
+                self.records[pid]?.communicationCallStateSources = Set(explicitWindows.map { "win:\($0.windowID)" })
                 if state == .ended {
                     if self.records[pid]?.explicitCallEndedAt == nil { self.records[pid]?.explicitCallEndedAt = now }
                 } else { self.records[pid]?.explicitCallEndedAt = nil }
+            } else if self.records[pid]?.communicationCallStateSources.isDisjoint(with: ownedWindows.map { "win:\($0.windowID)" }) == true {
+                // The windows that showed the phase are gone, so it no longer describes this app.
+                // A still open window keeps it: an unreadable preview has not been joined.
+                self.records[pid]?.communicationCallState = nil
+                self.records[pid]?.communicationCallStateSources = []
             }
 
             if matched == nil, bundleIdentifier == "us.zoom.xos",
@@ -666,13 +688,16 @@ final class MeetingAutoDetector {
 
     /// Zoom requires a meeting/webinar-titled window (the home window never qualifies); Teams and
     /// Webex have no generically nameable meeting window, so presence + frontmost-at-edge is the
-    /// whole attribution for them.
-    private func matchingNativeWindow(_ windows: [WindowSnapshot], bundleIdentifier: String) -> WindowSnapshot? {
+    /// whole attribution for them. Explicit call phases must name one window; otherwise the
+    /// frontmost matching window is taken, as in the parent: Teams keeps its main window open
+    /// beside the call window. The window already in use stays while it matches, so bringing
+    /// another window of the same app to the front does not look like a new call.
+    private func matchingNativeWindow(_ windows: [WindowSnapshot], bundleIdentifier: String, current: UInt32?) -> WindowSnapshot? {
         let explicit = windows.filter { $0.communicationCallState == .inCall || $0.communicationCallState == .onHold }
         if explicit.count == 1 { return explicit[0] }
         guard explicit.isEmpty else { return nil }
         let matching = windows.filter { MeetingCommunicationModuleHost.matchesNativeWindow($0, bundleIdentifier: bundleIdentifier) }
-        return matching.count == 1 ? matching[0] : nil
+        return matching.first { $0.windowID == current } ?? matching.first
     }
 
     private func publishHealth(_ health: Health) {
@@ -684,10 +709,31 @@ final class MeetingAutoDetector {
 
     // MARK: - Browser evidence (Tier 2)
 
+    private static func isLater(_ date: Date?, than other: Date?) -> Bool {
+        guard let date, let other else { return false }
+        return date > other
+    }
+
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
         if let url {
-            if let state = url.communicationCallState, state != .indeterminate { self.records[pid]?.communicationCallState = state }
-            self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now) }
+            let source = "url:\(url.host)\(url.path)"
+            let record = self.records[pid]
+            if let state = url.communicationCallState, state != .indeterminate {
+                self.records[pid]?.communicationCallState = state
+                self.records[pid]?.communicationCallStateSources = [source]
+                self.records[pid]?.communicationCallStateReadAt = now
+            } else if record?.communicationCallStateSources.contains(source) == false
+                || (record?.communicationCallState == .ended && url.callState != .ended
+                    && Self.isLater(record?.audioEvidenceAt, than: record?.communicationCallStateReadAt))
+            {
+                // Another page or meeting: the phase read from the earlier one says nothing about it.
+                // A recurring link reuses its address: new audio on a page that no longer shows
+                // the end is the next call.
+                self.records[pid]?.communicationCallState = nil
+                self.records[pid]?.communicationCallStateSources = []
+            }
+            self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now)
+        }
         if let url, url.callState == .ended, (MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil) {
             self.records[pid]?.windowEvidenceAt = nil
             let key = "pid:\(pid)|url:\(url.host)\(url.path)"
@@ -949,6 +995,9 @@ final class MeetingAutoDetector {
             self.recordingStopped()
             return
         }
+        // An explicit end seen before this recording belongs to an earlier call. A call that is
+        // still showing its end is read again at the next window snapshot.
+        self.records[pid]?.explicitCallEndedAt = nil
         if var watched = self.watchedRecording,
            watched.sessionID == nil, watched.pid == pid,
            watched.bundleIdentifier == application.bundleIdentifier, watched.incarnation == record.incarnation
@@ -1118,6 +1167,15 @@ final class MeetingAutoDetector {
             }
             DebugLogger.shared.log("episode-ended bundle=\(episode.bundleIdentifier)", source: "MeetingAutoDetector")
         }
+
+        // The loss time is kept only for the episode and the recording it can end. Left behind,
+        // it would keep evidence collection, and the browser's Accessibility reads, running after the call.
+        for pid in Array(self.records.keys) {
+            guard let lostAt = self.records[pid]?.windowLostAt, now.timeIntervalSince(lostAt) > Self.windowLossGraceSeconds,
+                  !self.episodesByKey.values.contains(where: { $0.pid == pid }), self.watchedRecording?.pid != pid
+            else { continue }
+            self.records[pid]?.windowLostAt = nil
+        }
     }
 
     /// Asks "Meeting ended?" once the app behind our recording looks done: it quit, it let go of
@@ -1182,7 +1240,8 @@ final class MeetingAutoDetector {
             || self.records[watched.pid]?.explicitCallEndedAt != nil
         let stillTalking = !hasExplicitBrowserEnd && self.lastSpeechAt().map { now.timeIntervalSince($0) < Self.speechQuietSeconds } == true
         let evidenceUncertain = audioUnknown && !hasExplicitBrowserEnd && watched.appGoneAt == nil
-        let shouldAsk = askAt.map { now >= $0 } == true && !stillTalking && !evidenceUncertain && !watched.asked
+        let shouldAsk = askAt.map { now.timeIntervalSinceReferenceDate >= $0.timeIntervalSinceReferenceDate } == true
+            && !stillTalking && !evidenceUncertain && !watched.asked
         // An automatic stop requires continued evidence. Resume, fresh speech, or an unreadable
         // query cancels it; valid end evidence can offer a new full countdown later.
         let shouldWithdraw = watched.asked && (askAt == nil || stillTalking || evidenceUncertain)
@@ -1216,6 +1275,9 @@ final class MeetingAutoDetector {
         let unconsumedIDs = self.episodesByKey.values.compactMap { episode in
             episode.consumed ? nil : episode.id
         }
+        for (pid, record) in self.records {
+            if let at = record.lastFrontmostAt { self.frontmostBeforeDisarm[pid] = (record.bundleIdentifier, at) }
+        }
         self.records = [:]
         self.lastLoggedRejectionByPID.removeAll()
         self.titleEnrichmentInFlight.removeAll()
@@ -1230,6 +1292,42 @@ final class MeetingAutoDetector {
         for episodeID in unconsumedIDs {
             self.onEpisodeInvalidated?(episodeID)
         }
+    }
+
+    /// Wake, unlock or a return to this user session. The disarm forgot every running app and no
+    /// launch or activation event follows, so arm them again the way `start()` does, give back
+    /// when each app was last in front and treat the app in front as activated: a call it is
+    /// already in can then be detected.
+    func rearmAfterTransientDisarm(screenJustUnlocked: Bool = false) {
+        guard self.pollTask != nil || self.externallyDriven else { return }
+        // A display also wakes on the lock screen and in a session switched away from. The
+        // unlock or the return to this session re-arms instead.
+        guard Self.sessionIsInteractive(self.sessionInfo(), screenJustUnlocked: screenJustUnlocked) else {
+            DebugLogger.shared.log("rearm-deferred session-not-interactive", source: "MeetingAutoDetector")
+            return
+        }
+        self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
+            self?.handleBackfill(backfill)
+        }
+        // The process-audio path asks only whether the app was ever in front: a call app left in
+        // the background keeps its attribution. The device path still needs a fresh activation.
+        for (pid, front) in self.frontmostBeforeDisarm
+            where self.records[pid]?.bundleIdentifier == front.bundleIdentifier && self.records[pid]?.lastFrontmostAt == nil
+        {
+            self.records[pid]?.lastFrontmostAt = front.at
+        }
+        self.frontmostBeforeDisarm = [:]
+        if let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid] {
+            self.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: record.bundleIdentifier, processID: pid), at: self.clock.now())
+        }
+        self.onRearmed?()
+    }
+
+    /// CGSession keys: the screen is not locked and this session owns the console. The unlock
+    /// notification itself says the screen is unlocked, even if the key has not caught up yet.
+    nonisolated static func sessionIsInteractive(_ info: [String: Any], screenJustUnlocked: Bool) -> Bool {
+        guard (info["kCGSSessionOnConsoleKey"] as? Bool) != false else { return false }
+        return screenJustUnlocked || (info["CGSSessionScreenIsLocked"] as? Bool) != true
     }
 
     private var transientDisarmObservers: [NSObjectProtocol] = []
@@ -1247,10 +1345,20 @@ final class MeetingAutoDetector {
                 MainActor.assumeIsolated { self?.disarmAndClearTransientState() }
             },
         ]
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            self.transientDisarmObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.rearmAfterTransientDisarm() }
+            })
+        }
         self.transientDisarmObservers.append(
             DistributedNotificationCenter.default().addObserver(
                 forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.disarmAndClearTransientState() } }
+        )
+        self.transientDisarmObservers.append(
+            DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.rearmAfterTransientDisarm(screenJustUnlocked: true) } }
         )
     }
 
