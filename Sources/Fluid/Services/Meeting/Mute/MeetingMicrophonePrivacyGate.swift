@@ -141,7 +141,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// Times are mach host units, matching CMClockConvertHostTimeToSystemUnits and capture PTS.
     /// A negative always closes immediately. An old or malformed positive cannot reopen intake.
     /// Latched transitions do not expire, but a newly delivered transition must still be timely.
-    func setAdmitted(_ value: Bool, observedAtHostTime observed: UInt64, unsafeStartHostTime: UInt64? = nil) {
+    /// Returns whether microphone PCM is admitted after this call, so callers publish that state.
+    @discardableResult
+    func setAdmitted(_ value: Bool, observedAtHostTime observed: UInt64, unsafeStartHostTime: UInt64? = nil) -> Bool {
         let now = self.hostTime()
         let boundary: UInt64?
         if self.configuration.admissionPolicy == .latchedTransitions {
@@ -150,18 +152,18 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         } else {
             boundary = unsafeStartHostTime
         }
-        self.lock.withLock {
+        return self.lock.withLock {
             guard !self.stopped else {
                 if !value, let boundary {
                     self.closeEpochLocked(at: now, unsafeStart: boundary)
                     self.drainLocked(now: now)
                 }
-                return
+                return false
             }
             if !value {
                 self.closeEpochLocked(at: now, unsafeStart: boundary)
                 self.drainLocked(now: now)
-                return
+                return false
             }
             guard observed > 0, observed <= now, now - observed <= self.leaseTicks,
                   self.latestObservation.map({ observed >= $0 }) ?? true,
@@ -171,7 +173,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                     self.closeEpochLocked(at: now, unsafeStart: unsafeStartHostTime)
                     self.drainLocked(now: now)
                 }
-                return
+                return self.admitted
             }
             // A delayed timer must not let a fresh positive retroactively fill an observation
             // gap. Close the old epoch before renewing, even if no PCM arrived during that gap.
@@ -186,6 +188,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                 self.lastSubmittedEnd = nil
             }
             self.drainLocked(now: now)
+            return true
         }
     }
 
