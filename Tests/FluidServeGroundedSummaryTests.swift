@@ -638,8 +638,6 @@ struct FluidServeGroundedSummaryTests {
         let turns = object["turns"] as! [[String: Any]]
         check(json.exitCode == 0 && turns.count == 10_000 && turns.last?["text"] as? String == "LongManifestLastWord",
               "Long JSON projection preserves every fragment and ends at the final word")
-        check(FluidServeMeetings.maximumManifestBytes <= FluidServeMeetings.maximumTotalReadBytes,
-              "A per-file allowance never bypasses the unchanged aggregate read budget")
     }
 
     /// Uses production codecs/projection/export without an app host, audio, models or user data.

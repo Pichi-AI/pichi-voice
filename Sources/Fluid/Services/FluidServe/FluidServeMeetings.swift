@@ -99,14 +99,13 @@ nonisolated enum FluidServeMeetings {
         var generatedAt: Date?
     }
 
-    // Word-level provenance can exceed 4 MiB in an ordinary long meeting. A single manifest
-    // may use the whole existing command-wide 64 MiB read budget; that aggregate cap, the
-    // session/entry limits and the no-follow descriptor checks remain unchanged.
+    // Word-level provenance can exceed 4 MiB in an ordinary long meeting. Each file has its own
+    // cap and a manifest over it is skipped. There is no cap on the library as a whole: like the
+    // parent's reader, a large library keeps every meeting readable instead of failing every
+    // command. The directory entry bound only stops a runaway enumeration.
     static let maximumManifestBytes = 64 * 1024 * 1024
     static let maximumSummaryBytes = 2 * 1024 * 1024
-    static let maximumDirectoryEntries = 1024
-    static let maximumSessions = 256
-    static let maximumTotalReadBytes = 64 * 1024 * 1024
+    static let maximumDirectoryEntries = 100_000
 
     struct Entry: Equatable {
         var meeting: Meeting
@@ -115,7 +114,6 @@ nonisolated enum FluidServeMeetings {
         fileprivate let ownedRoot: URL
         fileprivate let rootIdentity: FluidServeFileBoundary.Identity
         fileprivate let directoryIdentity: FluidServeFileBoundary.Identity
-        fileprivate let budget: FluidServeFileBoundary.Budget
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.meeting == rhs.meeting && lhs.directory == rhs.directory
                 && lhs.rootIdentity == rhs.rootIdentity && lhs.directoryIdentity == rhs.directoryIdentity
@@ -239,17 +237,17 @@ nonisolated enum FluidServeMeetings {
         let owned: FluidServeFileBoundary.Directory
         do { owned = try .open(root) }
         catch FluidServeFileBoundary.Rejection.missing { return [] }
-        let budget = FluidServeFileBoundary.Budget(maximumBytes: self.maximumTotalReadBytes)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
         var entries: [Entry] = []
-        var inspected = 0
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
             guard let id = UUID(uuidString: name) else { continue }
-            inspected += 1
-            guard inspected <= self.maximumSessions else { throw FluidServeFileBoundary.Rejection.limitExceeded }
             let directory = try owned.child(name)
-            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes, budget: budget),
+            let manifest: FluidServeFileBoundary.File?
+            // An oversized manifest is skipped like an undecodable one; unsafe files still fail the command.
+            do { manifest = try directory.read("session.json", maximumBytes: self.maximumManifestBytes) }
+            catch FluidServeFileBoundary.Rejection.tooLarge { continue }
+            guard let file = manifest,
                   let session = try? decoder.decode(MeetingSession.self, from: file.data),
                   session.id == id,
                   (try? session.validateTranscriptStructure()) != nil else { continue }
@@ -257,7 +255,7 @@ nonisolated enum FluidServeMeetings {
             guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { continue }
             if let since, meeting.startedAt < since { continue }
             entries.append(Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
-                ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity, budget: budget))
+                ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity))
         }
         return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
     }
@@ -310,7 +308,7 @@ nonisolated enum FluidServeMeetings {
         let customPromptHash = MeetingSummaryInput.fingerprint(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
         var summaries = try names.compactMap { name -> SavedSummary? in
             let style = String(name.dropFirst(prefix.count).dropLast(".json".count))
-            guard let file = try directory.read(name, maximumBytes: self.maximumSummaryBytes, budget: entry.budget),
+            guard let file = try directory.read(name, maximumBytes: self.maximumSummaryBytes),
                   let stored = try? JSONDecoder().decode(Stored.self, from: file.data),
                   stored.providerID != nil, stored.promptVersion == MeetingSummaryInput.currentPromptVersion,
                   stored.promptHash == (style == "custom" ? customPromptHash : nil),
@@ -330,7 +328,7 @@ nonisolated enum FluidServeMeetings {
                 generatedAt: stored.generatedAt
             )
         }
-        if let file = try directory.read("pichi-meeting-summary.json", maximumBytes: self.maximumSummaryBytes, budget: entry.budget),
+        if let file = try directory.read("pichi-meeting-summary.json", maximumBytes: self.maximumSummaryBytes),
            let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: file.data),
            let current = try? artifact.validated(for: entry.source) {
             summaries.append(SavedSummary(style: "sources",

@@ -21,18 +21,6 @@ nonisolated enum FluidServeFileBoundary {
         init(_ metadata: stat) { self.device = metadata.st_dev; self.inode = metadata.st_ino }
     }
 
-    final class Budget: @unchecked Sendable {
-        private let lock = NSLock()
-        private var remaining: Int
-        init(maximumBytes: Int) { self.remaining = maximumBytes }
-        func consume(_ count: Int) throws {
-            try self.lock.withLock {
-                guard count >= 0, count <= self.remaining else { throw Rejection.limitExceeded }
-                self.remaining -= count
-            }
-        }
-    }
-
     struct File: Sendable {
         let data: Data
         let identity: Identity
@@ -101,7 +89,7 @@ nonisolated enum FluidServeFileBoundary {
             return names.sorted()
         }
 
-        func read(_ name: String, maximumBytes: Int, budget: Budget? = nil) throws -> File? {
+        func read(_ name: String, maximumBytes: Int) throws -> File? {
             guard Self.validName(name), maximumBytes > 0 else { throw Rejection.unsafe }
             let descriptor = openat(self.descriptor, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard descriptor >= 0 else {
@@ -109,15 +97,14 @@ nonisolated enum FluidServeFileBoundary {
                 throw Self.openError()
             }
             defer { close(descriptor) }
-            return try Self.read(descriptor, maximumBytes: maximumBytes, budget: budget)
+            return try Self.read(descriptor, maximumBytes: maximumBytes)
         }
 
-        static func read(_ descriptor: Int32, maximumBytes: Int, budget: Budget? = nil) throws -> File {
+        static func read(_ descriptor: Int32, maximumBytes: Int) throws -> File {
             var before = stat()
             guard fstat(descriptor, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1 else { throw Rejection.unsafe }
             guard before.st_size >= 0, before.st_size <= maximumBytes else { throw Rejection.tooLarge }
             let size = Int(before.st_size)
-            try budget?.consume(size)
             var data = Data()
             data.reserveCapacity(size)
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
