@@ -2,12 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Relative product scores shared by speech model cards and sorting, not measured WER.
-nonisolated struct SpeechModelPerformanceRatings: Equatable, Sendable {
-    let speedRating: Int
-    let accuracyRating: Int
-    let speedPercent: Double
-    let accuracyPercent: Double
-}
+typealias SpeechModelPerformanceRatings = ParakeetSpeechModelCatalog.PerformanceRatings
 
 /// Immutable metadata shared by model selection, cache ownership and ASR routing.
 /// Resolving a descriptor performs no hardware, network or filesystem queries.
@@ -16,7 +11,12 @@ nonisolated enum ParakeetSpeechModelCatalog {
         case v2, v3, mini, pico, pro
     }
 
-    typealias PerformanceRatings = SpeechModelPerformanceRatings
+    struct PerformanceRatings: Equatable, Sendable {
+        let speedRating: Int
+        let accuracyRating: Int
+        let speedPercent: Double
+        let accuracyPercent: Double
+    }
 
     struct Descriptor: Equatable, Sendable {
         enum InstallationRevisionError: Error { case invalidChecksum }
@@ -36,8 +36,6 @@ nonisolated enum ParakeetSpeechModelCatalog {
         let cardDescription: String
         let performanceRatings: PerformanceRatings?
         var manifestSHA256: String? = nil
-
-        var supportsWeightUpdates: Bool { self.variant == .mini || self.variant == .pico }
 
         var isEnglishOnly: Bool { self.supportedLanguageCodes == ["en"] }
 

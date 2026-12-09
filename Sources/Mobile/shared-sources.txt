@@ -129,6 +129,7 @@ Sources/Fluid/Services/Meeting/MeetingEchoSignalScorer.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophoneEvidence.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
 Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift
+Sources/Fluid/Services/Meeting/MeetingIdlePreparedResource.swift
 Sources/Fluid/Services/Meeting/MeetingLocationService.swift
 Sources/Fluid/Services/Meeting/MeetingModels.swift
 Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
@@ -166,6 +167,7 @@ Sources/Fluid/Services/Meeting/Platform/MeetingMemoryAudioArchive.swift
 Sources/Fluid/Services/ParakeetRealtimeProvider.swift
 Sources/Fluid/Services/ParakeetSpeechModelBackend.swift
 Sources/Fluid/Services/ParakeetSpeechModelCatalog.swift
+Sources/Fluid/Services/ParakeetSpeechModelCatalog+Pichi.swift
 Sources/Fluid/Services/ParakeetVocabularyStore.swift
 Sources/Fluid/Services/GigaAMDictionaryAcoustics.swift
 Sources/Fluid/Services/GigaAMDictionaryLexicalEvidence.swift
@@ -178,9 +180,12 @@ Sources/Fluid/Services/PronunciationDictionaryStore.swift
 Sources/Fluid/Services/SpeakerDiarizationService.swift
 Sources/Fluid/Services/SpeechModelFeed.swift
 Sources/Fluid/Services/SpeechModelInstallationSnapshot.swift
+Sources/Fluid/Services/SpeechModelLibraryMetadata.swift
 Sources/Fluid/Services/SpeechModelPreparationOperation.swift
 Sources/Fluid/Services/TranscriptionExecutor.swift
 Sources/Fluid/Services/TranscriptionProvider.swift
+Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
+Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
 Sources/Fluid/Theme/AppTheme.swift
 Sources/Fluid/Theme/Components/FluidDropdown.swift

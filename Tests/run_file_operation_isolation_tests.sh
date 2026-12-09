@@ -63,8 +63,10 @@ xcrun swiftc -target x86_64-apple-macosx15.0 -parse-as-library -swift-version 5 
     Sources/Fluid/Account/AccountDomain.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileDefaults.swift Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
     Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift Sources/Fluid/Persistence/PersistedHistory.swift \
-    Sources/Fluid/Services/TranscriptionProvider.swift Sources/Fluid/Services/ASRActivityLease.swift \
-    Sources/Fluid/Services/FileTranscriptionService.swift Tests/Support/FileOperationIsolationSupport.swift \
+    Sources/Fluid/Services/TranscriptionProvider.swift Sources/Fluid/Services/TranscriptionProvider+Pichi.swift \
+    Sources/Fluid/Services/ASRActivityLease.swift \
+    Sources/Fluid/Services/FileTranscriptionService.swift Sources/Fluid/Services/FileTranscriptionService+Pichi.swift \
+    Tests/Support/FileOperationIsolationSupport.swift \
     Tests/FileOperationIsolationTests.swift -o "$task_test_dir/tests" > "$task_evidence_dir/compile.log" 2>&1 || {
         cat "$task_evidence_dir/compile.log"; exit 1;
     }
