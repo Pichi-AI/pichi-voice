@@ -248,6 +248,25 @@ struct FluidServeContainmentTests {
         return 3
     }
 
+    /// An oversized summary is left out; the meeting and its other current summary stay readable.
+    private static func summarySkipped(_ fixture: Fixture, oversized name: String) throws -> Int {
+        let (otherName, otherData) = name == "pichi"
+            ? ("manual-summary-executive.json", try self.manualSummary(fixture, text: self.summarySentinel))
+            : ("pichi-meeting-summary.json", try self.artifact(fixture))
+        try otherData.write(to: fixture.directory.appendingPathComponent(otherName))
+        for arguments in [["meet", "list", "--json"], ["meet", "list"], ["meet", "show", "latest", "--json"]] {
+            let report = try self.command(fixture.root, arguments)
+            try self.require(report.commandExit == 0 && !report.foreign,
+                             "\(arguments.joined(separator: " ")) must skip only the oversized summary")
+        }
+        let summary = try self.command(fixture.root, ["meet", "summary", "latest"])
+        try self.require(summary.commandExit == 0 && summary.summary && !summary.foreign,
+                         "The other current summary stays readable next to an oversized one")
+        let publicReport = try self.command(fixture.root, [], publicRead: true)
+        try self.require(publicReport.entries == 1 && publicReport.summaries == 1, "Only the oversized summary is left out")
+        return 5 + (try self.readable(fixture.root, meetings: 1))
+    }
+
     private static func cases() -> [Case] {
         var cases: [Case] = []
         cases.append(Case(name: "valid-pichi-artifact") { base in
@@ -310,7 +329,7 @@ struct FluidServeContainmentTests {
                     case "directory":
                         try self.manager.createDirectory(at: path, withIntermediateDirectories: false)
                     case "dense-oversized":
-                        // A single oversized manifest is skipped while the rest of the library stays readable.
+                        // A single oversized manifest or summary is skipped while the rest of the library stays readable.
                         if name == "manifest" { try self.addSession(fixture) }
                         try Data(repeating: 0x20, count: (name == "manifest" ? self.manifestLimit : self.summaryLimit) + 1).write(to: path)
                     case "sparse-oversized":
@@ -325,6 +344,7 @@ struct FluidServeContainmentTests {
                     default: throw Failure(description: "Unknown fixture kind")
                     }
                     if name == "manifest", kind.hasSuffix("oversized") { return try self.readable(fixture.root, meetings: 1) }
+                    if kind.hasSuffix("oversized") { return try self.summarySkipped(fixture, oversized: name) }
                     return try self.reject(fixture.root, commands: name == "manifest" ? self.manifestCommands : self.summaryCommands,
                                            publicEntries: name == "manifest" ? 0 : 1)
                 })

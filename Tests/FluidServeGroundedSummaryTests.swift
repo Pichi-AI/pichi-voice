@@ -598,7 +598,7 @@ struct FluidServeGroundedSummaryTests {
     }
 
     /// Genuine production codec payload, not whitespace padding: long word-level transcripts
-    /// with compact provenance must remain readable within explicit aggregate limits.
+    /// with compact provenance must remain readable within the per-file manifest limit.
     private static func checkLongWordManifest(_ check: (Bool, String) -> Void, root: URL) throws {
         let track = UUID(), speaker = UUID()
         var session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic long word transcript",
