@@ -43,6 +43,13 @@ nonisolated enum AnalyticsUploadTransport {
     }()
 
     static func request(items: [AnalyticsOutboxItem], config: AnalyticsConfig) throws -> URLRequest {
+        try self.batchRequest(items: items, config: config).request
+    }
+
+    /// The request together with the number of rows it carries, so `send` can skip an
+    /// empty batch without parsing the body it just built.
+    private static func batchRequest(items: [AnalyticsOutboxItem],
+                                     config: AnalyticsConfig) throws -> (request: URLRequest, deliverable: Int) {
         guard let url = config.batchURL else { throw URLError(.badURL) }
         // A malformed row or an event that is no longer approved can never be delivered.
         // It is left out rather than failing the batch, so it cannot hold back valid rows;
@@ -85,17 +92,14 @@ nonisolated enum AnalyticsUploadTransport {
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["api_key": config.postHogApiKey, "batch": batch])
-        return request
+        return (request, batch.count)
     }
 
     static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
-        let request = try self.request(items: items, config: config)
+        let (request, deliverable) = try self.batchRequest(items: items, config: config)
         // Nothing deliverable: report the batch handled without a request, so the outbox
         // drops those rows instead of retrying them forever.
-        guard let body = request.httpBody,
-              let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              (json["batch"] as? [Any])?.isEmpty == false
-        else { return 204 }
+        guard deliverable > 0 else { return 204 }
         let (_, response) = try await self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return http.statusCode
