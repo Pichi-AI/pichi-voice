@@ -772,6 +772,26 @@ extension AccountLegacySessionChecks {
         expect(restored.state == .signedIn && permissionReads().count == 10, "restore still reads every workspace permission")
         await restored.shutdown()
 
+        // After an offline restore the first protected request is the server validation:
+        // it re-reads every permission before it ends the wait, and later ones are scoped.
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, offline: true, extraWorkspaces: Array(10..<19))
+        let offlineStore = LegacyMemorySessionStore(saved), offline = try make(offlineStore)
+        await offline.restore()
+        expect(offline.state == .signedIn && offline.isAwaitingLegacyServerValidation, "offline restore admits the cached profile")
+        let offlineOwner = try { guard let context = offline.context else { throw AccountError.invalidState }; return context }()
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<20))
+        _ = try await offline.performAuthorizedLegacyRequest(for: offlineOwner, request: upload)
+        expect(permissionReads().count == 11, "the first protected request after an offline restore reads every permission")
+        let offlineSaved = await offlineStore.session?.snapshot
+        expect(workspaceCount(offline.account) == 11 && workspaceCount(offlineSaved) == 11,
+               "a workspace granted while offline is listed and saved after that request")
+        expect(!offline.isAwaitingLegacyServerValidation, "a full re-read ends the wait for server validation")
+        LegacyHTTPFixtureProtocol.configure(cookie: cookie, extraWorkspaces: Array(10..<20))
+        await offline.restoreAfterConnectivity()
+        _ = try await offline.performAuthorizedLegacyRequest(for: offlineOwner, request: upload)
+        expect(permissionReads() == ["/api/workspaces/9/user-permission"], "after the full re-read protected requests read only the target permission")
+        await offline.shutdown()
+
         LegacyHTTPFixtureProtocol.configure(cookie: cookie, permission: "view", extraWorkspaces: Array(10..<19))
         do {
             _ = try await service.performAuthorizedLegacyRequest(for: owner, request: upload)
