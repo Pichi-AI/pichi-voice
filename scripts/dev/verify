@@ -72,7 +72,7 @@ L2_ONLY_TESTS = (
 # docs/development/codex.md), and L1 still exercises these tests. The list was taken from the log of a full
 # run: the tests of MeetingRecoveryTests and MeetingSessionCoordinatorTests that log "Starting model preparation for
 # Parakeet TDT v2" (the real provider, no fake) and the Silero VAD download of CustomDictionaryManualEntryTests. The
-# stale-start test above now injects a missing model, so it no longer depends on the home and stays in the main run.
+# stale-start test above stays in the main run on purpose, because it needs a home without Parakeet.
 # Two more start the English live caption engines, which load Parakeet through the real provider: the after-recording
 # case of testCaptureTimingLossKeepsEverySavedTranscriptIncomplete and testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates
 # (both logged "Downloading ASR models to" in the main run of 2026-12-09). The coordinator has no seam for those

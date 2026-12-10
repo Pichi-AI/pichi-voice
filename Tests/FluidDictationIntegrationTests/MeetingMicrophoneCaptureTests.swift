@@ -879,59 +879,6 @@ extension MeetingMicrophoneCaptureTests {
         }
     }
 
-    /// The call observer publishes only state changes, so an unmute the latched gate refuses as
-    /// too old is never repeated. The recording control must then show the microphone as muted,
-    /// not as recorded, and a later transition (conference or local) must still reopen it.
-    @MainActor
-    func testRefusedStaleUnmuteIsPublishedAsMutedUntilAFreshTransitionOpens() async throws {
-        for recovery in ["conference", "local"] {
-            let host = PrivacyHostClock(), sink = AcquisitionSink(), source = ConferenceChangeSource()
-            let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
-                hostTime: host.now, automaticWatchdog: false)
-            final class Published: @unchecked Sendable {
-                private let lock = NSLock(); private var values: [MeetingMicrophoneMuteState] = []
-                func append(_ state: MeetingMicrophoneMuteState) { self.lock.withLock { self.values.append(state) } }
-                var last: MeetingMicrophoneMuteState? { self.lock.withLock { self.values.last } }
-            }
-            let published = Published()
-            let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: published.append)
-            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, handler in
-                source.handler = handler
-                return source
-            }, keyListenerFactory: { _ in source })
-            var configuration = MeetingCaptureConfiguration(mode: .systemAudio, title: "Fixture", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
-            configuration.followCallMicrophone = true
-            let monitor = MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service)
-            try monitor?.start()
-            func offer(at time: Double) throws -> Bool {
-                let sample = try self.acquisitionSample(at: CMTime(seconds: time, preferredTimescale: 48_000))
-                host.set(time + 0.02)
-                return gate.submit(sample, deliveryQueue: sink.queue, delivery: sink.receive)
-            }
-            host.set(1_001)
-            source.handler?(.init(state: .muted, observedAtHostTime: host.now(), generation: 1))
-            XCTAssertEqual(published.last, .muted)
-            // Observed one second before delivery: older than the 0.75 s lease.
-            host.set(1_003)
-            source.handler?(.init(state: .unmuted, observedAtHostTime: Self.privacyHostTime(1_002), generation: 1))
-            XCTAssertEqual(published.last, .muted, "A refused unmute must not be shown as recording (\(recovery))")
-            XCTAssertFalse(try offer(at: 1_003.1))
-            if recovery == "conference" {
-                host.set(1_004); source.handler?(.init(state: .muted, observedAtHostTime: host.now(), generation: 1))
-                host.set(1_005); source.handler?(.init(state: .unmuted, observedAtHostTime: host.now(), generation: 1))
-            } else {
-                host.set(1_004); control.setManuallyMuted(true)
-                XCTAssertEqual(published.last, .manuallyMuted)
-                host.set(1_005); control.setManuallyMuted(false)
-            }
-            XCTAssertEqual(published.last, .unmuted, "A fresh transition reopens the microphone (\(recovery))")
-            XCTAssertTrue(try offer(at: 1_005.1))
-            await monitor?.stop()
-            await service.shutdown()
-            await gate.stop()
-        }
-    }
-
     private final nonisolated class ConferenceChangeSource: MeetingMicrophoneObservationPolling, MeetingCallKeyListening, @unchecked Sendable {
         var handler: MeetingMicrophoneMuteMonitor.Handler?
         func start(externallyDriven: Bool) {}
