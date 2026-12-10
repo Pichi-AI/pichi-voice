@@ -179,6 +179,30 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.importedDescriptor.id])
     }
 
+    @MainActor
+    func testLegacyBackupIsHashedOffTheMainActorWhenPreparationStartsThere() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) -> Bool = { descriptor, folder in
+            checks.record(Thread.isMainThread)
+            return (try? descriptor.verify(in: folder)) != nil
+        }
+        let store = PichiGigaAMModelStore(
+            directory: fixture.directory,
+            downloadDescriptor: fixture.descriptor,
+            importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences,
+            environment: [:],
+            isCompleteBackup: isCompleteBackup
+        )
+        let installed = try await store.ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        XCTAssertEqual(checks.values, [false], "The provider prepares from the main actor; the full digest must run elsewhere")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -420,6 +444,13 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             self.preferences.removePersistentDomain(forName: self.preferencesSuite)
         }
         private static func hash(_ bytes: Data) -> String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    private final class MainThreadChecks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [Bool] = []
+        func record(_ isMainThread: Bool) { self.lock.withLock { self.recorded.append(isMainThread) } }
+        var values: [Bool] { self.lock.withLock { self.recorded } }
     }
 
     private actor DownloadGate {
