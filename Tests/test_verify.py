@@ -383,7 +383,7 @@ class SideBySideTests(unittest.TestCase):
 
     def test_the_main_suite_never_starts_a_real_model_download(self):
         self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
-        # The stale-start test injects a missing model, so it no longer needs an empty home; it stays in the main run.
+        # The stale-start test needs a home without the Parakeet model that the real-model tests download, so it stays in the main run.
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
         # These start the English live caption engines, which download Parakeet through the real provider.
