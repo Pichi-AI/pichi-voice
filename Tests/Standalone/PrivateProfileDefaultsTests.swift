@@ -117,6 +117,37 @@ private nonisolated final class SyntheticProviderProtocol: URLProtocol, @uncheck
         expect(defaults.integer(forKey: "PrivateInteger") == 42, "typed integer")
         expect(defaults.double(forKey: "PrivateDouble") == 0.5, "typed double")
         expect(defaults.url(forKey: "PrivateURL")?.path == "/synthetic/A", "typed URL")
+        expect(defaults.integer(forKey: "PrivateUnset") == 0 && !defaults.bool(forKey: "PrivateUnset")
+               && defaults.string(forKey: "PrivateUnset") == nil, "unset account key reads as absent")
+        // An account read takes one key. Copying a large domain for every read made it tens of
+        // times slower than a guest read; a single-key read stays within a small factor.
+        for index in 0..<300 { defaults.set("synthetic-\(index)", forKey: "PrivateBulk\(index)") }
+        defaults.set(Data(repeating: 7, count: 2_000_000), forKey: "PrivateLargeHistory")
+        guestDefaults.set(true, forKey: "SyntheticGuestBool")
+        // Each side keeps its cheapest of several short rounds, taken in turn, so a preemption
+        // or a busy machine only slows a round and cannot decide the comparison.
+        var fixturePresent = true
+        func roundCost(_ read: () -> Bool) -> UInt64 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<100 { fixturePresent = read() && fixturePresent }
+            return (DispatchTime.now().uptimeNanoseconds - start) / 100
+        }
+        var accountRead = UInt64.max, guestRead = UInt64.max
+        for _ in 0..<9 {
+            accountRead = min(accountRead, roundCost { defaults.bool(forKey: "PrivateBool") })
+            PrivateProfileStorage.select(guest)
+            guestRead = min(guestRead, roundCost { defaults.bool(forKey: "SyntheticGuestBool") })
+            PrivateProfileStorage.select(a)
+        }
+        // The bulk keys and the 2 MB value leave before any verdict: a failed expect stops the
+        // process, and the deferred domain cleanup would then never run.
+        guestDefaults.removeObject(forKey: "SyntheticGuestBool")
+        for index in 0..<300 { defaults.removeObject(forKey: "PrivateBulk\(index)") }
+        defaults.removeObject(forKey: "PrivateLargeHistory")
+        print("Read cost: account \(accountRead) ns, guest \(guestRead) ns")
+        expect(fixturePresent, "read cost fixture values were present")
+        expect(defaults.object(forKey: "PrivateLargeHistory") == nil, "read cost fixture removed")
+        expect(accountRead < guestRead * 8 + 3_000, "account read costs \(accountRead) ns against guest \(guestRead) ns")
         let frozen = PrivateProfileDefaults(profile: a, guestDefaults: guestDefaults)
         expect(frozen.string(forKey: "PrivatePrompt") == "A-prompt", "bound operation starts at A")
         PrivateProfileStorage.select(b)
