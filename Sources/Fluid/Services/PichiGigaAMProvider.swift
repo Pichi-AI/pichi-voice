@@ -87,6 +87,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     private let defaultCPUReason: GigaAMExecutionStatus.FallbackReason?
     private let importDescriptors: [GigaAMModelDescriptor]
     private let download: Download
+    private let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) -> Bool
 
     /// A cheap catalog scan cannot distinguish an old file from an explicitly selected import.
     /// Freeze the chosen descriptor, directory and write ownership before an async operation.
@@ -109,7 +110,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
          resourcePolicy: GigaAMResourcePolicy = .current,
          download: @escaping Download = { source, maximumBytes, progress in
              try await PichiGigaAMModelStore.downloadArtifact(source, maximumBytes: maximumBytes, progress: progress)
-         }) {
+         },
+         isCompleteBackup: @escaping @Sendable (GigaAMModelDescriptor, URL) -> Bool = { (try? $0.verify(in: $1)) != nil }) {
         self.overriddenDirectory = directory
         self.preferences = preferences
         self.environment = environment
@@ -117,6 +119,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         self.defaultCPUReason = downloadDescriptor == nil ? resourcePolicy.defaultCPUReason : nil
         self.importDescriptors = importDescriptors
         self.download = download
+        self.isCompleteBackup = isCompleteBackup
     }
 
     // The installation's storage namespace, shared with every other model directory.
@@ -243,7 +246,13 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         let destinationRoot = selection.root
         let descriptor = selection.descriptor
         if let installed = Self.locate(descriptor, in: destinationRoot) { return (descriptor, installed) }
-        if let restored = Self.restoreLegacyBackup(descriptor, in: destinationRoot) { return (descriptor, restored) }
+        // The restore hashes whole backups: keep it off the caller's actor, as import does.
+        let isCompleteBackup = self.isCompleteBackup
+        let restore = Task.detached(priority: .userInitiated) {
+            Self.restoreLegacyBackup(descriptor, in: destinationRoot, isComplete: isCompleteBackup)
+        }
+        let restored = await withTaskCancellationHandler { await restore.value } onCancel: { restore.cancel() }
+        if let restored { return (descriptor, restored) }
         guard selection.allowsDownload else { throw GigaAMError.missingModels(destinationRoot) }
         let relay = ModelPreparationProgressRelay(progressHandler)
         let task = Task.detached(priority: .userInitiated) {
@@ -315,11 +324,12 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
 
     /// An imported model cannot be downloaded again. An update by a build before atomic
     /// publication could leave the only copy under `.backup-<UUID>`: put a verified one back.
-    private static func restoreLegacyBackup(_ descriptor: GigaAMModelDescriptor, in root: URL) -> URL? {
+    private static func restoreLegacyBackup(_ descriptor: GigaAMModelDescriptor, in root: URL,
+                                            isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
         let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
         guard (try? Self.validateOwnedDirectory(root)) != nil, (try? Self.validateOwnedDirectory(target)) != nil,
               PichiStagedModelDirectory.restoreLegacyBackup(in: root, prefix: ".backup-", to: target,
-                                                            isComplete: { (try? descriptor.verify(in: $0)) != nil })
+                                                            isComplete: { isComplete(descriptor, $0) })
         else { return nil }
         return Self.locate(descriptor, in: root)
     }
