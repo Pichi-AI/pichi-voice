@@ -68,7 +68,8 @@ L2_ONLY_TESTS = (
 # testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture ("A stale start must not revive FluidMeet"), which
 # passes with an empty home; it passes only while the background downloads have not finished. So every test that
 # starts one runs in a step of its own after the main suite: the main suite starts and stays with an empty home and
-# makes no network request for a model, and L1 still exercises these tests. The list was taken from the log of a full
+# makes no network request for an ASR model (one Silero VAD download in the main run is a known gap, see
+# docs/development/codex.md), and L1 still exercises these tests. The list was taken from the log of a full
 # run: the tests of MeetingRecoveryTests and MeetingSessionCoordinatorTests that log "Starting model preparation for
 # Parakeet TDT v2" (the real provider, no fake) and the Silero VAD download of CustomDictionaryManualEntryTests. The
 # stale-start test above now injects a missing model, so it no longer depends on the home and stays in the main run.
