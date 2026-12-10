@@ -979,7 +979,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 nativeToolCalls += calls
             } else {
                 // An error frame after HTTP 200 (rate limit, overload) is a failure, not an empty reply.
-                if json["choices"] == nil, let failure = json["error"] {
+                if json["choices"] == nil, let failure = json["error"], !(failure is NSNull) {
                     let code = ((failure as? [String: Any])?["code"] as? Int).flatMap { (400...599).contains($0) ? $0 : nil } ?? 502
                     throw LLMError.httpError(code, self.safeHTTPErrorBody(Data(jsonData.prefix(Self.maximumHTTPErrorBytes)), request: request))
                 }

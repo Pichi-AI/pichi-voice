@@ -43,6 +43,14 @@ final class LLMClientStreamFailureTests: XCTestCase {
         XCTAssertEqual(response.content, "Hello")
     }
 
+    func testNullErrorFieldIsNotAFailure() async throws {
+        StreamFailureURLProtocol.configure(.payload(
+            #"data: {"error":null}"# + "\n\n"
+                + #"data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}"# + "\n\ndata: [DONE]\n\n"))
+        let response = try await self.client().call(self.config())
+        XCTAssertEqual(response.content, "Hello", "An explicit null error field carries no failure")
+    }
+
     func testCancellationDuringRetryBackoffEndsTheCall() async throws {
         let firstRequest = expectation(description: "First attempt reached the transport")
         StreamFailureURLProtocol.configure(.failure(URLError(.networkConnectionLost)), onRequest: { count in
