@@ -23,6 +23,9 @@ actor S1MiniIntegrationProvider: PrivateAIIntegrationProviding {
     private var loadedSelection: Selection?
     private var state: PrivateAIRuntimeState = .configured
     private var failureMessage: String?
+    /// The model file as it was at its last full hash in this process. An unchanged
+    /// identity lets a reload skip re-reading half a gigabyte; any change hashes again.
+    private var verifiedModelFile: S1MiniModelStore.FileIdentity?
 
     private struct Selection: Codable, Equatable, Sendable {
         let modelID: String
@@ -375,7 +378,12 @@ actor S1MiniIntegrationProvider: PrivateAIIntegrationProviding {
         do {
             let url = URL(fileURLWithPath: selection.path)
             guard FileManager.default.fileExists(atPath: url.path) else { throw S1MiniError.missingModel }
-            try self.store.validate(url)
+            let identity = S1MiniModelStore.FileIdentity(url)
+            if identity == nil || identity != self.verifiedModelFile {
+                self.verifiedModelFile = nil
+                try self.store.validate(url)
+                self.verifiedModelFile = identity
+            }
             try await self.engine.load(modelURL: url, contextTokenLimit: selection.contextTokenLimit)
             try Task.checkCancellation()
             guard await self.engine.isLoaded else { throw S1MiniError.verification }
