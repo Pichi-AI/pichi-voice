@@ -96,12 +96,16 @@ final class MeetingStreamingDiagnosticsTests: XCTestCase {
         // Later probes are served at once and report nothing.
         try await Self.waitUntil("The watchdog keeps probing") { await gate.arrivals >= 4 }
         try await checkedTwice()
+        // Measure, in this run and under its load, how long the running watchdog takes for ten reads.
+        let baselineStart = ProcessInfo.processInfo.systemUptime, baselineReads = clock.reads
+        try await Self.waitUntil("The running watchdog checks ten times") { clock.reads >= baselineReads + 10 }
+        let tenReads = ProcessInfo.processInfo.systemUptime - baselineStart
         watchdog.stop()
         XCTAssertEqual(events.snapshot, [.began(waitedMilliseconds: 2500), .ended(durationMilliseconds: 7250)])
         // A check already running when Stop came may still finish its probe (two reads: sent and served).
         let arrivalsAfterStop = await gate.arrivals, readsAfterStop = clock.reads
-        // Fifteen of its 2 ms intervals.
-        try await Task.sleep(nanoseconds: 30_000_000)
+        // Twice the measured time: a watchdog still running would read about twenty more times.
+        try await Task.sleep(nanoseconds: UInt64(max(2 * tenReads, 0.03) * 1_000_000_000))
         let arrivalsLater = await gate.arrivals
         XCTAssertLessThanOrEqual(arrivalsLater, arrivalsAfterStop + 1, "A stopped watchdog sends no further probes")
         XCTAssertLessThanOrEqual(clock.reads, readsAfterStop + 2, "A stopped watchdog no longer checks")
