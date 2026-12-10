@@ -182,7 +182,7 @@ extension MeetingPrivacyContextTests {
     }
 
     private static func sensitiveDictionaryPersistenceSuite() async throws {
-        let suite = "sensitive-dictionary-synthetic-\(UUID().uuidString)"
+        let suite = SyntheticPreferences.suiteName("persistence")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = "SyntheticDictionary"

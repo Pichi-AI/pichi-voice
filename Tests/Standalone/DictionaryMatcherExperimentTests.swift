@@ -28,11 +28,8 @@ enum DictionaryMatchPlaygroundError: Error { case unavailable(String) }
         let profile = try PrivateProfileStorage.proposed(context: .init(identity: .init(issuer: "https://synthetic.invalid",
             subject: UUID().uuidString, internalUserID: "matcher-test"), organizationID: nil, workspaceID: nil, generation: generation),
             generation: generation, legacyRootDirectory: FileManager.default.temporaryDirectory)
+        try SyntheticPreferences.record(AppBrand.storageNamespace + ".private-profile." + profile.id)
         PrivateProfileStorage.select(profile)
-        if let path = ProcessInfo.processInfo.environment["PICHI_DICTIONARY_TEST_PROFILE_MANIFEST"] {
-            try JSONEncoder().encode([AppBrand.storageNamespace + ".private-profile." + profile.id])
-                .write(to: URL(fileURLWithPath: path), options: .atomic)
-        }
         defer {
             let name = AppBrand.storageNamespace + ".private-profile." + profile.id
             let suite = UserDefaults(suiteName: name)!

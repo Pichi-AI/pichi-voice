@@ -143,7 +143,7 @@ rejects { _ = try AppServices.menuBarMeetingConfiguration(defaults: defaults, ta
 defaults.applicationAudioScope = .systemAudio
 let menuMigrated = try AppServices.menuBarMeetingConfiguration(defaults: defaults, target: nil, microphones: microphones, applications: [], preferredInputUID: nil)
 check(menuMigrated.application == nil && menuMigrated.platform == nil, "System scope must not stamp an old manual app as captured")
-let policySuite = "SyntheticAudioScopePolicy.\(UUID().uuidString)"
+let policySuite = SyntheticPreferences.suiteName("policy")
 let policyDefaults = UserDefaults(suiteName: policySuite)!
 defer { policyDefaults.removePersistentDomain(forName: policySuite) }
 let settings = SettingsStore(defaults: policyDefaults)
@@ -201,5 +201,9 @@ with tempfile.TemporaryDirectory(prefix="audio-scope-", dir=build_root) as folde
     source = folder / "main.swift"
     source.write_text(swift)
     executable = folder / "scope-tests"
-    subprocess.run(["xcrun", "swiftc", str(source), "-o", str(executable)], cwd=ROOT, env=os.environ, check=True, timeout=60)
-    subprocess.run([str(executable)], cwd=ROOT, check=True, timeout=15)
+    subprocess.run(["xcrun", "swiftc", str(source), str(ROOT / "Tests/Support/SyntheticPreferences.swift"),
+                    "-o", str(executable)], cwd=ROOT, env=os.environ, check=True, timeout=60)
+    # The helper removes every preference domain of the run after the checks exit, also on failure.
+    subprocess.run([sys.executable, "-S", str(ROOT / "Tests/Support/synthetic_preferences.py"),
+                    "--namespace", "SyntheticAudioScopePolicy.", "--timeout", "15", "--", str(executable)],
+                   cwd=ROOT, check=True, timeout=60)

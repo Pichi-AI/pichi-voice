@@ -7,7 +7,7 @@ cat > "$task_test_dir/Synthetic.swift" <<'SWIFT'
 import Foundation
 nonisolated enum AppLocalization { static func text(_ key: String) -> String { key }; static func format(_ value: String, _ arguments: CVarArg...) -> String { String(format: value, arguments: arguments) } }
 nonisolated enum AppBrand {
-    static let storageNamespace = "synthetic-private-settings-" + UUID().uuidString
+    static let storageNamespace = SyntheticPreferences.namespace
     static let keychainService = "synthetic-unused-service"
     static let keychainAccount = "synthetic-unused-account"
     static let applicationSupportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(storageNamespace)
@@ -37,9 +37,11 @@ run_case() {
         Sources/Fluid/Persistence/KeychainService.swift Sources/Fluid/Services/CloudTextProvider.swift \
         Sources/Fluid/Services/ModelTemperatureSupport.swift Sources/Fluid/UI/AISettings/ProviderModelVerificationStore.swift \
         "$task_test_dir/Synthetic.swift" "$task_test_dir/DesktopOnboardingStepProjection.swift" \
-        Tests/Standalone/PrivateProfileDefaultsTests.swift -o "$task_test_dir/$task_case/tests"
-    PICHI_PRIVATE_SETTINGS_DOMAIN_MANIFEST="$task_test_dir/$task_case/domains.json" "$task_test_dir/$task_case/tests"
-    python3 -S Tests/Support/remove_empty_synthetic_preferences.py "$task_test_dir/$task_case/domains.json"
+        Tests/Support/SyntheticPreferences.swift Tests/Standalone/PrivateProfileDefaultsTests.swift \
+        -o "$task_test_dir/$task_case/tests"
+    # The helper removes every preference domain of the run after the tests exit, also on failure.
+    python3 -S Tests/Support/synthetic_preferences.py --namespace synthetic-private-settings- -- \
+        "$task_test_dir/$task_case/tests"
 }
 run_case default
 if xcrun swiftc -help | rg -q -- '-default-isolation'; then
