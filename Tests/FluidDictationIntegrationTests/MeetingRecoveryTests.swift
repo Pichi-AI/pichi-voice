@@ -9949,8 +9949,6 @@ final class MeetingRecoveryTests: XCTestCase {
         self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
         var configuration = self.makeConfiguration()
         configuration.mode = .onlineCall
-        // Exercise the session without starting the upstream English caption model.
-        configuration.languageCode = "es"
         configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
         let session = try await coordinator.startRecording(configuration: configuration)
         XCTAssertEqual(session.communicationModuleID, "zoom", "The selected native call app names the module at start")
