@@ -271,6 +271,37 @@ extension AccountLegacySessionChecks {
         _ = try await edge.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
         expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == nil, "logout with an unrelated cookie still clears auth_token")
         await edge.shutdown()
+        // A refresh answered with no auth_token cookie (only a gateway cookie, or a bare
+        // "auth_token" without a value, which the cookie parser drops) is treated like a
+        // response without Set-Cookie: the current cookie and its expiry stay as they are.
+        // An auth_token that fails the domain check is still rejected.
+        LegacyHTTPFixtureProtocol.configure(cookie: "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure; Max-Age=3600")
+        let sliding = try transport()
+        _ = try await sliding.login(email: "synthetic@example.invalid", password: "synthetic-only", captchaToken: nil)
+        let slidingOwner: any LegacyAccountTransporting = sliding
+        let issued = try await slidingOwner.sessionCookie()
+        for (unusable, rejected) in [("__edge=synthetic-edge; Path=/; HttpOnly; Secure; Max-Age=7200", false), ("auth_token", false),
+                                     ("auth_token=synthetic-other; Domain=other.example; Path=/; HttpOnly; Secure; Max-Age=7200", true)] {
+            LegacyHTTPFixtureProtocol.configure(cookie: unusable)
+            do {
+                try await sliding.refreshSession()
+                expect(!rejected, "refresh without an auth_token cookie succeeds")
+            } catch {
+                expect(rejected && error as? AccountError == .invalidResponse, "an auth_token for another domain is still rejected on refresh")
+            }
+            let kept = try await slidingOwner.sessionCookie()
+            expect(issued != nil && kept?.value == issued?.value && kept?.expiresAt == issued?.expiresAt && kept?.receivedAt == issued?.receivedAt,
+                   "refresh without a usable auth_token keeps the cookie and does not extend its expiry")
+            _ = try await sliding.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
+            expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == "auth_token=synthetic-cookie",
+                   "only the original auth_token is sent after such a refresh")
+        }
+        LegacyHTTPFixtureProtocol.configure(cookie: "auth_token=synthetic-refreshed; Path=/; HttpOnly; Secure; Max-Age=7200")
+        try await sliding.refreshSession()
+        let refreshed = try await slidingOwner.sessionCookie()
+        expect(refreshed?.value == "synthetic-refreshed" && (refreshed?.expiresAt ?? .distantPast) > (issued?.expiresAt ?? .distantFuture),
+               "a refresh with a valid auth_token still replaces the cookie and its expiry")
+        await sliding.shutdown()
         // auth_token is still accepted only from the auth endpoints.
         LegacyHTTPFixtureProtocol.configure(meCookie: "auth_token=injected; Path=/; HttpOnly; Secure")
         let injected = try transport()
