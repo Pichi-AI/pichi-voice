@@ -463,9 +463,12 @@ class ProbeTests(unittest.TestCase):
         typical = statistics.median(table.values())
         whole = VERIFY.probe_selection(NOTHING)
         weight = lambda names: sum(table.get(name, typical) for name in names)
-        alternating = abs(weight(whole[0::2]) - weight(whole[1::2]))
+        # The split it replaced alternated the probes the table measured; a probe registered later shifts the parity
+        # of every name after it, which says nothing about the table.
+        replaced = [name for name in whole if name in table]
+        alternating = abs(weight(replaced[0::2]) - weight(replaced[1::2]))
         measured = abs(weight(self.shard(part="probes-1")) - weight(self.shard(part="probes-2")))
-        self.assertGreater(alternating, 0.2 * weight(whole))
+        self.assertGreater(alternating, 0.2 * weight(replaced))
         self.assertLess(measured, alternating / 10)
 
     def test_the_checked_in_table_is_valid_and_names_only_registered_probes(self):
