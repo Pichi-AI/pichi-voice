@@ -35,6 +35,28 @@ final class LLMClientStreamFailureTests: XCTestCase {
         }
     }
 
+    func testErrorFrameThatAlsoCarriesChoicesDoesNotReturnTheFragment() async throws {
+        // OpenRouter's documented mid-stream error: an error object beside a choice that finishes with "error".
+        StreamFailureURLProtocol.configure(.payload(
+            #"data: {"choices":[{"index":0,"delta":{"content":"Partial"}}]}"# + "\n\n"
+                + #"data: {"error":{"code":"server_error","message":"Provider disconnected"},"#
+                + #""choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}"# + "\n\ndata: [DONE]\n\n"))
+        do {
+            let response = try await self.client().call(self.config())
+            XCTFail("An error frame with choices returned a successful reply: \(response.content.debugDescription)")
+        } catch let LLMError.httpError(code, message) {
+            XCTAssertEqual(code, 502, "A non-numeric code reports a gateway failure")
+            XCTAssertTrue(message.contains("Provider disconnected"), message)
+        }
+    }
+
+    func testNullErrorFieldBesideChoicesIsNotAFailure() async throws {
+        StreamFailureURLProtocol.configure(.payload(
+            #"data: {"error":null,"choices":[{"index":0,"delta":{"content":"Hello"}}]}"# + "\n\ndata: [DONE]\n\n"))
+        let response = try await self.client().call(self.config())
+        XCTAssertEqual(response.content, "Hello", "An explicit null error field beside choices carries no failure")
+    }
+
     func testOrdinaryStreamWithoutErrorFrameIsUnchanged() async throws {
         StreamFailureURLProtocol.configure(.payload(
             #"data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}"# + "\n\n"
