@@ -124,16 +124,21 @@ private nonisolated final class SyntheticProviderProtocol: URLProtocol, @uncheck
         for index in 0..<300 { defaults.set("synthetic-\(index)", forKey: "PrivateBulk\(index)") }
         defaults.set(Data(repeating: 7, count: 2_000_000), forKey: "PrivateLargeHistory")
         guestDefaults.set(true, forKey: "SyntheticGuestBool")
+        // Each side keeps its cheapest of several short rounds, taken in turn, so a preemption
+        // or a busy machine only slows a round and cannot decide the comparison.
         var fixturePresent = true
-        func readCost(_ read: () -> Bool) -> UInt64 {
+        func roundCost(_ read: () -> Bool) -> UInt64 {
             let start = DispatchTime.now().uptimeNanoseconds
-            for _ in 0..<500 { fixturePresent = read() && fixturePresent }
-            return (DispatchTime.now().uptimeNanoseconds - start) / 500
+            for _ in 0..<100 { fixturePresent = read() && fixturePresent }
+            return (DispatchTime.now().uptimeNanoseconds - start) / 100
         }
-        let accountRead = readCost { defaults.bool(forKey: "PrivateBool") }
-        PrivateProfileStorage.select(guest)
-        let guestRead = readCost { defaults.bool(forKey: "SyntheticGuestBool") }
-        PrivateProfileStorage.select(a)
+        var accountRead = UInt64.max, guestRead = UInt64.max
+        for _ in 0..<9 {
+            accountRead = min(accountRead, roundCost { defaults.bool(forKey: "PrivateBool") })
+            PrivateProfileStorage.select(guest)
+            guestRead = min(guestRead, roundCost { defaults.bool(forKey: "SyntheticGuestBool") })
+            PrivateProfileStorage.select(a)
+        }
         // The bulk keys and the 2 MB value leave before any verdict: a failed expect stops the
         // process, and the deferred domain cleanup would then never run.
         guestDefaults.removeObject(forKey: "SyntheticGuestBool")
