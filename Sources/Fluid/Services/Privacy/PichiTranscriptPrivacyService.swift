@@ -48,7 +48,7 @@ actor PichiTranscriptPrivacyModelStore {
             }
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             try Self.validateOwned(root)
-            PichiStagedModelDirectory.removeStale(in: root, prefixes: [".download-", ".backup-"])
+            PichiStagedModelDirectory.removeStale(in: root, prefixes: [".download-"])
             let stage = try PichiStagedModelDirectory.create(in: root, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
             var completed: Int64 = 0

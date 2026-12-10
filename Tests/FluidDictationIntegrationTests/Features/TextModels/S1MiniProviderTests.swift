@@ -82,7 +82,7 @@ final nonisolated class S1MiniProviderTests: XCTestCase {
         let versionFolder = store.modelURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: versionFolder, withIntermediateDirectories: true)
         try Data("truncated".utf8).write(to: store.modelURL)
-        let leftovers = try StagedLeftovers(in: fixture.directory, prefixes: [".install-", ".replaced-"], outside: outside)
+        let leftovers = try StagedLeftovers(in: fixture.directory, stagePrefix: ".install-", backupPrefix: ".replaced-", outside: outside)
         XCTAssertFalse(store.isInstalled())
         _ = try await store.prepare(progressHandler: nil)
         XCTAssertTrue(store.isInstalled())

@@ -243,6 +243,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         let destinationRoot = selection.root
         let descriptor = selection.descriptor
         if let installed = Self.locate(descriptor, in: destinationRoot) { return (descriptor, installed) }
+        if let restored = Self.restoreLegacyBackup(descriptor, in: destinationRoot) { return (descriptor, restored) }
         guard selection.allowsDownload else { throw GigaAMError.missingModels(destinationRoot) }
         let relay = ModelPreparationProgressRelay(progressHandler)
         let task = Task.detached(priority: .userInitiated) {
@@ -312,8 +313,19 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         }
     }
 
-    /// Own stage folders, including backups named by builds before atomic publication.
-    private static let stagePrefixes = [".download-", ".import-", ".backup-"]
+    /// An imported model cannot be downloaded again. An update by a build before atomic
+    /// publication could leave the only copy under `.backup-<UUID>`: put a verified one back.
+    private static func restoreLegacyBackup(_ descriptor: GigaAMModelDescriptor, in root: URL) -> URL? {
+        let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
+        guard (try? Self.validateOwnedDirectory(root)) != nil, (try? Self.validateOwnedDirectory(target)) != nil,
+              PichiStagedModelDirectory.restoreLegacyBackup(in: root, prefix: ".backup-", to: target,
+                                                            isComplete: { (try? descriptor.verify(in: $0)) != nil })
+        else { return nil }
+        return Self.locate(descriptor, in: root)
+    }
+
+    /// Own stage folders. Backups of earlier builds are restored or kept, never swept.
+    private static let stagePrefixes = [".download-", ".import-"]
 
     /// Shared publication for downloads and local imports. The verified complete folder
     /// replaces only its catalog ID after cancellation checks, in one atomic rename.

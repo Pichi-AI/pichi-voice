@@ -114,7 +114,7 @@ nonisolated struct S1MiniModelStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         try self.validateOwnedDirectory()
-        PichiStagedModelDirectory.removeStale(in: self.directoryURL, prefixes: [".install-", ".replaced-"])
+        PichiStagedModelDirectory.removeStale(in: self.directoryURL, prefixes: [".install-"])
         let stage = try PichiStagedModelDirectory.create(in: self.directoryURL, prefix: ".install-")
         defer { try? fm.removeItem(at: stage) }
 

@@ -11,7 +11,7 @@ final class TranscriptPrivacyModelStoreStagingTests: XCTestCase {
         let root = try PichiStagedModelDirectoryTests.temporaryRoot()
         let outside = try PichiStagedModelDirectoryTests.temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
-        let leftovers = try StagedLeftovers(in: root, prefixes: [".download-", ".backup-"], outside: outside)
+        let leftovers = try StagedLeftovers(in: root, stagePrefix: ".download-", backupPrefix: ".backup-", outside: outside)
         let store = PichiTranscriptPrivacyModelStore(directory: root) { _, _, _ in throw SyntheticFailure() }
         do {
             _ = try await store.ensureInstalled()
