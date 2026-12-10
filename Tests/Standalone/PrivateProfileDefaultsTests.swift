@@ -124,20 +124,25 @@ private nonisolated final class SyntheticProviderProtocol: URLProtocol, @uncheck
         for index in 0..<300 { defaults.set("synthetic-\(index)", forKey: "PrivateBulk\(index)") }
         defaults.set(Data(repeating: 7, count: 2_000_000), forKey: "PrivateLargeHistory")
         guestDefaults.set(true, forKey: "SyntheticGuestBool")
+        var fixturePresent = true
         func readCost(_ read: () -> Bool) -> UInt64 {
             let start = DispatchTime.now().uptimeNanoseconds
-            for _ in 0..<500 { precondition(read(), "read cost fixture value must be present") }
+            for _ in 0..<500 { fixturePresent = read() && fixturePresent }
             return (DispatchTime.now().uptimeNanoseconds - start) / 500
         }
         let accountRead = readCost { defaults.bool(forKey: "PrivateBool") }
         PrivateProfileStorage.select(guest)
         let guestRead = readCost { defaults.bool(forKey: "SyntheticGuestBool") }
-        guestDefaults.removeObject(forKey: "SyntheticGuestBool")
         PrivateProfileStorage.select(a)
-        print("Read cost: account \(accountRead) ns, guest \(guestRead) ns")
-        expect(accountRead < guestRead * 8 + 3_000, "account read costs \(accountRead) ns against guest \(guestRead) ns")
+        // The bulk keys and the 2 MB value leave before any verdict: a failed expect stops the
+        // process, and the deferred domain cleanup would then never run.
+        guestDefaults.removeObject(forKey: "SyntheticGuestBool")
         for index in 0..<300 { defaults.removeObject(forKey: "PrivateBulk\(index)") }
         defaults.removeObject(forKey: "PrivateLargeHistory")
+        print("Read cost: account \(accountRead) ns, guest \(guestRead) ns")
+        expect(fixturePresent, "read cost fixture values were present")
+        expect(defaults.object(forKey: "PrivateLargeHistory") == nil, "read cost fixture removed")
+        expect(accountRead < guestRead * 8 + 3_000, "account read costs \(accountRead) ns against guest \(guestRead) ns")
         let frozen = PrivateProfileDefaults(profile: a, guestDefaults: guestDefaults)
         expect(frozen.string(forKey: "PrivatePrompt") == "A-prompt", "bound operation starts at A")
         PrivateProfileStorage.select(b)
