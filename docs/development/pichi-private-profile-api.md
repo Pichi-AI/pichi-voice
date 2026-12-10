@@ -29,17 +29,23 @@ Automatic retention uses `loadHistoryForMaintenance`, which excludes shared gues
 ```swift
 nonisolated struct MeetingPrivateProfileAdmission: Sendable {
     let profile: PrivateProfileSnapshot
+    var requiresEncryptedPersistence = false
     var ownership: MeetingProfileOwnership { get }
 }
 
-nonisolated protocol PrivateProfileRecordingObserver: Sendable {
+nonisolated protocol PrivateProfileRecordingObserver: AnyObject, Sendable {
     func captureAdmitted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
+    func prepareRequiredCapture(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async throws
+    func prepareAutomaticCapture() async throws -> Bool
+    func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy
     func sourceDidPersist(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
     func captureAdmissionCancelled(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
 }
 ```
 
-The cancellation callback has a default no-op. `PrivateProfileMeetingStore.shared.installRecordingObserver(_:)` installs one N5 observer. Callbacks must perform bounded local work only. They cannot throw, start network/model work, stop recording or turn a publication failure into a local save failure.
+Defaults: `captureAdmissionCancelled` is a no-op, `prepareAutomaticCapture` returns false, `prepareCapturePersistencePolicy` requires encrypted persistence and PII redaction exactly when `prepareAutomaticCapture` returns true, and `prepareRequiredCapture` throws `CocoaError(.featureUnsupported)`, so an observer without secure-mode support cannot admit an encrypted capture. `PrivateProfileMeetingStore.shared.installRecordingObserver(_:)` installs one N5 observer. The preparation methods run during admission, before audio capture starts, and may throw to refuse that capture. The notification callbacks must perform bounded local work only. They cannot throw, start network/model work, stop recording or turn a publication failure into a local save failure.
+
+The store holds the installed observer weakly: a strong reference would form a cycle with the publication facade, which holds the store. The composition retains the observer for the app lifetime; desktop and mobile `AppServices` keep `PichiCloudPublicationActivation`, whose service is the observer. `installRecordingObserver(_:)` throws `AccountError.busy` while a live observer is installed. Once an installed observer is gone, admission fails closed until another observer is installed: `prepareCapturePersistencePolicy()` and `captureOwnership(for:)` throw `AccountError.isolationRequired` instead of choosing an unprotected policy or admitting capture without its policy owner. Without any installed observer the store uses the default policy and cannot admit an encrypted capture. An admission keeps its observer alive until its local preflight returns. After admission, captured audio is authoritative ([Recording reliability](recording-reliability.md)): `create` and `save` persist the recording even if the observer has since been released, and `sourceDidPersist` and `captureAdmissionCancelled` are then skipped.
 
 The existing `MeetingSessionStoring` contract adds `captureOwnership(for:)` and `cancelCaptureAdmission(for:)`, with compatibility defaults for injected stores. The common coordinator calls capture ownership under its existing capture admission, before the first manifest and before audio capture starts. N5 uses `captureAdmitted` to freeze its separate recording-time consent/policy for that exact session ID and immutable owner. Changing consent or selected workspace later must not alter it.
 
