@@ -131,9 +131,12 @@ Path(sys.argv[3]).write_text('import Foundation\n' + pure)
 provider = Path('Sources/Fluid/Services/TranscriptionProvider.swift').read_text()
 word_start = provider.index('nonisolated struct ASRWordTiming:')
 word_end = provider.index('// MARK: - Transcription Provider Protocol', word_start)
+# ASRWordTiming carries its timing provenance, declared with the persisted metadata.
+provenance = declaration(Path('Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift').read_text(),
+    'nonisolated struct ASRWordTimingProvenance:')
 scopeHelpers = runtime[start:end].replace('private final nonisolated class MeetingIdleParakeetNemotronResources',
     'final nonisolated class MeetingIdleParakeetNemotronResources')
-Path(sys.argv[2]).write_text('import Foundation\n' + provider[word_start:word_end] + scopeHelpers + preflight +
+Path(sys.argv[2]).write_text('import Foundation\n' + provenance + provider[word_start:word_end] + scopeHelpers + preflight +
     '\nfinal nonisolated class MeetingParakeetNemotronRuntime: Sendable {\n' +
     '    let scope: StreamingScopeFixture?\n    let idleResources: MeetingIdleParakeetNemotronResources?\n' +
     '    init(scope: StreamingScopeFixture? = nil, idleResources: MeetingIdleParakeetNemotronResources? = nil) { self.scope = scope; self.idleResources = idleResources }\n' +

@@ -71,8 +71,15 @@ final nonisolated class MeetingMicrophoneRecordingControl: @unchecked Sendable {
 
     private func apply(at time: UInt64, unsafeStart: UInt64? = nil) {
         let state: MeetingMicrophoneMuteState = self.manuallyMuted ? .manuallyMuted : self.meetingState
-        self.gate.setAdmitted(state.admitsMicrophone, observedAtHostTime: time,
+        let admitted = self.gate.setAdmitted(state.admitsMicrophone, observedAtHostTime: time,
             unsafeStartHostTime: state.admitsMicrophone ? nil : unsafeStart ?? time)
+        guard admitted || !state.admitsMicrophone else {
+            // The gate refused an untimely positive and keeps microphone PCM closed. Show that,
+            // not the requested state; the next transition or a local mute and unmute reopens it.
+            DebugLogger.shared.warning("Meeting microphone unmute was not admitted; keeping it muted", source: "MeetingMicrophoneRecordingControl")
+            self.publish(.muted)
+            return
+        }
         self.publish(state)
     }
 }

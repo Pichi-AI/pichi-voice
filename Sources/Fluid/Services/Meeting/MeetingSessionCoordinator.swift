@@ -1336,7 +1336,22 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard self.retryTask == nil else { throw MeetingCoordinatorError.activityInProgress }
         let task = Task { @MainActor [weak self] () throws -> MeetingSession in
             guard let self else { throw MeetingCoordinatorError.noActiveMeeting }
-            return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: restarting)
+            do {
+                return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: restarting)
+            } catch let failure as MeetingRetainedProcessingCheckpoint.Failure where !restarting && failure != .unavailable {
+                // Like the parent's stale checkpoint.json, a saved step that cannot be resumed is
+                // discarded once and processing starts again from the retained audio. With no saved
+                // working state the refusal is not about a checkpoint and stays visible.
+                try Task.checkCancellation()
+                guard self.terminationTask == nil,
+                      let session = try await self.store.load(id: sessionID),
+                      session.audioStorageMode == .retainedFiles, session.retention.audioDeletedAt == nil,
+                      let directory = try await self.store.existingSessionDirectory(for: sessionID),
+                      (try? MeetingRetainedProcessingCheckpoint.hasWorkingState(in: directory)) == true
+                else { throw failure }
+                self.processingLogger("Meeting processing restarted session=\(sessionID) reason=staleCheckpoint failure=\(failure)")
+                return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: true)
+            }
         }
         self.retryTask = task
         do {

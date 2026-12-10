@@ -383,9 +383,13 @@ class SideBySideTests(unittest.TestCase):
 
     def test_the_main_suite_never_starts_a_real_model_download(self):
         self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
-        # The stale-start test needs the empty home that the real-model tests would fill, so it stays in the main run.
+        # The stale-start test injects a missing model, so it no longer needs an empty home; it stays in the main run.
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
+        # These start the English live caption engines, which download Parakeet through the real provider.
+        for name in ("MeetingRecoveryTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
+                     "MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates"):
+            self.assertIn(f"FluidDictationIntegrationTests/{name}", VERIFY.REAL_MODEL_TESTS)
         # Opening the settings sheet used to start the real speaker model download and leave the model admission held
         # (issue 191). The hosted-test guard in MeetingDiarizationModelStore.prepareInBackground fixed that, so the test
         # runs in the main suite again; HostedSpeakerModelPreparationTests fails when the guard goes.
@@ -459,9 +463,12 @@ class ProbeTests(unittest.TestCase):
         typical = statistics.median(table.values())
         whole = VERIFY.probe_selection(NOTHING)
         weight = lambda names: sum(table.get(name, typical) for name in names)
-        alternating = abs(weight(whole[0::2]) - weight(whole[1::2]))
+        # The split it replaced alternated the probes the table measured; a probe registered later shifts the parity
+        # of every name after it, which says nothing about the table.
+        replaced = [name for name in whole if name in table]
+        alternating = abs(weight(replaced[0::2]) - weight(replaced[1::2]))
         measured = abs(weight(self.shard(part="probes-1")) - weight(self.shard(part="probes-2")))
-        self.assertGreater(alternating, 0.2 * weight(whole))
+        self.assertGreater(alternating, 0.2 * weight(replaced))
         self.assertLess(measured, alternating / 10)
 
     def test_the_checked_in_table_is_valid_and_names_only_registered_probes(self):
