@@ -5816,6 +5816,26 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertTrue(fixture.lines().allSatisfy { !$0.contains("reason=staleCheckpoint") })
     }
 
+    /// A refusal while no retained working state exists cannot come from a stale checkpoint (for
+    /// example a privacy capability that changed during the attempt): nothing restarts, the
+    /// failure stays visible and the legacy checkpoint.json is kept.
+    func testRetryWithoutRetainedWorkingStateKeepsACheckpointRefusalWithoutRestarting() async throws {
+        let fixture = try await self.staleCheckpointFixture(mode: .alwaysThrow(.changedConfiguration), writesWorkingState: false)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        do {
+            _ = try await fixture.coordinator.retryProcessing(sessionID: fixture.session.id)
+            XCTFail("A refusal without a checkpoint must surface")
+        } catch let thrown as MeetingRetainedProcessingCheckpoint.Failure {
+            XCTAssertEqual(thrown, .changedConfiguration)
+        }
+        XCTAssertEqual(fixture.processing.sawCleanWorkingState.count, 1, "No second attempt starts")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("checkpoint.json").path))
+        XCTAssertTrue(fixture.lines().allSatisfy { !$0.contains("reason=staleCheckpoint") })
+        XCTAssertEqual(try Data(contentsOf: fixture.audio), fixture.audioBytes)
+        guard case .failed = fixture.coordinator.state else { return XCTFail("The refusal must remain visible") }
+        XCTAssertEqual(fixture.arbiter.acquireCount, fixture.arbiter.releaseCount)
+    }
+
     private struct StaleCheckpointFixture {
         let root: URL
         let store: MeetingSessionStore
@@ -5829,14 +5849,17 @@ final class MeetingRecoveryTests: XCTestCase {
         let lines: () -> [String]
     }
 
-    private func staleCheckpointFixture(mode: StaleCheckpointProcessingController.Mode) async throws -> StaleCheckpointFixture {
+    private func staleCheckpointFixture(mode: StaleCheckpointProcessingController.Mode,
+                                        writesWorkingState: Bool = true) async throws -> StaleCheckpointFixture {
         let root = self.makeTempDirectory()
         let store = MeetingSessionStore(rootDirectory: root)
         let session = self.makeSession(state: .interrupted, endedAt: Date(),
             audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
         try await store.create(session)
         let directory = try await store.sessionDirectory(for: session.id)
-        try StaleCheckpointProcessingController.writeDictionaryCheckpoint(session: session, directory: directory)
+        if writesWorkingState {
+            try StaleCheckpointProcessingController.writeDictionaryCheckpoint(session: session, directory: directory)
+        }
         try Data("legacy progress".utf8).write(to: directory.appendingPathComponent("checkpoint.json"))
         let audio = directory.appendingPathComponent("tracks/microphone/chunk_0.caf")
         try FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
