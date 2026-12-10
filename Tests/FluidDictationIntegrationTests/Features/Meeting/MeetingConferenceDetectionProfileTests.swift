@@ -11,6 +11,20 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         ))
     }
 
+    @MainActor
+    func testLegacyCallURLWithoutCallControlsNamesItsModule() async {
+        let legacy = StaticBrowserTabReader()
+        let reader = MeetingModuleBrowserTabReader(legacy: legacy)
+        legacy.result = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+        let call = await reader.frontmostTabURL(bundleIdentifier: self.chrome, processID: -1)
+        XCTAssertEqual(call?.communicationModuleID, "google-meet")
+        XCTAssertNil(call?.communicationCallState)
+        legacy.result = BrowserTabURL(host: "meet.google.com", path: "/")
+        let landing = await reader.frontmostTabURL(bundleIdentifier: self.chrome, processID: -1)
+        XCTAssertNotNil(landing)
+        XCTAssertNil(landing?.communicationModuleID, "A landing page is not a call")
+    }
+
     func testKonturLeaveRoomAndWebexEndSessionExposeBothMicrophoneStates() {
         let surfaces = [
             ("https://team.ktalk.ru/room", "AXButton", ["Leave room", "Покинуть комнату"], "Выключить микрофон"),
@@ -74,4 +88,10 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         tab.callState = .ended
         XCTAssertFalse(tab.hasLiveMeetingEvidence(bundleIdentifier: self.chrome))
     }
+}
+
+@MainActor
+private final class StaticBrowserTabReader: BrowserTabReading {
+    var result: BrowserTabURL?
+    func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? { self.result }
 }
