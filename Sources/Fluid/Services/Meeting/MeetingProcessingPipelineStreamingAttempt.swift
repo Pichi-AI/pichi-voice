@@ -11,13 +11,20 @@ extension MeetingProcessingPipeline {
         let configuration = attempt.request.configuration
         let attemptID = attempt.request.attemptID
         let runtime = attempt.runtime
-        let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void = { try await attempt.publish($0) }
-        let preview: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)? = attempt.preview.map { publish in
-            { partial in
-                let projected = try attempt.projectedPreview(partial, trackID: track.id)
+        let publication = attempt.streamingPublication
+        let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void = { try await publication.publish($0) }
+        let preview: (@Sendable (MeetingLivePartial?) async throws -> Void)?
+        if let delivery = attempt.delivery {
+            preview = { partial in
+                let projected = try await publication.projectedPreview(partial, trackID: track.id)
+                try delivery.preview(track.kind, projected)
+            }
+        } else if let publish = attempt.preview {
+            preview = { partial in
+                let projected = try await publication.projectedPreview(partial, trackID: track.id)
                 try await publish(track.kind, projected)
             }
-        }
+        } else { preview = nil }
         let publishPreview: @Sendable (MeetingStreamingTranscriptState.Emission) async throws -> Void = { emission in
             guard emission.hasPreviewChanges, let preview else { return }
             // A canonical checkpoint publishes history and its remaining preview atomically.
@@ -75,7 +82,7 @@ extension MeetingProcessingPipeline {
         attempt.streamingTracks[track.id] = track
         attempt.streamingTranscripts[track.id] = state
         attempt.streamingProgress[track.id] = { observation in
-            let admitted = try await attempt.observeEcho(observation, track: track)
+            let admitted = try await publication.observeEcho(observation, track: track)
             let emission = try await state.observe(admitted)
             try await publish(emission, "progress")
             await retireSourceTimeline()
@@ -146,8 +153,12 @@ extension MeetingProcessingPipeline {
                 attempt.streamingControllers = try MeetingStreamingPCMController.deferredTracks(trackIDs: Array(tracks.keys), using: scope)
             }
         }
+        if attempt.streamingTracks.count == expectedTrackCount {
+            await publication.configure(controllers: attempt.streamingControllers,
+                timelines: attempt.sourceTimelines, echo: attempt.echoAdmission)
+        }
         let getController: @Sendable () async throws -> MeetingStreamingPCMController = {
-            try await attempt.controller(for: track.id)
+            try await publication.controller(for: track.id)
         }
         do {
             try Task.checkCancellation()
@@ -172,7 +183,7 @@ extension MeetingProcessingPipeline {
                     let controller = try await getController()
                     let observation = try await controller.recognize(window: window, offset: offset,
                         preview: publishSpeech)
-                    let admitted = try await attempt.observeEcho(observation, track: track)
+                    let admitted = try await publication.observeEcho(observation, track: track)
                     let emission = try await state.observe(admitted)
                     try await publishPreview(emission)
                     Self.logStreamingEmission(emission, attemptID: attemptID, phase: "window")
@@ -188,7 +199,7 @@ extension MeetingProcessingPipeline {
                     await retireSourceTimeline()
                 }, didProcessWindow: { feedback in
                     // The timing owner excludes only waits for future PCM. This receipt joins
-                    // canonical privacy above and the full checkpoint/projection before the
+                    // canonical privacy above and protected checkpoint admission before the
                     // next optional preview decision on the prepared worker.
                     let controller = try await getController()
                     try await controller.recordWindowProcessing(feedback)
@@ -198,9 +209,9 @@ extension MeetingProcessingPipeline {
                         await state.cancel()
                         return nil
                     }
-                    try await attempt.sealEcho(trackID: track.id)
+                    try await publication.sealEcho(trackID: track.id)
                     let final = try await controller.finishStreaming()
-                    let admitted = try await attempt.observeEcho(final, track: track)
+                    let admitted = try await publication.observeEcho(final, track: track)
                     let emission = try await state.finish(admitted)
                     try await publishPreview(emission)
                     Self.logStreamingEmission(emission, attemptID: attemptID, phase: "finish")

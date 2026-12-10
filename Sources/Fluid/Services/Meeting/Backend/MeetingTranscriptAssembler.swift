@@ -261,7 +261,8 @@ nonisolated struct MeetingTranscriptAssembler {
     func assemble(_ input: MeetingAssemblyInput) throws -> MeetingAssemblyResult {
         try Task.checkCancellation()
         let manifest = try input.manifest.validated(against: input.plan)
-        let evidence = try input.evidence.validatedForAssembly(against: input.plan, manifest: manifest)
+        let spanIndex = MeetingEvidenceSpanIndex(manifest)
+        let evidence = try input.evidence.validatedForAssembly(against: input.plan, spanIndex: spanIndex)
         let unitIDs = Set(evidence.units.map(\.id))
         let unitsByID = Dictionary(
             evidence.units.map { ($0.id, $0) },
@@ -272,14 +273,11 @@ nonisolated struct MeetingTranscriptAssembler {
         }
 
         let receipts = try self.reconcileCoverage(manifest: manifest, receipts: input.coverageReceipts)
-        let spansByID = Dictionary(
-            manifest.allSpans.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let spansByID = spanIndex.spansByID
         let receiptsBySpanID = Dictionary(grouping: receipts, by: \.spanID)
         let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
         let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(
-            units: evidence.units.filter { $0.quarantineReason(in: manifest) == nil },
+            units: evidence.units.filter { $0.quarantineReason(in: spanIndex) == nil },
             activityByEpoch: activityByEpoch
         )
         let inadmissibleGapsByTrack = Dictionary(grouping: manifest.allGaps.filter {
@@ -295,7 +293,7 @@ nonisolated struct MeetingTranscriptAssembler {
         let canonicalUnits = evidence.units.sorted { $0.id < $1.id }
         for unit in canonicalUnits {
             try Task.checkCancellation()
-            if let quarantine = unit.quarantineReason(in: manifest) {
+            if let quarantine = unit.quarantineReason(in: spanIndex) {
                 // No interval arithmetic on quarantined bounds (plan §4).
                 unsafeProvisionalEpochs.insert(unit.analysisEpochID)
                 for spanID in unit.analysisSpanIDs {
@@ -364,7 +362,7 @@ nonisolated struct MeetingTranscriptAssembler {
                                 duplicateID: duplicateOfUnitID
                             )
                         }
-                        guard duplicate.quarantineReason(in: manifest) == nil,
+                        guard duplicate.quarantineReason(in: spanIndex) == nil,
                               !MeetingSpeakerActivityCoverage.isOutside(
                                   duplicate,
                                   activityByEpoch: activityByEpoch,

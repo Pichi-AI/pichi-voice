@@ -14,7 +14,7 @@ and local action through localized help and accessibility. A new recording reset
 | Source | Transition evidence | No new usable observation |
 | --- | --- | --- |
 | Zoom desktop | Own enabled `onMuteAudio:` command in the Meeting menu of the bound focused call window, exact status-only Computer audio state, temporary-unmute HUD, microphone control semantics and local icon proof | Retain last state |
-| Google Meet in Chrome | One Leave call button and one matching microphone control in the pinned Meet document, read through macOS Accessibility | Retain last state |
+| Google Meet in Chrome | One Leave call button and one matching microphone control in the pinned Meet document, read through macOS Accessibility. When the browser window list is empty, an explicitly selected browser can bind its focused call window. Later polls keep the original window and document. | Retain last state |
 | Registered native/web modules | Call phase and own microphone selectors in the platform descriptor; validation differs by surface | Retain last state |
 | Unregistered applications or system-audio scope | No owned conference transition evidence | Remain enabled by default |
 

@@ -17,7 +17,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
     let vocabularyBoostingEnabled: Bool
     let pronunciationMatchingEnabled: Bool
     let customDictionaryRewritingEnabled: Bool
-    let customDictionaryEntries: [SettingsStore.CustomDictionaryEntry]
+    private(set) var customDictionaryEntries: [SettingsStore.CustomDictionaryEntry]
     private let dictionaryFingerprint: String?
     let experimentalUnifiedFinalEnabled: Bool
     let diarizationFingerprint: String
@@ -56,12 +56,8 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
         self.customDictionaryRewritingEnabled = customDictionaryRewritingEnabled
         self.customDictionaryEntries = customDictionaryRewritingEnabled ? customDictionaryEntries : []
         // Resume identity must change with rule content without persisting private dictionary text.
-        let dictionaryIdentity = MeetingConfigFingerprintEncoding.encode(self.customDictionaryEntries.flatMap { entry in
-            [("id", entry.id.uuidString), ("replacement", entry.replacement)]
-                + entry.triggers.map { ("trigger", $0) }
-        })
         self.dictionaryFingerprint = customDictionaryRewritingEnabled
-            ? SHA256.hash(data: Data(dictionaryIdentity.utf8)).map { String(format: "%02x", $0) }.joined() : nil
+            ? Self.fingerprintDictionary(self.customDictionaryEntries) : nil
         self.experimentalUnifiedFinalEnabled = experimentalUnifiedFinalEnabled
         self.diarizationFingerprint = diarizationFingerprint
         self.pipelineVersion = pipelineVersion
@@ -97,6 +93,25 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
         speakerLabelsEnabled = try c.decode(Bool.self, forKey: .speakerLabelsEnabled)
         speakerProcessingMode = try c.decodeIfPresent(MeetingSpeakerProcessingMode.self, forKey: .speakerProcessingMode)
         speakerAttributionPolicy = try c.decodeIfPresent(MeetingSpeakerAttributionPolicy.self, forKey: .speakerAttributionPolicy)
+    }
+
+    private static func fingerprintDictionary(_ entries: [SettingsStore.CustomDictionaryEntry]) -> String {
+        let identity = MeetingConfigFingerprintEncoding.encode(entries.flatMap { entry in
+            [("id", entry.id.uuidString), ("replacement", entry.replacement)]
+                + entry.triggers.map { ("trigger", $0) }
+        })
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Hydrate an authenticated digest-only snapshot using the exact original rules.
+    func restoringDictionary(_ entries: [SettingsStore.CustomDictionaryEntry]) throws -> Self {
+        guard self.customDictionaryRewritingEnabled else { return self }
+        guard !entries.isEmpty, Self.fingerprintDictionary(entries) == self.dictionaryFingerprint else {
+            throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
+        }
+        var copy = self
+        copy.customDictionaryEntries = entries
+        return copy
     }
 
     var effectiveSpeakerProcessingMode: MeetingSpeakerProcessingMode {

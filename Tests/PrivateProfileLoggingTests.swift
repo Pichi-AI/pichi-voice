@@ -42,6 +42,20 @@ import Foundation
         try require(!current.contains("synthetic-preserved-guest") && !current.contains("synthetic-retired-profile-denied"), "no-guest-copy-or-retarget")
         try require(try String(contentsOf: oldURL, encoding: .utf8) == first, "legacy-guest-file-preserved")
         let retiringLog = logger.currentLogFileURL()
+        // Two rotations remove the launch record from both files during a long call.
+        let fullLog = String(repeating: "x", count: 1_048_576)
+        for _ in 0..<2 {
+            logger.appendSync(line: fullLog)
+            logger.appendSync(line: "after-rotation")
+        }
+        let backup = retiringLog.appendingPathExtension("1")
+        for file in [retiringLog, backup] {
+            let rotated = try String(contentsOf: file, encoding: .utf8)
+            let header = rotated.components(separatedBy: "\n")[0]
+            try require(header.hasPrefix("[ROTATION] AppVersion=") && header.contains(" Build=") && header.contains(" SourceRevision="),
+                        "both-rotated-files-identify-the-build")
+            try require(!rotated.contains("[RUN]") && rotated.contains("after-rotation"), "rotation-is-not-a-relaunch")
+        }
         let retirementGate = DispatchSemaphore(value: 0)
         DebugLogger.shared.logLazy { retirementGate.wait(); return "synthetic-fixture-teardown" }
         retirementGate.signal()

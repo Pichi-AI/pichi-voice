@@ -19,11 +19,11 @@ assert models.count(marker) == 1, 'Expected one production recording time policy
 start = models.index(marker)
 (Path(sys.argv[1]) / 'RecordingTimePolicy.swift').write_text('import Foundation\n' + models[start:models.index('\n}\n', start) + 3])
 sys.path.insert(0, 'Tests')
-from Standalone.ProbeContractDependencies import declaration
+from Standalone.ProbeContractDependencies import declaration, meeting_checkpoint_failure
 settings = Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
 support = Path('Tests/Support/StandaloneMeetingProcessingDependencies.swift').read_text()
 support = support.replace('enum SettingsStore {', 'enum SettingsStore {\n' + declaration(settings, '    nonisolated struct CustomDictionaryEntry:') , 1)
-(Path(sys.argv[1]) / 'ProcessingDependencies.swift').write_text(support)
+(Path(sys.argv[1]) / 'ProcessingDependencies.swift').write_text(support + meeting_checkpoint_failure())
 fingerprints = Path('Sources/Fluid/Services/Meeting/Backend/MeetingCanonicalEvidenceTypes.swift').read_text()
 (Path(sys.argv[1]) / 'Fingerprint.swift').write_text('import Foundation\n' + declaration(fingerprints, 'nonisolated enum MeetingConfigFingerprintEncoding {'))
 PYCODE

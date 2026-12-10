@@ -90,7 +90,7 @@ nonisolated enum MeetingInterruptionKind: String, Codable, Sendable {
     case voiceProcessingDeclined
     case voiceProcessingConfigurationChanged
     case voiceProcessingOverload
-    /// Final processing completed with typed gaps or quarantined evidence.
+    /// Live capture omitted protected input or final processing found incomplete coverage.
     case transcriptCoverageIncomplete
     case echoFilteringUnavailable
     case echoFilteringRestored
@@ -1854,6 +1854,7 @@ nonisolated struct MeetingCaptureStopResult: Sendable {
     var stoppedAt: Date
     var stoppedHostTime: UInt64? = nil
     var transcriptionDeferred: Bool = false
+    var liveCoverageIncomplete: Bool = false
 }
 
 nonisolated struct MeetingProcessingResult: Codable, Sendable {

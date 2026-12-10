@@ -79,7 +79,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.consume(positives)
             return
         }
-        self.probe.request(application: target, boundWindowID: self.windowID, boundDocument: self.document, modules: self.modules) { [weak self] rows in
+        self.probe.request(application: target, boundWindowID: self.windowID, boundDocument: self.document,
+                           allowFocusedBrowserWindow: self.selection != nil || self.windowID != nil, modules: self.modules) { [weak self] rows in
             self?.queue.async { [weak self] in
                 guard let self, self.running, generation == self.generation else { return }
                 guard let rows else { self.pending = false; return }
