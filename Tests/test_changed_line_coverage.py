@@ -499,11 +499,11 @@ class MergedHistoryTests(RepoCase):
             self.write(A, a_with(**edits))
             self.git("commit", "-qam", "own")
 
-    def evaluate(self, covered=(), uncovered=(), others=(), threshold=80):
-        """The entry for A through a fake xccov that holds A and the given extra files (all lines uncovered)."""
+    def evaluate(self, covered=(), uncovered=(), others=(), threshold=80, pr_head=None, path=A):
+        """The entry for a file (A) through a fake xccov that holds it and the given extra files (all lines uncovered)."""
         bundle = self.root / "t.xcresult"
         bundle.mkdir(exist_ok=True)
-        absolute = f"{self.root}/{A}"
+        absolute = f"{self.root}/{path}"
         items = [(n, True, 1) for n in covered] + [(n, True, 0) for n in uncovered]
         files = {absolute: (0, json.dumps({absolute: lines(*items)}), "")}
         names = [absolute]
@@ -512,7 +512,19 @@ class MergedHistoryTests(RepoCase):
             names.append(other)
             files[other] = (0, json.dumps({other: lines(*[(n, True, 0) for n in range(1, 40)])}), "")
         self.fake = FakeXccov("\n".join(names) + "\n", files)
-        return CLC.evaluate("main", threshold, str(self.root), str(bundle), run=self.fake, clock=self.fake.clock)
+        return CLC.evaluate("main", threshold, str(self.root), str(bundle), run=self.fake, clock=self.fake.clock, pr_head=pr_head)
+
+    def merge_ref(self, branch):
+        """What actions/checkout gets on a pull_request run: main moved ahead, then a detached no-ff merge of the branch into it.
+        Returns the head commit of the branch, the second parent of the checked out commit."""
+        head = self.git("rev-parse", branch).strip()
+        self.git("checkout", "-q", "main")
+        self.write("Sources/Fluid/Main.swift", "let main = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "main moved")
+        self.git("checkout", "-q", "--detach", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request", head)
+        return head
 
     def asked(self):
         return [call[0][call[0].index("--file") + 1] for call in self.fake.calls if "--file" in call[0]]
@@ -575,6 +587,106 @@ class MergedHistoryTests(RepoCase):
         entry = self.evaluate(uncovered=[3], others=["Sources/Fluid/Main.swift"])
         self.assertEqual((entry["executable"], entry["changedFiles"], entry["mergedHistoryLines"]), (1, 1, 0))
         self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+
+    def test_on_the_merge_ref_of_a_pull_request_the_lines_of_the_pull_request_are_gated(self):
+        self.feature(l3="let own3 = 0\n")
+        self.write(A, a_with(l3="let own3 = 0\n", l9="let own9 = 0\n"))
+        self.git("commit", "-qam", "second")
+        head = self.merge_ref("feature")
+        entry = self.evaluate(uncovered=[3, 9], pr_head=head, others=["Sources/Fluid/Main.swift"])
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 2, 0, False))
+        self.assertEqual((entry["mergedHistoryLines"], entry["mergedHistoryFiles"], entry["changedFiles"]), (0, [], 1))
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+
+    def test_the_merge_ref_of_a_pull_request_without_its_head_reads_as_merged_history(self):
+        self.feature(l3="let own3 = 0\n")
+        self.merge_ref("feature")
+        entry = self.evaluate(uncovered=[3])
+        self.assertEqual((entry["executable"], entry["mergedHistoryLines"], entry["changedFiles"]), (0, 1, 0))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_the_merge_ref_of_an_upstream_sync_pull_request_gates_only_its_own_lines(self):
+        self.commit_upstream(a_edits={"l5": "let up5 = 0\n"})
+        self.feature(l15="let own15 = 0\n")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        head = self.merge_ref("feature")
+        entry = self.evaluate(uncovered=[15], pr_head=head, others=[self.UPSTREAM])
+        self.assertEqual((entry["executable"], entry["covered"], entry["changedFiles"]), (1, 0, 1))
+        self.assertEqual(entry["mergedHistoryFiles"], [{"path": self.UPSTREAM, "lines": 10}, {"path": A, "lines": 1}])
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+
+    def test_the_merge_ref_of_a_branch_that_merged_the_base_gates_its_own_lines_only(self):
+        self.feature(l3="let own3 = 0\n")
+        self.git("checkout", "-q", "main")
+        self.write(A, a_with(l18="let main18 = 0\n"))
+        self.git("commit", "-qam", "main edit")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-ff", "-m", "update from main", "main")
+        head = self.merge_ref("feature")
+        entry = self.evaluate(uncovered=[3], pr_head=head)
+        self.assertEqual((entry["executable"], entry["mergedHistoryLines"]), (1, 0))
+
+    def test_a_pull_request_head_that_is_not_part_of_the_checkout_is_incomplete(self):
+        self.feature(l3="let own3 = 0\n")
+        self.git("checkout", "-q", "--detach", "main")
+        elsewhere = "b" * 40
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request", "feature")
+        entry = self.evaluate(uncovered=[3], pr_head=elsewhere)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("neither HEAD nor a parent of HEAD", entry["reason"])
+        self.assertTrue(CLC.gate_failed(entry))
+
+    def test_the_head_of_the_pull_request_comes_from_the_github_event_and_a_broken_event_fails_closed(self):
+        event = self.root / "event.json"
+        head = "a" * 40
+        event.write_text(json.dumps({"pull_request": {"head": {"sha": head}}}))
+        environ = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+        self.assertEqual(CLC.event_pr_head(environ), head)
+        self.assertIsNone(CLC.event_pr_head({"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event)}))
+        self.assertIsNone(CLC.event_pr_head({}))
+        for broken in ('{"pull_request": {}}', "not json", '{"pull_request": {"head": {"sha": "abc"}}}'):
+            event.write_text(broken)
+            with self.assertRaises(CLC.Incomplete):
+                CLC.event_pr_head(environ)
+        with self.assertRaises(CLC.Incomplete):
+            CLC.event_pr_head({"GITHUB_EVENT_NAME": "pull_request"})
+
+    def test_the_command_line_fails_closed_when_the_pull_request_event_cannot_be_read(self):
+        output = self.root / "entry.json"
+        environ = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(self.root / "missing.json")}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, environ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = CLC.main(["--base", "main", "--xcresult", str(self.root / "t.xcresult"), "--threshold", "80", "--output", str(output),
+                             "--repo-root", str(self.root)])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output.read_text())["status"], "incomplete")
+        self.assertIn("head commit is not readable", out.getvalue())
+
+    def test_an_octopus_merge_gates_the_own_lines_and_not_the_merged_branches(self):
+        self.commit_upstream(a_edits={"l5": "let up5 = 0\n"})
+        self.git("checkout", "-q", "-b", "second", "main")
+        self.write("Sources/Fluid/Second.swift", "let s = 1\nlet t = 2\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second branch")
+        self.feature(l15="let own15 = 0\n")
+        self.git("merge", "-q", "--no-ff", "-m", "octopus", "upstream", "second")
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", "HEAD").split()), 4)
+        entry = self.evaluate(uncovered=[15], others=[self.UPSTREAM, "Sources/Fluid/Second.swift"])
+        self.assertEqual((entry["executable"], entry["changedFiles"], entry["mergedHistoryLines"]), (1, 1, 13))
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+
+    def test_a_rename_with_an_edit_gates_the_edited_lines_under_the_new_name(self):
+        renamed = "Sources/Fluid/Services/Renamed.swift"
+        self.commit_upstream()
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("mv", A, renamed)
+        self.write(renamed, a_with(l4="let own4 = 0\n"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rename and edit")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate(uncovered=[4], path=renamed, others=[self.UPSTREAM])
+        self.assertEqual((entry["status"], entry["executable"], entry["changedFiles"], entry["mergedHistoryLines"]), ("measured", 1, 1, 10))
+        self.assertEqual(self.asked(), [f"{self.root}/{renamed}"])
 
     def test_a_blame_that_fails_makes_the_entry_incomplete_and_the_gate_fail(self):
         self.feature(l3="let own3 = 0\n")

@@ -18,7 +18,9 @@ changed file with changed lines one `git blame --porcelain <merge base>..HEAD` r
 blame commit is one of those commits or a boundary commit (the conservative reading). A changed line whose blame
 commit is reachable only through a non-first parent was merged in from another history (an upstream sync, a branch
 that was gated as its own pull request): it is not gated, and it is counted per file as merged history. A blame that
-fails or runs too long makes the measurement incomplete. A file whose changed lines are all merged history gets no
+fails or runs too long makes the measurement incomplete. On a pull_request run in CI HEAD is GitHub's merge ref (the base
+tip and the pull request head as its parents): the commits of the change are then HEAD and the first-parent chain of
+the pull request head, which is read from the GITHUB_EVENT_PATH payload or --pr-head. A file whose changed lines are all merged history gets no
 xccov call. The offline mode has no history and gates every line of the diff.
 
 The second form is the offline mode. --diff-file holds the diff text and --archive-dir a folder of saved xccov output
@@ -169,8 +171,33 @@ class Budget:
         return left
 
 
-def first_parent_commits(root, merge_base):
-    """The commits of the change itself: git rev-list --first-parent <merge base>..HEAD, merge commits included."""
+def event_pr_head(environ):
+    """The head commit of the pull request this run belongs to (the GitHub event payload), or None outside a pull_request run."""
+    if environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return None
+    path = environ.get("GITHUB_EVENT_PATH")
+    try:
+        head = json.loads(Path(path).read_text())["pull_request"]["head"]["sha"]
+    except (OSError, TypeError, ValueError, KeyError) as error:
+        raise Incomplete(f"this is a pull_request run but its head commit is not readable from GITHUB_EVENT_PATH ({type(error).__name__})") from error
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise Incomplete("the head commit in the pull_request event is not a commit id")
+    return head
+
+
+def first_parent_commits(root, merge_base, pr_head=None):
+    """The commits of the change itself: git rev-list --first-parent <merge base>..HEAD, merge commits included.
+
+    On a pull_request run the checkout is GitHub's merge ref: HEAD merges the pull request head (its second parent)
+    into the base. Then the first-parent chain of HEAD is that one commit, so the commits of the change are HEAD
+    plus the first-parent chain of the pull request head. The shape cannot be told from a branch that merged
+    another history into the base, so it is only taken when the pull request head is named (pr_head)."""
+    head = git(root, "rev-parse", "HEAD").strip()
+    if pr_head and pr_head != head:
+        parents = git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+        if pr_head not in parents:
+            raise Incomplete(f"the pull request head {pr_head[:12]} is neither HEAD nor a parent of HEAD ({head[:12]})")
+        return {head} | set(git(root, "rev-list", "--first-parent", f"{merge_base}..{pr_head}").split())
     return set(git(root, "rev-list", "--first-parent", f"{merge_base}..HEAD").split())
 
 
@@ -413,10 +440,10 @@ def listed(files):
     return rows, max(0, len(files) - FILES_LISTED)
 
 
-def split_merged_history(root, merge_base, changes, budget):
+def split_merged_history(root, merge_base, changes, budget, pr_head=None):
     """(gated changes, merged-history counts): the changed lines of every file split by who owns them (see blame_owners).
     A file with no gated line is left out of the gated changes, so it costs no xccov call."""
-    owned = first_parent_commits(root, merge_base)
+    owned = first_parent_commits(root, merge_base, pr_head)
     gated, merged = {}, {}
     for path in sorted(changes):
         mine, others = blame_owners(root, merge_base, path, changes[path], owned, budget)
@@ -440,7 +467,7 @@ def entry_of(base, merge_base, threshold, status, **more):
             "mergedHistoryLines": 0, "mergedHistoryFiles": [], "mergedHistoryFilesOmitted": 0, **more}
 
 
-def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic):
+def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic, pr_head=None):
     """The entry for a change. Never raises: whatever goes wrong becomes an incomplete entry with its reason."""
     merge_base = None
     budget = Budget(clock)
@@ -455,7 +482,7 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
         changes = parse_diff(text)
         merged = {}
         if changes and not diff_file:
-            changes, merged = split_merged_history(root, merge_base, changes, budget)
+            changes, merged = split_merged_history(root, merge_base, changes, budget, pr_head)
         history = dict(mergedHistoryLines=sum(merged.values()))
         history["mergedHistoryFiles"], history["mergedHistoryFilesOmitted"] = merged_rows(merged)
         if not changes:
@@ -525,6 +552,8 @@ def main(argv=None):
     parser.add_argument("--archive-dir", help="Offline: a folder of saved xccov output, instead of --xcresult")
     parser.add_argument("--diff-file", help="Offline: the diff text, instead of asking git")
     parser.add_argument("--threshold", type=float, help="Percent of the changed executable lines that must be covered")
+    parser.add_argument("--pr-head", help="The pull request head commit when HEAD is GitHub's merge ref of it; default: the head "
+                        "commit of the GITHUB_EVENT_PATH payload on a pull_request run")
     parser.add_argument("--output", help="Where the JSON entry is written")
     parser.add_argument("--repo-root", default=os.getcwd(), help="The repository the diff and the file paths belong to")
     arguments = parser.parse_args(argv)
@@ -534,8 +563,13 @@ def main(argv=None):
     if not arguments.xcresult and not arguments.archive_dir:
         print("changed-line-coverage: give --xcresult or --archive-dir", file=sys.stderr)
         return 2
-    entry = evaluate(arguments.base, arguments.threshold, arguments.repo_root, arguments.xcresult, arguments.archive_dir,
-                     arguments.diff_file)
+    try:
+        pr_head = arguments.pr_head or (None if arguments.diff_file else event_pr_head(os.environ))
+    except Incomplete as error:
+        entry = entry_of(arguments.base, None, arguments.threshold, "incomplete", reason=str(error)[:500])
+    else:
+        entry = evaluate(arguments.base, arguments.threshold, arguments.repo_root, arguments.xcresult, arguments.archive_dir,
+                         arguments.diff_file, pr_head=pr_head)
     if arguments.output:
         try:
             Path(arguments.output).write_text(json.dumps(entry, indent=2) + "\n")
