@@ -25482,23 +25482,6 @@
         }
       }
     },
-    "If we need more detail, we’ll reach you by email.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "If we need more detail, we’ll reach you by email."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Если потребуются подробности, мы свяжемся по почте."
-          }
-        }
-      }
-    },
     "If you retype a word FluidVoice got wrong, it asks to add the right spelling to your dictionary.": {
       "extractionState": "manual",
       "localizations": {

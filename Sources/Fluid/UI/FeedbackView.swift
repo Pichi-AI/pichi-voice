@@ -288,14 +288,9 @@ struct FeedbackView: View {
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(self.theme.palette.success)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text("Thank you. It’s in.")
-                    .font(self.theme.typography.title)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text("If we need more detail, we’ll reach you by email.")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
+            Text("Thank you. It’s in.")
+                .font(self.theme.typography.title)
+                .foregroundStyle(self.theme.palette.primaryText)
             Button("Send another") { self.model.sent = false }
                 .fluidGlassAction()
         }
