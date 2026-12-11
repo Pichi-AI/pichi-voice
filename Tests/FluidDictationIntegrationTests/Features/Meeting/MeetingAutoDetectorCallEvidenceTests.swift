@@ -103,6 +103,9 @@ private final class DetectorHarness {
         self.detector.onStillRecordingNudge = { [weak self] in self?.nudges += 1 }
         self.detector.onStillRecordingNudgeWithdrawn = {}
         self.detector.onEpisodeInvalidated = { _ in }
+        // The host's own session must not decide a test: with the screen locked or the lid closed
+        // every re-arm would be deferred. Tests of the lock screen set their own session.
+        self.detector.sessionInfo = { [:] }
     }
 
     func advance(_ seconds: TimeInterval) {
