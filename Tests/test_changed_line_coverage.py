@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -343,7 +344,8 @@ class ThresholdTests(unittest.TestCase):
 
     def test_the_entry_has_every_documented_key(self):
         entry = self.entry(8, 2)
-        for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "changedFiles", "notMeasured", "files", "filesOmitted"):
+        for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "changedFiles", "notMeasured", "files", "filesOmitted",
+                    "mergedHistoryLines", "mergedHistoryFiles", "mergedHistoryFilesOmitted"):
             self.assertIn(key, entry)
         self.assertEqual((entry["base"], entry["threshold"]), ("origin/main", 80))
         json.dumps(entry)
@@ -395,8 +397,8 @@ class FolderTests(unittest.TestCase):
         self.assertEqual((entry["status"], entry["executable"], entry["notMeasured"]), ("measured", 0, [A]))
 
 
-class GitTests(unittest.TestCase):
-    """A real repository: the merge base, the committed change only, and a rename."""
+class RepoCase(unittest.TestCase):
+    """A real temporary repository with one base commit on main: a 20-line A and a 20-line Old.swift."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -408,15 +410,19 @@ class GitTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "base")
 
-    def git(self, *arguments):
+    def git(self, *arguments, check=True):
         environment = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
                        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
-        return subprocess.run(["git", *arguments], cwd=self.root, env=environment, check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", *arguments], cwd=self.root, env=environment, check=check, capture_output=True, text=True).stdout
 
     def write(self, path, text):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+
+
+class GitTests(RepoCase):
+    """A real repository: the merge base, the committed change only, and a rename."""
 
     def test_the_merge_base_decides_and_a_moved_main_does_not_leak_into_the_change(self):
         self.git("checkout", "-q", "-b", "feature")
@@ -465,6 +471,189 @@ class GitTests(unittest.TestCase):
         self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 3, 1, False))
         self.assertEqual(entry["mergeBase"], self.git("rev-parse", "main").strip())
         self.assertEqual(entry["files"][0]["uncovered"], [[19, 20]])
+
+
+def a_with(**edits):
+    """The text of A with some of its 20 lines replaced: a_with(l3="let x = 1")."""
+    return "".join(edits.get(f"l{n}", f"let a{n} = {n}\n").rstrip("\n") + "\n" for n in range(1, 21))
+
+
+class MergedHistoryTests(RepoCase):
+    """Changed lines that came in through a non-first parent are merged history and are not gated."""
+
+    UPSTREAM = "Sources/Fluid/Upstream.swift"
+
+    def commit_upstream(self, a_edits=None):
+        """A side branch off main: a new file of 10 lines and, optionally, edits of A."""
+        self.git("checkout", "-q", "-b", "upstream")
+        self.write(self.UPSTREAM, "".join(f"let u{n} = {n}\n" for n in range(1, 11)))
+        if a_edits:
+            self.write(A, a_with(**a_edits))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "upstream")
+        self.git("checkout", "-q", "main")
+
+    def feature(self, **edits):
+        self.git("checkout", "-q", "-b", "feature", "main")
+        if edits:
+            self.write(A, a_with(**edits))
+            self.git("commit", "-qam", "own")
+
+    def evaluate(self, covered=(), uncovered=(), others=(), threshold=80):
+        """The entry for A through a fake xccov that holds A and the given extra files (all lines uncovered)."""
+        bundle = self.root / "t.xcresult"
+        bundle.mkdir(exist_ok=True)
+        absolute = f"{self.root}/{A}"
+        items = [(n, True, 1) for n in covered] + [(n, True, 0) for n in uncovered]
+        files = {absolute: (0, json.dumps({absolute: lines(*items)}), "")}
+        names = [absolute]
+        for path in others:
+            other = f"{self.root}/{path}"
+            names.append(other)
+            files[other] = (0, json.dumps({other: lines(*[(n, True, 0) for n in range(1, 40)])}), "")
+        self.fake = FakeXccov("\n".join(names) + "\n", files)
+        return CLC.evaluate("main", threshold, str(self.root), str(bundle), run=self.fake, clock=self.fake.clock)
+
+    def asked(self):
+        return [call[0][call[0].index("--file") + 1] for call in self.fake.calls if "--file" in call[0]]
+
+    def test_an_upstream_style_merge_is_not_gated_and_its_lines_are_counted(self):
+        self.commit_upstream(a_edits={"l5": "let up5 = 0\n", "l6": "let up6 = 0\n"})
+        self.feature(l15="let own15 = 0\n")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate(uncovered=[15], others=[self.UPSTREAM])
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 1, 0, False))
+        self.assertEqual(entry["files"][0]["uncovered"], [[15, 15]])
+        self.assertEqual(entry["mergedHistoryLines"], 12)
+        self.assertEqual(entry["mergedHistoryFiles"], [{"path": self.UPSTREAM, "lines": 10}, {"path": A, "lines": 2}])
+        self.assertEqual(entry["mergedHistoryFilesOmitted"], 0)
+        self.assertEqual(entry["changedFiles"], 1)
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"], "the merged-history-only file costs no xccov call")
+        self.assertIn("12 changed lines of merged history in 2 files were not gated", CLC.describe(entry))
+
+    def test_a_pure_sync_merge_gates_nothing_and_needs_no_xccov_call_at_all(self):
+        self.commit_upstream(a_edits={"l2": "let up2 = 0\n"})
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate(others=[self.UPSTREAM])
+        self.assertEqual((entry["status"], entry["executable"], entry["passed"], entry["changedFiles"]), ("measured", 0, True, 0))
+        self.assertEqual(entry["mergedHistoryLines"], 11)
+        self.assertEqual(self.fake.calls, [])
+        self.assertFalse(CLC.gate_failed(entry))
+        self.assertIn("no changed executable lines under Sources/ (11 changed lines of merged history in 2 files were not gated)", CLC.describe(entry))
+
+    def test_an_edit_made_in_the_merge_commit_is_gated(self):
+        self.commit_upstream(a_edits={"l8": "let up8 = 0\n", "l9": "let up9 = 0\n"})
+        self.feature(l8="let own8 = 0\n")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream", check=False)
+        self.assertIn("UU", self.git("status", "--porcelain"), "the merge must stop on a conflict")
+        self.write(A, a_with(l8="let resolved8 = 0\n", l9="let up9 = 0\n"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "sync with a conflict resolved")
+        entry = self.evaluate(covered=[8], uncovered=[])
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"]), ("measured", 1, 1))
+        self.assertEqual(entry["mergedHistoryFiles"], [{"path": self.UPSTREAM, "lines": 10}, {"path": A, "lines": 1}])
+        self.assertEqual(entry["mergedHistoryLines"], 11)
+
+    def test_the_commits_of_a_normal_change_are_all_gated(self):
+        self.feature(l2="let one = 1\n")
+        self.write(A, a_with(l2="let one = 1\n", l12="let two = 2\n"))
+        self.git("commit", "-qam", "second")
+        entry = self.evaluate(uncovered=[2, 12])
+        self.assertEqual((entry["executable"], entry["covered"], entry["mergedHistoryLines"], entry["mergedHistoryFiles"]), (2, 0, 0, []))
+        self.assertNotIn("merged history", CLC.describe(entry))
+
+    def test_merging_the_base_into_the_branch_adds_nothing(self):
+        self.feature(l3="let own3 = 0\n")
+        self.git("checkout", "-q", "main")
+        self.write("Sources/Fluid/Main.swift", "let main = 1\n")
+        self.write(A, a_with(l18="let main18 = 0\n"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "main moved")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-ff", "-m", "update from main", "main")
+        entry = self.evaluate(uncovered=[3], others=["Sources/Fluid/Main.swift"])
+        self.assertEqual((entry["executable"], entry["changedFiles"], entry["mergedHistoryLines"]), (1, 1, 0))
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+
+    def test_a_blame_that_fails_makes_the_entry_incomplete_and_the_gate_fail(self):
+        self.feature(l3="let own3 = 0\n")
+        real = CLC.subprocess.run
+
+        def failing(command, **options):
+            if "blame" in command:
+                return subprocess.CompletedProcess(command, 128, "", "fatal: no such path\nmore")
+            return real(command, **options)
+
+        with mock.patch.object(CLC.subprocess, "run", failing):
+            entry = self.evaluate(covered=[3])
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("git blame exited 128", entry["reason"])
+        self.assertIn("fatal: no such path", entry["reason"])
+        self.assertTrue(CLC.gate_failed(entry))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_blame_that_runs_too_long_or_leaves_a_line_unplaced_is_incomplete(self):
+        self.feature(l3="let own3 = 0\n")
+        real = CLC.subprocess.run
+
+        def hung(command, **options):
+            if "blame" in command:
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return real(command, **options)
+
+        def silent(command, **options):
+            if "blame" in command:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return real(command, **options)
+
+        with mock.patch.object(CLC.subprocess, "run", hung):
+            entry = self.evaluate(covered=[3])
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("git blame ran longer than", entry["reason"])
+        with mock.patch.object(CLC.subprocess, "run", silent):
+            entry = self.evaluate(covered=[3])
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("does not place line 3", entry["reason"])
+        self.assertTrue(CLC.gate_failed(entry))
+
+    def test_blame_shares_the_time_budget_of_the_xccov_calls(self):
+        with self.assertRaisesRegex(CLC.Incomplete, "time limit of 600 s for the git blame and xccov calls"):
+            CLC.blame_owners(str(self.root), "HEAD", A, [1], set(), CLC.Budget(clock=lambda: 5.0, total=0))
+        clock = FakeXccov(seconds=0)
+        budget = CLC.Budget(clock=clock.clock)
+        clock.now = CLC.TOTAL_SECONDS + 1
+        with self.assertRaises(CLC.Incomplete):
+            budget.remaining("anything")
+
+    def test_blame_output_is_read_with_boundary_and_short_headers(self):
+        first, second, third = "a" * 40, "b" * 40, "c" * 40
+        out = (f"{first} 1 1 2\nauthor x\nboundary\nfilename f\n\tcode\n{first} 2 2\n\tcode2\n"
+               f"{second} 3 3 1\nauthor y\nfilename f\n\t{third} 9 9 1\n{third} 4 4 1\nauthor z\nfilename f\n\tcode4\n")
+        with mock.patch.object(CLC, "git", return_value=out) as fake:
+            gated, merged = CLC.blame_owners(str(self.root), "base", A, [1, 2, 3, 4], {third}, CLC.Budget())
+        self.assertEqual((gated, merged), ([1, 2, 4], [3]))
+        command = fake.call_args[0]
+        self.assertEqual(command[1:], ("blame", "--porcelain", "-L", "1,4", "base..HEAD", "--", A))
+
+    def test_the_command_line_names_the_merged_history_files(self):
+        self.commit_upstream()
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        archive = self.root / "archive"
+        archive.mkdir()
+        output, entry_file = io.StringIO(), self.root / "entry.json"
+        arguments = ["--base", "main", "--archive-dir", str(archive), "--repo-root", str(self.root), "--threshold", "80", "--output", str(entry_file)]
+        with contextlib.redirect_stdout(output):
+            code = CLC.main(arguments)
+        self.assertEqual(code, 0)
+        self.assertIn("merged history, not gated: Sources/Fluid/Upstream.swift (10 lines)", output.getvalue())
+        self.assertEqual(json.loads(entry_file.read_text())["mergedHistoryLines"], 10)
+
+    def test_the_list_of_merged_history_files_is_capped_and_the_rest_counted(self):
+        merged = {f"Sources/Fluid/F{n:03}.swift": n for n in range(1, CLC.FILES_LISTED + 8)}
+        rows, omitted = CLC.merged_rows(merged)
+        self.assertEqual((len(rows), omitted, rows[0]["lines"]), (CLC.FILES_LISTED, 7, CLC.FILES_LISTED + 7))
 
 
 class CommandLineTests(unittest.TestCase):

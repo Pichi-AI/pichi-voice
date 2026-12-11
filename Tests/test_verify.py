@@ -1685,6 +1685,14 @@ class ChangedLineGateTests(unittest.TestCase):
         self.assertIn("the only changed file was not measured", text)
         self.assertNotIn("no changed executable lines", text)
 
+    def test_merged_history_lines_are_named_in_the_headline_and_do_not_fail_the_gate(self):
+        receipt, _ = self.record({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True,
+                                  "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0, "mergedHistoryLines": 1200,
+                                  "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 1200}], "mergedHistoryFilesOmitted": 4})
+        self.assertEqual(receipt.value["result"], "passed")
+        self.assertIn("no changed executable lines under Sources/ (1200 changed lines of merged history in 5 files were not gated)",
+                      "\n".join(self.summary(receipt)))
+
     def test_without_a_threshold_nothing_fails_not_even_an_incomplete_measurement(self):
         receipt, _ = self.record({**self.BELOW, "threshold": None, "passed": None})
         self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))

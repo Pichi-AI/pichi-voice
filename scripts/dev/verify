@@ -628,9 +628,20 @@ def changed_line_gate_failed(entry):
     return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
 
 
+def merged_history_note(entry):
+    """What the headline says about changed lines that came in as merged history (not gated), or an empty text."""
+    lines = entry.get("mergedHistoryLines") or 0
+    files = len(entry.get("mergedHistoryFiles") or []) + (entry.get("mergedHistoryFilesOmitted") or 0)
+    return f" ({lines} changed lines of merged history in {files} files were not gated)" if lines else ""
+
+
 def changed_line_headline(entry):
     if entry.get("status") == "incomplete":
         return f"incomplete: {entry.get('reason', 'no reason recorded')}"
+    return changed_line_totals(entry) + merged_history_note(entry)
+
+
+def changed_line_totals(entry):
     skipped = len(entry.get("notMeasured") or [])
     if not entry.get("executable") and skipped and skipped >= entry.get("changedFiles", 0):
         return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated" if skipped > 1

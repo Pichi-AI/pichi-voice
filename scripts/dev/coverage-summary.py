@@ -231,6 +231,9 @@ def publish_coverage(coverage, folder, target_folder, summary_path):
         print(f"Coverage: {status or 'no entry'}.")
 
 
+MERGED_HISTORY_LISTED = 10
+
+
 def changed_lines_gate_failed(entry):
     """With a threshold, a share under it and a measurement that did not finish both fail the gate (verify's rule)."""
     if entry.get("threshold") is None:
@@ -238,9 +241,20 @@ def changed_lines_gate_failed(entry):
     return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
 
 
+def merged_history_note(entry):
+    """What the headline says about changed lines that came in as merged history (not gated), or an empty text."""
+    lines = entry.get("mergedHistoryLines") or 0
+    files = len(entry.get("mergedHistoryFiles") or []) + (entry.get("mergedHistoryFilesOmitted") or 0)
+    return f" ({lines} changed lines of merged history in {files} files were not gated)" if lines else ""
+
+
 def changed_lines_headline(entry):
     if entry.get("status") == "incomplete":
         return f"the measurement is incomplete: {entry.get('reason', 'no reason recorded')}"
+    return changed_lines_totals(entry) + merged_history_note(entry)
+
+
+def changed_lines_totals(entry):
     skipped = len(entry.get("notMeasured") or [])
     if not entry.get("executable") and skipped and skipped >= entry.get("changedFiles", 0):
         return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated" if skipped > 1
@@ -278,6 +292,13 @@ def render_changed_lines(entry):
     if entry.get("notMeasured"):
         lines += ["Not measured (not in the coverage archive, for example not compiled into the macOS tests), so not gated: "
                   + ", ".join(f"`{name}`" for name in entry["notMeasured"]), ""]
+    merged = [item for item in entry.get("mergedHistoryFiles", []) if isinstance(item, dict)]
+    if merged:
+        lines += ["Merged history (changed lines that came in through a merged branch, such as an upstream sync, and were not gated): "
+                  + ", ".join(f"`{item.get('path')}` ({item.get('lines')})" for item in merged[:MERGED_HISTORY_LISTED])
+                  + (f" and {len(merged) - MERGED_HISTORY_LISTED + (entry.get('mergedHistoryFilesOmitted') or 0)} more files"
+                     if len(merged) > MERGED_HISTORY_LISTED or entry.get("mergedHistoryFilesOmitted") else "")
+                  + ". The full list is in changed-line-coverage.json.", ""]
     lines += [f"Base `{entry.get('base')}`, merge base `{str(entry.get('mergeBase') or 'unknown')[:8]}`.", ""]
     return "\n".join(lines)
 

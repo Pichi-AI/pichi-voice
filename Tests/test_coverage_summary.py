@@ -542,6 +542,15 @@ class PublishTests(unittest.TestCase):
         _, lines = self.publish()
         self.assertEqual(lines[1], "Changed lines: all 2 changed files were not measured (not in the coverage archive), nothing was gated.")
 
+    def test_merged_history_lines_are_named_in_the_headline_and_the_section(self):
+        self.changed({"status": "measured", "threshold": 80, "executable": 4, "covered": 4, "percent": 100.0, "passed": True, "changedFiles": 1,
+                      "files": [], "notMeasured": [], "mergedHistoryLines": 900, "mergedHistoryFilesOmitted": 0,
+                      "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 700}, {"path": "Sources/Fluid/V.swift", "lines": 200}]})
+        _, lines = self.publish()
+        self.assertIn("900 changed lines of merged history in 2 files were not gated", lines[1])
+        self.assertIn("`Sources/Fluid/U.swift` (700), `Sources/Fluid/V.swift` (200)", self.written())
+        self.assertNotIn("::error", "\n".join(lines))
+
     def test_the_changed_lines_are_published_even_when_the_whole_tree_report_failed(self):
         self.changed(self.CHANGED, coverage={"status": "failed", "reason": "no data"})
         _, lines = self.publish()

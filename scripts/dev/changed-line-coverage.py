@@ -12,15 +12,25 @@ counts when xccov marks it executable, and it is covered when its executionCount
 not in the coverage archive (for example Sources/Mobile, which the macOS tests do not compile) is listed as not
 measured and is not gated.
 
+Merged history is not gated. The commits of the change are the commits of `git rev-list --first-parent <merge
+base>..HEAD` (merge commits on that chain included, so a conflict resolution made in a merge stays gated). For every
+changed file with changed lines one `git blame --porcelain <merge base>..HEAD` runs. A changed line is gated when its
+blame commit is one of those commits or a boundary commit (the conservative reading). A changed line whose blame
+commit is reachable only through a non-first parent was merged in from another history (an upstream sync, a branch
+that was gated as its own pull request): it is not gated, and it is counted per file as merged history. A blame that
+fails or runs too long makes the measurement incomplete. A file whose changed lines are all merged history gets no
+xccov call. The offline mode has no history and gates every line of the diff.
+
 The second form is the offline mode. --diff-file holds the diff text and --archive-dir a folder of saved xccov output
 (every *.json file is an object keyed by file path whose value is the list of line objects), so tests and offline
 analysis run without Xcode or git history.
 
 The result is one JSON entry (--output, and one line on stdout): status measured, incomplete or not requested, the
 base and merge base, the threshold, the executable and covered changed lines, the percent, whether the threshold is
-met, the files that were not measured and the uncovered line ranges per file. Without --threshold the entry only
+met, the files that were not measured, the uncovered line ranges per file and the changed lines of merged history that
+were not gated (mergedHistoryLines in total, mergedHistoryFiles per file). Without --threshold the entry only
 records. With it, a percent below the threshold and every incomplete measurement (no result bundle, xccov failing or
-running too long, an unrecognized archive format) is a failure: the exit code is 1. The exit code is 0 otherwise and 2
+running too long, git blame failing, an unrecognized archive format) is a failure: the exit code is 1. The exit code is 0 otherwise and 2
 for arguments that cannot be used.
 """
 import argparse
@@ -37,11 +47,14 @@ SOURCES = "Sources/"
 # The listed uncovered ranges stay readable in a job summary: this many per file and files per entry.
 RANGES_PER_FILE = 20
 FILES_LISTED = 100
+MERGED_FILES_PRINTED = 10
 XCCOV_CALL_SECONDS = 120
-# One budget for all xccov calls of a run, below the 900 s that verify allows the whole script.
+BLAME_CALL_SECONDS = 120
+# One budget for all git blame and xccov calls of a run, below the 900 s that verify allows the whole script.
 TOTAL_SECONDS = 600
 GIT_SECONDS = 60
 FORMAT_ERROR = "unrecognized xccov archive format"
+BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)(?: \d+)?$")
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -120,10 +133,12 @@ def parse_diff(text):
     return {name: sorted(lines) for name, lines in files.items() if lines}
 
 
-def git(root, *arguments):
+def git(root, *arguments, timeout=GIT_SECONDS):
     try:
         done = subprocess.run(["git", "-c", "core.quotePath=false", *arguments], cwd=root, capture_output=True, text=True,
-                              timeout=GIT_SECONDS, check=False)
+                              timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise Incomplete(f"git {arguments[0]} ran longer than {error.timeout:.0f} s and was stopped") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise Incomplete(f"git could not run: {error}") from error
     if done.returncode != 0:
@@ -138,6 +153,53 @@ def git_changes(root, base):
     diff = git(root, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "-M",
                "--src-prefix=a/", "--dst-prefix=b/", merge_base, "HEAD")
     return merge_base, diff
+
+
+class Budget:
+    """The time all git blame and xccov calls of a run share."""
+
+    def __init__(self, clock=time.monotonic, total=TOTAL_SECONDS):
+        self.clock = clock
+        self.deadline = clock() + total
+
+    def remaining(self, what):
+        left = self.deadline - self.clock()
+        if left <= 0:
+            raise Incomplete(f"the time limit of {TOTAL_SECONDS} s for the git blame and xccov calls ran out before {what}")
+        return left
+
+
+def first_parent_commits(root, merge_base):
+    """The commits of the change itself: git rev-list --first-parent <merge base>..HEAD, merge commits included."""
+    return set(git(root, "rev-list", "--first-parent", f"{merge_base}..HEAD").split())
+
+
+def blame_owners(root, merge_base, path, lines, owned, budget):
+    """Split the changed lines of one file into (gated, merged history) with one git blame --porcelain.
+
+    A line is gated when its blame commit is on the first-parent chain or is a boundary commit; any other line came
+    in through a non-first parent. Blame that cannot place every changed line is an incomplete measurement."""
+    command = ["blame", "--porcelain"]
+    for first, last in ranges(lines):
+        command += ["-L", f"{first},{last}"]
+    out = git(root, *command, f"{merge_base}..HEAD", "--", path, timeout=min(BLAME_CALL_SECONDS, budget.remaining(f"git blame of {path}")))
+    commit_of, boundary, current = {}, set(), None
+    for text in out.splitlines():
+        if text.startswith("\t"):
+            continue
+        header = BLAME_HEADER.match(text)
+        if header:
+            current = header.group(1)
+            commit_of[int(header.group(2))] = current
+        elif text == "boundary" and current:
+            boundary.add(current)
+    gated, merged = [], []
+    for line in lines:
+        commit = commit_of.get(line)
+        if commit is None:
+            raise Incomplete(f"git blame of {path} does not place line {line}")
+        (gated if commit in owned or commit in boundary else merged).append(line)
+    return gated, merged
 
 
 def ranges(lines):
@@ -201,10 +263,10 @@ def table_from(data, root, path):
 class XccovArchive:
     """The coverage archive of a result bundle, read through xcrun xccov: one call for each file."""
 
-    def __init__(self, bundle, root, run=None, clock=time.monotonic, total=TOTAL_SECONDS):
-        self.bundle, self.root, self.clock = str(bundle), root, clock
+    def __init__(self, bundle, root, run=None, clock=time.monotonic, total=TOTAL_SECONDS, budget=None):
+        self.bundle, self.root = str(bundle), root
         self.run = run or self.subprocess_run
-        self.deadline = clock() + total
+        self.budget = budget or Budget(clock, total)
         self.names = None
         self.listed = False
 
@@ -214,9 +276,7 @@ class XccovArchive:
         return done.returncode, done.stdout, done.stderr
 
     def call(self, arguments, what):
-        remaining = self.deadline - self.clock()
-        if remaining <= 0:
-            raise Incomplete(f"the time limit of {TOTAL_SECONDS} s for the xccov calls ran out before {what}")
+        remaining = self.budget.remaining(what)
         try:
             return self.run(["xcrun", "xccov", "view", "--archive", *arguments, self.bundle], min(XCCOV_CALL_SECONDS, remaining))
         except subprocess.TimeoutExpired as error:
@@ -353,15 +413,37 @@ def listed(files):
     return rows, max(0, len(files) - FILES_LISTED)
 
 
+def split_merged_history(root, merge_base, changes, budget):
+    """(gated changes, merged-history counts): the changed lines of every file split by who owns them (see blame_owners).
+    A file with no gated line is left out of the gated changes, so it costs no xccov call."""
+    owned = first_parent_commits(root, merge_base)
+    gated, merged = {}, {}
+    for path in sorted(changes):
+        mine, others = blame_owners(root, merge_base, path, changes[path], owned, budget)
+        if mine:
+            gated[path] = mine
+        if others:
+            merged[path] = len(others)
+    return gated, merged
+
+
+def merged_rows(merged):
+    """Per-file merged-history counts for the entry, the largest first, cut at the size of the other file lists."""
+    rows = [{"path": path, "lines": count} for path, count in sorted(merged.items(), key=lambda item: (-item[1], item[0]))]
+    return rows[:FILES_LISTED], max(0, len(rows) - FILES_LISTED)
+
+
 def entry_of(base, merge_base, threshold, status, **more):
     return {"version": VERSION, "status": status, "base": base, "mergeBase": merge_base, "threshold": threshold,
             "executable": None, "covered": None, "percent": None, "passed": None if threshold is None else False,
-            "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0, **more}
+            "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0,
+            "mergedHistoryLines": 0, "mergedHistoryFiles": [], "mergedHistoryFilesOmitted": 0, **more}
 
 
 def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic):
     """The entry for a change. Never raises: whatever goes wrong becomes an incomplete entry with its reason."""
     merge_base = None
+    budget = Budget(clock)
     try:
         if diff_file:
             try:
@@ -371,12 +453,18 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
         else:
             merge_base, text = git_changes(root, base)
         changes = parse_diff(text)
+        merged = {}
+        if changes and not diff_file:
+            changes, merged = split_merged_history(root, merge_base, changes, budget)
+        history = dict(mergedHistoryLines=sum(merged.values()))
+        history["mergedHistoryFiles"], history["mergedHistoryFilesOmitted"] = merged_rows(merged)
         if not changes:
-            return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True, changedFiles=0)
+            return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True,
+                            changedFiles=0, **history)
         if archive_dir:
             archive = FolderArchive(archive_dir, root)
         elif bundle and Path(bundle).exists():
-            archive = XccovArchive(bundle, root, run=run, clock=clock)
+            archive = XccovArchive(bundle, root, run=run, clock=clock, budget=budget)
         else:
             raise Incomplete(f"the test result bundle is missing: {bundle or 'none was given'}")
         executable, covered, files, skipped = measure(changes, archive, root)
@@ -384,7 +472,7 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
         percent = round(100 * covered / executable, 1) if executable else None
         return entry_of(base, merge_base, threshold, "measured", executable=executable, covered=covered, percent=percent,
                         passed=None if threshold is None else not below(executable, covered, threshold),
-                        changedFiles=len(changes), notMeasured=skipped, files=rows, filesOmitted=omitted)
+                        changedFiles=len(changes), notMeasured=skipped, files=rows, filesOmitted=omitted, **history)
     except Incomplete as error:
         return entry_of(base, merge_base, threshold, "incomplete", reason=str(error)[:500])
     except Exception as error:  # noqa: BLE001 - a measuring bug must read as incomplete, never as passed
@@ -398,10 +486,22 @@ def gate_failed(entry):
     return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
 
 
+def merged_note(entry):
+    """What the headline says about changed lines that came in as merged history, or an empty text."""
+    lines, files = entry.get("mergedHistoryLines") or 0, len(entry.get("mergedHistoryFiles") or []) + (entry.get("mergedHistoryFilesOmitted") or 0)
+    if not lines:
+        return ""
+    return f" ({lines} changed lines of merged history in {files} files were not gated)"
+
+
 def describe(entry):
     """One line for a log: the totals or the reason."""
     if entry["status"] == "incomplete":
         return f"incomplete: {entry.get('reason', 'no reason recorded')}"
+    return describe_measured(entry) + merged_note(entry)
+
+
+def describe_measured(entry):
     skipped = len(entry.get("notMeasured") or [])
     if not entry["executable"] and skipped and skipped >= entry.get("changedFiles", 0):
         return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated"
@@ -447,6 +547,12 @@ def main(argv=None):
         if item["uncovered"]:
             more = f" and {item['uncoveredOmitted']} more ranges" if item.get("uncoveredOmitted") else ""
             print(f"  {item['path']}: uncovered lines {', '.join(span(pair) for pair in item['uncovered'])}{more}")
+    shown = entry.get("mergedHistoryFiles", [])[:MERGED_FILES_PRINTED]
+    for item in shown:
+        print(f"  merged history, not gated: {item['path']} ({item['lines']} lines)")
+    rest = len(entry.get("mergedHistoryFiles", [])) + (entry.get("mergedHistoryFilesOmitted") or 0) - len(shown)
+    if rest > 0:
+        print(f"  merged history, not gated: {rest} more files (all in the entry)")
     if entry["notMeasured"]:
         print(f"  not measured (not in the coverage archive): {', '.join(entry['notMeasured'])}")
     return 1 if gate_failed(entry) else 0
