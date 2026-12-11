@@ -166,7 +166,7 @@ def render_markdown(summary):
     rows = summary["scopes"]
     services = [row for row in rows if row["scope"].startswith(SERVICES)]
     shown = [row for row in rows if row not in services] + services[:MARKDOWN_SERVICE_ROWS]
-    lines = ["### XCTest coverage (measurement only, no threshold)", "",
+    lines = ["### XCTest coverage (whole-tree measurement, no threshold)", "",
              f"Revision `{summary['revision'][:8]}`, collected {summary['collected']}.", "",
              "| Scope | Functions executed | Function coverage | Lines covered | Line coverage |",
              "|---|---:|---:|---:|---:|"]
@@ -209,6 +209,92 @@ def append_summary(summary_path, text):
         print(f"Coverage: cannot write the job summary {summary_path}: {error}")
 
 
+def publish_coverage(coverage, folder, target_folder, summary_path):
+    """The whole-tree report of the receipt's coverage entry."""
+    status = coverage.get("status")
+    if status == "measured":
+        try:
+            shutil.copy(folder / "coverage.json", Path(target_folder) / "coverage.json")
+            report = (folder / "coverage.md").read_text()
+        except OSError as error:
+            reason = f"the receipt says measured, but its files cannot be read: {error}"[:400]
+            print(f"::warning title=Coverage report failed::{reason}")
+            append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
+            return
+        append_summary(summary_path, report + "\n")
+        print("Coverage measured; the report is in the job summary and the coverage artifact.")
+    elif status == "failed":
+        reason = coverage.get("reason", "no reason recorded")
+        print(f"::warning title=Coverage report failed::{reason}")
+        append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
+    else:
+        print(f"Coverage: {status or 'no entry'}.")
+
+
+def changed_lines_gate_failed(entry):
+    """With a threshold, a share under it and a measurement that did not finish both fail the gate (verify's rule)."""
+    if entry.get("threshold") is None:
+        return False
+    return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
+
+
+def changed_lines_headline(entry):
+    if entry.get("status") == "incomplete":
+        return f"the measurement is incomplete: {entry.get('reason', 'no reason recorded')}"
+    if not entry.get("executable"):
+        return "no changed executable lines under Sources/"
+    text = f"{entry['covered']:,} of {entry['executable']:,} changed executable lines covered ({cell(entry.get('percent'), '%')})"
+    if entry.get("threshold") is not None:
+        text += f", threshold {entry['threshold']:g}%: " + ("met" if entry.get("passed") else "not met")
+    return text
+
+
+def span(pair):
+    return str(pair[0]) if pair[0] == pair[1] else f"{pair[0]}-{pair[1]}"
+
+
+def render_changed_lines(entry):
+    """The 'Changed lines' section of the job summary."""
+    gate = entry.get("threshold")
+    failed = changed_lines_gate_failed(entry)
+    headline = changed_lines_headline(entry)
+    title = "### Changed lines" + (f" (gate: {gate:g}% of the executable changed lines)" if gate is not None else " (recorded, no threshold)")
+    lines = [title, "", ("**The gate fails.** " if failed else "") + headline[0].upper() + headline[1:] + ".", ""]
+    files = [item for item in entry.get("files", []) if isinstance(item, dict)]
+    if files:
+        lines += ["| File | Executable | Covered | Uncovered lines |", "|---|---:|---:|---|"]
+        for item in files:
+            ranges = ", ".join(span(pair) for pair in item.get("uncovered", []))
+            if item.get("uncoveredOmitted"):
+                ranges += f" and {item['uncoveredOmitted']} more ranges"
+            lines.append(f"| `{item.get('path')}` | {item.get('executable')} | {item.get('covered')} | {ranges or '-'} |")
+        if entry.get("filesOmitted"):
+            lines.append(f"\n{entry['filesOmitted']} more files are in changed-line-coverage.json.")
+        lines.append("")
+    if entry.get("notMeasured"):
+        lines += ["Not measured (not in the coverage archive, for example not compiled into the macOS tests), so not gated: "
+                  + ", ".join(f"`{name}`" for name in entry["notMeasured"]), ""]
+    lines += [f"Base `{entry.get('base')}`, merge base `{str(entry.get('mergeBase') or 'unknown')[:8]}`.", ""]
+    return "\n".join(lines)
+
+
+def publish_changed_lines(entry, folder, target_folder, summary_path):
+    """The changed-line result of the receipt. A gate failure is an ::error annotation here; the job turns red from verify."""
+    if not isinstance(entry, dict) or entry.get("status") in (None, "not requested"):
+        return
+    try:
+        if (folder / "changed-line-coverage.json").exists():
+            shutil.copy(folder / "changed-line-coverage.json", Path(target_folder) / "changed-line-coverage.json")
+    except OSError as error:
+        print(f"Coverage: cannot copy changed-line-coverage.json: {error}")
+    append_summary(summary_path, render_changed_lines(entry) + "\n")
+    if changed_lines_gate_failed(entry):
+        what = "incomplete" if entry.get("status") == "incomplete" else "below the threshold"
+        print(f"::error title=Changed-line coverage {what}::{changed_lines_headline(entry)}"[:900])
+    else:
+        print(f"Changed lines: {changed_lines_headline(entry)}.")
+
+
 def publish(verify_folder, target_folder, summary_path=None):
     """Publish the coverage result of the newest verify receipt. Never raises: a measurement does not decide the job."""
     try:
@@ -229,23 +315,8 @@ def publish(verify_folder, target_folder, summary_path=None):
         print(f"::warning title=Coverage report failed::{reason}")
         append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
         return
-    if status == "measured":
-        try:
-            shutil.copy(folder / "coverage.json", Path(target_folder) / "coverage.json")
-            report = (folder / "coverage.md").read_text()
-        except OSError as error:
-            reason = f"the receipt says measured, but its files cannot be read: {error}"[:400]
-            print(f"::warning title=Coverage report failed::{reason}")
-            append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
-            return
-        append_summary(summary_path, report + "\n")
-        print("Coverage measured; the report is in the job summary and the coverage artifact.")
-    elif status == "failed":
-        reason = coverage.get("reason", "no reason recorded")
-        print(f"::warning title=Coverage report failed::{reason}")
-        append_summary(summary_path, f"### XCTest coverage: failed\n\nNo coverage report this time (the test result of the gate is not affected): {reason}\n\n")
-    else:
-        print(f"Coverage: {status or 'no entry'}.")
+    publish_coverage(coverage, folder, target_folder, summary_path)
+    publish_changed_lines(receipt.get("changedLineCoverage"), folder, target_folder, summary_path)
 
 
 def main(argv=None):
