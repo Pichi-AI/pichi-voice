@@ -75,7 +75,7 @@ def main() -> None:
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAppRegistry.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingBrowserCallEvidence.swift",
             work / "Signals.swift", work / "Fixtures.swift", work / "Controller.swift", work / "SessionGate.swift",
-            work / "Tests.swift",
+            work / "Tests.swift", ROOT / "Tests/MeetingEndCountdownTests+PichiEndWatch.swift",
         ]
         executable = work / "tests"
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-I", str(work), *map(str, sources), "-o", str(executable)], check=True, env=env)
