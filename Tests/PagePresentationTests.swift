@@ -59,7 +59,6 @@ struct PagePresentationTests {
         environment.fluidPageToolbarVisible = false
         check(!environment.fluidPageToolbarVisible, "Mounted hidden pages must suppress toolbar contribution")
         check(EnvironmentValues().fluidPageToolbarVisible, "Toolbar visibility must not leak into another view environment")
-
         print("Page presentation: \(checks) checks passed (navigation non-effects, hidden actions, rapid Settings/Back, adaptive layout)")
     }
 }
