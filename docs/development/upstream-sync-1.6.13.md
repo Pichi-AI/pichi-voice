@@ -134,10 +134,20 @@ Every initial conflicted path is listed for traceability. Resolution and validat
 
 ## Open privacy/normalization limitation
 
-Independent review identified a P2 parity gap that remains open: PCM final normalization receives already-protected capture text, so a saved rule cannot match a trigger that privacy already masked. Retained canonical processing can apply that rule before final redaction. A second focused architecture review confirmed no existing complete raw transcript can supply that trigger: the bounded privacy tail and streaming state deliberately discard it. Retaining unprotected full text or replaying healthy ASR would change the accepted privacy/resource/Stop contracts. Neither workaround is introduced in this sync.
+Independent review identified a P2 parity gap: PCM final normalization receives already-protected capture text, so a saved rule could not match a trigger that live privacy had masked, while retained canonical processing applies the rule before final redaction. Retaining unprotected full text or replaying healthy ASR would change the accepted privacy, resource and Stop contracts, so neither is used.
 
-The source keeps protected-text normalization and the final redaction pass, discloses the limitation with the dictionary controls, and adds a caller-level synthetic PCM finalization test with privacy-on/off controls and no-additional-ASR assertions. This records the limitation; it does not establish sensitive-trigger parity or close the review finding. The draft must not be described as fully accepted or merge-ready. A future fix needs a concrete, bounded existing-boundary design that preserves protected checkpoints, native evidence and joined healthy Stop. The user has not accepted this tradeoff as a permanent product decision.
+[#182](https://github.com/Pichi-AI/pichi-voice/issues/182) narrows the gap with a rule-hit ledger (design B in the issue). The live privacy context matches the attempt's saved rules against raw text it already holds, in canonical rule order, and records only rule ids, segment ids, UTF-16 offsets in the protected text and placeholder labels: RAM only, never logged or checkpointed, at most 2,048 hits. A piece map lets a match cross a publication window while its earlier part is still inside the bounded 1,024 UTF-16 raw prefix. At Stop, `normalizedPublicationSegments` splices each verified hit's replacement over the placeholders before the unchanged normalizer and final redaction pass, so a replacement the redactor flags is masked again. Rules are frozen at attempt start and Stop reuses that snapshot. Protected checkpoints, native evidence and the no-extra-ASR assertion are unchanged. `MeetingPCMProgressivePipelineTests.testCompletedPCMFinalRulesRestoreMaskedTriggersWithoutReplay` now asserts that privacy on, privacy off and the canonical order give the same text.
 
+Residual cases, where the placeholder stays (fail closed) or the paths still differ:
+
+- A phrase hidden by the user's own data cleanup words (`[СКРЫТО]`) is never rewritten (owner decision, 2026-12-02). A sensitive phrase that overlaps an entity span and is reported under the entity label is not distinguishable here.
+- A rule added or edited during a recording applies from the next recording (owner decision).
+- A rule matching only part of a hidden phrase, for example rule `Иван` while the redactor hides `Иван Тестов`.
+- A match whose earlier part lies beyond the 1,024 UTF-16 raw prefix (a long utterance segment), a match crossing two reading turns, more than 8 placeholders in one match, hits beyond the ledger bound, overlapping hits, or a segment whose protected text changed after capture.
+- Rule chains (a rule matching another rule's replacement) and a rule whose trigger is a placeholder label: PCM normalization reads protected text, so such a rule fires on PCM only (`MeetingPrivacyRuleHitTests.testPlaceholderTriggerProbeShowsNormalizationInputOnEachPath`).
+- The final pass sees other placeholders instead of raw names, so re-masking of a replacement can differ in rare entity-context cases. The failure direction is over-masking or a visible user-authored replacement, never raw transcript text.
+
+The dictionary settings disclosure names the user-visible residual cases.
 
 ## Final source and regression results
 
