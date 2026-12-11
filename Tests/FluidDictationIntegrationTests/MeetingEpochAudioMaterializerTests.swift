@@ -91,7 +91,8 @@ final class MeetingEpochAudioMaterializerTests: XCTestCase {
 
     private func makeManifestFixture(
         directory: URL,
-        chunks: [(chunk: MeetingAudioChunk, written: WrittenChunk)]
+        chunks: [(chunk: MeetingAudioChunk, written: WrittenChunk)],
+        recordingTimePolicy: MeetingRecordingTimePolicy? = nil
     ) throws -> TrackFixture {
         let track = MeetingAudioTrack(
             id: UUID(),
@@ -125,6 +126,11 @@ final class MeetingEpochAudioMaterializerTests: XCTestCase {
             )
         )
         session.audioTracks = [track]
+        session.timebase.recordingTimePolicy = recordingTimePolicy
+        if recordingTimePolicy == .hostMonotonicV1 {
+            session.transcriptTimeDomain = .meetingRelative
+            session.transcriptPresentationOrigin = chunks.first?.chunk.presentationStart
+        }
         session.processingAttempts = [MeetingProcessingAttempt(
             id: UUID(),
             startedAt: Date(timeIntervalSinceNow: -30),
@@ -141,7 +147,7 @@ final class MeetingEpochAudioMaterializerTests: XCTestCase {
             attemptID: session.processingAttempts.last?.id ?? UUID(),
             session: session,
             sessionDirectory: directory,
-            configuration: MeetingFinalProcessingConfiguration(languageCode: "en")
+            configuration: MeetingFinalProcessingConfiguration(languageCode: "en", recordingTimePolicy: recordingTimePolicy)
         )
         let plan = MeetingBackendPlan(request: request, descriptor: MeetingParakeetNemotronBackend.descriptor)
         let manifest = try MeetingAnalysisManifestBuilder(
@@ -315,6 +321,42 @@ final class MeetingEpochAudioMaterializerTests: XCTestCase {
                       "The derivative is already unlinked while its handle remains readable; a process crash cannot leave raw PCM")
         replay = nil
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".analysis-replay-") }.isEmpty)
+    }
+
+    func testBoundedReplayReadsConsecutiveClockSpansFromOneChunk() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("replay-clock-spans-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let written = try self.writeWAV(into: directory, relativePath: "source.caf", seconds: 1,
+            sampleRate: 48_000, secondHalfAmplitude: 0.1)
+        var chunk = self.makeChunk(sequence: 0, start: 0, end: 1, written: written)
+        chunk.audioSchemaVersion = 2
+        chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1,
+            presence: .ready, relativeFilePath: written.relativePath, byteCount: written.byteCount,
+            sha256: written.sha256, sampleRate: 48_000, channelCount: 1, frameCount: 48_000)
+        let spans = (0..<64).map { index -> MeetingAudioClockSpan in
+            let firstFrame = Double(index * 750)
+            let lastFrame = firstFrame + 750
+            let start = MeetingMediaTime(value: Int64(index), timescale: 64)
+            let end = MeetingMediaTime(value: Int64(index + 1), timescale: 64)
+            return .init(frameStart: firstFrame, frameEnd: lastFrame, hostStart: start, hostEnd: end)
+        }
+        chunk.clockMapping = .init(frameCount: 48_000, spans: spans)
+        let fixture = try self.makeManifestFixture(directory: directory,
+            chunks: [(chunk, written)], recordingTimePolicy: .hostMonotonicV1)
+        let track = try XCTUnwrap(fixture.manifest.track(fixture.track.id))
+        let epoch = try XCTUnwrap(track.epochs.first, "\(track.gaps.first?.reason) \(track.gaps.first?.detail ?? "")")
+        XCTAssertEqual(epoch.spanIDs.count, 64)
+        let materializer = MeetingEpochAudioMaterializer()
+        let expected = try await materializer.materialize(epoch: epoch, track: track,
+            manifest: fixture.manifest, sessionDirectory: directory)
+        let replay = try await materializer.makeReplay(epoch: epoch, track: track,
+            manifest: fixture.manifest, sessionDirectory: directory)
+        var actual: [Float] = []
+        try await replay.source.replay { actual.append(contentsOf: $0) }
+        XCTAssertEqual(replay.spanSamples, expected.spanSamples)
+        XCTAssertEqual(actual.count, expected.samples.count)
+        XCTAssertLessThan(zip(actual, expected.samples).map { abs($0 - $1) }.max() ?? 0, 1e-6)
     }
 
     func testReplayConversionFailureRemovesOwnedDerivative() async throws {

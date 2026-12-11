@@ -74,9 +74,11 @@ nonisolated enum DocumentationTopic: String {
 nonisolated struct BrandLinks: Codable, Equatable, Sendable {
     var repository: String?
     var documentation: [String: String]?
+    var issueReport: String?
 
     func validate() throws {
         if let repository { try BrandProfile.validateHTTPS(repository) }
+        if let issueReport { try BrandProfile.validateHTTPS(issueReport) }
         for url in documentation?.values ?? [:].values { try BrandProfile.validateHTTPS(url) }
     }
 }

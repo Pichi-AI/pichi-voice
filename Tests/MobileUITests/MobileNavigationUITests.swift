@@ -650,6 +650,7 @@ final class MobileNavigationUITests: XCTestCase {
             openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings")
             XCTAssertTrue(app.buttons["meeting.start"].waitForExistence(timeout: 5), "The visible Meetings control must actually leave the Account screen")
             XCTAssertEqual(app.keyboards.count, 0, "Leaving Account must dismiss its secure input keyboard")
+            declineSystemPasswordSaveOffer()
             openNavigation("settings", title: language == "ru" ? "Настройки" : "Settings")
             if app.buttons["settings.account"].exists { app.buttons["settings.account"].tap() }
             XCTAssertTrue(app.secureTextFields["account.legacy.password"].waitForExistence(timeout: 5))
@@ -734,6 +735,8 @@ final class MobileNavigationUITests: XCTestCase {
         #else
         defer { app.terminate(); XCUIDevice.shared.orientation = .portrait }
         app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        // Without the fixture the list cannot tell a missing file from one that failed to load.
+        let savedRecordingStaged = ProcessInfo.processInfo.environment["PICHI_NAVIGATION_FIXTURE_STAGED"] == "1"
         for (language, appearance) in [("en", "light"), ("ru", "dark")] {
             app.terminate()
             app.launchArguments = Self.completedSetup + ["-PichiInterfaceLanguage", language,
@@ -771,19 +774,23 @@ final class MobileNavigationUITests: XCTestCase {
                     XCTAssertTrue(start.frame.intersection(app.tabBars.firstMatch.frame).isEmpty)
                 }
             }
-            let last = app.buttons["history.session.DDD86147-F0B9-4B13-88B5-099B1E0D8BA5"]
-            let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
-            for _ in 0..<8 where !last.isHittable || last.frame.maxY > start.frame.minY - 8 {
-                scroll.swipeUp()
+            if savedRecordingStaged {
+                let last = app.buttons["history.session.DDD86147-F0B9-4B13-88B5-099B1E0D8BA5"]
+                let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+                for _ in 0..<8 where !last.isHittable || last.frame.maxY > start.frame.minY - 8 {
+                    scroll.swipeUp()
+                }
+                XCTAssertTrue(last.isHittable, "The final synthetic recording can be reached")
+                XCTAssertLessThanOrEqual(last.frame.maxY, start.frame.minY - 8,
+                    "Scrolling can expose the complete last row above the recording action")
+                capture("tabrow-\(language)-\(appearance)-landscape")
+                last.tap()
+                XCTAssertTrue(app.buttons["transcript.more"].waitForExistence(timeout: 5))
+                XCTAssertFalse(start.exists, "The floating action must not cover a saved recording")
+                openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings", captureStep: false)
+            } else {
+                capture("tabrow-\(language)-\(appearance)-landscape")
             }
-            XCTAssertTrue(last.isHittable, "The final synthetic recording can be reached")
-            XCTAssertLessThanOrEqual(last.frame.maxY, start.frame.minY - 8,
-                "Scrolling can expose the complete last row above the recording action")
-            capture("tabrow-\(language)-\(appearance)-landscape")
-            last.tap()
-            XCTAssertTrue(app.buttons["transcript.more"].waitForExistence(timeout: 5))
-            XCTAssertFalse(start.exists, "The floating action must not cover a saved recording")
-            openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings", captureStep: false)
             openNavigation("settings", title: language == "ru" ? "Настройки" : "Settings", captureStep: false)
             XCTAssertFalse(start.exists, "Recording actions belong only on the history root")
             let recording = app.buttons["settings.recording"]
@@ -810,6 +817,10 @@ final class MobileNavigationUITests: XCTestCase {
                     "The portrait recording action has a modest gap above native navigation")
             }
             capture("tabrow-\(language)-\(appearance)-portrait")
+        }
+        if !savedRecordingStaged {
+            throw XCTSkip("Navigation and Settings passed; the saved-recording part needs NavigationMeeting.json staged "
+                + "and TEST_RUNNER_PICHI_NAVIGATION_FIXTURE_STAGED=1")
         }
         #endif
     }
@@ -1259,6 +1270,14 @@ final class MobileNavigationUITests: XCTestCase {
         }
     }
 
+    /// Participant captions (`transcript.reassign.*`) and roster names (`transcript.speaker.*`) are buttons
+    /// since ee084d92a, so a check that no participant carries a label must not look for StaticText.
+    private func participantControl(labelled labels: [String]) -> XCUIElement {
+        let format = "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@) AND label IN %@"
+        let predicate = NSPredicate(format: format, "transcript.reassign.", "transcript.speaker.", labels)
+        return app.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
     private func revealParagraphAboveNavigation(_ paragraph: XCUIElement, step: String,
                                                container: XCUIElement? = nil) throws {
         let scroll = app.scrollViews.matching(identifier: "meeting.transcript").firstMatch
@@ -1384,17 +1403,19 @@ final class MobileNavigationUITests: XCTestCase {
             meeting.tap()
             XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 5))
             capture("attribution-\(language)-opened")
-            let label = app.staticTexts[mainLabel].firstMatch
-            XCTAssertTrue(label.waitForExistence(timeout: 5), "The continuing participant uses its plain name")
+            // Each caption is the participant button of its paragraph, found by the paragraph's first segment.
+            let label = app.buttons["transcript.reassign.00000000-0000-0000-0000-202610160001"]
+            XCTAssertTrue(label.waitForExistence(timeout: 5))
+            XCTAssertEqual(label.label, mainLabel, "The continuing participant uses its plain name")
             let mixedText = app.staticTexts["Обсудим план встречи. Да, уточню. Продолжим обсуждение."].firstMatch
             XCTAssertTrue(mixedText.waitForExistence(timeout: 5))
             XCTAssertFalse(app.staticTexts["Да, уточню."].exists, "The short interruption must not remain a separate paragraph")
-            XCTAssertFalse(app.staticTexts["Several speakers"].exists)
-            XCTAssertFalse(app.staticTexts["Несколько говорящих"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Several speakers", "Несколько говорящих"]).exists)
             try revealParagraphAboveNavigation(mixedText, step: "attribution-\(language)-portrait")
             capture("attribution-\(language)-portrait-foreground")
-            let inferred = app.staticTexts[participantLabel].firstMatch
-            XCTAssertTrue(inferred.exists, "A selected participant uses its plain name while retaining inference metadata")
+            let inferred = app.buttons["transcript.reassign.00000000-0000-0000-0000-202610160008"]
+            XCTAssertTrue(inferred.waitForExistence(timeout: 5))
+            XCTAssertEqual(inferred.label, participantLabel, "A selected participant uses its plain name while retaining inference metadata")
             XCUIDevice.shared.orientation = .landscapeLeft
             waitForOrientation(portrait: false)
             try revealParagraphAboveNavigation(mixedText, step: "attribution-\(language)-landscape")
@@ -1551,7 +1572,7 @@ final class MobileNavigationUITests: XCTestCase {
             let paragraph = app.staticTexts["Обсудим и продолжим."].firstMatch
             XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
             try revealParagraphAboveNavigation(paragraph, step: "legacy-attribution-\(language)-portrait")
-            XCTAssertFalse(app.staticTexts[language == "ru" ? "Неизвестный участник" : "Unknown speaker"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker"]).exists)
             capture("legacy-attribution-\(language)-portrait-merged")
             app.buttons["transcript.edit.\(firstID)"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragments"].firstMatch.waitForExistence(timeout: 5))
@@ -1563,9 +1584,8 @@ final class MobileNavigationUITests: XCTestCase {
             app.buttons[cancelTitle].firstMatch.tap()
             capture("legacy-attribution-\(language)-editor-cancelled")
             try assertIncomingTurns(step: "legacy-attribution-\(language)-incoming-portrait")
-            XCTAssertFalse(app.staticTexts[language == "ru" ? "Неизвестный участник" : "Unknown speaker"].exists)
-            XCTAssertFalse(app.staticTexts["Несколько говорящих"].exists)
-            XCTAssertFalse(app.staticTexts["Several speakers"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker",
+                                                         "Несколько говорящих", "Several speakers"]).exists)
             capture("legacy-attribution-\(language)-incoming-prefix")
             XCUIDevice.shared.orientation = .landscapeLeft
             waitForOrientation(portrait: false)
@@ -1587,7 +1607,7 @@ final class MobileNavigationUITests: XCTestCase {
         ] {
             func openFixture() throws {
                 app.launchArguments = ["-PichiInterfaceLanguage", language, "-ThemePreference", appearance,
-                                       "-MeetingPIIRedactionEnabled", "YES"]
+                                       "-MeetingPIIRedactionEnabled", "YES"] + Self.completedSetup
                 app.launch()
                 capture("explicit-alias-\(language)-ready")
                 openNavigation("meetings", title: meetingsTitle)
@@ -1784,23 +1804,27 @@ final class MobileNavigationUITests: XCTestCase {
                 try requireFixture(meeting, timeout: 5, seen: &fixtureSeen, "Stage the synthetic legacy participant fixture")
                 meeting.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 5))
-                let firstCaption = app.staticTexts["Участник 2"].firstMatch
-                XCTAssertTrue(firstCaption.waitForExistence(timeout: 5), "Saved uncertainty metadata keeps a plain participant caption")
-                XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:
-                    "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")).firstMatch.exists)
-                XCTAssertFalse(app.staticTexts["Участник 4"].firstMatch.exists,
-                    "A generated participant supported only by punctuation is absent from the roster")
+                // Captions are buttons that open the participant editor (since ee084d92a), so each one is found
+                // by its paragraph and the absence checks cover elements of any type.
+                let marked = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")
+                let provisional = app.descendants(matching: .any).matching(marked).firstMatch
+                let generated = participantControl(labelled: ["Участник 4"])
+                let firstCaption = app.buttons["transcript.reassign.8EEC0000-2026-4000-8000-000000000003"]
+                XCTAssertTrue(firstCaption.waitForExistence(timeout: 5))
+                XCTAssertEqual(firstCaption.label, "Участник 2", "Saved uncertainty metadata keeps a plain participant caption")
+                XCTAssertFalse(provisional.exists)
+                XCTAssertFalse(generated.exists, "A generated participant supported only by punctuation is absent from the roster")
                 capture("provisional-\(language)-reopen-\(iteration)")
                 let last = app.descendants(matching: .any)["transcript.paragraph.8EEC0000-2026-4000-8000-000000000005"].firstMatch
                 try revealParagraphAboveNavigation(last, step: "provisional-\(language)-tail-\(iteration)")
-                let finalCaption = app.staticTexts["Участник 3"].firstMatch
+                let finalCaption = app.buttons["transcript.reassign.8EEC0000-2026-4000-8000-000000000005"]
                 XCTAssertTrue(finalCaption.waitForExistence(timeout: 5) && finalCaption.isHittable,
                     "The virtualized saved participant keeps its fully visible plain caption after scrolling")
-                XCTAssertFalse(app.staticTexts.matching(NSPredicate(format:
-                    "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "(provisional)", "(предварительно)")).firstMatch.exists)
+                XCTAssertEqual(finalCaption.label, "Участник 3")
+                XCTAssertFalse(provisional.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["transcript.paragraph.8EEC0000-2026-4000-8000-000000000006"].firstMatch.exists,
                     "A saved punctuation-only row does not produce a visible paragraph after reopen")
-                XCTAssertFalse(app.staticTexts["Участник 4"].firstMatch.exists)
+                XCTAssertFalse(generated.exists)
                 capture("provisional-\(language)-tail-visible-\(iteration)")
                 app.terminate()
             }
@@ -2033,10 +2057,8 @@ final class MobileNavigationUITests: XCTestCase {
             meeting.tap()
             XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 15))
             try assertSavedParagraphs(expected, identifiers: identifiers, step: "saved-reading-\(language)")
-            XCTAssertFalse(app.staticTexts["Unknown speaker"].exists)
-            XCTAssertFalse(app.staticTexts["Неизвестный участник"].exists)
-            XCTAssertFalse(app.staticTexts["Microphone"].exists)
-            XCTAssertFalse(app.staticTexts["Микрофон"].exists)
+            XCTAssertFalse(participantControl(labelled: ["Unknown speaker", "Неизвестный участник",
+                                                         "Microphone", "Микрофон"]).exists)
             capture("saved-reading-\(language)-no-unsupported-header")
         }
         #endif
@@ -2316,7 +2338,10 @@ final class MobileNavigationUITests: XCTestCase {
             return (portrait ? frame.height > frame.width : frame.width > frame.height)
                 && (self.app.buttons["meeting.start"].exists ? self.app.buttons["meeting.start"].isHittable : true)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
+        // Each evaluation takes about three accessibility snapshots, and under heavy machine
+        // load each can take 2-3 s, so 10 s covered only a few evaluations. The wait still
+        // ends as soon as the layout settles.
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 30), .completed)
     }
 
     private func assertParticipantHeadersHaveCompactLabels(file: StaticString = #filePath, line: UInt = #line) {
@@ -2342,6 +2367,18 @@ final class MobileNavigationUITests: XCTestCase {
         } else {
             throw XCTSkip(stage)
         }
+    }
+
+    /// iOS offers to save a typed password after its field leaves the screen. The offer's window covers
+    /// the navigation at once, while its sheet took up to 13 s on a busy machine. The review stores no
+    /// credentials, so it declines the offer.
+    private func declineSystemPasswordSaveOffer(timeout: TimeInterval = 20) {
+        let offer = app.sheets.matching(NSPredicate(format: "label IN %@", ["Save Password?", "Сохранить пароль?"])).firstMatch
+        guard offer.waitForExistence(timeout: timeout) else { return }
+        let notNow = offer.buttons.matching(NSPredicate(format: "label IN %@", ["Not Now", "Не сейчас"])).firstMatch
+        XCTAssertTrue(notNow.waitForExistence(timeout: 2), "The system password offer must offer Not Now")
+        notNow.tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5), "Declining must close the system password offer")
     }
 
     private func openNavigation(_ identifier: String, title: String, captureStep: Bool = true) {

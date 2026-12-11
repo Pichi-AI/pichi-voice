@@ -24,8 +24,11 @@ final class MobileSavedPlaybackUITests: XCTestCase {
             ("ru", "dark", "Записи", "Воспроизвести аудиофрагмент",
              "Приостановить воспроизведение фрагмента", "Закрыть аудиоплеер", "Позиция в аудиофрагменте")
         ] {
+            // The fixture ended on 2026-10-13. Under the default 7-day audio retention the app deletes
+            // its audio at launch and hides the player, so the test keeps saved audio forever.
             app.launchArguments = ["-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1",
-                "-PichiInterfaceLanguage", language, "-ThemePreference", appearance]
+                "-PichiInterfaceLanguage", language, "-ThemePreference", appearance,
+                "-MeetingAudioRetentionPolicy", "never"]
             app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
             app.launch()
             try openOwnedTranscript(app, recordings: recordings)

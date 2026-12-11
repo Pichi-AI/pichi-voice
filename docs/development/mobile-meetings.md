@@ -222,17 +222,15 @@ Native UI automation на этом iPadOS 17 завершилась до пер�
 
 В списке встреч область нажатия занимает всю строку. Native iPad тест обнаружил, что plain Button с растянутым label раньше реагировал только на содержимое; `contentShape(Rectangle())` после frame исправляет нажатие на пустую часть широкой строки.
 
-Для `testReselectingMeetingsClosesMeetingDetail` и `testColdGuestHistoryLoadsWithoutManualRefresh` нужно добавить публичную синтетическую встречу в store установленного приложения симулятора. Она не содержит аудио или персональных данных, production launch hooks не добавлены. Из рабочего дерева, после установки тестовой сборки:
+Для `testReselectingMeetingsClosesMeetingDetail` и `testColdGuestHistoryLoadsWithoutManualRefresh` нужно добавить публичную синтетическую встречу в store установленного приложения симулятора. Она не содержит аудио или персональных данных, production launch hooks не добавлены. Из рабочего дерева, после установки тестовой сборки на симулятор, которым владеет задача:
 
 ```sh
-task_sim_id=81F20D40-B2DE-482E-A771-CC4006792CEB
-task_container="$(xcrun simctl get_app_container "$task_sim_id" ai.pichi.voice.mobile data)"
-task_fixture_dir="$task_container/Library/Application Support/ai.pichi.voice.mobile/Meetings/DDD86147-F0B9-4B13-88B5-099B1E0D8BA5"
-mkdir -p "$task_fixture_dir"
-cp Tests/MobileUITests/Fixtures/NavigationMeeting.json "$task_fixture_dir/session.json"
+task_sim_id=<UDID симулятора задачи>
+task_container="$(xcrun simctl get_app_container "$task_sim_id" ai.pichi.voice data)"
+python3 -S scripts/dev/stage-mobile-ui-fixtures.py --container "$task_container" --set navigation
 ```
 
-Без этой fixture первый тест явно пропускается, а второй завершается ошибкой. Проверка успешной работы требует отсутствия пропуска, открытия расшифровки и возврата к списку после повторного нажатия; нажатия на уже открытый список недостаточно.
+Скрипт печатает переменную `TEST_RUNNER_PICHI_NAVIGATION_FIXTURE_STAGED=1` для запуска тестов, а `--list` показывает остальные наборы. Без этой fixture первый тест явно пропускается. Второй пропускается без этой переменной, а с ней считает запись разложенной, и её отсутствие становится ошибкой. Проверка успешной работы требует отсутствия пропуска, открытия расшифровки и возврата к списку после повторного нажатия; нажатия на уже открытый список недостаточно.
 
 На source `2b5fb5d0` прошли четыре native UI regression tests на iPad simulator и те же четыре на iPhone simulator, оба iOS 27.0: повторный выбор всех четырёх карточек Settings, повторный выбор History из расшифровки, переключение разделов из вложенных настроек, поворот с сохранением Settings detail и закрытие recording sheet. Восемь тестов, ноль ошибок и пропусков. Native screenshots сохранены в соответствующих xcresult bundles, экспортированы и проверены. До исправления hit area iPad History test воспроизводил ошибку открытия строки; после исправления весь прогон повторён. SwiftUI TabView Binding используется без замены его внутренних UIKit delegates; фактический повторный callback проверен через History state, а не только через штатный pop NavigationStack.
 

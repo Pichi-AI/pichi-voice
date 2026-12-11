@@ -4692,7 +4692,7 @@ final class ASRService: ObservableObject {
     }
 
     /// Capture stop/failure calls this only after both live engines and their shared model unload.
-    /// Final processing normally consumes the snapshot via its existing residency scope first.
+    /// The capture lease owns its pre-recording snapshot until the saved result is published.
     func finishDictationModelsAfterMeetingCapture(_ lease: ASRActivityLease) async {
         if self.meetingCaptureModelLease == lease, let task = self.meetingCaptureModelFinish {
             await task.value
@@ -4703,10 +4703,15 @@ final class ASRService: ObservableObject {
             self.meetingCaptureModelSuspension?.cancel()
             _ = await self.meetingCaptureModelSuspension?.result
             guard self.meetingCaptureModelLease == lease else { return }
-            if self.meetingCaptureResidentModel != nil, !self.isTerminating, !self.providerResetPending {
+            if let snapshot = self.meetingCaptureResidentModel, !self.isTerminating, !self.providerResetPending {
+                let speech = self.meetingResidencyParticipant()
+                let handback = MeetingModelParticipant(
+                    owner: speech.owner, snapshot: { snapshot }, suspend: speech.suspend,
+                    restore: speech.restore, finish: speech.finish
+                )
                 do {
                     try await self.meetingModelResidency.withExclusive(
-                        attemptID: UUID(), participants: [self.meetingResidencyParticipant()]
+                        attemptID: UUID(), participants: [handback]
                     ) {}
                 } catch {
                     DebugLogger.shared.warning("Dictation model remains unloaded after recording: \(error.localizedDescription)", source: "MeetingModelResidency")
@@ -4722,27 +4727,13 @@ final class ASRService: ObservableObject {
     }
 
     func meetingResidencyParticipant() -> MeetingModelParticipant {
-        let participant: MeetingModelParticipant
+        // Nested streaming/final scopes may only restore resources they actually suspended.
+        // The outer capture lease already retired dictation and restores it at handback.
         #if DEBUG
-        participant = self.meetingCaptureResidencyParticipantForTesting ?? self.makeMeetingResidencyParticipant()
+        return self.meetingCaptureResidencyParticipantForTesting ?? self.makeMeetingResidencyParticipant()
         #else
-        participant = self.makeMeetingResidencyParticipant()
+        return self.makeMeetingResidencyParticipant()
         #endif
-        return MeetingModelParticipant(
-            owner: participant.owner,
-            snapshot: { [weak self] in
-                guard let self else { throw CancellationError() }
-                if let suspended = self.meetingCaptureResidentModel { return suspended }
-                return try await participant.snapshot()
-            },
-            suspend: participant.suspend,
-            restore: { [weak self] model in
-                guard let self else { return }
-                if self.meetingCaptureResidentModel == model { self.meetingCaptureResidentModel = nil }
-                try await participant.restore(model)
-            },
-            finish: participant.finish
-        )
     }
 
     private func makeMeetingResidencyParticipant() -> MeetingModelParticipant {

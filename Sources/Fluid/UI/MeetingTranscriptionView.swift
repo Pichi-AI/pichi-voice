@@ -699,8 +699,10 @@ struct MeetingTranscriptionView: View {
             self.selectPreferredApplication(from: self.applications.map(\.identity))
             self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
         }
-        .onChange(of: self.coordinator.latestCompletedSession?.id) { _, _ in
-            self.privateState.run { _ in await self.loadMeetingHistory() }
+        .onChange(of: self.coordinator.state) { _, state in
+            if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
+                self.privateState.run { _ in await self.loadMeetingHistory() }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshMeetingPresentationOnActivation()
@@ -791,60 +793,18 @@ struct MeetingTranscriptionView: View {
         // Reopening Meet must expose its progress and cancellation despite the lock.
         if let active = self.appServices.activeMeetingSummarySession { return .result(active) }
         if let selectedHistorySession, self.canBrowseMeetingHistory {
-            switch selectedHistorySession.state {
-            case .failed:
-                let message = selectedHistorySession.failures.last?.message ?? AppLocalization.text("This meeting failed.")
-                return .failed(session: selectedHistorySession, message: message)
-            case .interrupted:
-                let message = selectedHistorySession.endedAt != nil && !selectedHistorySession.processingAttempts.isEmpty
-                    ? "Transcription was interrupted. Captured audio is ready to retry."
-                    : "Recording was interrupted. Captured audio has been preserved on this Mac."
-                return .failed(session: selectedHistorySession, message: message)
-            default:
-                return .result(selectedHistorySession)
-            }
+            return .history(selectedHistorySession)
         }
 
-        switch self.coordinator.state {
-        case .idle:
-            return .setup(isStarting: self.isStarting, recentSession: self.coordinator.latestCompletedSession)
-        case .preparing:
-            return .setup(isStarting: true, recentSession: self.coordinator.latestCompletedSession)
-        case .recording, .recordingDegraded:
-            guard let session = self.coordinator.activeSession else {
-                return .failed(session: nil, message: "The active meeting could not be loaded.")
-            }
-            if self.isStopping {
-                return .stopping(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: self.coordinator.liveTranscript)
-            }
-            return .recording(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: self.coordinator.liveTranscript)
-        case .stopping:
-            guard let session = self.coordinator.activeSession else {
-                return .failed(session: nil, message: "The meeting is stopping, but its session could not be loaded.")
-            }
-            return .stopping(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: self.coordinator.liveTranscript)
-        case let .processing(_, stage):
-            guard let session = self.coordinator.activeSession else {
-                return .failed(session: nil, message: "The meeting is processing, but its session could not be loaded.")
-            }
-            return .processing(session: session, stage: stage)
-        case .completed:
-            guard let session = self.coordinator.latestCompletedSession else {
-                return .failed(session: nil, message: "The completed transcript could not be loaded.")
-            }
-            return .result(session)
-        case .interrupted:
-            let session = self.coordinator.activeSession
-            let message = session?.endedAt != nil && session?.processingAttempts.isEmpty == false
-                ? "Transcription was interrupted. Captured audio is ready to retry."
-                : "Recording was interrupted. Captured audio has been preserved on this Mac."
-            return .failed(
-                session: session,
-                message: message
-            )
-        case let .failed(_, failure):
-            return .failed(session: self.coordinator.activeSession, message: failure.message)
-        }
+        return MeetingTranscriptionCanvasState.coordinatorCanvas(
+            state: self.coordinator.state,
+            activeSession: self.coordinator.activeSession,
+            latestCompletedSession: self.coordinator.latestCompletedSession,
+            trackHealth: self.coordinator.trackHealth,
+            liveTranscript: self.coordinator.liveTranscript,
+            isStarting: self.isStarting,
+            isStopping: self.isStopping
+        )
     }
 
     static func summarySessionSelection(active: MeetingSession?, selectedID: MeetingSessionID?,
@@ -1566,7 +1526,7 @@ struct MeetingTranscriptionView: View {
     @MainActor
     private func loadMeetingHistory() async {
         guard let stamp = self.privateState.capture() else { return }
-        await self.historySnapshot.refresh()
+        await self.historySnapshot.refresh(afterRestoring: self.coordinator)
         guard self.privateState.accepts(stamp), self.historySnapshot.errorMessage == nil else { return }
         if let selectedHistorySessionID = self.privateState.selectedHistorySessionID,
            !self.historySnapshot.sessions.contains(where: { $0.id == selectedHistorySessionID }),
@@ -1857,6 +1817,86 @@ enum MeetingTranscriptionCanvasState {
     case processing(session: MeetingSession, stage: MeetingProcessingStage)
     case result(MeetingSession)
     case failed(session: MeetingSession?, message: String)
+
+    /// Terminal coordinator states change what history may show, so the list reloads on them.
+    static func reloadsHistory(on state: MeetingCoordinatorState) -> Bool {
+        switch state {
+        case .completed, .failed, .interrupted: return true
+        default: return false
+        }
+    }
+
+    static func coordinatorCanvas(
+        state: MeetingCoordinatorState,
+        activeSession: MeetingSession?,
+        latestCompletedSession: MeetingSession?,
+        trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth],
+        liveTranscript: MeetingLiveTranscriptSnapshot,
+        isStarting: Bool,
+        isStopping: Bool
+    ) -> Self {
+        switch state {
+        case .idle:
+            return .setup(isStarting: isStarting, recentSession: latestCompletedSession)
+        case .preparing:
+            return .setup(isStarting: true, recentSession: latestCompletedSession)
+        case .recording, .recordingDegraded:
+            guard let session = activeSession else {
+                return .failed(session: nil, message: "The active meeting could not be loaded.")
+            }
+            if isStopping {
+                return .stopping(session: session, trackHealth: trackHealth, liveTranscript: liveTranscript)
+            }
+            return .recording(session: session, trackHealth: trackHealth, liveTranscript: liveTranscript)
+        case .stopping:
+            guard let session = activeSession else {
+                return .failed(session: nil, message: "The meeting is stopping, but its session could not be loaded.")
+            }
+            return .stopping(session: session, trackHealth: trackHealth, liveTranscript: liveTranscript)
+        case let .processing(_, stage):
+            guard let session = activeSession else {
+                return .failed(session: nil, message: "The meeting is processing, but its session could not be loaded.")
+            }
+            return .processing(session: session, stage: stage)
+        case .completed:
+            guard let session = latestCompletedSession else {
+                return .failed(session: nil, message: "The completed transcript could not be loaded.")
+            }
+            return .result(session)
+        case .interrupted:
+            return .interrupted(activeSession)
+        case let .failed(_, failure):
+            return .failed(session: activeSession, message: failure.message)
+        }
+    }
+
+    static func history(_ session: MeetingSession) -> Self {
+        switch session.state {
+        case .failed:
+            return .failed(session: session, message: session.failures.last?.message ?? "This meeting failed.")
+        case .interrupted:
+            return .interrupted(session)
+        default:
+            return .result(session)
+        }
+    }
+
+    static func interrupted(_ session: MeetingSession?) -> Self {
+        .failed(session: session, message: Self.interruptedMessage(for: session))
+    }
+
+    /// Wording follows the same processing-attempt predicate as the canvas title, so a recording
+    /// interruption never reads as a transcription one.
+    static func interruptedMessage(for session: MeetingSession?) -> String {
+        guard let session else { return "Transcription was interrupted." }
+        let transcription = session.endedAt != nil && !session.processingAttempts.isEmpty
+        if session.hasRetryableAudio {
+            return transcription
+                ? "Transcription was interrupted. Captured audio is ready to retry."
+                : "Recording was interrupted. Captured audio has been preserved on this Mac."
+        }
+        return transcription ? "Transcription was interrupted." : "Recording was interrupted."
+    }
 }
 
 struct MeetingTranscriptionCanvas: View {

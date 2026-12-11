@@ -764,7 +764,7 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
         }
     }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                 modules: MeetingCommunicationModuleSnapshot,
+                 allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let (mic, phase, window, alsoPreview, handler) = self.lock.withLock {
             self.requestedBounds.append(boundWindowID)
@@ -960,6 +960,17 @@ final class MeetingRecordedCommunicationSurfaceTests: XCTestCase {
             XCTAssertEqual(value?.callState, .inCall)
             XCTAssertEqual(value?.microphoneState, expected)
         }
+    }
+
+    func testMeetMicrophoneRequiresOneControlInARealCallDocument() {
+        let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Leave call"])
+        let turnOff = CommunicationControlSnapshot(role: "AXButton", labels: ["Turn off microphone"])
+        let turnOn = CommunicationControlSnapshot(role: "AXButton", labels: ["Turn on microphone"])
+        let call = "https://meet.google.com/abc-defg-hij"
+        for controls in [[leave, turnOff, turnOff], [leave, leave, turnOff], [leave, turnOff, turnOn], [turnOff]] {
+            XCTAssertEqual(self.evidence(url: call, controls: controls)?.microphoneState, .indeterminate)
+        }
+        XCTAssertEqual(self.evidence(url: "https://meet.google.com/home", controls: [leave, turnOff])?.microphoneState, .indeterminate)
     }
 
     func testObservedTeamsConsumerRequiresTheSelfToolbarAndButtonIdentity() {

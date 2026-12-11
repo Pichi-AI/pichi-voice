@@ -45,8 +45,13 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         if self.refreshTask != nil { self.refreshRequested = true }
     }
 
-    func refresh() async {
+    func refresh(afterRestoring coordinator: MeetingSessionCoordinator? = nil) async {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        if let coordinator {
+            // Recovery may replace an old processing state with a persisted failure or result.
+            await coordinator.ensureRestored()
+            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { return }
+        }
         self.refreshRequested = true
         if let refreshTask {
             await refreshTask.value

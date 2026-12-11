@@ -105,14 +105,19 @@ nonisolated enum MeetingCodecPriming: Codable, Equatable {
 }
 
 /// Validated persisted frame mapping consumed by the existing manifest and playback paths.
-nonisolated enum MeetingHostClockMapping {
+nonisolated struct MeetingHostClockMapping {
     enum Failure: Error { case invalid }
     struct Piece {
         let source: MeetingAnalysisInterval
         let rate: Double
     }
 
-    static func validated(chunk: MeetingAudioChunk, decoded: MeetingChunkDecodedFacts? = nil) throws -> MeetingAudioClockMapping {
+    let mapping: MeetingAudioClockMapping
+    private let sampleRate: Double
+    private let channelCount: Int?
+    private let hasDisjointHostSpans: Bool
+
+    init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
               asset.role == .captureAnalysis, asset.presence == .ready,
               asset.encoding == .linearPCMFloat32CAFV1, asset.validationIssues().isEmpty,
@@ -123,12 +128,24 @@ nonisolated enum MeetingHostClockMapping {
         guard let first = validated.spans.first, let last = validated.spans.last,
               abs(first.hostStart.seconds - chunk.presentationStart.seconds) <= tolerance,
               abs(last.hostEnd.seconds - chunk.presentationEnd.seconds) <= tolerance else { throw Failure.invalid }
-        if let decoded {
-            guard decoded.frameCount == mapping.frameCount, decoded.sampleRate == sampleRate,
-                  decoded.channelCount == asset.channelCount,
-                  (decoded.primingSeconds ?? 0) == 0 else { throw Failure.invalid }
+        self.mapping = validated
+        self.sampleRate = sampleRate
+        self.channelCount = asset.channelCount
+        self.hasDisjointHostSpans = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
+            $0.hostEnd.seconds <= $1.hostStart.seconds
         }
-        return validated
+    }
+
+    func validateDecoded(_ decoded: MeetingChunkDecodedFacts) throws {
+        guard decoded.frameCount == self.mapping.frameCount, decoded.sampleRate == self.sampleRate,
+              decoded.channelCount == self.channelCount,
+              (decoded.primingSeconds ?? 0) == 0 else { throw Failure.invalid }
+    }
+
+    static func validated(chunk: MeetingAudioChunk, decoded: MeetingChunkDecodedFacts? = nil) throws -> MeetingAudioClockMapping {
+        let clock = try Self(chunk: chunk)
+        if let decoded { try clock.validateDecoded(decoded) }
+        return clock.mapping
     }
 
     static func validatePlaybackSpan(_ span: MeetingAnalysisSpan, chunk: MeetingAudioChunk, origin: Double) throws {
@@ -148,19 +165,42 @@ nonisolated enum MeetingHostClockMapping {
 
     static func piece(in interval: MeetingAnalysisInterval, chunk: MeetingAudioChunk,
                       origin: Double, decoded: MeetingChunkDecodedFacts? = nil) throws -> Piece? {
-        let mapping = try validated(chunk: chunk, decoded: decoded)
-        let rate = decoded?.sampleRate ?? chunk.captureAnalysisAsset?.sampleRate ?? 0
-        let start = interval.start + origin, end = interval.end + origin
+        let clock = try Self(chunk: chunk)
+        if let decoded { try clock.validateDecoded(decoded) }
+        return clock.piece(in: interval, origin: origin)
+    }
+
+    func piece(in interval: MeetingAnalysisInterval, origin: Double) -> Piece? {
+        let rate = self.sampleRate
+        let start = interval.start + origin
+        let end = interval.end + origin
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard let span = mapping.spans.first(where: {
-            start >= $0.hostStart.seconds - tolerance && end <= $0.hostEnd.seconds + tolerance
-                && start < $0.hostEnd.seconds - tolerance
-        }) else { return nil }
+        guard let span = self.span(containingStart: start, end: end, tolerance: tolerance) else { return nil }
         let duration = span.hostEnd.seconds - span.hostStart.seconds
         let frameDuration = span.frameEnd - span.frameStart
         let first = span.frameStart + max(0, start - span.hostStart.seconds) / duration * frameDuration
         let last = min(span.frameEnd, span.frameStart + (end - span.hostStart.seconds) / duration * frameDuration)
         return Piece(source: .init(start: first / rate, end: last / rate), rate: duration / (frameDuration / rate))
+    }
+
+    private func span(containingStart start: Double, end: Double, tolerance: Double) -> MeetingAudioClockSpan? {
+        let spans = self.mapping.spans
+        let containsInterval: (MeetingAudioClockSpan) -> Bool = { span in
+            start >= span.hostStart.seconds - tolerance && end <= span.hostEnd.seconds + tolerance
+                && start < span.hostEnd.seconds - tolerance
+        }
+        // Legacy anchors can overlap by one nanosecond due to clock rounding.
+        guard self.hasDisjointHostSpans else { return spans.first(where: containsInterval) }
+
+        var lower = spans.startIndex
+        var upper = spans.endIndex
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if start < spans[middle].hostEnd.seconds - tolerance { upper = middle }
+            else { lower = middle + 1 }
+        }
+        guard lower < spans.endIndex, containsInterval(spans[lower]) else { return nil }
+        return spans[lower]
     }
 }
 
@@ -1256,6 +1296,8 @@ nonisolated struct MeetingAnalysisPlanProjection {
     let recordingTimePolicy: MeetingRecordingTimePolicy?
     let tracksByID: [MeetingAudioTrackID: MeetingAudioTrack]
     let chunksByKey: [MeetingAnalysisChunkKey: MeetingAudioChunk]
+    let chunkIdentitiesByKey: [MeetingAnalysisChunkKey: MeetingAnalysisChunkIdentity]
+    let hostClocksByKey: [MeetingAnalysisChunkKey: Result<MeetingHostClockMapping, Error>]
     /// Planned chunks per track, in recorded sequence order.
     let plannedChunksByTrack: [MeetingAudioTrackID: [MeetingAudioChunk]]
     let eraIdentitiesByTrack: [MeetingAudioTrackID: [MeetingCaptureEraIdentity]]
@@ -1269,6 +1311,8 @@ nonisolated struct MeetingAnalysisPlanProjection {
 
         var tracksByID: [MeetingAudioTrackID: MeetingAudioTrack] = [:]
         var chunksByKey: [MeetingAnalysisChunkKey: MeetingAudioChunk] = [:]
+        var chunkIdentitiesByKey: [MeetingAnalysisChunkKey: MeetingAnalysisChunkIdentity] = [:]
+        var hostClocksByKey: [MeetingAnalysisChunkKey: Result<MeetingHostClockMapping, Error>] = [:]
         var plannedChunksByTrack: [MeetingAudioTrackID: [MeetingAudioChunk]] = [:]
         var eraIdentitiesByTrack: [MeetingAudioTrackID: [MeetingCaptureEraIdentity]] = [:]
         var eraStartsByTrack: [MeetingAudioTrackID: [Double]] = [:]
@@ -1281,7 +1325,12 @@ nonisolated struct MeetingAnalysisPlanProjection {
                 .sorted { $0.sequence < $1.sequence }
             plannedChunksByTrack[track.id] = planned
             for chunk in planned {
-                chunksByKey[MeetingAnalysisChunkKey(trackID: track.id, chunkID: chunk.id)] = chunk
+                let identity = MeetingAnalysisChunkIdentity(trackID: track.id, chunk: chunk)
+                chunksByKey[identity.key] = chunk
+                chunkIdentitiesByKey[identity.key] = identity
+                if self.recordingTimePolicy == .hostMonotonicV1 {
+                    hostClocksByKey[identity.key] = Result { try MeetingHostClockMapping(chunk: chunk) }
+                }
             }
             eraIdentitiesByTrack[track.id] = MeetingAnalysisCaptureEras.identities(for: track, origin: origin)
             eraStartsByTrack[track.id] = MeetingAnalysisCaptureEras.normalizedStarts(for: track, origin: origin)
@@ -1289,9 +1338,17 @@ nonisolated struct MeetingAnalysisPlanProjection {
 
         self.tracksByID = tracksByID
         self.chunksByKey = chunksByKey
+        self.chunkIdentitiesByKey = chunkIdentitiesByKey
+        self.hostClocksByKey = hostClocksByKey
         self.plannedChunksByTrack = plannedChunksByTrack
         self.eraIdentitiesByTrack = eraIdentitiesByTrack
         self.eraStartsByTrack = eraStartsByTrack
+    }
+
+    func hostClock(for key: MeetingAnalysisChunkKey) throws -> MeetingHostClockMapping? {
+        guard self.recordingTimePolicy == .hostMonotonicV1 else { return nil }
+        guard let clock = self.hostClocksByKey[key] else { throw MeetingHostClockMapping.Failure.invalid }
+        return try clock.get()
     }
 
     /// Origin-relative recorded presentation interval of a planned chunk. `nil` when the recorded
@@ -1517,9 +1574,14 @@ nonisolated extension MeetingAnalysisManifest {
             throw MeetingAnalysisManifestError.inadmissibleSpan(spanID: span.id)
         }
 
-        try self.validateSourceMapping(span, chunkInterval: recordedChunkInterval, projection: projection)
-        try self.validateTransform(span, era: era, track: track, projection: projection)
-        try self.validateTiming(span, chunkInterval: recordedChunkInterval, era: era, projection: projection)
+        let hostPiece: MeetingHostClockMapping.Piece?
+        if let clock = try projection.hostClock(for: span.chunk.key) {
+            try clock.validateDecoded(span.observed.decoded)
+            hostPiece = clock.piece(in: span.recordedInterval, origin: projection.origin)
+        } else { hostPiece = nil }
+        try self.validateSourceMapping(span, chunkInterval: recordedChunkInterval, projection: projection, hostPiece: hostPiece)
+        try self.validateTransform(span, era: era, track: track, projection: projection, hostPiece: hostPiece)
+        try self.validateTiming(span, chunkInterval: recordedChunkInterval, era: era, projection: projection, hostPiece: hostPiece)
 
         let expectedDiscontinuity = MeetingSpanDiscontinuityFacts.make(
             chunk: chunk,
@@ -1549,14 +1611,13 @@ nonisolated extension MeetingAnalysisManifest {
     private func validateSourceMapping(
         _ span: MeetingAnalysisSpan,
         chunkInterval: MeetingAnalysisInterval,
-        projection: MeetingAnalysisPlanProjection
+        projection: MeetingAnalysisPlanProjection,
+        hostPiece: MeetingHostClockMapping.Piece?
     ) throws {
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
         let decoded = span.observed.decoded
         if projection.recordingTimePolicy == .hostMonotonicV1 {
-            guard let chunk = projection.chunksByKey[span.chunk.key],
-                  let piece = try MeetingHostClockMapping.piece(in: span.recordedInterval, chunk: chunk,
-                    origin: projection.origin, decoded: decoded),
+            guard let piece = hostPiece,
                   abs(span.sourceLocalInterval.start - piece.source.start) <= tolerance,
                   abs(span.sourceLocalInterval.end - piece.source.end) <= tolerance,
                   abs(span.analysisInterval.duration - piece.source.duration) <= tolerance else {
@@ -1594,7 +1655,8 @@ nonisolated extension MeetingAnalysisManifest {
         _ span: MeetingAnalysisSpan,
         era: MeetingCaptureEraIdentity,
         track: MeetingAnalysisTrackManifest,
-        projection: MeetingAnalysisPlanProjection
+        projection: MeetingAnalysisPlanProjection,
+        hostPiece: MeetingHostClockMapping.Piece?
     ) throws {
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
         let transform = span.presentationMapping
@@ -1654,9 +1716,7 @@ nonisolated extension MeetingAnalysisManifest {
         }
 
         if projection.recordingTimePolicy == .hostMonotonicV1 {
-            guard let chunk = projection.chunksByKey[span.chunk.key],
-                  let piece = try MeetingHostClockMapping.piece(in: span.recordedInterval, chunk: chunk,
-                    origin: projection.origin, decoded: decoded),
+            guard let piece = hostPiece,
                   abs(transform.rateRatio - piece.rate) <= tolerance,
                   abs(span.presentationInterval.start - span.recordedInterval.start) <= affineTolerance,
                   abs(span.presentationInterval.end - span.recordedInterval.end) <= affineTolerance else {
@@ -1682,7 +1742,8 @@ nonisolated extension MeetingAnalysisManifest {
         _ span: MeetingAnalysisSpan,
         chunkInterval: MeetingAnalysisInterval,
         era: MeetingCaptureEraIdentity,
-        projection: MeetingAnalysisPlanProjection
+        projection: MeetingAnalysisPlanProjection,
+        hostPiece: MeetingHostClockMapping.Piece?
     ) throws {
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
         guard span.timing.residualBoundSeconds == self.residualBoundSeconds else {
@@ -1690,9 +1751,7 @@ nonisolated extension MeetingAnalysisManifest {
         }
 
         if projection.recordingTimePolicy == .hostMonotonicV1 {
-            guard let chunk = projection.chunksByKey[span.chunk.key],
-                  let piece = try MeetingHostClockMapping.piece(in: span.recordedInterval, chunk: chunk,
-                    origin: projection.origin, decoded: span.observed.decoded),
+            guard let piece = hostPiece,
                   span.timing.deDrift == .notApplicable,
                   abs(span.presentationMapping.rateRatio - piece.rate) <= tolerance,
                   let residual = span.timing.fitResidualSeconds, residual.isFinite, abs(residual) <= tolerance,
@@ -1751,16 +1810,15 @@ nonisolated extension MeetingAnalysisManifest {
         guard gap.id == expectedID else {
             throw MeetingAnalysisManifestError.unstableGapID(expected: expectedID, actual: gap.id)
         }
-        let (chunk, recordedChunkInterval) = try self.plannedChunk(for: gap.chunk, projection: projection)
-        if projection.recordingTimePolicy == .hostMonotonicV1 {
-            _ = try MeetingHostClockMapping.validated(chunk: chunk)
+        let (_, recordedChunkInterval) = try self.plannedChunk(for: gap.chunk, projection: projection)
+        if let clock = try projection.hostClock(for: gap.chunk.key) {
             if gap.reason == .sourceClockGap {
                 guard let interval = gap.recordedInterval,
-                      chunk.clockMapping?.spans.contains(where: {
+                      !clock.mapping.spans.contains(where: {
                           min(interval.end + projection.origin, $0.hostEnd.seconds)
                               - max(interval.start + projection.origin, $0.hostStart.seconds)
                               > MeetingAnalysisManifestSchema.mappingToleranceSeconds
-                      }) == false else {
+                      }) else {
                     throw MeetingAnalysisManifestError.gapReasonInconsistent(gapID: gap.id)
                 }
             }
@@ -1824,7 +1882,7 @@ nonisolated extension MeetingAnalysisManifest {
         guard let chunk = projection.chunksByKey[identity.key] else {
             throw MeetingAnalysisManifestError.chunkOutOfScope(identity.key)
         }
-        guard identity == MeetingAnalysisChunkIdentity(trackID: identity.trackID, chunk: chunk) else {
+        guard identity == projection.chunkIdentitiesByKey[identity.key] else {
             throw MeetingAnalysisManifestError.chunkIdentityDisagreesWithPlan(identity.key)
         }
         return (chunk, projection.recordedInterval(of: chunk))

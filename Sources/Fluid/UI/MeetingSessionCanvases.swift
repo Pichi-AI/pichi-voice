@@ -314,6 +314,9 @@ struct MeetingProcessingCanvas: View {
                 }
             }
             .padding(.vertical, self.theme.metrics.spacing.sm)
+            if let savedTranscript = MeetingRecoveryTranscript(session: self.session) {
+                savedTranscript
+            }
         }
     }
 
@@ -461,6 +464,23 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
     func rows(matching source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> [Row] {
         guard self.source == source else { return [] }
         return includeEchoes ? self.rowsIncludingEchoes : self.readingRows
+    }
+}
+
+private extension View {
+    func loadMeetingTranscript(_ session: MeetingSession,
+                               source: MeetingTranscriptExporter.ReadingInput,
+                               into projection: Binding<MeetingResultTranscriptProjection?>) -> some View {
+        self.task(id: source) {
+            projection.wrappedValue = nil
+            do {
+                let rows = try await MeetingResultTranscriptProjection.make(for: session)
+                try Task.checkCancellation()
+                projection.wrappedValue = rows
+            } catch {
+                // A cancelled reader must not clear the replacement session's projection.
+            }
+        }
     }
 }
 
@@ -631,8 +651,12 @@ struct MeetingResultCanvas: View {
                             .foregroundStyle(self.theme.palette.warning)
                     }
                     if !isReadingCurrent {
-                        ProgressView(AppLocalization.text("Preparing your transcript"))
-                            .padding(.vertical, self.theme.metrics.spacing.sm)
+                        if let saved = MeetingStoredTranscriptRows(session: self.session) {
+                            saved
+                        } else {
+                            ProgressView(AppLocalization.text("Preparing your transcript"))
+                                .padding(.vertical, self.theme.metrics.spacing.sm)
+                        }
                     } else if rows.isEmpty {
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                             Text("No transcript text")
@@ -700,19 +724,7 @@ struct MeetingResultCanvas: View {
         .onChange(of: self.documentSection) { _, _ in self.playback.stop() }
         .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
         .onChange(of: readingInput) { _, _ in self.playback.stop() }
-        .task(id: readingInput) {
-            self.readingProjection = nil
-            do {
-                let projection = try await MeetingResultTranscriptProjection.make(for: self.session)
-                try Task.checkCancellation()
-                self.readingProjection = projection
-            } catch is CancellationError {
-                // The shared reader joins its cancelled worker. A retired result never renders
-                // because both publication and the cached source stamp are checked.
-            } catch {
-                self.readingProjection = nil
-            }
-        }
+        .loadMeetingTranscript(self.session, source: readingInput, into: self.$readingProjection)
         .task(id: self.copyRevision) {
             guard self.copied else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -1126,6 +1138,10 @@ struct MeetingFailureCanvas: View {
 
     @Environment(\.theme) private var theme
 
+    var savedTranscript: MeetingRecoveryTranscript? {
+        self.session.flatMap(MeetingRecoveryTranscript.init(session:))
+    }
+
     private var hasRecoverableAudio: Bool {
         self.session?.hasRetryableAudio == true
     }
@@ -1207,6 +1223,9 @@ struct MeetingFailureCanvas: View {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.recoveryActions }
                 }
             }
+            if let savedTranscript {
+                savedTranscript
+            }
         }
     }
 
@@ -1241,6 +1260,79 @@ struct MeetingFailureCanvas: View {
             .meetingGlassAction(prominent: !self.hasRecoverableAudio)
             .disabled(self.isRetrying)
         }
+    }
+}
+
+/// The saved words are readable even while the asynchronous speaker grouping is loading.
+/// Use the current session on every render so a previous profile's rows cannot survive.
+struct MeetingStoredTranscriptRows: View {
+    let segments: [MeetingTranscriptSegment]
+    @Environment(\.theme) private var theme
+
+    init?(session: MeetingSession) {
+        guard !session.isLocalContentConcealed else { return nil }
+        let readable = session.transcriptSegments.filter { !$0.isEcho && $0.hasReadableContent }
+        guard !readable.isEmpty else { return nil }
+        self.segments = readable.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            ForEach(self.segments) { segment in
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
+                        .font(self.theme.typography.codeCaption)
+                    MeetingParagraphText(paragraph: .init(segments: [segment]))
+                }
+            }
+        }
+    }
+}
+
+/// Recovery actions remain on the failure screen while the reader shows only
+/// the same persisted, non-echo paragraphs available in transcript export.
+struct MeetingRecoveryTranscript: View {
+    let session: MeetingSession
+    @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
+    @State private var projection: MeetingResultTranscriptProjection?
+
+    init?(session: MeetingSession) {
+        guard !session.isLocalContentConcealed,
+              session.transcriptSegments.contains(where: { !$0.isEcho && $0.hasReadableContent }) else { return nil }
+        self.session = session
+    }
+
+    var body: some View {
+        let source = MeetingTranscriptExporter.ReadingInput(self.session)
+        let rows = self.projection?.rows(matching: source, includeEchoes: false) ?? []
+        let language = PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language
+        LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            Text("Saved transcript (may be incomplete)")
+                .font(self.theme.typography.bodyStrong)
+                .accessibilityAddTraits(.isHeader)
+            if self.projection?.source != source, let saved = MeetingStoredTranscriptRows(session: self.session) {
+                saved
+            }
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    HStack {
+                        Text(MeetingTranscriptExporter.timestampText(row.paragraph.firstSegment.start.seconds))
+                            .font(self.theme.typography.codeCaption)
+                        if row.paragraph.showsSpeakerLabel,
+                           let label = MeetingTranscriptExporter.captionLabel(for: row.presentation, language: language) {
+                            Text(label).font(self.theme.typography.captionStrong)
+                        }
+                    }
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    MeetingParagraphText(paragraph: row.paragraph)
+                }
+            }
+        }
+        .foregroundStyle(self.theme.palette.primaryText)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meeting-recovery-transcript")
+        .loadMeetingTranscript(self.session, source: source, into: self.$projection)
     }
 }
 
@@ -1402,6 +1494,20 @@ private struct MeetingSpeakerChip: View {
     }
 }
 
+private struct MeetingParagraphText: View {
+    let paragraph: MeetingTranscriptExporter.DisplayParagraph
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(verbatim: self.paragraph.text)
+            .font(self.theme.typography.body)
+            .foregroundStyle(self.theme.palette.primaryText)
+            .lineSpacing(5)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct MeetingTranscriptSegmentRow: View {
     let paragraph: MeetingTranscriptExporter.DisplayParagraph
     let speakerName: String
@@ -1481,12 +1587,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     )
                     .id(editing.id)
                 } else {
-                    Text(self.paragraph.text)
-                        .font(self.theme.typography.body)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MeetingParagraphText(paragraph: self.paragraph)
                         .contentShape(Rectangle())
                         .simultaneousGesture(TapGesture(count: 2).onEnded { self.beginEditing() })
                         .accessibilityAction(named: Text("Edit text")) { self.beginEditing() }

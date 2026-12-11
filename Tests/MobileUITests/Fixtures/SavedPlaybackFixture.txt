@@ -27,7 +27,9 @@ Set PICHI_SAVED_PLAYBACK_FIXTURE_STAGED=1 in the UI runner environment and selec
     PichiVoiceMobileUITests/MobileSavedPlaybackUITests/
       testSavedPlaybackPauseResumeEndReplayAndReopen
 The test uses the ordinary app with simulator-only saved-history startup support.
-It changes only task-owned simulator language/theme preferences. Run on iPhone
+It changes only task-owned simulator language/theme preferences and keeps saved
+audio forever for the run: the session ended on 13 October 2026, so the default
+7-day audio retention would delete the WAV at launch. Run on iPhone
 and iPad with distinct owned containers. Preserve screenshots and the final
 session files before disposing of the owned simulators. Missing staged data is
 a failed admission once the explicit opt-in is supplied, not a passing skip.

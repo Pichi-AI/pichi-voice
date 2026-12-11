@@ -234,7 +234,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             self.inputFingerprint = SHA256.hash(data: try encoder.encode(stable)).map { String(format: "%02x", $0) }.joined()
             self.ownerVoiceIdentity = ownerVoiceIdentity
             self.runtimeFingerprint = runtimeFingerprint
-            if let saved = try self.store.read(session: request.session) {
+            if let saved = try self.store.read(session: request.session,
+                                               availableDictionary: request.configuration.customDictionaryEntries) {
                 guard saved.pin == self.pin, saved.ownerVoiceIdentity == ownerVoiceIdentity,
                       saved.runtimeFingerprint == runtimeFingerprint else {
                     throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
@@ -462,25 +463,16 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                     for piece in pieces {
                         let pieceStart = Double(piece.offset) / piece.materialized.sampleRate
                         let pieceEnd = pieceStart + Double(piece.materialized.source.totalSampleCount) / piece.materialized.sampleRate
+                        let timeline = MaterializedTimeline(sampleRate: piece.materialized.sampleRate,
+                            sampleCount: piece.materialized.source.totalSampleCount,
+                            spanSamples: piece.materialized.spanSamples, spans: piece.work.spans)
                         for segment in segments {
+                            try Task.checkCancellation()
                             let localStart = max(segment.start, pieceStart) - pieceStart
                             let localEnd = min(segment.end, pieceEnd) - pieceStart
                             guard localEnd > localStart,
-                                  let start = Self.analysisTime(
-                                      forMaterializedSeconds: localStart,
-                                      boundary: .start,
-                                      sampleRate: piece.materialized.sampleRate,
-                                      sampleCount: piece.materialized.source.totalSampleCount,
-                                      spanSamples: piece.materialized.spanSamples,
-                                      spans: piece.work.spans
-                                  ), let end = Self.analysisTime(
-                                      forMaterializedSeconds: localEnd,
-                                      boundary: .end,
-                                      sampleRate: piece.materialized.sampleRate,
-                                      sampleCount: piece.materialized.source.totalSampleCount,
-                                      spanSamples: piece.materialized.spanSamples,
-                                      spans: piece.work.spans
-                                  )
+                                  let start = timeline.analysisTime(localStart, boundary: .start),
+                                  let end = timeline.analysisTime(localEnd, boundary: .end)
                             else { continue }
                             guard end > start else { continue }
                             result.activity.append(MeetingBackendSpeakerActivity(
@@ -873,19 +865,16 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         work: EpochWork,
         attemptID: UUID,
         fallbackRange: Range<Int>? = nil,
-        idSuffix: String = ""
+        idSuffix: String = "",
+        timeline inheritedTimeline: MaterializedTimeline? = nil
     ) -> [MeetingFinalTextUnit] {
+        let timeline = inheritedTimeline ?? MaterializedTimeline(sampleRate: output.sampleRate,
+            sampleCount: output.sampleCount, spanSamples: output.spanSamples, spans: work.spans)
         let epochStart = fallbackRange.flatMap {
-            Self.analysisTime(forMaterializedSeconds: Double($0.lowerBound) / output.sampleRate, boundary: .start,
-                sampleRate: output.sampleRate, sampleCount: output.sampleCount, spanSamples: output.spanSamples, spans: work.spans)
+            timeline.analysisTime(Double($0.lowerBound) / output.sampleRate, boundary: .start)
         } ?? work.epoch.analysisInterval.start
-        let physicalEnd = Self.analysisTime(
-            forMaterializedSeconds: Double(fallbackRange?.upperBound ?? output.sampleCount) / output.sampleRate,
-            boundary: .end,
-            sampleRate: output.sampleRate,
-            sampleCount: output.sampleCount,
-            spanSamples: output.spanSamples,
-            spans: work.spans
+        let physicalEnd = timeline.analysisTime(
+            Double(fallbackRange?.upperBound ?? output.sampleCount) / output.sampleRate, boundary: .end
         ) ?? epochStart
         guard physicalEnd > epochStart else { return [] }
 
@@ -897,24 +886,11 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             guard !text.isEmpty,
                   word.start.isFinite, word.end.isFinite, word.end > word.start
             else { continue }
-            guard let start = Self.analysisTime(
-                forMaterializedSeconds: word.start,
-                boundary: .start,
-                sampleRate: output.sampleRate,
-                sampleCount: output.sampleCount,
-                spanSamples: output.spanSamples,
-                spans: work.spans
-            ), let end = Self.analysisTime(
-                forMaterializedSeconds: word.end,
-                boundary: .end,
-                sampleRate: output.sampleRate,
-                sampleCount: output.sampleCount,
-                spanSamples: output.spanSamples,
-                spans: work.spans
-            ) else { continue }
-            guard end > start else { continue }
-            guard let spanIDs = Self.intersectingSpanIDs(start: start, end: end, spans: work.spans)
+            guard let start = timeline.analysisTime(word.start, boundary: .start),
+                  let end = timeline.analysisTime(word.end, boundary: .end), end > start
             else { continue }
+            let spanIDs = timeline.intersectingSpanIDs(start: start, end: end)
+            guard !spanIDs.isEmpty else { continue }
             wordUnits.append(MeetingFinalTextUnit(
                 id: "unit:\(attemptID.uuidString):\(work.epoch.id)\(idSuffix):\(index)",
                 trackID: work.track.id,
@@ -934,7 +910,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 segmentTimings: chunk.segmentTimings, sampleRate: output.sampleRate,
                 sampleCount: output.sampleCount, spanSamples: output.spanSamples)
             wordUnits.append(contentsOf: Self.units(for: bounded, work: work,
-                attemptID: attemptID, fallbackRange: chunk.sampleRange, idSuffix: ":chunk-\(index)"))
+                attemptID: attemptID, fallbackRange: chunk.sampleRange, idSuffix: ":chunk-\(index)", timeline: timeline))
         }
         if !wordUnits.isEmpty {
             return wordUnits.sorted { ($0.analysisStart, $0.analysisEnd, $0.id) < ($1.analysisStart, $1.analysisEnd, $1.id) }
@@ -950,14 +926,11 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         if !nativeSegments.isEmpty {
             var segmentUnits: [MeetingFinalTextUnit] = []
             for (index, segment) in nativeSegments.enumerated() {
-                guard let start = Self.analysisTime(forMaterializedSeconds: segment.start, boundary: .start,
-                    sampleRate: output.sampleRate, sampleCount: output.sampleCount,
-                    spanSamples: output.spanSamples, spans: work.spans),
-                    let end = Self.analysisTime(forMaterializedSeconds: segment.end, boundary: .end,
-                    sampleRate: output.sampleRate, sampleCount: output.sampleCount,
-                    spanSamples: output.spanSamples, spans: work.spans), end > start,
-                    let ids = Self.intersectingSpanIDs(start: start, end: end, spans: work.spans)
+                guard let start = timeline.analysisTime(segment.start, boundary: .start),
+                      let end = timeline.analysisTime(segment.end, boundary: .end), end > start
                 else { segmentUnits = []; break }
+                let ids = timeline.intersectingSpanIDs(start: start, end: end)
+                guard !ids.isEmpty else { segmentUnits = []; break }
                 segmentUnits.append(MeetingFinalTextUnit(
                     id: "unit:\(attemptID.uuidString):\(work.epoch.id)\(idSuffix):segment:\(index)", trackID: work.track.id,
                     analysisEpochID: work.epoch.id, precision: .utterance,
@@ -968,7 +941,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             }
             if !segmentUnits.isEmpty { return segmentUnits }
         }
-        let spanIDs = Self.intersectingSpanIDs(start: epochStart, end: physicalEnd, spans: work.spans) ?? []
+        let spanIDs = timeline.intersectingSpanIDs(start: epochStart, end: physicalEnd)
         guard !spanIDs.isEmpty else { return [] }
         return [MeetingFinalTextUnit(
             id: "unit:\(attemptID.uuidString):\(work.epoch.id)\(idSuffix):utterance",
@@ -984,77 +957,91 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         )]
     }
 
-    /// The contiguous run of the epoch's spans intersecting the unit's analysis interval.
-    /// Contiguity is structural: the epoch's spans tile its analysis interval with no holes.
-    private nonisolated static func intersectingSpanIDs(
-        start: TimeInterval,
-        end: TimeInterval,
-        spans: [MeetingAnalysisSpan]
-        // nil means unavailable; an empty result means available with no values.
-        // swiftlint:disable:next discouraged_optional_collection
-    ) -> [String]? {
-        let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        let ids = spans.filter {
-            min($0.analysisInterval.end, end) - max($0.analysisInterval.start, start) > tolerance
-        }.map(\.id)
-        return ids.isEmpty ? nil : ids
-    }
-
     private nonisolated enum MaterializedBoundary {
         case start
         case end
     }
 
-    private nonisolated static func analysisTime(
-        forMaterializedSeconds seconds: TimeInterval,
-        boundary: MaterializedBoundary,
-        materialized: MeetingMaterializedEpoch,
-        spans: [MeetingAnalysisSpan]
-    ) -> TimeInterval? {
-        self.analysisTime(
-            forMaterializedSeconds: seconds,
-            boundary: boundary,
-            sampleRate: materialized.sampleRate,
-            sampleCount: materialized.samples.count,
-            spanSamples: materialized.spanSamples,
-            spans: spans
-        )
-    }
+    /// Source-time evidence stays bound to the same per-span rounding on both tracks.
+    /// Prepare the lookups once, even when an epoch has many thousands of clock anchors.
+    private nonisolated struct MaterializedTimeline {
+        let sampleRate: Double
+        let sampleCount: Int
+        let spanSamples: [MeetingMaterializedSpanSamples]
+        let rangesByID: [String: Range<Int>]
+        let intervalsByID: [String: MeetingAnalysisInterval]
+        let analysisSpans: [(id: String, interval: MeetingAnalysisInterval)]
+        let samplesAreOrdered: Bool
+        let intervalsAreOrdered: Bool
 
-    /// Maps model/provider time through the actual resampled per-span sample ranges. This avoids
-    /// accumulating a frame-rounding error at every source-file boundary and then pretending the
-    /// concatenated buffer is an exact one-to-one copy of manifest analysis seconds.
-    private nonisolated static func analysisTime(
-        forMaterializedSeconds seconds: TimeInterval,
-        boundary: MaterializedBoundary,
-        sampleRate: Double,
-        sampleCount: Int,
-        spanSamples: [MeetingMaterializedSpanSamples],
-        spans: [MeetingAnalysisSpan]
-    ) -> TimeInterval? {
-        guard seconds.isFinite, sampleRate.isFinite, sampleRate > 0, sampleCount > 0 else { return nil }
-        let position = min(max(seconds * sampleRate, 0), Double(sampleCount))
-        let probe: Double
-        switch boundary {
-        case .start:
-            probe = min(position, Double(sampleCount).nextDown)
-        case .end:
-            probe = max(0, position == 0 ? 0 : position.nextDown)
+        init(sampleRate: Double, sampleCount: Int, spanSamples: [MeetingMaterializedSpanSamples],
+             spans: [MeetingAnalysisSpan]) {
+            self.sampleRate = sampleRate
+            self.sampleCount = sampleCount
+            self.spanSamples = spanSamples
+            self.rangesByID = Dictionary(spanSamples.map { ($0.spanID, $0.sampleRange) }, uniquingKeysWith: { first, _ in first })
+            self.intervalsByID = Dictionary(spans.map { ($0.id, $0.analysisInterval) }, uniquingKeysWith: { first, _ in first })
+            let analysisSpans = spans.map { (id: $0.id, interval: $0.analysisInterval) }
+            self.analysisSpans = analysisSpans
+            self.samplesAreOrdered = zip(spanSamples, spanSamples.dropFirst()).allSatisfy {
+                $0.sampleRange.upperBound <= $1.sampleRange.lowerBound
+            }
+            self.intervalsAreOrdered = zip(analysisSpans, analysisSpans.dropFirst()).allSatisfy {
+                $0.interval.start <= $1.interval.start && $0.interval.end <= $1.interval.end
+            }
         }
-        let mappingsByID = Dictionary(
-            spanSamples.map { ($0.spanID, $0.sampleRange) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let spansByID = Dictionary(spans.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let mapping = spanSamples.first(where: {
-            Double($0.sampleRange.lowerBound) <= probe && probe < Double($0.sampleRange.upperBound)
-        }), let range = mappingsByID[mapping.spanID], let span = spansByID[mapping.spanID], !range.isEmpty
-        else { return nil }
-        let fraction = min(max(
-            (position - Double(range.lowerBound)) / Double(range.count),
-            0
-        ), 1)
-        return span.analysisInterval.start + fraction * span.analysisInterval.duration
+
+        func analysisTime(_ seconds: TimeInterval, boundary: MaterializedBoundary) -> TimeInterval? {
+            guard seconds.isFinite, self.sampleRate.isFinite, self.sampleRate > 0, self.sampleCount > 0 else { return nil }
+            let position = min(max(seconds * self.sampleRate, 0), Double(self.sampleCount))
+            let probe: Double
+            switch boundary {
+            case .start: probe = min(position, Double(self.sampleCount).nextDown)
+            case .end: probe = max(0, position == 0 ? 0 : position.nextDown)
+            }
+            let containsProbe: (MeetingMaterializedSpanSamples) -> Bool = {
+                Double($0.sampleRange.lowerBound) <= probe && probe < Double($0.sampleRange.upperBound)
+            }
+            let mapping: MeetingMaterializedSpanSamples?
+            if self.samplesAreOrdered {
+                let index = Self.firstIndex(count: self.spanSamples.count) {
+                    Double(self.spanSamples[$0].sampleRange.upperBound) > probe
+                }
+                mapping = index < self.spanSamples.count && containsProbe(self.spanSamples[index]) ? self.spanSamples[index] : nil
+            } else { mapping = self.spanSamples.first(where: containsProbe) }
+            guard let mapping, let range = self.rangesByID[mapping.spanID],
+                  let interval = self.intervalsByID[mapping.spanID], !range.isEmpty else { return nil }
+            let fraction = min(max((position - Double(range.lowerBound)) / Double(range.count), 0), 1)
+            return interval.start + fraction * interval.duration
+        }
+
+        func intersectingSpanIDs(start: TimeInterval, end: TimeInterval) -> [String] {
+            let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
+            let matches: (MeetingAnalysisInterval) -> Bool = {
+                min($0.end, end) - max($0.start, start) > tolerance
+            }
+            guard self.intervalsAreOrdered else { return self.analysisSpans.filter { matches($0.interval) }.map(\.id) }
+            let first = Self.firstIndex(count: self.analysisSpans.count) {
+                self.analysisSpans[$0].interval.end - start > tolerance
+            }
+            var result: [String] = []
+            for span in self.analysisSpans[first...] {
+                guard end - span.interval.start > tolerance else { break }
+                if matches(span.interval) { result.append(span.id) }
+            }
+            return result
+        }
+
+        private static func firstIndex(count: Int, matching: (Int) -> Bool) -> Int {
+            var lower = 0
+            var upper = count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if matching(middle) { upper = middle }
+                else { lower = middle + 1 }
+            }
+            return lower
+        }
     }
 
     /// Nemotron emits diarization decisions on this cadence (plan §4); a boundary sliver shorter

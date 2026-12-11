@@ -53,7 +53,12 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
     private var offeredLiveFrames: UInt64 = 0
     /// Includes raw retained tails and offers revoked after dequeue, not only queued offers.
     /// Durability is the writer's authority; these counters prevent false transcript completeness.
-    var hasDeferredLiveAudio: Bool { self.lock.withLock { self.liveDeferred || self.ownedPCMFrames != self.offeredLiveFrames } }
+    var liveCoverageInterruption: MeetingInterruptionKind? {
+        self.lock.withLock {
+            if self.liveDeferred { return .liveTranscriptionDeferred }
+            return self.ownedPCMFrames == self.offeredLiveFrames ? nil : .transcriptCoverageIncomplete
+        }
+    }
 
     var hasPendingCommits: Bool {
         self.lock.withLock { self.pendingCommitCount > 0 }
