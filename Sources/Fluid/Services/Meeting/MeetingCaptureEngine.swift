@@ -3874,6 +3874,7 @@ final nonisolated class MeetingVoiceProcessingCommitGate: @unchecked Sendable {
     private var ring: [CMSampleBuffer] = []
     private var ringBytes = 0
     private let ringCapBytes: Int
+    private var deferredTimingLoss = false
 
     init(ringCapBytes: Int = MeetingVoiceProcessingCommitGate.defaultRingCapBytes) {
         self.ringCapBytes = ringCapBytes
@@ -3958,6 +3959,30 @@ final nonisolated class MeetingVoiceProcessingCommitGate: @unchecked Sendable {
     }
 
     var isCommitted: Bool { self.lock.withLock { self.state == .committed } }
+
+    /// A packet lost before commit is missing from the recording only if this candidate commits.
+    /// True means report it now; otherwise it is held for `takeDeferredTimingLoss()` and an
+    /// aborted candidate's loss is never charged.
+    func admitTimingLoss() -> Bool {
+        self.lock.withLock {
+            switch self.state {
+            case .committed: return true
+            case .aborted: return false
+            case .buffering, .flushing:
+                self.deferredTimingLoss = true
+                return false
+            }
+        }
+    }
+
+    /// Hands over a held loss once the flush has delivered the candidate's audio to the recording.
+    func takeDeferredTimingLoss() -> Bool {
+        self.lock.withLock {
+            guard self.state == .committed, self.deferredTimingLoss else { return false }
+            self.deferredTimingLoss = false
+            return true
+        }
+    }
 }
 
 /// Emitted-only progress: dropped/failed buffers deliver no audio, so a dropped run trips this too.
@@ -4960,6 +4985,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             guard let next = self.gate.continueCommitFlush() else { break }
             batch = next
         }
+        if self.gate.takeDeferredTimingLoss() { self.reportMicrophoneTimingLoss() }
         await self.startOutputRouteWatch()
         self.startWatchdog()
     }
@@ -5256,8 +5282,11 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 {
                     self.gate.offerTerminalEventPreCommit()
                 }
-            case .configurationChanged, .overload, .timingLoss:
+            case .configurationChanged, .overload:
                 break
+            case .timingLoss:
+                // Held by the startup gate: charged if this candidate commits, dropped if it aborts.
+                if self.gate.admitTimingLoss() { self.reportMicrophoneTimingLoss() }
             }
             return
         }
@@ -5290,6 +5319,17 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
         case .timingLoss:
             self.reportMicrophoneTimingLoss()
         }
+    }
+
+    /// While a voice-processing recovery candidate is pending, the phase drops its events, so its
+    /// own gate holds the loss until its audio is flushed into the recording. An abandoned
+    /// candidate is never charged; a committed one reports through `handleMicEvent`.
+    private func handleRecoveryCandidateTimingLoss(gate: MeetingVoiceProcessingCommitGate, owner: MeetingMicrophoneCapture) {
+        guard self.stateLock.withLock({ self.pendingVoiceProcessingCapture === owner }) else {
+            self.handleMicEvent(.timingLoss, owner: owner)
+            return
+        }
+        if gate.admitTimingLoss() { self.reportMicrophoneTimingLoss() }
     }
 
     /// A retired candidate cannot mark the transcript of its successor incomplete.
@@ -6455,7 +6495,11 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 },
                 onEvent: { [weak self, weak candidate] event in
                     guard let candidate else { return }
-                    self?.handleMicEvent(event, owner: candidate)
+                    if case .timingLoss = event {
+                        self?.handleRecoveryCandidateTimingLoss(gate: candidateGate, owner: candidate)
+                    } else {
+                        self?.handleMicEvent(event, owner: candidate)
+                    }
                 }
             )
         } catch {
@@ -6585,6 +6629,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             guard let next = candidateGate.continueCommitFlush() else { break }
             pendingBatch = next
         }
+        if candidateGate.takeDeferredTimingLoss() { self.reportMicrophoneTimingLoss() }
 
         let committed = self.stateLock.withLock { () -> Bool in
             guard self.phase == .committing,
