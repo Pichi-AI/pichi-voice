@@ -2189,6 +2189,18 @@ final class MeetingManualRecordingEndTests: XCTestCase {
         XCTAssertEqual(named, ["yandex-telemost", "google-meet"], "Joining another call renames the recording's module")
     }
 
+    func testBrowserRecordingIsNamedByALegacyCallURLWithoutCallControls() {
+        let h = DetectorHarness()
+        var named: [String] = []
+        h.detector.onRecordingCommunicationModuleIdentified = { _, moduleID in named.append(moduleID) }
+        h.detector.handleBackfill([WorkspaceEvent(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: 8)])
+        h.gate.isIdle = false
+        self.synchronize(h, self.session(bundle: "com.google.Chrome", pid: 8))
+        h.detector.handleBrowserTabURL(.init(host: "meet.google.com", path: "/abc-defg-hij", communicationModuleID: "google-meet"),
+                                       pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        XCTAssertEqual(named, ["google-meet"])
+    }
+
     private func session(bundle: String? = "us.zoom.xos", pid: Int32? = 100) -> MeetingSession {
         var session = MeetingSession(
             configuration: MeetingCaptureConfiguration(

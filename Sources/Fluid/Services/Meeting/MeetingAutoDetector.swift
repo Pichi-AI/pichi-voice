@@ -689,7 +689,7 @@ final class MeetingAutoDetector {
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
         if let url {
             if let state = url.communicationCallState, state != .indeterminate { self.records[pid]?.communicationCallState = state }
-            if url.communicationCallState == .inCall, let moduleID = url.communicationModuleID {
+            if let moduleID = url.communicationModuleID, url.communicationCallState == .inCall || url.communicationCallState == nil {
                 self.records[pid]?.communicationModuleID = moduleID
                 self.reportRecordingCommunicationModule()
             } else if url.callState == .ended || url.communicationCallState == .ended {
