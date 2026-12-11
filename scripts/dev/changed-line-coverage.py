@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Measure how many of the lines a change adds or modifies under Sources/ the XCTest run executed.
+
+Usage (from the repository root, standard library only):
+  python3 -S scripts/dev/changed-line-coverage.py --base origin/main --xcresult <tests.xcresult> --threshold 80 --output <file>
+  python3 -S scripts/dev/changed-line-coverage.py --diff-file <diff> --archive-dir <folder> --threshold 80 --output <file>
+
+The changed lines are the lines on the new side of `git diff --unified=0 <merge base of --base and HEAD> HEAD` in
+Swift files under Sources/ (renames are followed, deleted files are ignored). The coverage of each changed file comes
+from `xcrun xccov view --archive --json --file <absolute path> <xcresult>`, one call per changed file. A changed line
+counts when xccov marks it executable, and it is covered when its executionCount is above zero. A changed file that is
+not in the coverage archive (for example Sources/Mobile, which the macOS tests do not compile) is listed as not
+measured and is not gated.
+
+The second form is the offline mode. --diff-file holds the diff text and --archive-dir a folder of saved xccov output
+(every *.json file is an object keyed by file path whose value is the list of line objects), so tests and offline
+analysis run without Xcode or git history.
+
+The result is one JSON entry (--output, and one line on stdout): status measured, incomplete or not requested, the
+base and merge base, the threshold, the executable and covered changed lines, the percent, whether the threshold is
+met, the files that were not measured and the uncovered line ranges per file. Without --threshold the entry only
+records. With it, a percent below the threshold and every incomplete measurement (no result bundle, xccov failing or
+running too long, an unrecognized archive format) is a failure: the exit code is 1. The exit code is 0 otherwise and 2
+for arguments that cannot be used.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+VERSION = 1
+SOURCES = "Sources/"
+# The listed uncovered ranges stay readable in a job summary: this many per file and files per entry.
+RANGES_PER_FILE = 20
+FILES_LISTED = 100
+XCCOV_CALL_SECONDS = 120
+# One budget for all xccov calls of a run, below the 900 s that verify allows the whole script.
+TOTAL_SECONDS = 600
+GIT_SECONDS = 60
+FORMAT_ERROR = "unrecognized xccov archive format"
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+class Incomplete(Exception):
+    """The measurement cannot be finished. The message says why and goes into the entry as its reason."""
+
+
+def unquote(name):
+    """A path from a git diff header. Git quotes names with special characters in C style."""
+    if not (len(name) >= 2 and name.startswith('"') and name.endswith('"')):
+        return name
+    body, out, index = name[1:-1], bytearray(), 0
+    escapes = {"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, '"': 34, "\\": 92}
+    while index < len(body):
+        char = body[index]
+        if char == "\\" and index + 1 < len(body):
+            following = body[index + 1]
+            octal = re.match(r"[0-7]{1,3}", body[index + 1:])
+            if octal:
+                out.append(int(octal.group(), 8) & 0xFF)
+                index += 1 + len(octal.group())
+                continue
+            out.append(escapes.get(following, ord(following) & 0xFF))
+            index += 2
+            continue
+        out.extend(char.encode())
+        index += 1
+    return out.decode("utf-8", "replace")
+
+
+def new_path(header):
+    """The path of a '+++ ' header line, or None for /dev/null (a deleted file)."""
+    name = unquote(header.rstrip("\n").rstrip("\t"))
+    if name == "/dev/null":
+        return None
+    return name[2:] if name.startswith("b/") else name
+
+
+def is_measurable(path):
+    return path.startswith(SOURCES) and path.endswith(".swift")
+
+
+def parse_diff(text):
+    """Map the path of every Swift file under Sources/ to the sorted lines the new side adds or modifies. The diff
+    is read with its hunk sizes, so an added line that itself starts with '++ ' is not taken for a file header."""
+    files = {}
+    path = None
+    old_left = new_left = 0
+    for line in text.splitlines():
+        if old_left > 0 or new_left > 0:
+            if line.startswith("\\"):
+                continue
+            if line.startswith("-"):
+                old_left -= 1
+            elif line.startswith("+"):
+                new_left -= 1
+            else:
+                old_left -= 1
+                new_left -= 1
+            continue
+        if line.startswith("diff "):
+            path = None
+        elif line.startswith("+++ "):
+            path = new_path(line[4:])
+            if path is not None and is_measurable(path):
+                files.setdefault(path, set())
+        elif line.startswith("@@ "):
+            match = HUNK.match(line)
+            if not match:
+                raise Incomplete(f"cannot read the hunk header {line[:80]!r} of the diff")
+            old_left = int(match.group(1)) if match.group(1) is not None else 1
+            start = int(match.group(2))
+            new_left = int(match.group(3)) if match.group(3) is not None else 1
+            if path is not None and path in files:
+                files[path].update(range(start, start + new_left))
+    return {name: sorted(lines) for name, lines in files.items() if lines}
+
+
+def git(root, *arguments):
+    try:
+        done = subprocess.run(["git", "-c", "core.quotePath=false", *arguments], cwd=root, capture_output=True, text=True,
+                              timeout=GIT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Incomplete(f"git could not run: {error}") from error
+    if done.returncode != 0:
+        detail = (done.stderr.strip().splitlines() or ["no message"])[0]
+        raise Incomplete(f"git {arguments[0]} exited {done.returncode}: {detail[:300]}")
+    return done.stdout
+
+
+def git_changes(root, base):
+    """(merge base, diff text) of the committed change since the merge base of the base and HEAD."""
+    merge_base = git(root, "merge-base", base, "HEAD").strip()
+    diff = git(root, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "-M",
+               "--src-prefix=a/", "--dst-prefix=b/", merge_base, "HEAD")
+    return merge_base, diff
+
+
+def ranges(lines):
+    """Consecutive line numbers as [first, last] pairs."""
+    found = []
+    for line in sorted(lines):
+        if found and line == found[-1][1] + 1:
+            found[-1][1] = line
+        else:
+            found.append([line, line])
+    return found
+
+
+def spellings(root, path):
+    """The ways an archive can name a repository file: absolute, resolved and relative."""
+    absolute = os.path.join(str(root), path)
+    return list(dict.fromkeys([absolute, os.path.realpath(absolute), path]))
+
+
+def line_table(entries, path):
+    """Line number to (executable, covered) from the list of line objects xccov gives for one file."""
+    if not isinstance(entries, list):
+        raise Incomplete(f"{FORMAT_ERROR}: the value for {path} is not a list")
+    table = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise Incomplete(f"{FORMAT_ERROR}: a line entry of {path} is not an object")
+        line, executable = entry.get("line"), entry.get("isExecutable")
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1 or not isinstance(executable, bool):
+            raise Incomplete(f"{FORMAT_ERROR}: a line entry of {path} lacks line or isExecutable ({str(entry)[:80]})")
+        count = entry.get("executionCount", 0 if not executable else None)
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise Incomplete(f"{FORMAT_ERROR}: executionCount of line {line} of {path} is {count!r}")
+        # One line can appear more than once (several instantiations of a generic): executable if any is, covered if any ran.
+        was = table.get(line, (False, False))
+        table[line] = (was[0] or executable, was[1] or (executable and count > 0))
+    return table
+
+
+def table_from(data, root, path):
+    """The line table of a file from xccov's object keyed by file path, or None when the object does not hold the file."""
+    if not isinstance(data, dict):
+        raise Incomplete(f"{FORMAT_ERROR}: the top level is not an object keyed by file path")
+    names = spellings(root, path)
+    keys = [key for key in data if key in names]
+    if not keys:
+        if not data:
+            return None
+        if len(data) > 1:
+            raise Incomplete(f"{FORMAT_ERROR}: none of {len(data)} keys is {path}")
+        # xccov was asked for this one file and named it in a spelling of its own.
+        keys = list(data)
+    merged = {}
+    for key in keys:
+        for line, (executable, covered) in line_table(data[key], key).items():
+            was = merged.get(line, (False, False))
+            merged[line] = (was[0] or executable, was[1] or covered)
+    return merged or None
+
+
+class XccovArchive:
+    """The coverage archive of a result bundle, read through xcrun xccov: one call for each file."""
+
+    def __init__(self, bundle, root, run=None, clock=time.monotonic, total=TOTAL_SECONDS):
+        self.bundle, self.root, self.clock = str(bundle), root, clock
+        self.run = run or self.subprocess_run
+        self.deadline = clock() + total
+        self.names = None
+        self.listed = False
+
+    @staticmethod
+    def subprocess_run(command, timeout):
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+        return done.returncode, done.stdout, done.stderr
+
+    def call(self, arguments, what):
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            raise Incomplete(f"the time limit of {TOTAL_SECONDS} s for the xccov calls ran out before {what}")
+        try:
+            return self.run(["xcrun", "xccov", "view", "--archive", *arguments, self.bundle], min(XCCOV_CALL_SECONDS, remaining))
+        except subprocess.TimeoutExpired as error:
+            raise Incomplete(f"xccov ran longer than {error.timeout:.0f} s for {what} and was stopped") from error
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Incomplete(f"xcrun xccov could not run for {what}: {error}") from error
+
+    def listing(self):
+        """The set of file names the archive holds, or None when xccov gives no usable list (one call, on first use)."""
+        if not self.listed:
+            self.listed = True
+            code, out, _ = self.call(["--file-list"], "the list of files")
+            if code == 0:
+                names = {line.strip() for line in out.splitlines() if line.strip().startswith("/")}
+                self.names = names or None
+        return self.names
+
+    def has(self, path):
+        names = self.listing()
+        if names is None:
+            return None
+        return any(name in names for name in spellings(self.root, path))
+
+    def lines(self, path):
+        code, out, err = self.call(["--json", "--file", os.path.join(str(self.root), path)], path)
+        if code != 0:
+            detail = (err.strip().splitlines() or ["no message"])[0]
+            raise Incomplete(f"xccov exited {code} for {path}: {detail[:300]}")
+        if not out.strip():
+            return None
+        try:
+            data = json.loads(out)
+        except ValueError as error:
+            raise Incomplete(f"{FORMAT_ERROR}: the output for {path} is not JSON ({error})") from error
+        return table_from(data, self.root, path)
+
+
+class FolderArchive:
+    """Saved xccov output, for tests and offline analysis: every *.json file of the folder is one object keyed by path."""
+
+    def __init__(self, folder, root):
+        self.root = root
+        self.data = {}
+        files = sorted(Path(folder).glob("*.json"))
+        if not Path(folder).is_dir():
+            raise Incomplete(f"the archive folder does not exist: {folder}")
+        for file in files:
+            try:
+                value = json.loads(file.read_text())
+            except (OSError, ValueError) as error:
+                raise Incomplete(f"{FORMAT_ERROR}: {file.name} cannot be read as JSON ({error})") from error
+            if not isinstance(value, dict):
+                raise Incomplete(f"{FORMAT_ERROR}: {file.name} is not an object keyed by file path")
+            for key, entries in value.items():
+                self.data.setdefault(key, [])
+                if isinstance(entries, list):
+                    self.data[key] += entries
+                else:
+                    self.data[key] = entries
+
+    def has(self, path):
+        return any(name in self.data for name in spellings(self.root, path))
+
+    def lines(self, path):
+        return table_from(self.data, self.root, path)
+
+
+def measure(changes, archive, root):
+    """Totals over every changed file. Returns (executable, covered, files, not measured)."""
+    executable = covered = 0
+    files, skipped = [], []
+    for path in sorted(changes):
+        known = archive.has(path)
+        if known is False:
+            skipped.append(path)
+            continue
+        table = archive.lines(path)
+        if table is None:
+            skipped.append(path)
+            continue
+        counted = [line for line in changes[path] if table.get(line, (False, False))[0]]
+        missed = [line for line in counted if not table[line][1]]
+        executable += len(counted)
+        covered += len(counted) - len(missed)
+        if counted:
+            files.append({"path": path, "executable": len(counted), "covered": len(counted) - len(missed), "uncovered": ranges(missed)})
+    return executable, covered, files, skipped
+
+
+def below(executable, covered, threshold):
+    """Whether the covered share of the executable lines is under the threshold (integers only, no rounding)."""
+    return threshold is not None and executable > 0 and covered * 100 < threshold * executable
+
+
+def listed(files):
+    """Per-file rows for the entry, with the long lists cut and the size of the rest said."""
+    rows = []
+    for item in files[:FILES_LISTED]:
+        shown = item["uncovered"][:RANGES_PER_FILE]
+        row = {**item, "uncovered": shown}
+        if len(item["uncovered"]) > len(shown):
+            row["uncoveredOmitted"] = len(item["uncovered"]) - len(shown)
+        rows.append(row)
+    return rows, max(0, len(files) - FILES_LISTED)
+
+
+def entry_of(base, merge_base, threshold, status, **more):
+    return {"version": VERSION, "status": status, "base": base, "mergeBase": merge_base, "threshold": threshold,
+            "executable": None, "covered": None, "percent": None, "passed": None if threshold is None else False,
+            "notMeasured": [], "files": [], "filesOmitted": 0, **more}
+
+
+def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic):
+    """The entry for a change. Never raises: whatever goes wrong becomes an incomplete entry with its reason."""
+    merge_base = None
+    try:
+        if diff_file:
+            try:
+                text = Path(diff_file).read_text()
+            except OSError as error:
+                raise Incomplete(f"cannot read the diff {diff_file}: {error}") from error
+        else:
+            merge_base, text = git_changes(root, base)
+        changes = parse_diff(text)
+        if not changes:
+            return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True)
+        if archive_dir:
+            archive = FolderArchive(archive_dir, root)
+        elif bundle and Path(bundle).exists():
+            archive = XccovArchive(bundle, root, run=run, clock=clock)
+        else:
+            raise Incomplete(f"the test result bundle is missing: {bundle or 'none was given'}")
+        executable, covered, files, skipped = measure(changes, archive, root)
+        rows, omitted = listed(files)
+        percent = round(100 * covered / executable, 1) if executable else None
+        return entry_of(base, merge_base, threshold, "measured", executable=executable, covered=covered, percent=percent,
+                        passed=None if threshold is None else not below(executable, covered, threshold),
+                        notMeasured=skipped, files=rows, filesOmitted=omitted)
+    except Incomplete as error:
+        return entry_of(base, merge_base, threshold, "incomplete", reason=str(error)[:500])
+    except Exception as error:  # noqa: BLE001 - a measuring bug must read as incomplete, never as passed
+        return entry_of(base, merge_base, threshold, "incomplete", reason=f"{type(error).__name__}: {error}"[:500])
+
+
+def gate_failed(entry):
+    """With a threshold, a measurement under it and one that could not be finished both fail."""
+    if entry.get("threshold") is None:
+        return False
+    return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
+
+
+def describe(entry):
+    """One line for a log: the totals or the reason."""
+    if entry["status"] == "incomplete":
+        return f"incomplete: {entry.get('reason', 'no reason recorded')}"
+    if not entry["executable"]:
+        return "no changed executable lines under Sources/"
+    text = f"{entry['covered']} of {entry['executable']} changed executable lines covered ({entry['percent']}%)"
+    if entry.get("threshold") is not None:
+        text += f", threshold {entry['threshold']}%: " + ("met" if entry["passed"] else "not met")
+    return text
+
+
+def span(pair):
+    return str(pair[0]) if pair[0] == pair[1] else f"{pair[0]}-{pair[1]}"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", default="origin/main", help="The change starts at the merge base of this ref and HEAD")
+    parser.add_argument("--xcresult", help="The XCTest result bundle that was recorded with code coverage")
+    parser.add_argument("--archive-dir", help="Offline: a folder of saved xccov output, instead of --xcresult")
+    parser.add_argument("--diff-file", help="Offline: the diff text, instead of asking git")
+    parser.add_argument("--threshold", type=float, help="Percent of the changed executable lines that must be covered")
+    parser.add_argument("--output", help="Where the JSON entry is written")
+    parser.add_argument("--repo-root", default=os.getcwd(), help="The repository the diff and the file paths belong to")
+    arguments = parser.parse_args(argv)
+    if arguments.threshold is not None and not 0 <= arguments.threshold <= 100:
+        print("changed-line-coverage: --threshold is a percent between 0 and 100", file=sys.stderr)
+        return 2
+    if not arguments.xcresult and not arguments.archive_dir:
+        print("changed-line-coverage: give --xcresult or --archive-dir", file=sys.stderr)
+        return 2
+    entry = evaluate(arguments.base, arguments.threshold, arguments.repo_root, arguments.xcresult, arguments.archive_dir,
+                     arguments.diff_file)
+    if arguments.output:
+        try:
+            Path(arguments.output).write_text(json.dumps(entry, indent=2) + "\n")
+        except OSError as error:
+            print(f"changed-line-coverage: cannot write {arguments.output}: {error}", file=sys.stderr)
+            return 2
+    print(f"changed-line-coverage: {describe(entry)}")
+    for item in entry["files"]:
+        if item["uncovered"]:
+            more = f" and {item['uncoveredOmitted']} more ranges" if item.get("uncoveredOmitted") else ""
+            print(f"  {item['path']}: uncovered lines {', '.join(span(pair) for pair in item['uncovered'])}{more}")
+    if entry["notMeasured"]:
+        print(f"  not measured (not in the coverage archive): {', '.join(entry['notMeasured'])}")
+    return 1 if gate_failed(entry) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

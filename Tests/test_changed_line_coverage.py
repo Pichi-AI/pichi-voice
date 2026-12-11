@@ -1,0 +1,487 @@
+"""Portable regressions for scripts/dev/changed-line-coverage.py. They read synthetic diffs and synthetic xccov archive
+output and never call xcrun; the git tests build a throwaway repository."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/dev/changed-line-coverage.py"
+LOADER = importlib.machinery.SourceFileLoader("changed_line_coverage", str(SCRIPT))
+SPEC = importlib.util.spec_from_loader("changed_line_coverage", LOADER)
+CLC = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(CLC)
+REPO = "/work/repo"
+A = "Sources/Fluid/Services/A.swift"
+B = "Sources/Fluid/UI/B.swift"
+M = "Sources/Mobile/Shared.swift"
+
+
+def hunk(old, new, body=None):
+    return f"@@ -{old} +{new} @@\n" + "".join(f"{line}\n" for line in (body or []))
+
+
+def diff(path, *hunks, old=None, mode=""):
+    return (f"diff --git a/{old or path} b/{path}\n{mode}--- a/{old or path}\n+++ b/{path}\n" + "".join(hunks))
+
+
+def lines(*items):
+    """xccov line objects: (line, executable, count) triples."""
+    return [{"line": line, "isExecutable": executable, "executionCount": count, "subranges": []} for line, executable, count in items]
+
+
+def archive(**files):
+    return {f"{REPO}/{path.replace('__', '/')}": entries for path, entries in files.items()}
+
+
+class DiffTests(unittest.TestCase):
+    def test_added_and_modified_lines_of_the_new_side_are_listed(self):
+        text = diff(A, hunk("3,2", "3,3", ["-a", "-b", "+x", "+y", "+z"]), hunk("10", "11", ["-gone", "+new"]))
+        self.assertEqual(CLC.parse_diff(text), {A: [3, 4, 5, 11]})
+
+    def test_a_pure_deletion_adds_no_line_and_a_new_file_adds_every_line(self):
+        text = diff(A, hunk("7,2", "6,0", ["-a", "-b"])) + diff(B, hunk("0,0", "1,3", ["+1", "+2", "+3"]), mode="new file mode 100644\n")
+        self.assertEqual(CLC.parse_diff(text), {B: [1, 2, 3]})
+
+    def test_a_deleted_file_is_ignored(self):
+        text = f"diff --git a/{A} b/{A}\ndeleted file mode 100644\n--- a/{A}\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n"
+        self.assertEqual(CLC.parse_diff(text), {})
+
+    def test_only_swift_files_under_sources_count(self):
+        text = (diff("Tests/T.swift", hunk("1", "1", ["-a", "+b"])) + diff("Sources/Fluid/Strings.xcstrings", hunk("1", "1", ["-a", "+b"]))
+                + diff("scripts/dev/verify", hunk("1", "1", ["-a", "+b"])) + diff(A, hunk("1", "1", ["-a", "+b"])))
+        self.assertEqual(CLC.parse_diff(text), {A: [1]})
+
+    def test_a_rename_follows_the_new_path_and_a_pure_rename_has_no_line(self):
+        renamed = (f"diff --git a/Sources/Old.swift b/{A}\nsimilarity index 90%\nrename from Sources/Old.swift\nrename to {A}\n"
+                   f"--- a/Sources/Old.swift\n+++ b/{A}\n" + hunk("4", "4", ["-a", "+b"]))
+        pure = f"diff --git a/Sources/X.swift b/{B}\nsimilarity index 100%\nrename from Sources/X.swift\nrename to {B}\n"
+        self.assertEqual(CLC.parse_diff(renamed + pure), {A: [4]})
+
+    def test_an_added_line_that_looks_like_a_file_header_stays_a_line(self):
+        text = diff(A, hunk("1", "1,2", ["-x", "+++ b/Sources/Fluid/Other.swift", "+--- not a header"]), hunk("9", "10", ["-y", "+z"]))
+        self.assertEqual(CLC.parse_diff(text), {A: [1, 2, 10]})
+
+    def test_the_no_newline_marker_and_quoted_names_are_read(self):
+        text = (diff(A, hunk("1", "1", ["-a", "\\ No newline at end of file", "+b", "\\ No newline at end of file"]))
+                + 'diff --git "a/Sources/Q\\"s.swift" "b/Sources/Q\\"s.swift"\n--- "a/Sources/Q\\"s.swift"\n+++ "b/Sources/Q\\"s.swift"\n'
+                + hunk("2", "2", ["-a", "+b"]))
+        self.assertEqual(CLC.parse_diff(text), {A: [1], 'Sources/Q"s.swift': [2]})
+
+    def test_a_name_with_a_space_loses_the_trailing_tab_git_adds(self):
+        text = diff("Sources/My File.swift", hunk("1", "1", ["-a", "+b"])).replace("+++ b/Sources/My File.swift", "+++ b/Sources/My File.swift\t")
+        self.assertEqual(CLC.parse_diff(text), {"Sources/My File.swift": [1]})
+
+    def test_an_unreadable_hunk_header_is_an_incomplete_measurement_and_not_an_empty_change(self):
+        with self.assertRaises(CLC.Incomplete):
+            CLC.parse_diff(diff(A, "@@ broken @@\n"))
+
+    def test_ranges_join_consecutive_lines(self):
+        self.assertEqual(CLC.ranges([5, 1, 2, 3, 9, 10, 7]), [[1, 3], [5, 5], [7, 7], [9, 10]])
+
+
+class TableTests(unittest.TestCase):
+    def test_a_documented_object_becomes_a_table_of_executable_and_covered(self):
+        data = archive(**{"Sources__Fluid__Services__A.swift": lines((1, False, 0), (2, True, 3), (3, True, 0))})
+        table = CLC.table_from(data, REPO, A)
+        self.assertEqual(table, {1: (False, False), 2: (True, True), 3: (True, False)})
+
+    def test_a_line_seen_twice_is_executable_if_any_is_and_covered_if_any_ran(self):
+        data = {f"{REPO}/{A}": lines((4, True, 0), (4, True, 2), (5, False, 0), (5, True, 0))}
+        self.assertEqual(CLC.table_from(data, REPO, A), {4: (True, True), 5: (True, False)})
+
+    def test_a_non_executable_line_may_omit_the_count_but_an_executable_one_may_not(self):
+        data = {f"{REPO}/{A}": [{"line": 1, "isExecutable": False}]}
+        self.assertEqual(CLC.table_from(data, REPO, A), {1: (False, False)})
+        for bad in ([{"line": 1, "isExecutable": True}], [{"line": 1, "isExecutable": True, "executionCount": -1}],
+                    [{"line": 1, "isExecutable": True, "executionCount": "3"}]):
+            with self.assertRaises(CLC.Incomplete, msg=bad) as caught:
+                CLC.table_from({f"{REPO}/{A}": bad}, REPO, A)
+            self.assertIn("unrecognized xccov archive format", str(caught.exception))
+
+    def test_every_other_shape_is_named_as_unrecognized(self):
+        cases = (["not", "an", "object"], {f"{REPO}/{A}": "text"}, {f"{REPO}/{A}": ["x"]}, {f"{REPO}/{A}": [{"isExecutable": True, "executionCount": 1}]},
+                 {f"{REPO}/{A}": [{"line": 0, "isExecutable": True, "executionCount": 1}]},
+                 {f"{REPO}/{A}": [{"line": 1, "isExecutable": "yes", "executionCount": 1}]}, {"/x/a.swift": [], "/x/b.swift": []},
+                 {f"{REPO}/{A}": [{"line": True, "isExecutable": True, "executionCount": 1}]})
+        for data in cases:
+            with self.assertRaises(CLC.Incomplete, msg=data) as caught:
+                CLC.table_from(data, REPO, A)
+            self.assertIn("unrecognized xccov archive format", str(caught.exception), data)
+
+    def test_an_empty_answer_holds_no_file(self):
+        self.assertIsNone(CLC.table_from({}, REPO, A))
+        self.assertIsNone(CLC.table_from({f"{REPO}/{A}": []}, REPO, A))
+
+    def test_a_single_key_in_another_spelling_is_the_asked_file(self):
+        self.assertEqual(CLC.table_from({"/private/work/repo/" + A: lines((2, True, 1))}, REPO, A), {2: (True, True)})
+
+
+class FakeXccov:
+    """Answers xcrun xccov calls from a table of path to (exit code, output)."""
+
+    def __init__(self, listing="", files=None, listing_code=0, seconds=0):
+        self.listing, self.listing_code, self.files, self.calls, self.seconds, self.now = listing, listing_code, files or {}, [], seconds, 0.0
+
+    def clock(self):
+        return self.now
+
+    def __call__(self, command, timeout):
+        self.calls.append((command, timeout))
+        self.now += self.seconds
+        if "--file-list" in command:
+            return self.listing_code, self.listing, "listing failed" if self.listing_code else ""
+        path = command[command.index("--file") + 1]
+        result = self.files.get(path, (1, "", "no such file in the archive"))
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def run_entry(changes, fake, threshold=80, bundle="x.xcresult", **options):
+    with tempfile.TemporaryDirectory() as temporary:
+        text = "".join(diff(path, *[hunk("1", f"{first},{count}", [f"+{n}" for n in range(count)]) for first, count in groups])
+                       for path, groups in changes.items())
+        diff_file = Path(temporary) / "change.diff"
+        diff_file.write_text(text)
+        (Path(temporary) / bundle).mkdir()
+        return CLC.evaluate("origin/main", threshold, REPO, str(Path(temporary) / bundle), diff_file=str(diff_file), run=fake,
+                            clock=fake.clock, **options)
+
+
+def listing(*paths):
+    return "\n".join(f"{REPO}/{path}" for path in paths) + "\n"
+
+
+def answer(path, *items):
+    return 0, json.dumps({f"{REPO}/{path}": lines(*items)}), ""
+
+
+class XccovTests(unittest.TestCase):
+    def test_each_changed_file_is_asked_once_with_the_documented_command(self):
+        fake = FakeXccov(listing(A, B), {f"{REPO}/{A}": answer(A, (1, True, 1)), f"{REPO}/{B}": answer(B, (1, True, 0))})
+        entry = run_entry({A: [(1, 1)], B: [(1, 1)]}, fake)
+        commands = [call[0] for call in fake.calls if "--file-list" not in call[0]]
+        self.assertEqual(commands[0][:6], ["xcrun", "xccov", "view", "--archive", "--json", "--file"])
+        self.assertEqual([command[6] for command in commands], [f"{REPO}/{A}", f"{REPO}/{B}"])
+        self.assertTrue(all(command[-1].endswith("x.xcresult") for command in commands))
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["percent"]), ("measured", 2, 1, 50.0))
+
+    def test_a_file_missing_from_the_archive_is_not_measured_and_costs_no_call(self):
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, (1, True, 1))})
+        entry = run_entry({A: [(1, 1)], M: [(1, 5)]}, fake)
+        self.assertEqual(entry["notMeasured"], [M])
+        self.assertEqual((entry["executable"], entry["covered"], entry["passed"]), (1, 1, True))
+        self.assertEqual(len([call for call in fake.calls if "--file-list" not in call[0]]), 1)
+
+    def test_only_a_mobile_change_leaves_nothing_to_gate(self):
+        entry = run_entry({M: [(1, 5)]}, FakeXccov(listing(A)))
+        self.assertEqual((entry["status"], entry["executable"], entry["notMeasured"], entry["passed"]), ("measured", 0, [M], True))
+
+    def test_without_a_usable_list_an_empty_answer_means_not_measured_and_an_error_means_incomplete(self):
+        entry = run_entry({A: [(1, 1)], B: [(1, 1)]}, FakeXccov("", {f"{REPO}/{A}": (0, "", ""), f"{REPO}/{B}": answer(B, (1, True, 1))}, listing_code=1))
+        self.assertEqual((entry["status"], entry["notMeasured"], entry["covered"]), ("measured", [A], 1))
+        entry = run_entry({A: [(1, 1)]}, FakeXccov("", {}, listing_code=1))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("xccov exited 1 for " + A, entry["reason"])
+
+    def test_every_xccov_failure_is_incomplete_with_its_reason(self):
+        timeout = subprocess.TimeoutExpired(["xcrun"], 120)
+        cases = (("xccov exited 2 for " + A + ": boom", (2, "", "boom\nmore")), ("ran longer than 120 s", timeout),
+                 ("could not run", OSError("xcrun is gone")), ("unrecognized xccov archive format: the output for " + A + " is not JSON", (0, "{oops", "")),
+                 ("unrecognized xccov archive format: the top level", (0, "[1]", "")),
+                 ("unrecognized xccov archive format: a line entry", (0, json.dumps({f"{REPO}/{A}": [1]}), "")))
+        for reason, result in cases:
+            entry = run_entry({A: [(1, 1)]}, FakeXccov(listing(A), {f"{REPO}/{A}": result}))
+            self.assertEqual(entry["status"], "incomplete", reason)
+            self.assertIn(reason, entry["reason"])
+            self.assertIs(entry["passed"], False)
+            self.assertTrue(CLC.gate_failed(entry))
+
+    def test_a_missing_bundle_is_incomplete(self):
+        entry = CLC.evaluate("origin/main", 80, REPO, "/no/such.xcresult", diff_file=self.diff_with_a_file())
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("the test result bundle is missing: /no/such.xcresult", entry["reason"])
+
+    def diff_with_a_file(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "d.diff"
+        path.write_text(diff(A, hunk("1", "1", ["-a", "+b"])))
+        return str(path)
+
+    def test_the_total_time_of_all_calls_is_limited(self):
+        many = {path: [(1, 1)] for path in (A, B, "Sources/Fluid/C.swift")}
+        files = {f"{REPO}/{path}": answer(path, (1, True, 1)) for path in many}
+        entry = run_entry(many, FakeXccov(listing(*many), files, seconds=250))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("time limit of 600 s", entry["reason"])
+        seen = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, (1, True, 1))}, seconds=0)
+        run_entry({A: [(1, 1)]}, seen)
+        self.assertTrue(all(call[1] <= CLC.XCCOV_CALL_SECONDS for call in seen.calls))
+
+
+class ThresholdTests(unittest.TestCase):
+    def entry(self, covered, uncovered, threshold=80):
+        items = [(n, True, 1) for n in range(1, covered + 1)] + [(n, True, 0) for n in range(covered + 1, covered + uncovered + 1)]
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, *items)})
+        return run_entry({A: [(1, covered + uncovered)]}, fake, threshold)
+
+    def test_below_the_threshold_fails_with_the_uncovered_ranges(self):
+        entry = self.entry(7, 3)
+        self.assertEqual((entry["percent"], entry["passed"]), (70.0, False))
+        self.assertEqual(entry["files"], [{"path": A, "executable": 10, "covered": 7, "uncovered": [[8, 10]]}])
+        self.assertTrue(CLC.gate_failed(entry))
+
+    def test_exactly_the_threshold_passes_and_above_it_passes(self):
+        for covered, uncovered in ((8, 2), (9, 1), (10, 0)):
+            entry = self.entry(covered, uncovered)
+            self.assertTrue(entry["passed"], (covered, uncovered))
+            self.assertFalse(CLC.gate_failed(entry))
+
+    def test_one_line_under_the_threshold_fails_without_rounding_help(self):
+        # 799 of 1000 is 79.9 percent: it must not be rounded up into a pass.
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, *([(n, True, 1) for n in range(1, 800)] + [(n, True, 0) for n in range(800, 1001)]))})
+        entry = run_entry({A: [(1, 1000)]}, fake, 80)
+        self.assertEqual((entry["percent"], entry["passed"]), (79.9, False))
+
+    def test_the_whole_change_counts_and_not_each_file(self):
+        fake = FakeXccov(listing(A, B), {f"{REPO}/{A}": answer(A, *[(n, True, 1) for n in range(1, 10)]),
+                                          f"{REPO}/{B}": answer(B, (1, True, 0))})
+        entry = run_entry({A: [(1, 9)], B: [(1, 1)]}, fake, 80)
+        self.assertEqual((entry["executable"], entry["covered"], entry["passed"]), (10, 9, True))
+        self.assertEqual(entry["files"][1]["uncovered"], [[1, 1]])
+
+    def test_lines_the_compiler_does_not_execute_are_not_counted(self):
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, (1, False, 0), (2, True, 4), (3, False, 0), (4, True, 0))})
+        entry = run_entry({A: [(1, 4), (9, 3)]}, fake)
+        self.assertEqual((entry["executable"], entry["covered"]), (2, 1))
+        self.assertEqual(entry["files"][0]["uncovered"], [[4, 4]])
+
+    def test_a_file_without_an_executable_changed_line_is_not_listed(self):
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, (1, False, 0))})
+        entry = run_entry({A: [(1, 1)]}, fake)
+        self.assertEqual((entry["executable"], entry["files"], entry["passed"], entry["percent"]), (0, [], True, None))
+
+    def test_an_empty_change_passes_even_with_no_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            empty = Path(temporary) / "empty.diff"
+            empty.write_text("")
+            entry = CLC.evaluate("origin/main", 80, REPO, None, diff_file=str(empty))
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"], entry["files"]), ("measured", 0, 0, True, []))
+
+    def test_without_a_threshold_nothing_fails(self):
+        entry = self.entry(1, 9, None)
+        self.assertEqual((entry["status"], entry["threshold"], entry["passed"], entry["percent"]), ("measured", None, None, 10.0))
+        self.assertFalse(CLC.gate_failed(entry))
+        bad = run_entry({A: [(1, 1)]}, FakeXccov(listing(A), {f"{REPO}/{A}": (3, "", "boom")}), None)
+        self.assertEqual(bad["status"], "incomplete")
+        self.assertFalse(CLC.gate_failed(bad))
+
+    def test_the_listed_ranges_are_capped_and_the_rest_is_counted(self):
+        items = [(n, True, 0) if n % 2 else (n, False, 0) for n in range(1, 120)]
+        fake = FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, *items)})
+        entry = run_entry({A: [(1, 119)]}, fake)
+        row = entry["files"][0]
+        self.assertEqual(len(row["uncovered"]), CLC.RANGES_PER_FILE)
+        self.assertEqual(row["uncoveredOmitted"], 60 - CLC.RANGES_PER_FILE)
+        self.assertEqual((row["executable"], row["covered"]), (60, 0))
+
+    def test_the_listed_files_are_capped_and_the_rest_is_counted(self):
+        paths = [f"Sources/Fluid/F{n:03}.swift" for n in range(CLC.FILES_LISTED + 7)]
+        fake = FakeXccov(listing(*paths), {f"{REPO}/{path}": answer(path, (1, True, 0)) for path in paths})
+        entry = run_entry({path: [(1, 1)] for path in paths}, fake)
+        self.assertEqual((len(entry["files"]), entry["filesOmitted"], entry["executable"]), (CLC.FILES_LISTED, 7, CLC.FILES_LISTED + 7))
+
+    def test_the_entry_has_every_documented_key(self):
+        entry = self.entry(8, 2)
+        for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "notMeasured", "files", "filesOmitted"):
+            self.assertIn(key, entry)
+        self.assertEqual((entry["base"], entry["threshold"]), ("origin/main", 80))
+        json.dumps(entry)
+
+
+class FolderTests(unittest.TestCase):
+    def folder(self, **files):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for name, value in files.items():
+            Path(directory.name, name).write_text(value if isinstance(value, str) else json.dumps(value))
+        return directory.name
+
+    def evaluate(self, folder, changes, threshold=80):
+        with tempfile.TemporaryDirectory() as temporary:
+            diff_file = Path(temporary) / "c.diff"
+            diff_file.write_text("".join(diff(path, hunk("1", f"1,{count}", ["+x"] * count)) for path, count in changes.items()))
+            return CLC.evaluate("origin/main", threshold, REPO, archive_dir=folder, diff_file=str(diff_file))
+
+    def test_saved_per_file_output_is_read_from_a_folder_and_merged(self):
+        folder = self.folder(**{"a.json": {f"{REPO}/{A}": lines((1, True, 1), (2, True, 0))},
+                                "b.json": {f"{REPO}/{B}": lines((1, True, 1))}})
+        entry = self.evaluate(folder, {A: 2, B: 1, M: 3})
+        self.assertEqual((entry["executable"], entry["covered"], entry["notMeasured"], entry["passed"]), (3, 2, [M], False))
+
+    def test_a_folder_that_is_not_there_or_holds_bad_json_is_incomplete(self):
+        self.assertEqual(self.evaluate("/no/such/folder", {A: 1})["status"], "incomplete")
+        bad = self.evaluate(self.folder(**{"a.json": "{oops"}), {A: 1})
+        self.assertEqual(bad["status"], "incomplete")
+        self.assertIn("unrecognized xccov archive format", bad["reason"])
+        listy = self.evaluate(self.folder(**{"a.json": []}), {A: 1})
+        self.assertIn("unrecognized xccov archive format", listy["reason"])
+
+    def test_an_empty_folder_measures_nothing_and_says_so(self):
+        entry = self.evaluate(self.folder(), {A: 1})
+        self.assertEqual((entry["status"], entry["executable"], entry["notMeasured"]), ("measured", 0, [A]))
+
+
+class GitTests(unittest.TestCase):
+    """A real repository: the merge base, the committed change only, and a rename."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q", "-b", "main")
+        self.write(A, "".join(f"let a{n} = {n}\n" for n in range(1, 21)))
+        self.write("Sources/Fluid/Old.swift", "".join(f"let o{n} = {n}\n" for n in range(1, 21)))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def git(self, *arguments):
+        environment = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+                       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+        return subprocess.run(["git", *arguments], cwd=self.root, env=environment, check=True, capture_output=True, text=True).stdout
+
+    def write(self, path, text):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def test_the_merge_base_decides_and_a_moved_main_does_not_leak_into_the_change(self):
+        self.git("checkout", "-q", "-b", "feature")
+        self.write(A, "".join(f"let a{n} = {n}\n" if n not in (3, 4) else f"let changed{n} = 0\n" for n in range(1, 21)) + "let tail = 1\n")
+        self.git("commit", "-qam", "feature")
+        self.git("checkout", "-q", "main")
+        self.write("Sources/Fluid/Main.swift", "let main = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "main moved")
+        self.git("checkout", "-q", "feature")
+        merge_base, text = CLC.git_changes(str(self.root), "main")
+        self.assertEqual(merge_base, self.git("rev-parse", "main~1").strip())
+        self.assertEqual(CLC.parse_diff(text), {A: [3, 4, 21]})
+
+    def test_a_renamed_and_edited_file_keeps_its_new_lines_only(self):
+        self.git("checkout", "-q", "-b", "feature")
+        self.git("mv", "Sources/Fluid/Old.swift", "Sources/Fluid/New.swift")
+        self.write("Sources/Fluid/New.swift", "".join(f"let o{n} = {n}\n" if n != 7 else "let edited = 1\n" for n in range(1, 21)))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rename")
+        _, text = CLC.git_changes(str(self.root), "main")
+        self.assertEqual(CLC.parse_diff(text), {"Sources/Fluid/New.swift": [7]})
+
+    def test_a_deleted_file_and_an_uncommitted_edit_are_not_part_of_the_change(self):
+        self.git("checkout", "-q", "-b", "feature")
+        self.git("rm", "-q", "Sources/Fluid/Old.swift")
+        self.git("commit", "-qm", "delete")
+        self.write(A, "let dirty = 1\n")
+        _, text = CLC.git_changes(str(self.root), "main")
+        self.assertEqual(CLC.parse_diff(text), {})
+
+    def test_an_unknown_base_is_incomplete_with_the_git_message(self):
+        entry = CLC.evaluate("no-such-ref", 80, str(self.root), bundle=str(self.root))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("git merge-base exited", entry["reason"])
+
+    def test_the_whole_path_from_git_through_the_archive_to_the_entry(self):
+        self.git("checkout", "-q", "-b", "feature")
+        self.write(A, "".join(f"let a{n} = {n}\n" for n in range(1, 18)) + "let x = 1\nlet y = 2\nlet z = 3\n")
+        self.git("commit", "-qam", "feature")
+        bundle = self.root / "t.xcresult"
+        bundle.mkdir()
+        absolute = f"{self.root}/{A}"
+        fake = FakeXccov("\n".join([absolute, ""]), {absolute: (0, json.dumps({absolute: lines((18, True, 1), (19, True, 0), (20, True, 0))}), "")})
+        entry = CLC.evaluate("main", 80, str(self.root), str(bundle), run=fake, clock=fake.clock)
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 3, 1, False))
+        self.assertEqual(entry["mergeBase"], self.git("rev-parse", "main").strip())
+        self.assertEqual(entry["files"][0]["uncovered"], [[19, 20]])
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        (self.directory / "change.diff").write_text(diff(A, hunk("1", "1,4", ["+1", "+2", "+3", "+4"])))
+        (self.directory / "archive").mkdir()
+        self.output = self.directory / "entry.json"
+
+    def archive(self, items):
+        (self.directory / "archive/a.json").write_text(json.dumps({f"{REPO}/{A}": lines(*items)}))
+
+    def run_main(self, *extra):
+        output = io.StringIO()
+        arguments = ["--diff-file", str(self.directory / "change.diff"), "--archive-dir", str(self.directory / "archive"),
+                     "--repo-root", REPO, "--output", str(self.output), *extra]
+        with contextlib.redirect_stdout(output):
+            code = CLC.main(arguments)
+        return code, output.getvalue()
+
+    def test_a_met_threshold_exits_zero_and_writes_the_entry(self):
+        self.archive([(n, True, 1) for n in range(1, 5)])
+        code, text = self.run_main("--threshold", "80")
+        self.assertEqual(code, 0)
+        self.assertIn("4 of 4 changed executable lines covered (100.0%), threshold 80.0%: met", text)
+        self.assertEqual(json.loads(self.output.read_text())["passed"], True)
+
+    def test_a_missed_threshold_exits_one_and_lists_the_ranges(self):
+        self.archive([(1, True, 1), (2, True, 0), (3, True, 0), (4, True, 0)])
+        code, text = self.run_main("--threshold", "80")
+        self.assertEqual(code, 1)
+        self.assertIn(f"{A}: uncovered lines 2-4", text)
+
+    def test_without_a_threshold_the_exit_code_is_zero_even_for_low_coverage(self):
+        self.archive([(1, True, 0)])
+        self.assertEqual(self.run_main()[0], 0)
+
+    def test_an_incomplete_measurement_with_a_threshold_exits_one_with_the_reason(self):
+        (self.directory / "archive/a.json").write_text("{oops")
+        code, text = self.run_main("--threshold", "80")
+        self.assertEqual(code, 1)
+        self.assertIn("incomplete: unrecognized xccov archive format", text)
+
+    def test_unusable_arguments_exit_two(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(CLC.main(["--threshold", "80"]), 2)
+            self.assertEqual(CLC.main(["--archive-dir", str(self.directory), "--threshold", "180"]), 2)
+            self.assertEqual(CLC.main(["--diff-file", str(self.directory / "change.diff"), "--archive-dir", str(self.directory / "archive"),
+                                       "--output", str(self.directory / "no-folder/out.json")]), 2)
+
+    def test_not_measured_files_are_named_in_the_log(self):
+        (self.directory / "archive/a.json").write_text("{}")
+        code, text = self.run_main("--threshold", "80")
+        self.assertEqual(code, 0)
+        self.assertIn(f"not measured (not in the coverage archive): {A}", text)
+
+    def test_the_script_runs_with_python_s_and_without_xcrun(self):
+        self.archive([(1, True, 1), (2, True, 0), (3, True, 0), (4, True, 0)])
+        done = subprocess.run([sys.executable, "-B", "-S", str(SCRIPT), "--diff-file", str(self.directory / "change.diff"), "--archive-dir",
+                               str(self.directory / "archive"), "--repo-root", REPO, "--threshold", "50", "--output", str(self.output)],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(json.loads(self.output.read_text())["percent"], 25.0)
+
+    def test_the_script_is_not_ignored_by_git(self):
+        done = subprocess.run(["git", "check-ignore", "--no-index", "-q", "scripts/dev/changed-line-coverage.py"], cwd=ROOT, check=False)
+        self.assertEqual(done.returncode, 1, "scripts/dev/changed-line-coverage.py needs a whitelist line in .gitignore")
+
+
+if __name__ == "__main__":
+    unittest.main()
