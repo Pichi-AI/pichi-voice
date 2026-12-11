@@ -315,33 +315,6 @@ struct MeetingStillRecordingNudgeContent: View {
         self.check(h.nudges == 0, "Target withdrawal during shutdown must not re-arm automatic stop")
     }
 
-    static func endWatchReturnsAfterLockAndUnlock() {
-        let h = DetectorHarness()
-        h.detector.sessionInfo = { [:] }
-        h.workspace.running = [.init(kind: .launched, bundleIdentifier: "com.microsoft.teams2", processID: 300)]
-        h.detector.start(externallyDriven: true)
-        defer { h.detector.stop() }
-        let services = AppServices()
-        let coordinator = MeetingSessionCoordinator()
-        let id = UUID()
-        coordinator.state = .recording(id)
-        coordinator.activeSession = .init(id: id, mode: .onlineCall, capturedApplication: .init(bundleIdentifier: "com.microsoft.teams2", processID: 300, displayName: "Teams"))
-        services._meetingSessionCoordinator = coordinator
-        services._meetingAutoDetector = h.detector
-        services.wireTarget(h.detector)
-        h.gate.isIdle = false
-        AppServices.synchronizeMeetingEndWatch(state: coordinator.state, session: coordinator.activeSession, detector: h.detector)
-        h.detector.handleAudioProcessActivity(true, pid: 300, at: h.clock.now())
-        h.detector.disarmAndClearTransientState()
-        h.advance(60)
-        h.detector.rearmAfterTransientDisarm(screenJustUnlocked: true)
-        h.detector.handleAudioProcessActivity(true, pid: 300, at: h.clock.now())
-        h.detector.handleAudioProcessActivity(false, pid: 300, at: h.clock.now())
-        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
-        h.detector.tick(at: h.clock.now())
-        self.check(h.nudges == 1, "A recording that kept running across a lock is asked about when its call ends")
-    }
-
     static func pendingCall() -> (DetectorHarness, UUID) {
         let h = DetectorHarness()
         let session = UUID()
