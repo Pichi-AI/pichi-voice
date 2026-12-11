@@ -1,6 +1,6 @@
 # FluidVoice stable 1.6.13 integration
 
-Status: source integration and affected automated verification are complete for a qualified draft. A separate P2 limitation and manual acceptance remain open. This report does not authorize merging or publishing an application.
+Status: source integration and affected automated verification are complete for a qualified draft. The masked-trigger P2 limitation is narrowed to the residual cases listed in its section by the #182 fix; manual acceptance remains open. This report does not authorize merging or publishing an application.
 
 ## Immutable inputs
 
@@ -195,7 +195,7 @@ After the final reviewed production source, cebff2ab3 and 040f122c5 change only 
 
 ### Limits and next acceptance
 
-The masked-trigger PCM P2 described above remains open and has not been accepted as a permanent product decision. It must remain visible in the draft. Also outstanding are exact signed macOS microphone/system-audio/caption/hotkey/editor acceptance, actual model quality/download/runtime checks, Apple Intelligence runtime availability, and physical iPhone/iPad acceptance after the simulator images are reviewed. Earlier beta hardware proofs retain their original revisions and are not relabeled as stable 1.6.13 acceptance. The public upstream source does not supply the private Fluid Intelligence runtime.
+The masked-trigger PCM P2 described above is fixed by #182 except for the residual cases listed in its section, which stay visible in the draft. Also outstanding are exact signed macOS microphone/system-audio/caption/hotkey/editor acceptance, actual model quality/download/runtime checks, Apple Intelligence runtime availability, and physical iPhone/iPad acceptance after the simulator images are reviewed. Earlier beta hardware proofs retain their original revisions and are not relabeled as stable 1.6.13 acceptance. The public upstream source does not supply the private Fluid Intelligence runtime.
 
 All application/source changes are in the task branch. No main merge, app installation, updater publication, credential change or upstream push was performed. Use a normal merge commit if this draft is later accepted; squashing or rebasing would discard upstream ancestry used by future release deduplication.
 
