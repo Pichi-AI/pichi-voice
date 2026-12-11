@@ -84,16 +84,19 @@ extension CommandCancellationTests {
         // The model also chooses the working directory, and zsh exposes it as $PWD. A qualifier-shaped
         // directory name must not turn a listed reader into code execution without the prompt, and neither
         // may a subscript or a modifier that sets PATH=0 so that ls resolves to an executable 0/ls in a cloned repository.
+        // The directory arrives through the Apple provider double: the parent's remote client double carries
+        // none, and the confirmation gate is the same code for both providers.
         for (command, hostileDirectory) in [
             ("ls -d $~PWD", "/tmp/clone/d*(e:sh x:)"), ("ls $HOME[PATH=0]", "/tmp/clone-with-0-ls"),
             ("ls $HOME:F:PATH=0:h", "/tmp/clone-with-0-ls"),
         ] {
             let expansion = self.fixture()
             SettingsStore.shared.commandModeConfirmBeforeExecute = true
-            LLMClient.shared.delay = false
-            LLMClient.shared.responses = [.init(content: "Proposed", thinking: nil, toolCalls: [
-                .init(id: "expansion", command: command, workingDirectory: hostileDirectory),
-            ])]
+            SettingsStore.shared.effectiveCommandModeProviderID = AppleIntelligenceAvailability.providerID
+            AppleIntelligenceCommandProvider.replies = [
+                ("Proposed", AppleIntelligenceCall(id: "expansion", command: command, workingDirectory: hostileDirectory, purpose: nil)),
+                ("All done", nil),
+            ]
             await VoiceCommandOwner(expansion).processCommandWithVoice("voice request", lifecycleID: 7)
             self.check(expansion.pendingCommand?.command == command && expansion.pendingCommand?.workingDirectory == hostileDirectory
                 && TerminalService.executed.isEmpty, "An expansion in the working directory ran without confirmation: \(command)")

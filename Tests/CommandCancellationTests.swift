@@ -158,7 +158,6 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         let name = "execute_terminal_command"
         let command: String
         var purpose: String? = nil
-        var workingDirectory: String? = nil
         func getString(_ key: String) -> String? {
             switch key {
             case "command": self.command
@@ -166,7 +165,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
             default: nil
             }
         }
-        func getOptionalString(_ key: String) -> String? { key == "workingDirectory" ? self.workingDirectory : nil }
+        func getOptionalString(_ key: String) -> String? { nil }
     }
 
     struct Response {
