@@ -15,6 +15,10 @@ the vendored packages and the policy check of its results), probes, or ios. Ever
 also run as two halves, probes-1 and probes-2, on machines of their own: the probes left after the quarantine
 are split by the measured duration of each probe (scripts/dev/probe-timings.json), so the halves take about
 the same time, are disjoint and together equal the probes part.
+
+--coverage with --changed-line-threshold N gates the change: the executable lines it adds or modifies under Sources/
+must be covered by the XCTest step to N percent (scripts/dev/changed-line-coverage.py), and a measurement that cannot
+be finished fails the gate too. Files the macOS tests do not compile, such as Sources/Mobile, are listed, not gated.
 """
 
 import argparse
@@ -601,7 +605,99 @@ def record_coverage(receipt, row):
     receipt.save()
 
 
-def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", coverage=False):
+CHANGED_LINES = "scripts/dev/changed-line-coverage.py"
+CHANGED_LINES_SECONDS = 900
+CHANGED_LINES_STEP = "changed-line-coverage"
+
+
+def changed_line_entry(requested, part, threshold=None):
+    """The receipt entry before the XCTest step has run. With a threshold, a measurement that never happens is
+    incomplete, and the gate reads that as a failure."""
+    if not requested:
+        return {"status": "not requested"}
+    if part not in ("all", "xctest"):
+        return {"status": "not requested", "reason": "this part runs no XCTest"}
+    return {"status": "incomplete", "threshold": threshold, "passed": None if threshold is None else False,
+            "reason": "the XCTest step did not run"}
+
+
+def changed_line_gate_failed(entry):
+    """With a threshold, a measurement under it and one that could not be finished both fail the gate."""
+    if entry.get("threshold") is None:
+        return False
+    return entry.get("status") == "incomplete" or (entry.get("status") == "measured" and entry.get("passed") is False)
+
+
+def merged_history_note(entry):
+    """What the headline says about changed lines that came in as merged history (not gated), or an empty text."""
+    lines = entry.get("mergedHistoryLines") or 0
+    files = len(entry.get("mergedHistoryFiles") or []) + (entry.get("mergedHistoryFilesOmitted") or 0)
+    return f" ({lines} changed lines of merged history in {files} files were not gated)" if lines else ""
+
+
+def changed_line_headline(entry):
+    if entry.get("status") == "incomplete":
+        return f"incomplete: {entry.get('reason', 'no reason recorded')}"
+    return changed_line_totals(entry) + merged_history_note(entry)
+
+
+def changed_line_totals(entry):
+    skipped = len(entry.get("notMeasured") or [])
+    if not entry.get("executable") and skipped and skipped >= entry.get("changedFiles", 0):
+        return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated" if skipped > 1
+                else "the only changed file was not measured (not in the coverage archive), nothing was gated")
+    if not entry.get("executable"):
+        return "no changed executable lines under Sources/"
+    text = f"{entry['covered']} of {entry['executable']} changed executable lines covered ({entry['percent']}%)"
+    if entry.get("threshold") is not None:
+        text += f", threshold {entry['threshold']:g}%: " + ("met" if entry.get("passed") else "not met")
+    return text
+
+
+def record_changed_line_coverage(receipt, row, base, threshold=None):
+    """Measure how much of the change the XCTest run executed (scripts/dev/changed-line-coverage.py) and record the
+    entry beside the receipt. Without a threshold the entry only records. With one, a result under it and a measurement
+    that is missing or failed (no result bundle, xccov failing or running too long, an unrecognized archive format) both
+    add a failed step, so the gate is red: it fails closed. The script runs as an owned process group, like the summary."""
+    entry = changed_line_entry(True, "xctest", threshold)
+    output = receipt.directory / "changed-line-coverage.json"
+    try:
+        directory = artifact_directory(row, "Regression artifacts")
+        bundle = directory / "tests.xcresult" if directory else None
+        if bundle is None or not bundle.exists():
+            entry["reason"] = "the XCTest step left no test result bundle"
+        else:
+            command = ["python3", "-S", CHANGED_LINES, "--base", base, "--xcresult", str(bundle), "--output", str(output),
+                       "--repo-root", str(ROOT)]
+            if threshold is not None:
+                command += ["--threshold", f"{threshold:g}"]
+            code, timed_out = receipt.run_aside(CHANGED_LINES_STEP, command, CHANGED_LINES_SECONDS)
+            if timed_out:
+                entry["reason"] = f"changed-line-coverage.py ran longer than {CHANGED_LINES_SECONDS} s and was stopped"
+            else:
+                try:
+                    found = json.loads(output.read_text())
+                    if not isinstance(found, dict) or found.get("status") not in ("measured", "incomplete"):
+                        raise ValueError("no status")
+                    entry = {**found, "json": str(output)}
+                except (OSError, ValueError) as error:
+                    log = receipt.directory / f"{CHANGED_LINES_STEP}.log"
+                    last = (log.read_text(errors="replace").strip().splitlines() or ["no message"])[-1] if log.exists() else "no message"
+                    entry["reason"] = f"changed-line-coverage.py exited {code} without a readable result ({type(error).__name__}): {last[:300]}"
+    except Exception as error:  # noqa: BLE001 - whatever goes wrong must read as incomplete, never as passed
+        entry["reason"] = f"changed-line coverage error: {type(error).__name__}: {error}"[:400]
+    except BaseException:
+        entry["reason"] = "verify was cancelled while the changed lines were measured, and the measurement was stopped"
+        receipt.value["changedLineCoverage"] = entry
+        receipt.save()
+        raise
+    receipt.value["changedLineCoverage"] = entry
+    receipt.save()
+    if changed_line_gate_failed(entry):
+        receipt.fail(CHANGED_LINES_STEP, changed_line_headline(entry))
+
+
+def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", coverage=False, base="origin/main", threshold=None):
     """Return the result of every XCTest. Probes compile too, so beside XCTest they wait until the build has
     finished. A part of the gate on a machine of its own runs only its side. The real-model tests follow the
     main XCTest suite, see REAL_MODEL_TESTS."""
@@ -633,6 +729,7 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", cov
     found = xctest_results(xctest_row) if xctest_row is not None else {}
     if xctest_row is not None and coverage:
         record_coverage(receipt, xctest_row)
+        record_changed_line_coverage(receipt, xctest_row, base, threshold)
     if xctest_row is not None and xctest_row["status"] == "timed out" and waited_for_lock(xctest_row):
         xctest_row["note"] = "part of the limit went to waiting for the regression tests of another worktree"
         receipt.save()
@@ -736,7 +833,7 @@ def read_quarantine(ci=None):
                       probes={test.removeprefix("probe:") for test in tests if test.startswith("probe:")})
 
 
-def execute(receipt, layer, paths, base, jobs, part="all", coverage=False):
+def execute(receipt, layer, paths, base, jobs, part="all", coverage=False, threshold=None):
     def mine(name):
         return part == "all" or PART_OF[name] == part or (name == "probes" and part in PROBE_PARTS)
 
@@ -774,7 +871,7 @@ def execute(receipt, layer, paths, base, jobs, part="all", coverage=False):
         return "incomplete"
     quarantine = read_quarantine()
     receipt.value["quarantined"] = sorted(quarantine.tests) + sorted(f"probe:{name}" for name in quarantine.probes)
-    results = run_xctest_and_probes(receipt, quarantine, jobs, layer, part, coverage) if mine("xctest") or mine("probes") else {}
+    results = run_xctest_and_probes(receipt, quarantine, jobs, layer, part, coverage, base, threshold) if mine("xctest") or mine("probes") else {}
     for name in ("xctest", "xctest-models", "probes"):
         if not mine(name):
             elsewhere(name)
@@ -798,6 +895,27 @@ def execute(receipt, layer, paths, base, jobs, part="all", coverage=False):
     return None
 
 
+def span(pair):
+    return str(pair[0]) if pair[0] == pair[1] else f"{pair[0]}-{pair[1]}"
+
+
+def changed_line_lines(entry):
+    """The changed-line result for the log of a run: the totals, the uncovered ranges of each file, the files not measured."""
+    if entry.get("status") in (None, "not requested"):
+        return []
+    gate = " (the gate fails)" if changed_line_gate_failed(entry) else ""
+    lines = [f"  changed lines{gate}: {changed_line_headline(entry)}"]
+    for item in entry.get("files", []):
+        if item.get("uncovered"):
+            more = f" and {item['uncoveredOmitted']} more ranges" if item.get("uncoveredOmitted") else ""
+            lines.append(f"    {item['path']}: uncovered lines {', '.join(span(pair) for pair in item['uncovered'])}{more}")
+    if entry.get("filesOmitted"):
+        lines.append(f"    {entry['filesOmitted']} more files are in changed-line-coverage.json")
+    if entry.get("notMeasured"):
+        lines.append(f"    not measured (not in the coverage archive): {', '.join(entry['notMeasured'])}")
+    return lines
+
+
 def summary_lines(value, directory):
     part = f" ({value['part']} part)" if value.get("part", "all") != "all" else ""
     lines = [f"Verify {value['layer']}{part}: {value['result']} in {value['seconds']:.0f} s",
@@ -816,6 +934,7 @@ def summary_lines(value, directory):
         lines.append(f"  coverage measured: functions {coverage['functionPercent']}%, lines {coverage['linePercent']}% ({coverage['markdown']})")
     elif coverage.get("status") == "failed":
         lines.append(f"  coverage failed (the gate result is unchanged): {coverage['reason']}")
+    lines += changed_line_lines(value.get("changedLineCoverage", {}))
     if value.get("simulator", {}).get("deleted") is False:
         lines.append(f"  simulator {value['simulator']['udid']} was not deleted")
     if value.get("error"):
@@ -906,8 +1025,16 @@ def main():
                              "probes-1 and probes-2 (half of the probes each, split by measured duration), or ios")
     parser.add_argument("--coverage", action="store_true",
                         help="Record code coverage in the XCTest step and write coverage.json and coverage.md beside the "
-                             "receipt. A measurement only: it never changes the result of the gate")
+                             "receipt, and the share of the changed lines it executes (changed-line-coverage.json). The "
+                             "measurement alone never changes the result of the gate; --changed-line-threshold does")
+    parser.add_argument("--changed-line-threshold", type=float, metavar="PERCENT",
+                        help="With --coverage: fail the gate when fewer than this percent of the executable lines the change adds "
+                             "or modifies under Sources/ are executed by the XCTest step, or when that cannot be measured "
+                             "(scripts/dev/changed-line-coverage.py). Without it the share is only recorded")
     arguments = parser.parse_args()
+    threshold = arguments.changed_line_threshold
+    if threshold is not None and not (arguments.coverage and 0 <= threshold <= 100):
+        parser.error("--changed-line-threshold is a percent between 0 and 100 and needs --coverage")
     try:
         merge_base, paths = changed_paths(arguments.base)
     except subprocess.CalledProcessError:
@@ -926,10 +1053,11 @@ def main():
     directory.mkdir(parents=True)
     receipt = Receipt(directory, layer=layer, reason=reason, revision=revision, workingTree="dirty" if status.strip() else "clean",
                       tree=tree, base=merge_base, changedFiles=len(paths), part=arguments.part,
-                      coverage=coverage_entry(arguments.coverage, arguments.part))
+                      coverage=coverage_entry(arguments.coverage, arguments.part),
+                      changedLineCoverage=changed_line_entry(arguments.coverage, arguments.part, threshold))
     print(f"Verify {layer}" + (f" ({arguments.part} part)" if arguments.part != "all" else "") + f": {reason}", flush=True)
     run_guarded(receipt, lambda: finish(receipt, execute(receipt, layer, paths, arguments.base, arguments.jobs, arguments.part,
-                                                coverage=arguments.coverage),
+                                                coverage=arguments.coverage, threshold=threshold),
                                         tree, dirty_before))
     print("\n".join(summary_lines(receipt.value, directory)))
     return {"passed": 0, "failed": 1, "incomplete": 2, "interrupted": 130}[receipt.value["result"]]

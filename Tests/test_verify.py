@@ -29,6 +29,14 @@ PASSING = f"{BUNDLE}/AClass/testPassing()"
 MODEL = f"{BUNDLE}/CustomDictionaryManualEntryTests/testTrainingTranscribesSpellingsAcrossPronunciationToggle()"
 MODELS = (0, {MODEL: "Passed"})
 NOTHING = VERIFY.Quarantine(tests=set(), probes=set())
+ROOT_FOR_TESTS = Path(__file__).resolve().parents[1]
+
+
+# The GitHub runner describes its own pull request in these variables, and changed-line-coverage.py reads them to find
+# the head of the pull request. These tests build their own repositories and must not see the runner's pull request;
+# the tests of that path set the variables themselves.
+for _name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"):
+    os.environ.pop(_name, None)
 
 
 class FakeReceipt(VERIFY.Receipt):
@@ -1603,6 +1611,276 @@ verify.run_guarded(receipt, lambda: verify.record_coverage(receipt, {{"log": "x"
                 self.assertEqual(receipt["steps"], [])
                 for name in ("parent", "child"):
                     self.assertTrue(self.gone(int((temporary / f"receipt/{name}.pid").read_text())), (number, name))
+
+
+class ChangedLineGateTests(unittest.TestCase):
+    """--coverage with --changed-line-threshold gates the change: under the threshold, and a measurement that is missing
+    or failed, turn the gate red. Without the threshold the entry only records."""
+
+    BELOW = {"status": "measured", "threshold": 80, "executable": 10, "covered": 7, "percent": 70.0, "passed": False,
+             "notMeasured": ["Sources/Mobile/M.swift"], "filesOmitted": 0,
+             "files": [{"path": "Sources/Fluid/A.swift", "executable": 10, "covered": 7, "uncovered": [[8, 9], [12, 12]]}]}
+
+    def record(self, answer, threshold=80, bundle=True, run_aside=None):
+        """Run record_changed_line_coverage with a fake script that writes `answer` (a dict, text or None) as its output."""
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary)
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            (temporary / "receipt").mkdir()
+            receipt = FakeReceipt(temporary / "receipt", [])
+            calls = []
+
+            def fake(name, command, limit):
+                calls.append((name, command, limit))
+                if answer is not None:
+                    (receipt.directory / "changed-line-coverage.json").write_text(answer if isinstance(answer, str) else json.dumps(answer))
+                return 1, False
+
+            with patch.object(VERIFY, "artifact_directory", return_value=temporary / "run" if bundle else None), \
+                    patch.object(receipt, "run_aside", side_effect=run_aside or fake):
+                VERIFY.record_changed_line_coverage(receipt, {"log": "x"}, "origin/main", threshold)
+            receipt.finish()
+            receipt.saved = json.loads((receipt.directory / "receipt.json").read_text())
+            return receipt, calls
+
+    def test_the_script_gets_the_base_the_bundle_the_threshold_and_a_limit(self):
+        receipt, calls = self.record({**self.BELOW, "passed": True})
+        name, command, limit = calls[0]
+        self.assertEqual((name, limit), ("changed-line-coverage", VERIFY.CHANGED_LINES_SECONDS))
+        self.assertEqual(command[:3], ["python3", "-S", "scripts/dev/changed-line-coverage.py"])
+        self.assertEqual(command[command.index("--base") + 1], "origin/main")
+        self.assertEqual(command[command.index("--threshold") + 1], "80")
+        self.assertTrue(command[command.index("--xcresult") + 1].endswith("tests.xcresult"))
+        self.assertEqual(command[command.index("--output") + 1], str(receipt.directory / "changed-line-coverage.json"))
+        _, calls = self.record({**self.BELOW}, threshold=None)
+        self.assertNotIn("--threshold", calls[0][1])
+
+    def test_a_result_under_the_threshold_turns_the_gate_red_and_names_the_lines(self):
+        receipt, _ = self.record(self.BELOW)
+        self.assertEqual(receipt.value["result"], "failed")
+        step = receipt.value["steps"][0]
+        self.assertEqual((step["name"], step["status"]), ("changed-line-coverage", "failed"))
+        self.assertIn("7 of 10 changed executable lines covered (70.0%), threshold 80%: not met", step["note"])
+        self.assertEqual(receipt.value["changedLineCoverage"]["files"][0]["uncovered"], [[8, 9], [12, 12]])
+        self.assertEqual(receipt.saved["changedLineCoverage"]["status"], "measured")
+        text = "\n".join(self.summary(receipt))
+        self.assertIn("changed lines (the gate fails): 7 of 10", text)
+        self.assertIn("Sources/Fluid/A.swift: uncovered lines 8-9, 12", text)
+        self.assertIn("not measured (not in the coverage archive): Sources/Mobile/M.swift", text)
+
+    def summary(self, receipt):
+        return VERIFY.summary_lines({**receipt.value, "layer": "L1", "seconds": 1.0, "workingTree": "clean", "revision": "e" * 40,
+                                     "base": "b" * 40, "reason": "x"}, receipt.directory)
+
+    def test_a_result_that_meets_the_threshold_leaves_the_gate_green(self):
+        receipt, _ = self.record({**self.BELOW, "covered": 8, "percent": 80.0, "passed": True})
+        self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))
+        self.assertEqual(receipt.value["changedLineCoverage"]["passed"], True)
+        self.assertIn("changed lines: 8 of 10", "\n".join(self.summary(receipt)))
+
+    def test_no_changed_executable_line_passes(self):
+        receipt, _ = self.record({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True,
+                                  "notMeasured": [], "files": [], "filesOmitted": 0})
+        self.assertEqual(receipt.value["result"], "passed")
+        self.assertIn("no changed executable lines under Sources/", "\n".join(self.summary(receipt)))
+
+    def test_a_change_where_every_file_was_not_measured_says_so(self):
+        receipt, _ = self.record({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True,
+                                  "changedFiles": 1, "notMeasured": ["Sources/Fluid/A.swift"], "files": [], "filesOmitted": 0})
+        self.assertEqual(receipt.value["result"], "passed")
+        text = "\n".join(self.summary(receipt))
+        self.assertIn("the only changed file was not measured", text)
+        self.assertNotIn("no changed executable lines", text)
+
+    def test_merged_history_lines_are_named_in_the_headline_and_do_not_fail_the_gate(self):
+        receipt, _ = self.record({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True,
+                                  "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0, "mergedHistoryLines": 1200,
+                                  "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 1200}], "mergedHistoryFilesOmitted": 4})
+        self.assertEqual(receipt.value["result"], "passed")
+        self.assertIn("no changed executable lines under Sources/ (1200 changed lines of merged history in 5 files were not gated)",
+                      "\n".join(self.summary(receipt)))
+
+    def test_without_a_threshold_nothing_fails_not_even_an_incomplete_measurement(self):
+        receipt, _ = self.record({**self.BELOW, "threshold": None, "passed": None})
+        self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))
+        receipt, _ = self.record({"status": "incomplete", "threshold": None, "reason": "xccov exited 1"}, threshold=None)
+        self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))
+        receipt, _ = self.record(None, threshold=None, bundle=False)
+        self.assertEqual((receipt.value["result"], receipt.value["changedLineCoverage"]["status"]), ("passed", "incomplete"))
+
+    def test_every_way_the_measurement_can_fail_is_incomplete_and_red_with_a_threshold(self):
+        def hung(name, command, limit):
+            return None, True
+
+        def broken(name, command, limit):
+            raise OSError("python3 is gone")
+
+        cases = (("the XCTest step left no test result bundle", None, False, None),
+                 ("ran longer than 900 s and was stopped", None, True, hung),
+                 ("python3 is gone", None, True, broken),
+                 ("exited 1 without a readable result (FileNotFoundError)", None, True, None),
+                 ("without a readable result (JSONDecodeError)", "{oops", True, None),
+                 ("without a readable result (ValueError)", {"status": "bogus"}, True, None),
+                 ("without a readable result (ValueError)", ["not", "an", "object"], True, None),
+                 ("xccov exited 1 for Sources/A.swift: boom", {"status": "incomplete", "threshold": 80, "passed": False,
+                                                            "reason": "xccov exited 1 for Sources/A.swift: boom"}, True, None))
+        for reason, answer, bundle, run_aside in cases:
+            receipt, _ = self.record(answer, bundle=bundle, run_aside=run_aside)
+            entry = receipt.value["changedLineCoverage"]
+            self.assertEqual(entry["status"], "incomplete", reason)
+            self.assertIn(reason, entry["reason"])
+            self.assertEqual(receipt.value["result"], "failed", reason)
+            self.assertEqual(receipt.value["steps"][0]["name"], "changed-line-coverage", reason)
+            self.assertIn("incomplete: ", receipt.value["steps"][0]["note"])
+            self.assertIn("changed lines (the gate fails): incomplete", "\n".join(self.summary(receipt)))
+
+    def test_an_error_before_the_script_runs_is_incomplete_and_red(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [])
+            with patch.object(VERIFY, "artifact_directory", side_effect=OSError("log is gone")):
+                VERIFY.record_changed_line_coverage(receipt, {"log": "x"}, "origin/main", 80)
+            receipt.finish()
+            self.assertEqual(receipt.value["result"], "failed")
+            self.assertIn("OSError: log is gone", receipt.value["changedLineCoverage"]["reason"])
+
+    def test_a_cancellation_is_recorded_and_continues(self):
+        def interrupted(name, command, limit):
+            raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary)
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            (temporary / "rc").mkdir()
+            receipt = FakeReceipt(temporary / "rc", [])
+            with patch.object(VERIFY, "artifact_directory", return_value=temporary / "run"), patch.object(receipt, "run_aside", side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    VERIFY.record_changed_line_coverage(receipt, {"log": "x"}, "origin/main", 80)
+            self.assertIn("cancelled", receipt.value["changedLineCoverage"]["reason"])
+
+    def test_the_entry_before_the_step_runs(self):
+        self.assertEqual(VERIFY.changed_line_entry(False, "xctest", 80), {"status": "not requested"})
+        self.assertEqual(VERIFY.changed_line_entry(True, "ios", 80)["status"], "not requested")
+        waiting = VERIFY.changed_line_entry(True, "xctest", 80)
+        self.assertEqual((waiting["status"], waiting["threshold"], waiting["passed"]), ("incomplete", 80, False))
+        self.assertIsNone(VERIFY.changed_line_entry(True, "all")["passed"])
+        self.assertTrue(VERIFY.changed_line_gate_failed(waiting))
+        self.assertFalse(VERIFY.changed_line_gate_failed(VERIFY.changed_line_entry(True, "all")))
+        self.assertFalse(VERIFY.changed_line_gate_failed({"status": "not requested"}))
+        self.assertEqual(VERIFY.changed_line_lines({"status": "not requested"}), [])
+        self.assertEqual(VERIFY.changed_line_lines({}), [])
+
+    def test_the_xctest_step_records_the_change_with_its_base_and_threshold(self):
+        for coverage, part, expected in ((True, "xctest", 1), (False, "xctest", 0), (True, "probes-1", 0)):
+            with tempfile.TemporaryDirectory() as temporary:
+                script = [(0, {PASSING: "Passed"}), (0, None), MODELS] if part == "xctest" else [(0, None)]
+                receipt = FakeReceipt(Path(temporary), script)
+                with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Passed"}), patch.object(VERIFY, "record_coverage"), \
+                        patch.object(VERIFY, "run_real_model_tests", return_value={}), patch.object(VERIFY, "artifact_directory", return_value=None), \
+                        patch.object(VERIFY, "record_changed_line_coverage") as record:
+                    VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", part, coverage, "origin/dev", 80.0)
+                self.assertEqual(record.call_count, expected, (coverage, part))
+                if expected:
+                    self.assertEqual(record.call_args.args[2:], ("origin/dev", 80.0))
+
+    def test_a_gate_that_failed_for_the_change_still_runs_the_later_steps_and_stays_red(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [(0, {PASSING: "Passed"}), MODELS])
+
+            def below(receipt, row, base, threshold):
+                receipt.value["changedLineCoverage"] = self.BELOW
+                receipt.fail("changed-line-coverage", "7 of 10")
+
+            with patch.object(VERIFY, "xctest_results", return_value={PASSING: "Passed"}), patch.object(VERIFY, "record_coverage"), \
+                    patch.object(VERIFY, "run_real_model_tests", return_value={}) as models, patch.object(VERIFY, "record_changed_line_coverage", side_effect=below):
+                VERIFY.run_xctest_and_probes(receipt, NOTHING, 8, "L1", "xctest", True, "origin/main", 80)
+            receipt.finish()
+            self.assertEqual(receipt.value["result"], "failed")
+            models.assert_called_once()
+
+    def test_execute_hands_the_base_and_the_threshold_to_the_xctest_step(self):
+        class Usage:
+            free = 50 * 2**30
+
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = FakeReceipt(Path(temporary), [(0, None)] * 3)
+            with patch.object(VERIFY.shutil, "which", return_value="/usr/bin/tool"), patch.object(VERIFY.shutil, "disk_usage", return_value=Usage), \
+                    patch.object(VERIFY, "read_quarantine", return_value=NOTHING), patch.object(VERIFY, "run_vendor"), \
+                    patch.object(VERIFY, "run_xctest_and_probes", return_value={PASSING: "Passed"}) as xctest:
+                VERIFY.execute(receipt, "L1", [], "origin/release", 4, "xctest", True, 80.0)
+            self.assertEqual(xctest.call_args.args[5:], (True, "origin/release", 80.0))
+
+    def main_receipt(self, arguments):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Fluid.xcodeproj").mkdir()
+            (root / "Fluid.xcodeproj/project.pbxproj").write_text("")
+            with patch.object(VERIFY, "ROOT", root), patch.object(VERIFY, "changed_paths", return_value=("b" * 40, [])), \
+                    patch.object(VERIFY, "git", return_value="c" * 40), patch.object(VERIFY, "tree_fingerprint", return_value="t"), \
+                    patch.object(VERIFY, "dirty_state", return_value={}), patch.object(VERIFY, "execute", return_value=None) as execute, \
+                    patch.object(sys, "argv", ["verify", "--layer", "L1", *arguments]), contextlib.redirect_stdout(io.StringIO()):
+                VERIFY.main()
+            return execute, json.loads(next((root / ".build/verify").glob("*/receipt.json")).read_text())
+
+    def test_the_command_line_option_reaches_the_step_and_the_receipt(self):
+        execute, receipt = self.main_receipt(["--coverage", "--changed-line-threshold", "80"])
+        self.assertEqual(execute.call_args.kwargs["threshold"], 80.0)
+        self.assertEqual((receipt["changedLineCoverage"]["status"], receipt["changedLineCoverage"]["threshold"]), ("incomplete", 80.0))
+        execute, receipt = self.main_receipt(["--coverage"])
+        self.assertIsNone(execute.call_args.kwargs["threshold"])
+        self.assertIsNone(receipt["changedLineCoverage"]["threshold"])
+        execute, receipt = self.main_receipt([])
+        self.assertEqual(receipt["changedLineCoverage"], {"status": "not requested"})
+        _, receipt = self.main_receipt(["--part", "probes-1", "--coverage", "--changed-line-threshold", "80"])
+        self.assertEqual(receipt["changedLineCoverage"]["status"], "not requested")
+
+    def test_a_threshold_without_coverage_or_outside_zero_to_one_hundred_is_a_usage_error(self):
+        for arguments in (["--changed-line-threshold", "80"], ["--coverage", "--changed-line-threshold", "101"],
+                          ["--coverage", "--changed-line-threshold", "-1"]):
+            with patch.object(sys, "argv", ["verify", *arguments]), contextlib.redirect_stderr(io.StringIO()) as error:
+                with self.assertRaises(SystemExit) as caught:
+                    VERIFY.main()
+            self.assertEqual(caught.exception.code, 2, arguments)
+            self.assertIn("--changed-line-threshold", error.getvalue())
+
+    def test_the_real_script_runs_as_an_owned_step_through_a_fake_xcrun_and_a_real_repository(self):
+        script = ROOT_FOR_TESTS / "scripts/dev/changed-line-coverage.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary = Path(temporary).resolve()
+            repo, tools = temporary / "repo", temporary / "bin"
+            repo.mkdir()
+            tools.mkdir()
+            environment = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+                           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+
+            def git(*arguments):
+                subprocess.run(["git", *arguments], cwd=repo, env=environment, check=True, capture_output=True)
+
+            (repo / "Sources/Fluid").mkdir(parents=True)
+            (repo / "Sources/Fluid/A.swift").write_text("let a = 1\n" * 10)
+            git("init", "-q", "-b", "main")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            git("checkout", "-q", "-b", "feature")
+            (repo / "Sources/Fluid/A.swift").write_text("let a = 1\n" * 6 + "let b = 2\n" * 4)
+            git("commit", "-qam", "change")
+            path = f"{repo}/Sources/Fluid/A.swift"
+            lines = [{"line": n, "isExecutable": True, "executionCount": 1 if n == 7 else 0} for n in range(7, 11)]
+            (tools / "xcrun").write_text(f"#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = --file-list ]; then echo {path}; exit 0; fi; done\n"
+                                         f"echo '{json.dumps({path: lines})}'\n")
+            (tools / "xcrun").chmod(0o755)
+            (temporary / "run/tests.xcresult").mkdir(parents=True)
+            (temporary / "receipt").mkdir()
+            receipt = VERIFY.Receipt(temporary / "receipt")
+            with patch.object(VERIFY, "ROOT", repo), patch.object(VERIFY, "CHANGED_LINES", str(script)), \
+                    patch.object(VERIFY, "artifact_directory", return_value=temporary / "run"), \
+                    patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"}):
+                VERIFY.record_changed_line_coverage(receipt, {"log": "x"}, "main", 80)
+            receipt.finish()
+            entry = receipt.value["changedLineCoverage"]
+            self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 4, 1, False))
+            self.assertEqual(entry["files"][0]["uncovered"], [[8, 10]])
+            self.assertEqual((receipt.value["result"], receipt.value["steps"][0]["name"]), ("failed", "changed-line-coverage"))
+            self.assertTrue((receipt.directory / "changed-line-coverage.log").exists())
 
 
 if __name__ == "__main__":
