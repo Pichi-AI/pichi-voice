@@ -271,6 +271,61 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
         XCTAssertEqual(texts[other[0].id], "[ИМЯ] отвечает")
     }
 
+    /// Step 2: "Иван" is published in the first window while "Тестов" waits in the held tail.
+    /// The second window re-reads the first word from the bounded raw prefix via the piece map.
+    func testRuleCrossingPublicationWindowIsRecordedOnce() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let ledger = try self.ledger([self.rule])
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        var texts = (0..<48).map { "слово\($0)" }
+        texts[7] = "Иван"
+        texts[8] = "Тестов"
+        let raw = self.words(texts)
+        let first = try await context.redact(.init(segments: Array(raw[0..<40]), isComplete: true))
+        XCTAssertEqual(first.segments.map(\.id), raw[0..<8].map(\.id), "Only words before the 32-token tail are published")
+        XCTAssertEqual(first.segments.last?.text, Self.person)
+        XCTAssertEqual(ledger.count, 0, "The rule cannot match before its second word is published")
+        let retainedAfterFirst = await context.retainedRuleHitPieceCount
+        XCTAssertEqual(retainedAfterFirst, 8)
+        let second = try await context.redact(.init(segments: Array(raw[40..<48]), isComplete: true))
+        XCTAssertEqual(second.segments.first?.id, raw[8].id)
+        XCTAssertEqual(second.segments.first?.text, Self.person)
+        XCTAssertEqual(ledger.recordedHits().map { $0.pieces.map(\.segmentID) }, [[raw[7].id, raw[8].id]])
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 1, "A later window recomputes the same hit instead of adding a copy")
+        let retainedAfterFinish = await context.retainedRuleHitPieceCount
+        XCTAssertEqual(retainedAfterFinish, 0, "Finish clears the piece map with the raw prefix")
+        let protected = first.segments + second.segments + (tail?.segments ?? [])
+        XCTAssertEqual(protected.count, raw.count)
+        let stopped = try await self.stop(protected, entries: [self.rule], redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertTrue(stopped.contains("Synthetic participant"))
+        XCTAssertFalse(stopped.contains(Self.person))
+        let expected = try await self.canonical(raw, entries: [self.rule], redactor: redactor)
+        XCTAssertEqual(stopped, expected)
+    }
+
+    /// A piece longer than the bounded raw prefix is dropped from the piece map. A rule whose
+    /// first word lies there is a documented residual: it records nothing and nothing crashes.
+    func testMatchBeyondBoundedPrefixRecordsNothing() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person), ("Иван", Self.person), ("Тестов", Self.person)])
+        let ledger = try self.ledger([self.rule])
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        let long = (Array(repeating: "слово", count: 190) + ["Иван"]).joined(separator: " ")
+        let held = (["Тестов"] + (0..<40).map { "слово\($0)" }).joined(separator: " ")
+        XCTAssertGreaterThan(long.utf16.count, MeetingTranscriptPrivacyContext.maximumContextUTF16)
+        let raw = self.words([long, held])
+        let first = try await context.redact(.init(segments: raw, isComplete: true))
+        XCTAssertEqual(first.segments.map(\.id), [raw[0].id])
+        let retained = await context.retainedRuleHitPieceCount
+        XCTAssertEqual(retained, 0, "A piece cut by the 1,024 UTF-16 prefix cannot be re-read")
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 0)
+        let protected = first.segments + (tail?.segments ?? [])
+        let stopped = try await self.stop(protected, entries: [self.rule], redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertFalse(stopped.contains("Synthetic participant"))
+        XCTAssertFalse(stopped.contains("Иван") || stopped.contains("Тестов"))
+    }
+
     /// Probe of what Stop normalization reads on each path. Canonical rules read raw text, so a
     /// rule whose trigger is a placeholder label never fires; PCM rules read protected text, so it
     /// does. This divergence is a documented residual of issue #182, not covered by the ledger.

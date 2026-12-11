@@ -7,13 +7,34 @@ import Foundation
 nonisolated enum MeetingPrivacyRuleHitTracker {
     static let maximumPlaceholdersPerHit = 8
 
-    /// One published segment as the privacy context sees it in this call.
+    /// One published segment in the matching window. The privacy context has checked that its
+    /// protected text is exactly the projection of `spans` over `raw`.
     struct Fragment: Sendable {
         let segmentID: MeetingTranscriptSegmentID
         let raw: String
         /// Merged fragment-local spans in raw UTF-16, as produced by the redactor projection.
         let spans: [TranscriptRedactedSpan]
-        let protected: String
+        let protectedUTF16: Int
+        let protectedFingerprint: Int
+
+        var piece: Piece {
+            Piece(segmentID: segmentID, rawUTF16: raw.utf16.count, spans: spans,
+                  protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint)
+        }
+    }
+
+    /// A fragment without its raw text, retained while that text is inside the bounded prefix.
+    struct Piece: Sendable {
+        let segmentID: MeetingTranscriptSegmentID
+        let rawUTF16: Int
+        let spans: [TranscriptRedactedSpan]
+        let protectedUTF16: Int
+        let protectedFingerprint: Int
+
+        func fragment(raw: String) -> Fragment {
+            Fragment(segmentID: segmentID, raw: raw, spans: spans,
+                     protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint)
+        }
     }
 
     static func hits(in fragments: [Fragment], rules: [DictionaryReplacementRule]) -> [MeetingPrivacyRuleHit] {
@@ -78,15 +99,12 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
             let fragment = fragments[index]
             guard let location = self.protectedOffset(span.range.location, spans: fragment.spans) else { return nil }
             let placeholder = NSRange(location: location, length: span.replacement.utf16.count)
-            let protected = fragment.protected as NSString
-            // The protected text must be exactly the projection these spans produced.
-            guard NSMaxRange(placeholder) <= protected.length,
-                  protected.substring(with: placeholder) == span.replacement else { return nil }
+            guard NSMaxRange(placeholder) <= fragment.protectedUTF16 else { return nil }
             placeholders.append(.init(segmentID: fragment.segmentID, range: placeholder, label: span.replacement))
         }
         let pieces = fragments[first...last].map {
-            MeetingPrivacyRuleHit.Piece(segmentID: $0.segmentID, protectedUTF16: $0.protected.utf16.count,
-                                        protectedFingerprint: MeetingPrivacyRuleHit.fingerprint($0.protected))
+            MeetingPrivacyRuleHit.Piece(segmentID: $0.segmentID, protectedUTF16: $0.protectedUTF16,
+                                        protectedFingerprint: $0.protectedFingerprint)
         }
         guard start <= pieces[0].protectedUTF16, end <= pieces[pieces.count - 1].protectedUTF16 else { return nil }
         return MeetingPrivacyRuleHit(entryID: entryID, pieces: pieces, start: start, end: end, placeholders: placeholders)
