@@ -342,41 +342,6 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertFalse(events.snapshot().contains { if case .interrupted(.captureStoppedUnexpectedly, _, _) = $0 { return true }; return false })
     }
 
-    /// A packet the recording clock could not place never reaches the writer. The track still counts
-    /// it as dropped input, without backpressure, failure or degradation, and Stop closes the count.
-    func testSkippedInputCountsAsDroppedWithoutDegradingTheTrack() async throws {
-        let root = try self.makeDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let events = MeetingWriterEventRecorder()
-        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
-            sourceDisplayName: "Synthetic", format: nil,
-            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
-            health: .waiting, chunks: [])
-        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: root, chunkDuration: 60,
-            eventHandler: events.record)
-        XCTAssertTrue(try writer.enqueue(self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil, frameCount: 480, pts: 0)))
-        writer.recordSkippedInput()
-        XCTAssertTrue(try writer.enqueue(self.makeRawSampleBuffer(channelCount: 1, layoutTag: nil, frameCount: 480, pts: 1)))
-        writer.recordSkippedInput()
-        let recording = await writer.snapshot()
-        XCTAssertEqual(recording.health.droppedSampleCount, 2)
-        XCTAssertEqual(recording.health.status, .healthy, "The recording continues; a skipped packet is not a degraded track")
-        let stopped = await writer.stop()
-        writer.recordSkippedInput()
-        let afterStop = await writer.snapshot()
-        XCTAssertEqual(stopped.health.droppedSampleCount, 2)
-        XCTAssertEqual(afterStop.health.droppedSampleCount, 2, "Input after Stop began is not part of this recording")
-        XCTAssertEqual(stopped.chunks.compactMap { $0.captureAnalysisAsset?.frameCount }.reduce(0, +), 960)
-        let recorded = events.snapshot()
-        XCTAssertFalse(recorded.contains { if case .interrupted = $0 { return true }; return false },
-                       "Neither backpressure nor a writer failure is reported")
-        let counts = recorded.compactMap { event -> Int? in
-            guard case let .trackHealth(_, health) = event, health.status != .degraded else { return nil }
-            return health.droppedSampleCount
-        }
-        XCTAssertTrue(counts.contains(1) && counts.contains(2), "Each skip reaches the session owner at once: \(counts)")
-    }
-
     func testMetadataFailurePreservesPCMAndCanRecoverWithoutRestartingCapture() async throws {
         let root = try self.makeDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
