@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 
@@ -61,6 +62,9 @@ final class LocalAIModelResidencyController {
             try await Task.sleep(for: .seconds($0))
         }
         var interval: TimeInterval = 60
+        /// Main run loop signals that can change the selected route. The controller owns
+        /// this subscription, so retiring it also retires queued settings events.
+        var changes: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher()
     }
 
     private let dependencies: Dependencies
@@ -68,6 +72,7 @@ final class LocalAIModelResidencyController {
     private var events: AsyncStream<Void>.Continuation?
     private var runner: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
+    private var changeObservation: AnyCancellable?
     private var warmup: Task<Void, Error>?
     private var probe: Task<Bool, Error>?
     private var selected: DictationProviderRoute?
@@ -104,6 +109,9 @@ final class LocalAIModelResidencyController {
                 self?.refresh()
             }
         }
+        self.changeObservation = self.dependencies.changes.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
         self.refresh()
     }
 
@@ -122,6 +130,9 @@ final class LocalAIModelResidencyController {
     func shutdown() async {
         guard !self.terminating else { return }
         self.terminating = true
+        // A retired controller observes nothing, even while its owned work joins.
+        self.changeObservation?.cancel()
+        self.changeObservation = nil
         self.events?.finish()
         self.ticker?.cancel()
         self.runner?.cancel()

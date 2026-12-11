@@ -15,7 +15,7 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
     /// An unavailable read must not be counted as another app with zero active calls.
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                 modules: MeetingCommunicationModuleSnapshot,
+                 allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
@@ -31,8 +31,8 @@ extension MeetingCommunicationObservationReading {
 /// Native Teams and Slack wrap their entire web content in a scroll area. Prune history/list
 /// and editable subtrees, not that outer viewport. Kept pure for recorded-hierarchy regression.
 nonisolated enum MeetingCommunicationAXTraversal {
-    static func descends(role: String, depth: Int) -> Bool {
-        depth < 12 && !["AXTextField", "AXTextArea", "AXStaticText", "AXImage", "AXMenu", "AXMenuBar", "AXTabGroup", "AXList", "AXTable", "AXOutline"].contains(role)
+    static func descends(role: String, depth: Int, maximumDepth: Int = 12) -> Bool {
+        depth < maximumDepth && !["AXTextField", "AXTextArea", "AXStaticText", "AXImage", "AXMenu", "AXMenuBar", "AXTabGroup", "AXList", "AXTable", "AXOutline"].contains(role)
     }
 }
 
@@ -66,7 +66,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     private var lastDiscovery: [String: Double] = [:]
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
-                 boundDocument: String? = nil, modules: MeetingCommunicationModuleSnapshot,
+                 boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping Completion) {
         let accepted = self.admissionLock.withLock { () -> Bool in
             guard self.admitted < 2 else { return false }
@@ -76,14 +76,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         self.queue.async {
             defer { self.admissionLock.withLock { self.admitted -= 1 } }
             completion(self.read(application: application, boundWindowID: boundWindowID,
-                                 boundDocument: boundDocument, modules: modules))
+                                 boundDocument: boundDocument, allowFocusedBrowserWindow: allowFocusedBrowserWindow, modules: modules))
         }
     }
 
     func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                      modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation]? {
+                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
@@ -107,7 +107,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             var reader = MeetingMuteControlLocator.Reader()
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
-            let windows = try reader.elements(app, kAXWindowsAttribute as String)
+            let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
+            let listed = try reader.elements(app, kAXWindowsAttribute as String)
+            let windows = try Self.observationWindows(listed, allowFocused: browser && allowFocusedBrowserWindow) {
+                guard let value = try reader.value(app, kAXFocusedWindowAttribute as String),
+                      CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+                // swiftlint:disable:next force_cast - CF type ID verified above.
+                return (value as! AXUIElement)
+            }
             guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
             for window in windows {
@@ -115,7 +122,6 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
                         title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
                 let key = "\(pid):\(descriptor.windowID)"
-                let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
                 var cached = self.cache[key]
                 if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= 1 { cached = nil; self.cache[key] = nil }
                 if let current = cached {
@@ -166,6 +172,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             }
             return results
         } catch { return nil }
+    }
+
+    /// A full-screen browser can expose its focused window while AXWindows is empty.
+    /// Only selected-browser or already bound microphone observations opt into this fallback.
+    static func observationWindows<Element>(_ listed: [Element], allowFocused: Bool,
+                                             focused: () throws -> Element?) rethrows -> [Element] {
+        guard listed.isEmpty, allowFocused, let window = try focused() else { return listed }
+        return [window]
     }
 
     private func control(_ element: AXUIElement, ancestors: [String], reader: inout MeetingMuteControlLocator.Reader) throws -> CommunicationControlSnapshot {

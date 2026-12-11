@@ -2338,7 +2338,10 @@ final class MobileNavigationUITests: XCTestCase {
             return (portrait ? frame.height > frame.width : frame.width > frame.height)
                 && (self.app.buttons["meeting.start"].exists ? self.app.buttons["meeting.start"].isHittable : true)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
+        // Each evaluation takes about three accessibility snapshots, and under heavy machine
+        // load each can take 2-3 s, so 10 s covered only a few evaluations. The wait still
+        // ends as soon as the layout settles.
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 30), .completed)
     }
 
     private func assertParticipantHeadersHaveCompactLabels(file: StaticString = #filePath, line: UInt = #line) {

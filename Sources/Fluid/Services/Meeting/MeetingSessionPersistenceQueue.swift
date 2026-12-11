@@ -62,3 +62,101 @@ final class MeetingSessionPersistenceQueue {
         }
     }
 }
+
+/// Lossless admission for protected checkpoints, with one owned delivery worker.
+/// Its bound applies to finished text batches, independently of the PCM window budget.
+final nonisolated class MeetingProtectedPCMDelivery: Sendable {
+    enum Event: Sendable {
+        case checkpoint(MeetingPCMTranscriptBatch)
+        case preview(MeetingAudioTrackKind, MeetingLivePartial?)
+    }
+
+    enum Failure: Error, Equatable { case saturated }
+
+    private let buffer: Buffer
+    private let worker: Task<Void, Never>
+
+    init(capacity: Int = 256,
+         consume: @escaping @MainActor @Sendable (Event) async throws -> Void,
+         failed: @escaping @MainActor @Sendable (Error) -> Void) {
+        let (wakeup, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let buffer = Buffer(capacity: max(1, capacity), signal: signal)
+        self.buffer = buffer
+        self.worker = Task.detached(priority: .userInitiated) {
+            do {
+                for await _ in wakeup {
+                    while let event = buffer.take() { try await consume(event) }
+                }
+            } catch {
+                buffer.close(discard: true)
+                await failed(error)
+            }
+        }
+    }
+
+    func checkpoint(_ batch: MeetingPCMTranscriptBatch) throws {
+        try self.buffer.offer(.checkpoint(batch))
+    }
+
+    func preview(_ kind: MeetingAudioTrackKind, _ partial: MeetingLivePartial?) throws {
+        try self.buffer.offer(.preview(kind, partial))
+    }
+
+    func finish() async {
+        self.buffer.close()
+        await self.worker.value
+    }
+
+    deinit { self.buffer.close() }
+
+    private final class Buffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private let capacity: Int
+        private let signal: AsyncStream<Void>.Continuation
+        private var events: [Event] = []
+        private var closed = false
+
+        init(capacity: Int, signal: AsyncStream<Void>.Continuation) {
+            self.capacity = capacity
+            self.signal = signal
+        }
+
+        func offer(_ event: Event) throws {
+            try self.lock.withLock {
+                guard !self.closed else { throw CancellationError() }
+                switch event {
+                case .checkpoint:
+                    guard self.events.count < self.capacity else {
+                        self.closed = true
+                        self.signal.finish()
+                        throw Failure.saturated
+                    }
+                case let .preview(kind, _):
+                    // A preview cannot replace an update across a canonical checkpoint.
+                    for index in self.events.indices.reversed() {
+                        guard case let .preview(previous, _) = self.events[index] else { break }
+                        if previous == kind {
+                            self.events[index] = event
+                            return
+                        }
+                    }
+                    guard self.events.count < self.capacity / 2 else { return }
+                }
+                self.events.append(event)
+                self.signal.yield()
+            }
+        }
+
+        func take() -> Event? {
+            self.lock.withLock { self.events.isEmpty ? nil : self.events.removeFirst() }
+        }
+
+        func close(discard: Bool = false) {
+            self.lock.withLock {
+                self.closed = true
+                if discard { self.events.removeAll() }
+                self.signal.finish()
+            }
+        }
+    }
+}

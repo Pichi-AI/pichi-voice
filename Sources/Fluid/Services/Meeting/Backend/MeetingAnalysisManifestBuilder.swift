@@ -90,7 +90,10 @@ nonisolated struct MeetingAnalysisManifestBuilder {
 
         for (offset, chunk) in plannedChunks.enumerated() {
             try Task.checkCancellation()
-            let identity = MeetingAnalysisChunkIdentity(trackID: track.id, chunk: chunk)
+            let key = MeetingAnalysisChunkKey(trackID: track.id, chunkID: chunk.id)
+            guard let identity = projection.chunkIdentitiesByKey[key] else {
+                throw MeetingAnalysisManifestError.chunkOutOfScope(key)
+            }
             let discontinuity = MeetingSpanDiscontinuityFacts.make(
                 chunk: chunk,
                 previousChunk: offset > 0 ? plannedChunks[offset - 1] : nil,
@@ -138,9 +141,7 @@ nonisolated struct MeetingAnalysisManifestBuilder {
         projection: MeetingAnalysisPlanProjection,
         into accumulator: inout TrackAccumulator
     ) throws {
-        if projection.recordingTimePolicy == .hostMonotonicV1 {
-            _ = try MeetingHostClockMapping.validated(chunk: chunk)
-        }
+        let clock = try projection.hostClock(for: identity.key)
         let recorded = projection.recordedInterval(of: chunk)
 
         guard chunk.finalizationState == .finalized else {
@@ -186,9 +187,7 @@ nonisolated struct MeetingAnalysisManifestBuilder {
             return
         }
 
-        if projection.recordingTimePolicy == .hostMonotonicV1 {
-            _ = try MeetingHostClockMapping.validated(chunk: chunk, decoded: observed.decoded)
-        }
+        try clock?.validateDecoded(observed.decoded)
         var nextPieceIndex = 0
         for piece in self.eraPieces(
             of: recorded,
@@ -202,6 +201,7 @@ nonisolated struct MeetingAnalysisManifestBuilder {
                 identity: identity,
                 chunkInterval: recorded,
                 observed: observed,
+                clock: clock,
                 discontinuity: discontinuity,
                 track: track,
                 projection: projection,
@@ -249,6 +249,7 @@ nonisolated struct MeetingAnalysisManifestBuilder {
         identity: MeetingAnalysisChunkIdentity,
         chunkInterval: MeetingAnalysisInterval,
         observed: MeetingChunkObservedAudio,
+        clock: MeetingHostClockMapping?,
         discontinuity: MeetingSpanDiscontinuityFacts,
         track: MeetingAudioTrack,
         projection: MeetingAnalysisPlanProjection,
@@ -290,12 +291,8 @@ nonisolated struct MeetingAnalysisManifestBuilder {
         // span and account for the remainder as an explicit gap; never let a shorter source region
         // claim coverage of a longer recorded interval.
         let decoded = observed.decoded
-        let hostAligned = projection.recordingTimePolicy == .hostMonotonicV1
-        let hostPiece: MeetingHostClockMapping.Piece?
-        if hostAligned {
-            guard let chunk = projection.chunksByKey[identity.key] else { throw MeetingHostClockMapping.Failure.invalid }
-            hostPiece = try MeetingHostClockMapping.piece(in: piece, chunk: chunk, origin: projection.origin, decoded: decoded)
-        } else { hostPiece = nil }
+        let hostAligned = clock != nil
+        let hostPiece = clock?.piece(in: piece, origin: projection.origin)
         if hostAligned, hostPiece == nil {
             self.appendGap(identity: identity, pieceIndex: pieceIndex, reason: .sourceClockGap,
                 recordedInterval: piece, era: nil, detail: "No captured PCM covers this measured host interval.", into: &accumulator)

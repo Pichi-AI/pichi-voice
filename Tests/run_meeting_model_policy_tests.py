@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from Standalone.ProbeContractDependencies import declaration, meeting_metadata, parakeet_metadata, speech_model_cases, brand_text
+from Standalone.ProbeContractDependencies import (
+    brand_text, declaration, meeting_checkpoint_failure, meeting_metadata, parakeet_metadata, speech_model_cases,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,7 +42,7 @@ enum MeetingProcessingCheckpoint { static let currentDiarizationFingerprint = "f
     fingerprint = checkpoint.split("static let currentDiarizationFingerprint =", 1)[1].split("\n\n", 1)[0].strip()
     swift = swift.replace('static let currentDiarizationFingerprint = "fixture"', 'static let currentDiarizationFingerprint = ' + fingerprint)
     swift += (ROOT / "Sources/Fluid/Localization/AppLocalization.swift").read_text() + brand_text()
-    swift += parakeet_metadata() + meeting_metadata()
+    swift += parakeet_metadata() + meeting_metadata() + meeting_checkpoint_failure()
     models = (ROOT / "Sources/Fluid/Services/Meeting/MeetingModels.swift").read_text()
     for marker in ["nonisolated enum MeetingSpeakerProcessingMode:", "nonisolated enum MeetingRecordingTimePolicy:"]:
         swift += declaration(models, marker) + "\n"

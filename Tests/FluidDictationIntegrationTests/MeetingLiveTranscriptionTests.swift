@@ -1803,12 +1803,20 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         XCTAssertFalse(service.isAsrReady)
     }
 
-    func testFinalResidencyRestoresCapturedSnapshotAndHandbackDoesNotRestoreAgain() async throws {
+    func testStreamingAndFinalScopesReturnBeforeJoinedDictationRestoration() async throws {
         let fixture = self.makeFixture()
+        fixture.service.meetingModelParticipantsForTesting = [fixture.service.meetingResidencyParticipant()]
         let lease = try fixture.service.acquireExclusiveActivity(.meeting)
         defer { fixture.service.releaseExclusiveActivity(lease) }
         try await fixture.service.suspendDictationModelsForMeetingCapture(lease)
-        XCTAssertTrue(fixture.allocations.models.isEmpty)
+
+        try await fixture.service.withMeetingModelResidency(
+            attemptID: UUID(), idleResourceIdentity: "pinned-streaming-model", acceptsCompletedCancellation: { _ in false }
+        ) { _ in
+            fixture.allocations.load("streaming")
+            fixture.allocations.unload("streaming")
+        }
+        XCTAssertTrue(fixture.restored.isEmpty)
 
         let result = try await fixture.service.withMeetingModelResidency(attemptID: UUID()) {
             XCTAssertTrue(fixture.allocations.models.isEmpty)
@@ -1817,11 +1825,22 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
             return "saved transcript"
         }
         XCTAssertEqual(result, "saved transcript")
-        XCTAssertEqual(fixture.restored, [fixture.snapshot], "Final processing must receive the pre-capture snapshot")
+        XCTAssertTrue(fixture.restored.isEmpty, "A cold dictation load must not delay the transcript")
 
+        fixture.restoreGate.isOpen = false
+        var finished = false
+        let handback = Task {
+            await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
+            finished = true
+        }
+        let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
+        XCTAssertTrue(didEnterRestore)
+        XCTAssertFalse(finished)
+        XCTAssertThrowsError(try fixture.service.acquireExclusiveActivity(.dictation))
+        fixture.restoreGate.open()
+        await handback.value
         await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
-
-        XCTAssertEqual(fixture.restored, [fixture.snapshot], "Handback must not reload a snapshot already restored by final processing")
+        XCTAssertEqual(fixture.restored, [fixture.snapshot])
         XCTAssertEqual(fixture.allocations.models, ["dictation"])
         XCTAssertEqual(fixture.allocations.maximum, 1)
     }

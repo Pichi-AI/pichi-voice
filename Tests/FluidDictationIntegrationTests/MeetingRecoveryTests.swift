@@ -1061,6 +1061,11 @@ final class MeetingRecoveryTests: XCTestCase {
             XCTAssertEqual(preparedConfigurations.isEmpty, saveAudio, "Only the strict path prepares speaker resources before capture")
             XCTAssertTrue(preparedConfigurations.allSatisfy { $0.asrModel == model.rawValue && $0.effectiveSpeakerProcessingMode == .streaming })
             capture.stopResult = .init(tracks: [microphone, application], stoppedAt: recording.startedAt.addingTimeInterval(2))
+            let rendered = expectation(description: "Protected speakers from both tracks are displayed")
+            let observation = coordinator.$liveTranscript
+                .first { $0.utterances.count == 2 }
+                .sink { _ in rendered.fulfill() }
+            defer { observation.cancel() }
             for track in [microphone, application] {
                 let speaker = MeetingSessionSpeaker(id: UUID(), displayName: "Participant",
                     diarizationClusterID: "synthetic-\(track.kind.rawValue)", trackKind: track.kind,
@@ -1070,6 +1075,8 @@ final class MeetingRecoveryTests: XCTestCase {
                     text: "Live protected phrase", revision: 0, status: .final, overlap: .none, completeness: .complete)
                 try await processing.checkpoint(.init(segments: [segment], speakers: [speaker]))
             }
+            // Retained streaming acknowledges queue admission before updating the view.
+            await fulfillment(of: [rendered], timeout: 5)
             let live = try XCTUnwrap(coordinator.activeSession)
             XCTAssertEqual(live.state, .recording)
             XCTAssertEqual(live.transcriptSegments.count, 2)
@@ -1477,6 +1484,58 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(processing.cancelCount, path == "normal" ? 0 : 1)
     }
 
+    func testSavedTranscriptIsReadableWhileStopJoinsAudioHandback() async throws {
+        let suite = "ReadableDuringHandback.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let track = self.makeMicrophoneTrack(chunks: [])
+        let capture = StubCaptureController()
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let processing = MemoryCheckpointProcessingController()
+        let leasing = SuspendedHandbackASRActivityLeasing(holdFirstHandback: false)
+        var logs: [String] = []
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: AudioActivityArbiter { leasing }, settings: settings, registeredModelsExistOnDisk: { _ in true },
+            processingLogger: { logs.append($0) })
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .memoryOnly
+        configuration.speakerLabelsEnabled = false
+        configuration.languageCode = "en"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        leasing.holdNextHandback()
+        defer { leasing.resumeHandback() }
+        let segment = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        try await processing.checkpoint(.init(segments: [segment], speakers: []))
+        capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(2))
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+
+        for _ in 0..<200 {
+            if leasing.handbackStarted { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(leasing.handbackStarted)
+        XCTAssertEqual(coordinator.state, .completed(session.id))
+        XCTAssertEqual(coordinator.latestCompletedSession?.transcriptSegments.map(\.text), [segment.text])
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), [segment.text])
+        XCTAssertFalse(coordinator.isQuiescent)
+        XCTAssertThrowsError(try leasing.acquireExclusiveActivity(.dictation))
+
+        leasing.resumeHandback()
+        let completed = try await stop.value
+        XCTAssertEqual(completed.id, session.id)
+        XCTAssertTrue(logs.contains { $0.contains("outcome=completed") && $0.contains("handbackMs=") })
+        let next = try leasing.acquireExclusiveActivity(.dictation)
+        leasing.releaseExclusiveActivity(next)
+    }
+
     func testUnexpectedStopPublishesQuiescenceAfterDelayedAudioHandback() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1519,6 +1578,103 @@ final class MeetingRecoveryTests: XCTestCase {
         let saved = try await store.load(id: session.id)
         XCTAssertEqual(saved?.state, .interrupted)
         XCTAssertTrue(saved?.failures.isEmpty == true)
+    }
+
+    func testProtectedPCMDeliveryKeepsCanonicalOrderWhenPresentationIsStalled() async throws {
+        let entered = PermissionPreflightGate(), release = PermissionPreflightGate()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        let words = (0..<3).map { _ in self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil) }
+        var committed: [UUID] = []
+        let delivery = MeetingProtectedPCMDelivery(capacity: 2, consume: { event in
+            guard case let .checkpoint(batch) = event else { return }
+            if committed.isEmpty {
+                await entered.open()
+                await release.wait()
+            }
+            committed.append(contentsOf: batch.segments.map(\.id))
+        }, failed: { error in XCTFail("Unexpected delivery error: \(error)") })
+        self.addTeardownBlock { await release.open(); await delivery.finish() }
+        try delivery.checkpoint(.init(segments: [words[0]]))
+        await entered.wait()
+        try delivery.checkpoint(.init(segments: [words[1]]))
+        for _ in 0..<100 { try delivery.preview(.applicationAudio, nil) }
+        try delivery.checkpoint(.init(segments: [words[2]]))
+        XCTAssertTrue(committed.isEmpty, "Checkpoint admission does not wait for the presenter")
+        XCTAssertThrowsError(try delivery.checkpoint(.init(segments: [words[2]]))) {
+            XCTAssertEqual($0 as? MeetingProtectedPCMDelivery.Failure, .saturated)
+        }
+        await release.open()
+        await delivery.finish()
+        XCTAssertEqual(committed, words.map(\.id), "Every admitted checkpoint drains in order even when admission closes")
+    }
+
+    func testRetainedPCMContinuesAndStopsCaptureWhileTranscriptStorageIsBlocked() async throws {
+        let suite = "RetainedPCMStorageIndependence.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let disk = MeetingSessionStore(rootDirectory: directory)
+        let store = GatedHealthPersistenceStore(inner: disk)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        var application = self.makeMicrophoneTrack(chunks: [])
+        application.kind = .applicationAudio
+        capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: processing, audioArbiter: StubArbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            await store.release()
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(processing.preparedSession?.id, session.id)
+        XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+
+        await store.arm()
+        let first = self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil)
+        var firstBatch = MeetingPCMTranscriptBatch(segments: [first])
+        firstBatch.sourceTrack = microphone
+        try await processing.checkpoint(firstBatch)
+        try await store.waitUntilHeld()
+        let second = self.makeTranscriptSegment(sourceTrackID: application.id, speakerID: nil)
+        var secondBatch = MeetingPCMTranscriptBatch(segments: [second])
+        secondBatch.sourceTrack = application
+        try await processing.checkpoint(secondBatch)
+        for _ in 0..<2_000 {
+            if coordinator.liveTranscript.utterances.count == 2 { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertEqual(Set(coordinator.liveTranscript.utterances.map(\.id)), Set([first.id, second.id]))
+        let whileHeld = try await disk.load(id: session.id)
+        XCTAssertTrue(whileHeld?.transcriptSegments.isEmpty == true)
+
+        capture.stopResult = .init(tracks: [microphone, application], stoppedAt: session.startedAt.addingTimeInterval(5))
+        let stoppedCapture = PermissionPreflightGate()
+        capture.onStop = { await stoppedCapture.open() }
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<2_000 {
+            if await stoppedCapture.hasOpened() { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let captureClosed = await stoppedCapture.hasOpened()
+        XCTAssertTrue(captureClosed, "A blocked transcript save cannot hold the microphone open")
+        await store.release()
+        let completed = try await stop.value
+        XCTAssertEqual(completed.transcriptSegments.map(\.id), [first.id, second.id])
+        let persisted = try await disk.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptSegments.map(\.id), [first.id, second.id])
     }
 
     func testTransientHealthTicksDoNotReplenishPersistenceWhileCanonicalCheckpointWaits() async throws {
@@ -2365,6 +2521,112 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(canvas(deleted).canRestartProcessing)
         canvas(deleted).restartProcessing()
         XCTAssertEqual(restartedIDs, [retained.id], "Missing or strict input never reaches the durable restart service")
+    }
+
+    func testRecoveryTranscriptAdmissionExcludesConcealedEmptyAndEchoOnlyMeetings() throws {
+        let track = self.makeMicrophoneTrack(chunks: [])
+        var session = self.makeSession(state: .failed, endedAt: Date(), audioTracks: [track])
+        session.audioStorageMode = .memoryOnly
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        var segment = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        segment.isLikelyEcho = true
+        session.transcriptSegments = [segment]
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        segment.isLikelyEcho = false
+        session.transcriptSegments = [segment]
+        guard case let .failed(failed, _) = MeetingTranscriptionCanvasState.history(session) else {
+            return XCTFail("Failed history entries must retain the recovery screen")
+        }
+        XCTAssertEqual(failed?.id, session.id)
+        XCTAssertNotNil(MeetingRecoveryTranscript(session: session))
+
+        session.requiresEncryptedPersistence = true
+        session.profileOwnership = .init(profileID: "protected", issuer: nil, subject: nil,
+            internalUserID: nil, organizationID: nil, workspaceID: nil)
+        XCTAssertNil(MeetingRecoveryTranscript(session: session))
+        session.profileOwnership = .guest
+        XCTAssertNotNil(MeetingRecoveryTranscript(session: session), "Encrypted device guest history remains readable")
+
+        guard case let .failed(_, message) = MeetingTranscriptionCanvasState.interrupted(session) else {
+            return XCTFail("An interrupted meeting remains on the recovery screen")
+        }
+        XCTAssertEqual(message, "Recording was interrupted.", "A no-file recording interruption must not claim transcription or retryable audio")
+
+        // Wording follows the title predicate: transcription only once a processing attempt exists.
+        var transcribing = session
+        transcribing.endedAt = Date()
+        transcribing.processingAttempts = [MeetingProcessingAttempt(
+            id: UUID(), startedAt: Date(), completedAt: nil, stage: .transcribing,
+            pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
+            diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil
+        )]
+        XCTAssertEqual(MeetingTranscriptionCanvasState.interruptedMessage(for: transcribing), "Transcription was interrupted.")
+        XCTAssertEqual(MeetingTranscriptionCanvasState.interruptedMessage(for: nil), "Transcription was interrupted.")
+        var emptyRows = session
+        var blank = emptyRows.transcriptSegments[0]
+        blank.text = "   "
+        emptyRows.transcriptSegments = [blank]
+        XCTAssertNil(MeetingRecoveryTranscript(session: emptyRows), "Blank segments must not show a saved-transcript header with no rows")
+    }
+
+    func testCompletedPartialHistoryShowsStoredWordsBeforeSpeakerGrouping() throws {
+        let track = self.makeMicrophoneTrack(chunks: [])
+        var session = self.makeSession(state: .completed, endedAt: Date(), audioTracks: [track])
+        session.transcriptIsComplete = false
+        var last = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        last.start = .init(value: 39 * 60, timescale: 1)
+        last.end = .init(value: 39 * 60 + 1, timescale: 1)
+        let first = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        var echo = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        echo.isLikelyEcho = true
+        session.transcriptSegments = [last, echo, first]
+        guard case let .result(saved) = MeetingTranscriptionCanvasState.history(session) else {
+            return XCTFail("A completed partial keeps its result screen after reopening")
+        }
+        let reader = try XCTUnwrap(MeetingStoredTranscriptRows(session: saved))
+        XCTAssertEqual(reader.segments.map(\.id), [first.id, last.id])
+        session.requiresEncryptedPersistence = true
+        session.profileOwnership = .init(profileID: "concealed", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        XCTAssertNil(MeetingStoredTranscriptRows(session: session))
+    }
+
+    func testRecoveryHistoryRestoresBeforeReadingPersistedTranscript() async throws {
+        let directory = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let track = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        var session = self.makeSession(state: .processing, endedAt: Date(), audioTracks: [track])
+        session.transcriptIsComplete = false
+        var saved = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        saved.text = "Retained synthetic words"
+        var echo = self.makeTranscriptSegment(sourceTrackID: track.id, speakerID: nil)
+        echo.isLikelyEcho = true
+        session.transcriptSegments = [saved, echo]
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+
+        let reopened = MeetingSessionStore(rootDirectory: directory)
+        let coordinator = MeetingSessionCoordinator(store: reopened, capture: StubCaptureController(),
+            processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let history = MeetingHistorySnapshot { try await reopened.loadHistory() }
+        await history.refresh(afterRestoring: coordinator)
+        let restored = try XCTUnwrap(history.sessions.first { $0.id == session.id })
+        XCTAssertEqual(coordinator.state, .interrupted(session.id))
+        XCTAssertEqual(restored.state, .interrupted)
+        guard case let .failed(selected, message) = MeetingTranscriptionCanvasState.history(restored) else {
+            return XCTFail("Selecting a recovered record must show its saved text alongside recovery actions")
+        }
+        let canvas = MeetingFailureCanvas(session: selected, message: message, isRetrying: false,
+            onRetrySession: { _ in XCTFail("Reading must not retry") }, onRestartSession: { _ in XCTFail("Reading must not restart") },
+            onRevealAudio: { _ in XCTFail("Reading must not reveal audio") }, onRecordAgain: { _ in XCTFail("Reading must not record") },
+            onClose: nil)
+        XCTAssertTrue(canvas.canRestartProcessing)
+        let reader = try XCTUnwrap(canvas.savedTranscript)
+        let projection = try await MeetingResultTranscriptProjection.make(for: reader.session)
+        XCTAssertEqual(projection.rows(matching: .init(reader.session), includeEchoes: false).map(\.paragraph.text), [saved.text])
+        let persisted = try await reopened.load(id: session.id)
+        XCTAssertEqual(persisted?.transcriptSegments, [saved, echo])
+        XCTAssertEqual(persisted?.transcriptIsComplete, false)
     }
 
     func testRetainedRecoveryCanvasNativeVisuals() throws {
@@ -3822,18 +4084,160 @@ final class MeetingRecoveryTests: XCTestCase {
             withAudio.audioTracks = [recorded]
             try self.writeFinalizedChunkFiles(of: withAudio, inSessionDirectory: try await store.sessionDirectory(for: session.id))
             capture.stopResult = MeetingCaptureStopResult(tracks: [recorded], stoppedAt: session.startedAt.addingTimeInterval(1))
-            // Deferred speech is not a recording failure: Stop releases the lease and keeps the audio for an explicit retry.
-            // The current error and .failed state are pinned behavior, not a settled design: see the open product
-            // question about a distinct retriable state with its own message (transcriptionStopped says in-memory).
-            do { _ = try await coordinator.stopAndTranscribe(); XCTFail("Deferred speech is reported at Stop") }
-            catch MeetingCapturePCMError.transcriptionStopped { }
+            do { _ = try await coordinator.stopAndTranscribe(); XCTFail("An empty transcript must not be presented as ready") }
+            catch MeetingCoordinatorError.retainedTranscriptionDeferred { }
             XCTAssertFalse(coordinator.isRecording)
-            XCTAssertEqual(coordinator.activeSession?.state, .failed)
-            XCTAssertEqual(coordinator.activeSession?.hasRetryableAudio, true, "The retained audio stays available for an explicit retry")
+            XCTAssertEqual(coordinator.activeSession?.state, .interrupted)
+            XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false)
+            XCTAssertEqual(coordinator.activeSession?.hasRetryableAudio, true)
             XCTAssertEqual(arbiter.releaseCount, attempt)
         }
         let events = await recorder.events
         XCTAssertEqual(events.filter { $0 == "capture.start" }.count, 2)
+    }
+
+    func testLateLiveDeferralJoinsItsOwnerBeforeSavedAudioRecovery() async throws {
+        let suite = "RetainedLateDeferral.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+        let track = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let vadEntered = DispatchSemaphore(value: 0), releaseVAD = DispatchSemaphore(value: 0)
+        let cancelEntered = PermissionPreflightGate(), releaseCancel = PermissionPreflightGate()
+        processing.onCancel = {
+            await cancelEntered.open()
+            await releaseCancel.wait()
+        }
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: StubArbiter(), speechActivityModel: {
+                vadEntered.signal()
+                _ = releaseVAD.wait(timeout: .now() + 10)
+                throw CocoaError(.fileNoSuchFile)
+            }, settings: settings, registeredModelsExistOnDisk: { _ in true })
+        self.addTeardownBlock { @MainActor in
+            releaseVAD.signal()
+            await releaseCancel.open()
+            await coordinator.shutdownForTermination()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        configuration.speakerProcessingMode = .streaming
+        configuration.languageCode = "en"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(vadEntered.wait(timeout: .now() + 2), .success)
+        var finalized = track
+        finalized.chunks = [self.makeFinalizedChunk()]
+        var recording = session
+        recording.audioTracks = [finalized]
+        try await self.writeFinalizedChunkFiles(of: recording, in: store)
+        capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2))
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<500 {
+            if !coordinator.pendingSpeech.isCapturing { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertFalse(coordinator.pendingSpeech.isCapturing, "Stop has taken ownership of pending speech teardown")
+        capture.emit(.interrupted(kind: .liveTranscriptionDeferred, trackID: track.id, detail: nil))
+        for _ in 0..<500 {
+            if await cancelEntered.hasOpened() { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        let cancellationStarted = await cancelEntered.hasOpened()
+        XCTAssertTrue(cancellationStarted)
+        releaseVAD.signal()
+        // Let the earlier joined teardown complete while the late cancellation stays parked.
+        for _ in 0..<50 {
+            if processing.processCount > 0 { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertEqual(processing.processCount, 0, "The saved-audio executor must wait for the late live owner")
+        await releaseCancel.open()
+        let result = try await stop.value
+        XCTAssertEqual(result.state, .completed)
+        XCTAssertEqual(processing.cancelCount, 1)
+        XCTAssertEqual(processing.processCount, 1)
+    }
+
+    func testRetainedStreamingAutomaticallyRecoversAfterStopAndPreservesPartialOnRetryFailure() async throws {
+        for failFallback in [false, true] {
+            let suite = "DeferredRetainedCheckpoint.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            settings.meetingAudioRetentionPolicy = .afterTranscription
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = MeetingSessionStore(rootDirectory: directory)
+            let queuedStore = GatedHealthPersistenceStore(inner: store)
+            let capture = StubCaptureController()
+            let track = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+            let processing = MemoryCheckpointProcessingController()
+            if failFallback { processing.processError = MeetingCoordinatorError.noRecoverableAudio }
+            let arbiter = StubArbiter()
+            let coordinator = MeetingSessionCoordinator(store: queuedStore, capture: capture, processing: processing,
+                audioArbiter: arbiter, settings: settings, registeredModelsExistOnDisk: { _ in true })
+            self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+            var configuration = self.makeConfiguration()
+            configuration.audioStorageMode = .retainedFiles
+            configuration.speakerProcessingMode = .streaming
+            configuration.languageCode = "en"
+            let session = try await coordinator.startRecording(configuration: configuration)
+            let segment = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
+                end: .init(value: 1, timescale: 1), sourceTrackID: track.id, speakerID: nil,
+                text: "Protected checkpoint", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            try await processing.checkpoint(.init(segments: [segment]))
+            var finalized = track
+            finalized.chunks = [self.makeFinalizedChunk()]
+            var withAudio = session
+            withAudio.audioTracks = [finalized]
+            try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
+            capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
+                transcriptionDeferred: true)
+
+            capture.onStop = {
+                await queuedStore.arm()
+                capture.emit(.interrupted(kind: .voiceProcessingDeclined, trackID: track.id, detail: nil))
+                try await queuedStore.waitUntilHeld()
+            }
+            let stopping = Task { try await coordinator.stopAndTranscribe() }
+            // A delayed capture-event save must not prevent Stop from joining the live owner.
+            for _ in 0..<1_000 where processing.cancelCount == 0 {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            let workerJoined = processing.cancelCount == 1
+            await queuedStore.release()
+            let result = try await stopping.value
+            XCTAssertTrue(workerJoined)
+            let saved = await queuedStore.snapshots
+            XCTAssertTrue(saved.contains { $0.state == .stopping && $0.events.contains { $0.kind == .voiceProcessingDeclined } })
+            XCTAssertEqual(saved.last?.state, failFallback ? .interrupted : .completed)
+            XCTAssertEqual(result.state, failFallback ? .interrupted : .completed)
+            XCTAssertEqual(result.transcriptSegments, [segment])
+            XCTAssertEqual(arbiter.releaseCount, 1)
+            XCTAssertEqual(processing.cancelCount, 1, "The failed stream was joined exactly once")
+            XCTAssertEqual(processing.processCount, 1, "Stop starts a single file-backed recovery")
+            let readBack = try await store.load(id: session.id)
+            XCTAssertEqual(readBack?.state, result.state)
+            XCTAssertEqual(readBack?.transcriptSegments, [segment])
+            if failFallback {
+                XCTAssertEqual(result.transcriptIsComplete, false)
+                XCTAssertTrue(result.hasRetryableAudio)
+                processing.processError = nil
+                let recovered = try await coordinator.retryProcessing(sessionID: session.id)
+                XCTAssertEqual(recovered.state, .completed)
+                XCTAssertEqual(processing.processCount, 2)
+            }
+        }
     }
 
     /// Deferred speech must not start the live recognizer: it would begin the very model installation or
@@ -8218,6 +8622,61 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
+    func testAfterTranscriptionKeepsAudioOfCompletedSessionWithIncompleteCoverageUntilRetrySucceeds() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeSession(
+            state: .completed,
+            startedAt: Date(),
+            endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        session.transcriptIsComplete = false
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+
+        try await self.withRetentionPolicy(.afterTranscription) {
+            let coordinator = MeetingSessionCoordinator(
+                store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            )
+            await coordinator.sweepExpiredAudio()
+            let kept = try await store.load(id: session.id)
+            XCTAssertNil(kept?.retention.audioDeletedAt, "The retry promise needs the saved audio of an incomplete transcript")
+
+            // A successful retry settles the transcript; only then does the policy delete the audio.
+            var retried = try XCTUnwrap(kept)
+            retried.transcriptIsComplete = true
+            try await store.save(retried)
+            await coordinator.sweepExpiredAudio()
+            let swept = try await store.load(id: session.id)
+            XCTAssertNotNil(swept?.retention.audioDeletedAt)
+        }
+    }
+
+    func testDatedRetentionStillExpiresCompletedSessionWithIncompleteCoverage() async throws {
+        let endedAt = Date().addingTimeInterval(-10 * 24 * 60 * 60)
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeSession(
+            state: .completed,
+            startedAt: endedAt,
+            endedAt: endedAt,
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        session.transcriptIsComplete = false
+        try await store.create(session)
+        try await self.withRetentionPolicy(.days7) {
+            let coordinator = MeetingSessionCoordinator(
+                store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            )
+            await coordinator.sweepExpiredAudio()
+            let reloaded = try await store.load(id: session.id)
+            XCTAssertNotNil(reloaded?.retention.audioDeletedAt, "Only delete-after-transcription holds audio for an incomplete transcript")
+        }
+    }
+
     func testAfterTranscriptionPolicyDeletesAudioThroughRealProcessSuccessPath() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -10804,6 +11263,13 @@ private final class SuspendedHandbackASRActivityLeasing: ASRActivityLeasing {
     private(set) var handbackCount = 0
     private var activeLease: ASRActivityLease?
     private var handbackContinuation: CheckedContinuation<Void, Never>?
+    private var shouldHoldHandback: Bool
+
+    init(holdFirstHandback: Bool = true) {
+        self.shouldHoldHandback = holdFirstHandback
+    }
+
+    func holdNextHandback() { self.shouldHoldHandback = true }
 
     func acquireExclusiveActivity(_ activity: ASRExclusiveActivity) throws -> ASRActivityLease {
         guard self.activeLease == nil else { throw ASRActivityError.activityInProgress(activity) }
@@ -10822,13 +11288,14 @@ private final class SuspendedHandbackASRActivityLeasing: ASRActivityLeasing {
     func completeMeetingAudioHandback(_ lease: ASRActivityLease) async {
         self.handbackCount += 1
         self.handbackStarted = true
-        if self.handbackCount == 1 {
+        if self.shouldHoldHandback {
             await withCheckedContinuation { self.handbackContinuation = $0 }
         }
         self.releaseExclusiveActivity(lease)
     }
 
     func resumeHandback() {
+        self.shouldHoldHandback = false
         let continuation = self.handbackContinuation
         self.handbackContinuation = nil
         continuation?.resume()
@@ -11270,10 +11737,19 @@ private final class MemoryCheckpointProcessingController: MeetingProcessingContr
     }
     private var operation: (@MainActor (MeetingPCMTranscriptBatch) async throws -> Void)?
     private(set) var cancelCount = 0
+    var processError: Error?
+    private(set) var processCount = 0
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws { preparedSession = session; operation = checkpoint }
     func checkpoint(_ batch: MeetingPCMTranscriptBatch) async throws { try await operation?(batch) }
-    func cancelMemoryAudio(sessionID: MeetingSessionID) async { cancelCount += 1; operation = nil }
+    var onCancel: (@MainActor () async -> Void)?
+    func cancelMemoryAudio(sessionID: MeetingSessionID) async {
+        cancelCount += 1
+        await onCancel?()
+        operation = nil
+    }
     func process(session: MeetingSession, sessionDirectory: URL, progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
+        processCount += 1
+        if let processError { throw processError }
         let attempt = MeetingProcessingAttempt(id: UUID(), startedAt: session.startedAt, completedAt: Date(), stage: .completed,
             pipelineVersion: 13, asrProvider: "synthetic", asrModel: "synthetic", languageCode: session.languageCode,
             diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil)
