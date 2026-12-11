@@ -33,7 +33,7 @@ No view owns tokens, an HTTP executor, a queue or a separate profile/account man
 
 | Operation | Concrete semantics |
 | --- | --- |
-| `install() async throws` | Once, before N1 restoration/login. Installs the one recording observer and registers the retained N2 transition participant. Does not configure readiness, restore or sign in. |
+| `install() async throws` | Once, before N1 restoration/login. Installs the one recording observer and registers the retained N2 transition participant. The store and N2 hold both weakly, so the composition retains the facade. Does not configure readiness, restore or sign in. |
 | `activateCurrentProfile() async throws` | After N1 publishes its verified current context and N2 has selected readable sources. Loads only known local queue records. Resumes eligible owner-bound work when scoped sync is on and not manually paused. |
 | `refresh() async throws` | Refresh sanitized current-profile settings/pending projection without changing consent or scanning history. |
 | `setCloudSyncEnabled(_ enabled: Bool) async throws` | The only UI Cloud sync toggle. OFF closes network admission immediately, cancels and joins owned POST/GET/PATCH, atomically disables future-capture consent and persists pause, then retains paused immutable work. ON opts in future captures and may resume only previously admitted work for the same verified owner. |
