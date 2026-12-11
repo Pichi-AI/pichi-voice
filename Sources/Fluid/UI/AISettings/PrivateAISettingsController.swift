@@ -72,6 +72,8 @@ final class PrivateAISettingsController: ObservableObject {
         init(_ value: PrivateAISettingsController) { self.value = value }
     }
     private static var profileOwners: [WeakOwner] = []
+    /// A read-only lifetime diagnostic: live owners plus registrations not yet pruned.
+    static var profileOwnerRegistrationCount: Int { self.profileOwners.count }
     private var privateTasks: [UUID: Task<Void, Never>] = [:]
     private var profileObserver: NSObjectProtocol?
 
@@ -108,6 +110,8 @@ final class PrivateAISettingsController: ObservableObject {
     init(viewModel: AIEnhancementSettingsViewModel) {
         self.viewModel = viewModel
         self.session = PrivateAISettingsSession(selectedModelID: PrivateAIIntegrationService.configuredModelID)
+        // View recreation must not retain dead weak registrations until logout.
+        Self.profileOwners.removeAll { $0.value == nil }
         Self.profileOwners.append(WeakOwner(self))
         self.profileObserver = NotificationCenter.default.addObserver(forName: SettingsStore.privateProfileWillChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
