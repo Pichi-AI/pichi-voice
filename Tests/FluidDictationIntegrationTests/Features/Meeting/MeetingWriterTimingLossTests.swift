@@ -8,7 +8,7 @@ import XCTest
 /// MeetingRecoveryTests.swift, a parent file; the helpers below are local copies of its private ones.
 @MainActor
 final class MeetingWriterTimingLossTests: XCTestCase {
-    /// MeetingRecoveryTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete injects the writer's
+    /// MeetingSavedAudioPassTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete injects the writer's
     /// dropped-input count. Here a real MeetingAudioChunkWriter records the skipped packet, and its own
     /// health events and stopped track are all the coordinator learns of the loss: no capture event,
     /// live receipt or stop flag announces it.

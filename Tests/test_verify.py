@@ -387,7 +387,7 @@ class SideBySideTests(unittest.TestCase):
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
         # These start the English live caption engines, which download Parakeet through the real provider.
-        for name in ("MeetingRecoveryTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
+        for name in ("MeetingSavedAudioPassTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
                      "MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates"):
             self.assertIn(f"FluidDictationIntegrationTests/{name}", VERIFY.REAL_MODEL_TESTS)
         # Opening the settings sheet used to start the real speaker model download and leave the model admission held
