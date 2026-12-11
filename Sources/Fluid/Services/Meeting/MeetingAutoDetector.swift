@@ -687,7 +687,6 @@ final class MeetingAutoDetector {
     // MARK: - Browser evidence (Tier 2)
 
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
-        DebugLogger.shared.log("DIAG-meetmodule tab pid=\(pid) hasURL=\(url != nil) module=\(url?.communicationModuleID ?? "nil") commState=\(url?.communicationCallState.map { "\($0)" } ?? "nil") hasRecord=\(self.records[pid] != nil)", source: "MeetingAutoDetector")
         if let url {
             if let state = url.communicationCallState, state != .indeterminate { self.records[pid]?.communicationCallState = state }
             if let moduleID = url.communicationModuleID, url.communicationCallState == .inCall || url.communicationCallState == nil {
@@ -984,8 +983,6 @@ final class MeetingAutoDetector {
     }
 
     private func reportRecordingCommunicationModule() {
-        let diagTabModule = self.watchedRecording.flatMap { self.records[$0.pid]?.communicationModuleID } ?? "nil"
-        DebugLogger.shared.log("DIAG-meetmodule report watched=\(self.watchedRecording != nil) session=\(self.watchedRecording?.sessionID != nil) watchedPid=\(self.watchedRecording?.pid ?? -1) tabModule=\(diagTabModule)", source: "MeetingAutoDetector")
         guard let watched = self.watchedRecording, let sessionID = watched.sessionID,
               let moduleID = self.records[watched.pid]?.communicationModuleID
                 ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: watched.bundleIdentifier)

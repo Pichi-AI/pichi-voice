@@ -104,13 +104,7 @@ final class FeedbackFormModel: ObservableObject {
     }
 
     func prefillMeetingPlatform() async {
-        guard self.recentMeeting == nil else {
-            DebugLogger.shared.log("DIAG-meetmodule form skipped already-loaded module=\(self.recentMeeting?.moduleID ?? "nil")", source: "FeedbackForm")
-            return
-        }
-        let diagLoaded = await self.loadRecentMeeting()
-        DebugLogger.shared.log("DIAG-meetmodule form loaded found=\(diagLoaded != nil) module=\(diagLoaded?.moduleID ?? "nil") mode=\(diagLoaded?.mode ?? "nil")", source: "FeedbackForm")
-        guard let meeting = diagLoaded else { return }
+        guard self.recentMeeting == nil, let meeting = await self.loadRecentMeeting() else { return }
         self.recentMeeting = meeting
         guard self.meetingPlatform == .notAboutMeeting else { return }
         if let moduleID = meeting.moduleID, self.meetingPlatforms.contains(where: { $0.id == moduleID }) {

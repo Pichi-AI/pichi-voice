@@ -12,24 +12,15 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         guard var url = await self.legacy.frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID) else { return nil }
         let modules = MeetingCommunicationModuleHost.snapshot
         let document = "https://" + url.host + url.path
-        guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else {
-            DebugLogger.shared.log("DIAG-meetmodule reader path=no-candidate host=\(url.host)", source: "MeetingAutoDetector")
-            return url
-        }
+        guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else { return url }
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
         let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
             MeetingCommunicationAXProbe.shared.request(application: application, boundDocument: document, modules: modules) {
                 continuation.resume(returning: $0 ?? [])
             }
         }
-        guard !Task.isCancelled else {
-            DebugLogger.shared.log("DIAG-meetmodule reader path=cancelled", source: "MeetingAutoDetector")
-            return nil
-        }
+        guard !Task.isCancelled else { return nil }
         let matching = observations.filter { $0.snapshot.documentURL == document && $0.evidence.callState != .indeterminate }
-        let diagStates = observations.map { "\($0.evidence.moduleID):\($0.evidence.callState)" }
-        let diagSameDocument = observations.filter { $0.snapshot.documentURL == document }.count
-        DebugLogger.shared.log("DIAG-meetmodule reader observations=\(observations.count) sameDocument=\(diagSameDocument) states=\(diagStates) matching=\(matching.count)", source: "MeetingAutoDetector")
         if matching.count == 1, let evidence = matching.first?.evidence {
             url.communicationCallState = evidence.callState; url.communicationModuleID = evidence.moduleID
             switch evidence.callState {
@@ -37,20 +28,15 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
             case .ended: url.callState = .ended
             case .prejoin, .ringing, .onHold, .indeterminate: url.callState = .unknown
             }
-            DebugLogger.shared.log("DIAG-meetmodule reader path=ax module=\(evidence.moduleID) state=\(evidence.callState)", source: "MeetingAutoDetector")
             return url
         }
         // Preserve the previously supported paths while new modules require explicit controls.
         guard let legacy = modules.registrations.first(where: {
             $0.allowsLegacyURLDetection && $0.module.matches(bundleIdentifier: bundleIdentifier, documentURL: document)
-        }) else {
-            DebugLogger.shared.log("DIAG-meetmodule reader path=no-legacy", source: "MeetingAutoDetector")
-            return nil
-        }
-        if MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path) {
+        }) else { return nil }
+        if url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) {
             url.communicationModuleID = legacy.module.descriptor.id
         }
-        DebugLogger.shared.log("DIAG-meetmodule reader path=legacy module=\(url.communicationModuleID ?? "nil")", source: "MeetingAutoDetector")
         return url
     }
 }

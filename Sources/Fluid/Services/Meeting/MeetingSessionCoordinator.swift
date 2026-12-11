@@ -3742,7 +3742,6 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     func noteCommunicationModule(_ moduleID: String, for sessionID: MeetingSessionID) {
-        DebugLogger.shared.log("DIAG-meetmodule note module=\(moduleID) isRecording=\(self.isRecording) sameSession=\(self.activeSession?.id == sessionID) stored=\(self.activeSession?.communicationModuleID ?? "nil")", source: "MeetingSessionCoordinator")
         guard self.isRecording, var current = self.activeSession, current.id == sessionID,
               current.communicationModuleID != moduleID else { return }
         current.communicationModuleID = moduleID
