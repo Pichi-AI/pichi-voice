@@ -32,9 +32,11 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
 
     /// A route-driven replacement runs after the old producer was stopped and drained. A transient
     /// failure there is the same situation as an unexpected stream stop and takes the same rebuild
-    /// flight. A producer that may still run, or a non-transient error, still ends the recording.
-    static func routeReplacementMayRebuild(_ error: Error, retiredStreamStopped: Bool) -> Bool {
-        retiredStreamStopped && self.shouldRetry(error)
+    /// flight. A producer that may still run, the retired stream or a replacement that failed to
+    /// start without being retired (`mayReplaceRetiredCandidate`), or a non-transient error, still
+    /// ends the recording.
+    static func routeReplacementMayRebuild(_ error: Error, retiredStreamStopped: Bool, candidateRetired: Bool) -> Bool {
+        retiredStreamStopped && candidateRetired && self.shouldRetry(error)
     }
 
     /// Called only for a published producer, on the callback queue before its first PCM command.
@@ -67,6 +69,16 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
 
     static func mayReplaceRetiredCandidate(stopSucceeded: Bool, didStopReceived: Bool) -> Bool {
         stopSucceeded || didStopReceived
+    }
+
+    /// Called only after the candidate's start has returned. A stop that ScreenCaptureKit refuses
+    /// because the stream is not running is its own proof that no producer runs: a stream whose
+    /// start failed never ran and sends no didStop. Any other stop failure keeps it unretired.
+    static func mayReplaceRetiredCandidate(stopError: Error, didStopReceived: Bool) -> Bool {
+        let error = stopError as NSError
+        let notRunning = error.domain == SCStreamErrorDomain
+            && error.code == SCStreamError.Code.attemptToStopStreamState.rawValue
+        return self.mayReplaceRetiredCandidate(stopSucceeded: notRunning, didStopReceived: didStopReceived)
     }
 
     static func mayAdmitSample(
