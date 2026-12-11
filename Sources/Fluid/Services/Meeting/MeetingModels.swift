@@ -913,6 +913,17 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
     var code: String
     var message: String
     var recoverable: Bool
+
+    static func code(for error: Error) -> String {
+        let nsError = error as NSError
+        return "\(nsError.domain).\(nsError.code)"
+    }
+
+    static func diagnosticCode(for error: Error) -> String {
+        String(self.code(for: error).prefix(128))
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+    }
 }
 
 nonisolated struct MeetingIdentityCandidate: Codable, Identifiable, Equatable, Sendable {
