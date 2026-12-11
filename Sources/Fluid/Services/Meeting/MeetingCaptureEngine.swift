@@ -2329,7 +2329,8 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     }
 
     /// Failed start is not proof that no native producer exists. Require either its didStop
-    /// callback or a joined successful stop before the next attempt can allocate another one.
+    /// callback, a joined successful stop or a stop refused as not running before the next attempt
+    /// can allocate another one.
     private func retireRecoveryCandidate(_ candidate: SCStream) async -> Error? {
         let alreadyStopped = self.stateLock.withLock {
             self.pendingStream === candidate && self.pendingStreamFailed
@@ -2342,7 +2343,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                     self.pendingStream === candidate && self.pendingStreamFailed
                 }
                 guard MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(
-                    stopSucceeded: false, didStopReceived: stoppedDuringRetirement
+                    stopError: error, didStopReceived: stoppedDuringRetirement
                 ) else { return error }
             }
         }

@@ -61,6 +61,32 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
         XCTAssertEqual(disposition(retryable, stopping: true, rebuilding: true), .alreadyOwned)
     }
 
+    func testReplacementThatNeverStartedIsRetiredWhenItsStopReportsItIsNotRunning() {
+        // A handoff's new stream fails to start transiently. Its stop is then refused because the
+        // stream is not running, and a stream that never ran sends no didStop. That refusal is the
+        // framework's own proof that no producer runs, so the rebuild flight still takes over
+        // instead of the recording ending.
+        let notRunning = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.attemptToStopStreamState.rawValue)
+        XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopError: notRunning, didStopReceived: false))
+        let retryable = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStartMicrophoneCapture.rawValue)
+        XCTAssertEqual(MeetingCaptureOwnershipGate.routeReplacementFailure(
+            mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                retryable, retiredStreamStopped: true,
+                candidateRetired: MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(
+                    stopError: notRunning, didStopReceived: false)),
+            stopping: false, rebuilding: false), .claimRebuild)
+        // Any other stop failure leaves a producer that may still run: no rebuild beside it.
+        for stopError in [
+            NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStopAudioCapture.rawValue),
+            NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.internalError.rawValue),
+            NSError(domain: NSCocoaErrorDomain, code: SCStreamError.Code.attemptToStopStreamState.rawValue),
+        ] {
+            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopError: stopError, didStopReceived: false))
+            XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopError: stopError, didStopReceived: true),
+                          "Its didStop still retires it")
+        }
+    }
+
     func testRebuildAfterAFailedHandoffReplacesTheCandidateEraWithTheCommittedInput() throws {
         // The handoff wrote the headset era at its splice, then the headset dropped out and the
         // rebuild committed the built-in microphone. No PCM followed the candidate era, so the

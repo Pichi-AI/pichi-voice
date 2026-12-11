@@ -71,6 +71,16 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
         stopSucceeded || didStopReceived
     }
 
+    /// Called only after the candidate's start has returned. A stop that ScreenCaptureKit refuses
+    /// because the stream is not running is its own proof that no producer runs: a stream whose
+    /// start failed never ran and sends no didStop. Any other stop failure keeps it unretired.
+    static func mayReplaceRetiredCandidate(stopError: Error, didStopReceived: Bool) -> Bool {
+        let error = stopError as NSError
+        let notRunning = error.domain == SCStreamErrorDomain
+            && error.code == SCStreamError.Code.attemptToStopStreamState.rawValue
+        return self.mayReplaceRetiredCandidate(stopSucceeded: notRunning, didStopReceived: didStopReceived)
+    }
+
     static func mayAdmitSample(
         stopping: Bool,
         rebuilding: Bool,
