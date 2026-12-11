@@ -1079,13 +1079,6 @@ extension MeetingMicrophoneCaptureTests {
         await fixture.tap.stopPrivacyDelivery()
     }
 
-    private final nonisolated class MasterClockFailureCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = 0
-        var count: Int { self.lock.withLock { self.value } }
-        func record() { self.lock.withLock { self.value += 1 } }
-    }
-
     private struct MasterTapFixture {
         let tap: MeetingMicrophoneTapState
         let stats: MeetingMicrophoneCaptureStats

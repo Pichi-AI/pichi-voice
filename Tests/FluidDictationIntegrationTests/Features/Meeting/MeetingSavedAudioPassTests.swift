@@ -114,7 +114,7 @@ final class MeetingSavedAudioPassTests: XCTestCase {
     ///
     /// The capture stub supplies the writer's dropped-input count, so the completeness checks here pin
     /// the coordinator rule and the receipt. That the runtimes raise the count is covered where they
-    /// live: MeetingAudioChunkSinkTests for the writer and the capture PCM probe for both runtimes.
+    /// live: MeetingAudioChunkSkippedInputTests for the writer and the capture PCM probe for both runtimes.
     func testCaptureTimingLossKeepsEverySavedTranscriptIncomplete() async throws {
         enum Scenario: CaseIterable { case afterRecording, shedThenLoss, lossThenShed, streamingLiveAttempt, deferral }
         let lossDetail = AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")
