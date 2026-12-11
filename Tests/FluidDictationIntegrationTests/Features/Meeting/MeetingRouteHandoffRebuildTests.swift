@@ -14,8 +14,10 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
             NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.systemStoppedStream.rawValue),
             MeetingCaptureError.microphoneUnavailable,
         ] {
-            XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: true))
-            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: false),
+            XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                error, retiredStreamStopped: true, candidateRetired: true))
+            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                error, retiredStreamStopped: false, candidateRetired: true),
                 "A producer that may still run cannot be replaced by the rebuild flight")
         }
         for error: Error in [
@@ -23,7 +25,8 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
             NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError), // era metadata could not be saved
             MeetingCaptureError.captureStartFailed("The replacement capture stream stopped before commit."),
         ] {
-            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: true),
+            XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                error, retiredStreamStopped: true, candidateRetired: true),
                 "Non-transient handoff failures still end the recording")
         }
     }
@@ -31,10 +34,11 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
     func testRouteHandoffFailureClaimsTheRebuildOnlyWhenNothingElseOwnsTheStream() {
         let retryable = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStartMicrophoneCapture.rawValue)
         let permanent = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
-        func disposition(_ error: Error, stopped: Bool = true, stopping: Bool = false, rebuilding: Bool = false)
-            -> MeetingCaptureOwnershipGate.RouteReplacementFailure {
+        func disposition(_ error: Error, stopped: Bool = true, retired: Bool = true, stopping: Bool = false,
+                         rebuilding: Bool = false) -> MeetingCaptureOwnershipGate.RouteReplacementFailure {
             MeetingCaptureOwnershipGate.routeReplacementFailure(
-                mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(error, retiredStreamStopped: stopped),
+                mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+                    error, retiredStreamStopped: stopped, candidateRetired: retired),
                 stopping: stopping, rebuilding: rebuilding)
         }
         // The new default microphone fails to start transiently: source lost, then the rebuild flight.
@@ -43,6 +47,13 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
         XCTAssertEqual(disposition(permanent), .terminal)
         XCTAssertEqual(disposition(permanent, stopping: true, rebuilding: true), .terminal)
         XCTAssertEqual(disposition(retryable, stopped: false), .terminal)
+        // The replacement that failed to start may itself still run. Without its stop or didStop,
+        // a rebuild would allocate a second producer beside it, so the recording ends instead.
+        XCTAssertEqual(disposition(retryable, retired: false), .terminal)
+        XCTAssertEqual(disposition(retryable, retired: false, stopping: true, rebuilding: true), .terminal)
+        XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopSucceeded: false, didStopReceived: false))
+        XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopSucceeded: true, didStopReceived: false))
+        XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.mayReplaceRetiredCandidate(stopSucceeded: false, didStopReceived: true))
         // Stop during the handoff, or a rebuild that already owns the stopped stream, joins that owner:
         // a second claim would enter the rebuild group twice.
         XCTAssertEqual(disposition(retryable, stopping: true), .alreadyOwned)

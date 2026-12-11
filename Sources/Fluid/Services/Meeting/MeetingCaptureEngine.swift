@@ -1957,11 +1957,11 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         do {
             try await built.stream.startCapture()
         } catch {
-            self.stateLock.withLock {
-                if self.pendingStream === built.stream { self.pendingStream = nil }
+            // A failed start may still have allocated a producer. It stays the registered candidate
+            // until a joined stop or its didStop retires it; otherwise no rebuild may start beside it.
+            if let retirementFailure = await self.retireRecoveryCandidate(built.stream) {
+                throw MeetingCaptureRuntimeError.stopFailed(retirementFailure.localizedDescription)
             }
-            // A failed start may still have allocated a producer; the recording now outlives this handoff.
-            try? await built.stream.stopCapture()
             guard self.isCurrentRouteRevision(revision) else { return .superseded }
             throw error
         }
@@ -2029,7 +2029,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         let claim = self.stateLock.withLock { () -> (handled: Bool, stream: SCStream?, owner: UInt64?) in
             switch MeetingCaptureOwnershipGate.routeReplacementFailure(
                 mayRebuild: MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
-                    error, retiredStreamStopped: self.currentStreamStopped),
+                    error, retiredStreamStopped: self.currentStreamStopped,
+                    // stopFailed: a producer of this handoff could not be retired and may still run.
+                    candidateRetired: !(error is MeetingCaptureRuntimeError)),
                 stopping: self.stopping, rebuilding: self.rebuilding
             ) {
             case .terminal: return (false, nil, nil)
