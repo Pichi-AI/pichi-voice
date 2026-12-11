@@ -241,6 +241,10 @@ def changed_lines_gate_failed(entry):
 def changed_lines_headline(entry):
     if entry.get("status") == "incomplete":
         return f"the measurement is incomplete: {entry.get('reason', 'no reason recorded')}"
+    skipped = len(entry.get("notMeasured") or [])
+    if not entry.get("executable") and skipped and skipped >= entry.get("changedFiles", 0):
+        return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated" if skipped > 1
+                else "the only changed file was not measured (not in the coverage archive), nothing was gated")
     if not entry.get("executable"):
         return "no changed executable lines under Sources/"
     text = f"{entry['covered']:,} of {entry['executable']:,} changed executable lines covered ({cell(entry.get('percent'), '%')})"

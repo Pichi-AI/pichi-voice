@@ -1677,6 +1677,14 @@ class ChangedLineGateTests(unittest.TestCase):
         self.assertEqual(receipt.value["result"], "passed")
         self.assertIn("no changed executable lines under Sources/", "\n".join(self.summary(receipt)))
 
+    def test_a_change_where_every_file_was_not_measured_says_so(self):
+        receipt, _ = self.record({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True,
+                                  "changedFiles": 1, "notMeasured": ["Sources/Fluid/A.swift"], "files": [], "filesOmitted": 0})
+        self.assertEqual(receipt.value["result"], "passed")
+        text = "\n".join(self.summary(receipt))
+        self.assertIn("the only changed file was not measured", text)
+        self.assertNotIn("no changed executable lines", text)
+
     def test_without_a_threshold_nothing_fails_not_even_an_incomplete_measurement(self):
         receipt, _ = self.record({**self.BELOW, "threshold": None, "passed": None})
         self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))

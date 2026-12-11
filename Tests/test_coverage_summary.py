@@ -536,6 +536,12 @@ class PublishTests(unittest.TestCase):
         _, lines = self.publish()
         self.assertEqual(lines[1], "Changed lines: no changed executable lines under Sources/.")
 
+    def test_a_change_where_every_file_was_not_measured_says_so_instead_of_no_executable_lines(self):
+        self.changed({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True, "changedFiles": 2,
+                      "files": [], "notMeasured": ["Sources/Fluid/A.swift", "Sources/Fluid/B.swift"]})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "Changed lines: all 2 changed files were not measured (not in the coverage archive), nothing was gated.")
+
     def test_the_changed_lines_are_published_even_when_the_whole_tree_report_failed(self):
         self.changed(self.CHANGED, coverage={"status": "failed", "reason": "no data"})
         _, lines = self.publish()

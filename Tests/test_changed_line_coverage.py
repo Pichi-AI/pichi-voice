@@ -206,6 +206,46 @@ class XccovTests(unittest.TestCase):
             self.assertIs(entry["passed"], False)
             self.assertTrue(CLC.gate_failed(entry))
 
+    def test_an_archive_under_another_path_prefix_is_incomplete_and_not_a_pass(self):
+        other = "/Users/runner/other/" + A
+        fake = FakeXccov(other + "\n", {f"{REPO}/{A}": (0, "", "")})
+        entry = run_entry({A: [(1, 1)]}, fake)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("path prefix mismatch", entry["reason"])
+        self.assertIn(other, entry["reason"])
+        self.assertTrue(CLC.gate_failed(entry))
+        self.assertEqual([call for call in fake.calls if "--file-list" not in call[0]], [])
+        self.assertIn("incomplete: path prefix mismatch", CLC.describe(entry))
+
+    def test_a_case_variant_of_the_repository_path_is_a_mismatch_too(self):
+        entry = run_entry({A: [(1, 1)]}, FakeXccov(f"/WORK/REPO/{A.lower()}\n"))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("path prefix mismatch", entry["reason"])
+
+    def test_an_archive_with_no_file_under_the_repository_root_is_incomplete_even_without_a_matching_name(self):
+        entry = run_entry({A: [(1, 1)]}, FakeXccov("/Users/runner/other/Sources/Fluid/Else.swift\n"))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("none of the 1 files of the coverage archive is under the repository root " + REPO, entry["reason"])
+
+    def test_a_mismatch_is_found_even_when_another_changed_file_matches(self):
+        fake = FakeXccov(listing(A) + "/Users/runner/other/" + B + "\n", {f"{REPO}/{A}": answer(A, (1, True, 1))})
+        entry = run_entry({A: [(1, 1)], B: [(1, 1)]}, fake)
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn(B, entry["reason"])
+
+    def test_a_mobile_only_change_is_still_not_measured_when_the_archive_is_under_the_root(self):
+        entry = run_entry({M: [(1, 1)]}, FakeXccov(listing(A, B)))
+        self.assertEqual((entry["status"], entry["notMeasured"], entry["passed"]), ("measured", [M], True))
+
+    def test_the_headline_says_when_every_changed_file_was_not_measured(self):
+        entry = run_entry({M: [(1, 1)], "Sources/Mobile/Other.swift": [(1, 1)]}, FakeXccov(listing(A)))
+        self.assertIn("all 2 changed files were not measured", CLC.describe(entry))
+        self.assertNotIn("no changed executable lines", CLC.describe(entry))
+        one = run_entry({M: [(1, 1)]}, FakeXccov(listing(A)))
+        self.assertIn("the only changed file was not measured", CLC.describe(one))
+        measured = run_entry({A: [(1, 1)], M: [(1, 1)]}, FakeXccov(listing(A), {f"{REPO}/{A}": answer(A, (1, False, 0))}))
+        self.assertEqual(CLC.describe(measured), "no changed executable lines under Sources/")
+
     def test_a_missing_bundle_is_incomplete(self):
         entry = CLC.evaluate("origin/main", 80, REPO, "/no/such.xcresult", diff_file=self.diff_with_a_file())
         self.assertEqual(entry["status"], "incomplete")
@@ -303,7 +343,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_the_entry_has_every_documented_key(self):
         entry = self.entry(8, 2)
-        for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "notMeasured", "files", "filesOmitted"):
+        for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "changedFiles", "notMeasured", "files", "filesOmitted"):
             self.assertIn(key, entry)
         self.assertEqual((entry["base"], entry["threshold"]), ("origin/main", 80))
         json.dumps(entry)
@@ -336,6 +376,19 @@ class FolderTests(unittest.TestCase):
         self.assertIn("unrecognized xccov archive format", bad["reason"])
         listy = self.evaluate(self.folder(**{"a.json": []}), {A: 1})
         self.assertIn("unrecognized xccov archive format", listy["reason"])
+
+    def test_a_folder_recorded_under_another_path_prefix_is_incomplete(self):
+        folder = self.folder(**{"a.json": {"/Users/runner/other/" + A: lines((1, True, 0))}})
+        entry = self.evaluate(folder, {A: 1})
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertIn("path prefix mismatch", entry["reason"])
+        self.assertTrue(CLC.gate_failed(entry))
+        unrelated = self.evaluate(self.folder(**{"a.json": {"/Users/runner/other/Sources/Fluid/Else.swift": lines((1, True, 0))}}), {A: 1})
+        self.assertIn("none of the 1 files of the coverage archive is under the repository root", unrelated["reason"])
+
+    def test_a_folder_under_the_root_still_leaves_a_mobile_file_not_measured(self):
+        entry = self.evaluate(self.folder(**{"a.json": {f"{REPO}/{A}": lines((1, True, 1))}}), {M: 2})
+        self.assertEqual((entry["status"], entry["notMeasured"], entry["passed"]), ("measured", [M], True))
 
     def test_an_empty_folder_measures_nothing_and_says_so(self):
         entry = self.evaluate(self.folder(), {A: 1})

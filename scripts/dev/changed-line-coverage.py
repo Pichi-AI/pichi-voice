@@ -234,6 +234,9 @@ class XccovArchive:
                 self.names = names or None
         return self.names
 
+    def names_held(self):
+        return self.listing()
+
     def has(self, path):
         names = self.listing()
         if names is None:
@@ -277,11 +280,35 @@ class FolderArchive:
                 else:
                     self.data[key] = entries
 
+    def names_held(self):
+        return set(self.data) or None
+
     def has(self, path):
         return any(name in self.data for name in spellings(self.root, path))
 
     def lines(self, path):
         return table_from(self.data, self.root, path)
+
+
+def prefix_mismatch(archive, root, path):
+    """The reason a file the archive does not name by the repository path is probably in it under another path prefix, else None.
+
+    "Not in the archive" passes the gate, so an archive recorded in another checkout, behind a symlink or with a case
+    variant must not read as "not compiled into the tests": that would let every change pass without a measurement.
+    """
+    names = archive.names_held()
+    if not names:
+        return None
+    suffix = "/" + path.casefold()
+    other = next((name for name in sorted(names) if name.casefold().endswith(suffix)), None)
+    if other:
+        return (f"path prefix mismatch: the coverage archive names {path} as {other}, not under the repository root {root} "
+                f"(or its resolved path), so its coverage cannot be matched")
+    roots = tuple(dict.fromkeys(base.rstrip("/") + "/" for base in (str(root), os.path.realpath(str(root)))))
+    if not any(name.startswith(roots) for name in names):
+        return (f"path prefix mismatch: none of the {len(names)} files of the coverage archive is under the repository root "
+                f"{root} (for example {sorted(names)[0]}), so {path} cannot be matched")
+    return None
 
 
 def measure(changes, archive, root):
@@ -291,6 +318,9 @@ def measure(changes, archive, root):
     for path in sorted(changes):
         known = archive.has(path)
         if known is False:
+            mismatch = prefix_mismatch(archive, root, path)
+            if mismatch:
+                raise Incomplete(mismatch)
             skipped.append(path)
             continue
         table = archive.lines(path)
@@ -326,7 +356,7 @@ def listed(files):
 def entry_of(base, merge_base, threshold, status, **more):
     return {"version": VERSION, "status": status, "base": base, "mergeBase": merge_base, "threshold": threshold,
             "executable": None, "covered": None, "percent": None, "passed": None if threshold is None else False,
-            "notMeasured": [], "files": [], "filesOmitted": 0, **more}
+            "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0, **more}
 
 
 def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic):
@@ -342,7 +372,7 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
             merge_base, text = git_changes(root, base)
         changes = parse_diff(text)
         if not changes:
-            return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True)
+            return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True, changedFiles=0)
         if archive_dir:
             archive = FolderArchive(archive_dir, root)
         elif bundle and Path(bundle).exists():
@@ -354,7 +384,7 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
         percent = round(100 * covered / executable, 1) if executable else None
         return entry_of(base, merge_base, threshold, "measured", executable=executable, covered=covered, percent=percent,
                         passed=None if threshold is None else not below(executable, covered, threshold),
-                        notMeasured=skipped, files=rows, filesOmitted=omitted)
+                        changedFiles=len(changes), notMeasured=skipped, files=rows, filesOmitted=omitted)
     except Incomplete as error:
         return entry_of(base, merge_base, threshold, "incomplete", reason=str(error)[:500])
     except Exception as error:  # noqa: BLE001 - a measuring bug must read as incomplete, never as passed
@@ -372,6 +402,10 @@ def describe(entry):
     """One line for a log: the totals or the reason."""
     if entry["status"] == "incomplete":
         return f"incomplete: {entry.get('reason', 'no reason recorded')}"
+    skipped = len(entry.get("notMeasured") or [])
+    if not entry["executable"] and skipped and skipped >= entry.get("changedFiles", 0):
+        return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated"
+                if skipped > 1 else "the only changed file was not measured (not in the coverage archive), nothing was gated")
     if not entry["executable"]:
         return "no changed executable lines under Sources/"
     text = f"{entry['covered']} of {entry['executable']} changed executable lines covered ({entry['percent']}%)"
