@@ -43,6 +43,13 @@ def archive(**files):
     return {f"{REPO}/{path.replace('__', '/')}": entries for path, entries in files.items()}
 
 
+# The GitHub runner describes its own pull request in these variables, and changed-line-coverage.py reads them to find
+# the head of the pull request. These tests build their own repositories and must not see the runner's pull request;
+# the tests of that path set the variables themselves.
+for _name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"):
+    os.environ.pop(_name, None)
+
+
 class DiffTests(unittest.TestCase):
     def test_added_and_modified_lines_of_the_new_side_are_listed(self):
         text = diff(A, hunk("3,2", "3,3", ["-a", "-b", "+x", "+y", "+z"]), hunk("10", "11", ["-gone", "+new"]))

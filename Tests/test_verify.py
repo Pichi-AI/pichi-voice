@@ -32,6 +32,13 @@ NOTHING = VERIFY.Quarantine(tests=set(), probes=set())
 ROOT_FOR_TESTS = Path(__file__).resolve().parents[1]
 
 
+# The GitHub runner describes its own pull request in these variables, and changed-line-coverage.py reads them to find
+# the head of the pull request. These tests build their own repositories and must not see the runner's pull request;
+# the tests of that path set the variables themselves.
+for _name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH"):
+    os.environ.pop(_name, None)
+
+
 class FakeReceipt(VERIFY.Receipt):
     """Answers steps from a script of (exit code, test results)."""
 
