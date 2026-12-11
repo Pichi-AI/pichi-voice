@@ -2484,6 +2484,11 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
     }
     private func captureStrictAttempt(redactor: any TranscriptTextRedacting,
                                       rules: [SettingsStore.CustomDictionaryEntry]) async throws -> StrictAttempt {
+        let (pipeline, runtime) = try makeStrictPipeline(redactor: redactor, rulesProvider: { rules })
+        return try await captureStrictAttempt(pipeline: pipeline, runtime: runtime)
+    }
+    private func makeStrictPipeline(redactor: any TranscriptTextRedacting,
+        rulesProvider: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry]) throws -> (MeetingProcessingPipeline, Runtime) {
         let runtime = Runtime(progressive: true)
         let registered = try descriptor(policy: true)
         let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: .whisperTiny)
@@ -2500,12 +2505,15 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
         service.meetingModelParticipantsForTesting = []
         let lease = try service.acquireExclusiveActivity(.meeting)
         addTeardownBlock { await MainActor.run { service.releaseExclusiveActivity(lease) } }
-        let observations = Observations()
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: { service }, settings: settings,
             privacyRedactorProvider: { redactor }, backendRegistry: registry,
             meetingRuntimeFactory: { _ in runtime }, prepareDiarizationDependencies: { _ in
                 XCTFail("Disabled speaker labels cannot prepare speaker weights")
-            }, dictionaryEntriesProvider: { rules })
+            }, dictionaryEntriesProvider: rulesProvider)
+        return (pipeline, runtime)
+    }
+    private func captureStrictAttempt(pipeline: MeetingProcessingPipeline, runtime: Runtime) async throws -> StrictAttempt {
+        let observations = Observations()
         let capture = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic", languageCode: "auto",
             microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"),
             audioStorageMode: .memoryOnly, speakerLabelsEnabled: false, piiRedactionEnabled: true)
@@ -2546,6 +2554,34 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
         XCTAssertFalse(text.contains(PIIKind.person.placeholder) || text.contains("Иван") || text.contains("Тестов"))
         XCTAssertEqual(attempt.privacyRuleHits?.count, 0, "Stop releases the hit ledger")
         XCTAssertTrue(strict.pipeline.memoryAttempts.isEmpty)
+    }
+
+    /// Owner decision for #182: the saved rules are frozen when the attempt starts. A rule
+    /// edited during the recording does not change its Stop, and applies from the next one.
+    func testRuleEditedDuringRecordingAppliesFromNextRecording() async throws {
+        final class RuleBox { var entries: [SettingsStore.CustomDictionaryEntry] = [] }
+        let box = RuleBox()
+        box.entries = [.init(triggers: ["Иван Тестов"], replacement: "Synthetic participant")]
+        let (pipeline, runtime) = try makeStrictPipeline(redactor: PersonRedactor(permitsProvisionalDisplay: true),
+            rulesProvider: { box.entries })
+        let first = try await captureStrictAttempt(pipeline: pipeline, runtime: runtime)
+        box.entries = [.init(triggers: ["Иван Тестов"], replacement: "Revised participant")]
+        let firstText = try await pipeline.process(session: first.session,
+            sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"), progress: { _ in })
+            .segments.map(\.text).joined(separator: " ")
+        XCTAssertTrue(firstText.contains("Synthetic participant"), "Stop applies the rule frozen at attempt start")
+        XCTAssertFalse(firstText.contains("Revised participant"), "An edit during the recording waits for the next one")
+        XCTAssertFalse(firstText.contains("Иван") || firstText.contains("Тестов"))
+        XCTAssertTrue(pipeline.memoryAttempts.isEmpty)
+
+        let second = try await captureStrictAttempt(pipeline: pipeline, runtime: runtime)
+        let secondText = try await pipeline.process(session: second.session,
+            sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"), progress: { _ in })
+            .segments.map(\.text).joined(separator: " ")
+        XCTAssertTrue(secondText.contains("Revised participant"), "The next recording uses the edited rule")
+        XCTAssertFalse(secondText.contains("Synthetic participant"))
+        XCTAssertFalse(secondText.contains("Иван") || secondText.contains("Тестов"))
+        XCTAssertTrue(pipeline.memoryAttempts.isEmpty)
     }
 
     /// Cancelling Stop during the final privacy pass publishes nothing and releases the ledger.
