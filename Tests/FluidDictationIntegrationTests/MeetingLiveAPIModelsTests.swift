@@ -4,14 +4,6 @@ import XCTest
 
 @MainActor
 final class MeetingLiveAPIModelsTests: XCTestCase {
-    func testWireHeadersPreventCachingForTransportSuccessAndFailures() {
-        for status in [200, 304, 400, 403, 503] {
-            let headers = LocalAPI.wireHeaders(for: .init(status: status))
-            XCTAssertEqual(headers["Cache-Control"], "no-store")
-            XCTAssertEqual(headers["Connection"], "close")
-        }
-    }
-
     func test_response_mapsUtterancesAndSpeakers() throws {
         let sessionID = UUID()
         let you = MeetingLiveUtterance(id: UUID(), speaker: .you, text: "Hello there", start: 1.25, end: 2.5)

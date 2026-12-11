@@ -97,6 +97,8 @@ nonisolated enum FluidServeMeetings {
         var text: String
         var modelName: String?
         var generatedAt: Date?
+        /// The transcript or speaker names changed after it was written.
+        var isOutdated = false
     }
 
     // Word-level provenance can exceed 4 MiB in an ordinary long meeting. Each file has its own
@@ -195,14 +197,6 @@ nonisolated enum FluidServeMeetings {
         return self.appPreference(self.accessDefaultsKey, bundleIdentifier: bundleIdentifier) as? Bool
     }
 
-    static let customSummaryPromptDefaultsKey = "MeetingSummaryCustomPrompt"
-
-    /// The prompt in the app's custom-summary box, needed to tell whether a saved custom summary is still the current one.
-    static func customSummaryPrompt(bundleIdentifier: String) -> String {
-        guard (try? self.guestAccessToken(root: self.defaultRoot(storageNamespace: bundleIdentifier))) != nil else { return "" }
-        return (self.appPreference(self.customSummaryPromptDefaultsKey, bundleIdentifier: bundleIdentifier) as? String) ?? ""
-    }
-
     /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
     /// The argument domain of this process is never consulted.
     private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
@@ -213,7 +207,7 @@ nonisolated enum FluidServeMeetings {
     }
 
     /// This Mac's time zone as the app sees it. A `TZ` variable in an agent's shell must not change
-    /// which summaries count as current, so the zone is read from the system setting, not the environment.
+    /// which summaries are marked outdated, so the zone is read from the system setting, not the environment.
     static func systemTimeZone(fileManager: FileManager = .default) -> TimeZone {
         if let target = try? fileManager.destinationOfSymbolicLink(atPath: "/etc/localtime"),
            let range = target.range(of: "/zoneinfo/"),
@@ -287,14 +281,15 @@ nonisolated enum FluidServeMeetings {
         }
     }
 
-    /// Saved summaries the app itself would still show for this meeting: written by a known provider,
-    /// for the transcript as it is now, and (for a custom summary) with the prompt as it is now.
-    /// A summary from before an edit, a speaker rename or a prompt change is left out.
-    static func savedSummaries(for entry: Entry, customPrompt: String = "", fileManager: FileManager = .default) -> [SavedSummary] {
-        (try? self.checkedSavedSummaries(for: entry, customPrompt: customPrompt)) ?? []
+    /// Saved summaries the app itself shows for this meeting: any written by a known provider.
+    /// One from before a transcript edit or a speaker rename is marked outdated.
+    static func savedSummaries(for entry: Entry, fileManager: FileManager = .default) -> [SavedSummary] {
+        (try? self.checkedSavedSummaries(for: entry)) ?? []
     }
 
-    static func checkedSavedSummaries(for entry: Entry, customPrompt: String = "") throws -> [SavedSummary] {
+    /// Template summaries also need the current prompt contract. The grounded summary is served
+    /// only while its citations still match the transcript.
+    static func checkedSavedSummaries(for entry: Entry) throws -> [SavedSummary] {
         _ = try self.guestAccessToken(root: entry.ownedRoot)
         guard entry.directory.deletingLastPathComponent().pathComponents == entry.ownedRoot.pathComponents,
               UUID(uuidString: entry.directory.lastPathComponent) == entry.meeting.id else { throw FluidServeFileBoundary.Rejection.unsafe }
@@ -306,7 +301,6 @@ nonisolated enum FluidServeMeetings {
             var transcriptHash: String
             var transcriptHashVersion: Int?
             var text: String
-            var promptHash: String?
             var providerID: String?
             var promptVersion: Int?
             var providerName: String?
@@ -319,7 +313,6 @@ nonisolated enum FluidServeMeetings {
         let timeZone = self.systemTimeZone()
         let legacyHash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: entry.source, timeZone: timeZone))
         let contentHash = MeetingSummaryInput.contentFingerprint(for: entry.source, timeZone: timeZone)
-        let customPromptHash = MeetingSummaryInput.fingerprint(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
         // An oversized summary is left out like an undecodable one; unsafe or changed files still fail the command.
         func readSummary(_ name: String) throws -> FluidServeFileBoundary.File? {
             do { return try directory.read(name, maximumBytes: self.maximumSummaryBytes) }
@@ -330,21 +323,20 @@ nonisolated enum FluidServeMeetings {
             guard let file = try readSummary(name),
                   let stored = try? JSONDecoder().decode(Stored.self, from: file.data),
                   stored.providerID != nil, stored.promptVersion == MeetingSummaryInput.currentPromptVersion,
-                  stored.promptHash == (style == "custom" ? customPromptHash : nil),
                   !stored.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
-            let currentHash: String
+            let currentHash: String?
             switch stored.transcriptHashVersion {
             case nil: currentHash = legacyHash
             case 2: currentHash = contentHash
-            default: return nil
+            default: currentHash = nil
             }
-            guard stored.transcriptHash == currentHash else { return nil }
             return SavedSummary(
                 style: style,
                 text: stored.text,
                 modelName: stored.modelName ?? stored.providerName,
-                generatedAt: stored.generatedAt
+                generatedAt: stored.generatedAt,
+                isOutdated: stored.transcriptHash != currentHash
             )
         }
         if let file = try readSummary("pichi-meeting-summary.json"),
@@ -434,7 +426,6 @@ nonisolated enum FluidServeMeetings {
 
     static func listing(
         _ entries: [Entry],
-        customPrompt: String = "",
         timeZone: TimeZone = .current,
         fileManager: FileManager = .default
     ) throws -> String {
@@ -442,7 +433,8 @@ nonisolated enum FluidServeMeetings {
         var rows = [["ID", "DATE", "LENGTH", "SPEAKERS", "TITLE", "SUMMARIES"]]
         for entry in entries {
             let meeting = entry.meeting
-            let summaries = try self.checkedSavedSummaries(for: entry, customPrompt: customPrompt).map(\.style)
+            let summaries = try self.checkedSavedSummaries(for: entry)
+                .map { $0.isOutdated ? "\($0.style) (outdated)" : $0.style }
             rows.append([
                 String(meeting.id.uuidString.prefix(8)),
                 self.dateText(meeting.startedAt, timeZone: timeZone),

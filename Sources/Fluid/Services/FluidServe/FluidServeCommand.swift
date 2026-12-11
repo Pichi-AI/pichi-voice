@@ -32,7 +32,6 @@ nonisolated enum FluidServeCommand {
         toolPath: String = FluidServeMeetings.toolName,
         ownerBundleIdentifier: String = "local.voice.unbundled",
         appName: String = "Voice app",
-        customPrompt: String = "",
         now: Date = Date(),
         timeZone: TimeZone = .current,
         fileManager: FileManager = .default
@@ -74,7 +73,7 @@ nonisolated enum FluidServeCommand {
                 return .failure(error.localizedDescription, code: 2)
             }
             do {
-                return try self.meet(arguments, root: root, customPrompt: customPrompt, appName: appName, now: now, timeZone: timeZone, fileManager: fileManager)
+                return try self.meet(arguments, root: root, appName: appName, now: now, timeZone: timeZone, fileManager: fileManager)
             } catch let error as UsageError {
                 return .failure("\(error.message)\n\n\(self.usage)")
             } catch {
@@ -125,7 +124,6 @@ nonisolated enum FluidServeCommand {
     private static func meet(
         _ arguments: [String],
         root: URL,
-        customPrompt: String,
         appName: String,
         now: Date,
         timeZone: TimeZone,
@@ -162,9 +160,9 @@ nonisolated enum FluidServeCommand {
             let entries = try Array(FluidServeMeetings.checkedEntries(root: root, since: since(options))
                 .prefix(limit(options, default: 20)))
             if options.flags.contains("--json") {
-                return try Result(output: self.json(try entries.map { try self.summaryObject($0, customPrompt: customPrompt, fileManager: fileManager) }), exitCode: 0)
+                return try Result(output: self.json(try entries.map { try self.summaryObject($0, fileManager: fileManager) }), exitCode: 0)
             }
-            return Result(output: try FluidServeMeetings.listing(entries, customPrompt: customPrompt, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
+            return Result(output: try FluidServeMeetings.listing(entries, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
 
         case "show":
             let options = try self.parse(rest, valued: ["--from", "--to"], flags: ["--json"])
@@ -176,7 +174,7 @@ nonisolated enum FluidServeCommand {
             let to = try clock(options, "--to")
             if let from, let to, from > to { throw UsageError(message: "--from must be earlier than --to.") }
             if options.flags.contains("--json") {
-                var object = try self.summaryObject(entry, customPrompt: customPrompt, fileManager: fileManager)
+                var object = try self.summaryObject(entry, fileManager: fileManager)
                 object["turns"] = try FluidServeMeetings.jsonTurns(for: entry.meeting, from: from, to: to)
                 return try Result(output: self.json(object), exitCode: 0)
             }
@@ -193,13 +191,13 @@ nonisolated enum FluidServeCommand {
                 options.positional.first ?? "latest",
                 in: FluidServeMeetings.checkedEntries(root: root)
             )
-            var summaries = try FluidServeMeetings.checkedSavedSummaries(for: entry, customPrompt: customPrompt)
+            var summaries = try FluidServeMeetings.checkedSavedSummaries(for: entry)
             if let style = options.values["--style"] {
                 summaries = summaries.filter { $0.style == style.lowercased() }
             }
             guard !summaries.isEmpty else {
                 return .failure(
-                    "No current saved summary for this meeting. Summaries are written in \(appName); "
+                    "No saved summary for this meeting. Summaries are written in \(appName); "
                         + "`\(FluidServeMeetings.toolName) meet show \(entry.meeting.id.uuidString.prefix(8))` prints the transcript."
                 )
             }
@@ -208,6 +206,9 @@ nonisolated enum FluidServeCommand {
                 if let modelName = summary.modelName { facts.append("Written by: \(modelName)") }
                 if let generatedAt = summary.generatedAt {
                     facts.append("Saved: \(FluidServeMeetings.dateText(generatedAt, timeZone: timeZone))")
+                }
+                if summary.isOutdated {
+                    facts.append("Outdated: the meeting changed after this summary was written. Regenerate it in \(appName) if needed.")
                 }
                 return facts.joined(separator: "\n") + "\n\n" + summary.text
             }.joined(separator: "\n\n==========\n\n")
@@ -244,9 +245,10 @@ nonisolated enum FluidServeCommand {
         }
     }
 
-    private static func summaryObject(_ entry: FluidServeMeetings.Entry, customPrompt: String, fileManager: FileManager) throws -> [String: Any] {
+    private static func summaryObject(_ entry: FluidServeMeetings.Entry, fileManager: FileManager) throws -> [String: Any] {
         let meeting = entry.meeting
         let formatter = ISO8601DateFormatter()
+        let summaries = try FluidServeMeetings.checkedSavedSummaries(for: entry)
         return [
             "id": meeting.id.uuidString,
             "title": meeting.title,
@@ -254,7 +256,8 @@ nonisolated enum FluidServeCommand {
             "durationSeconds": meeting.durationSeconds.rounded(),
             "languageCode": meeting.languageCode,
             "speakers": meeting.activeSpeakers.map(\.displayName),
-            "summaries": try FluidServeMeetings.checkedSavedSummaries(for: entry, customPrompt: customPrompt).map(\.style),
+            "summaries": summaries.map(\.style),
+            "outdatedSummaries": summaries.filter(\.isOutdated).map(\.style),
         ]
     }
 

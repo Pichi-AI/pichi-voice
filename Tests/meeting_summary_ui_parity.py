@@ -61,7 +61,8 @@ def main():
     assert "ForEach(MeetingSummaryKind.allCases)" in declaration(template, "private var kindPicker:")
     assert "self.$preferences.kind" in declaration(template, "private var kindPicker:")
     assert ".background(DictationTextTarget())" in declaration(template, "private var customPromptEditor:")
-    assert ".onDisappear { self.controller.cancel() }" in template
+    assert ".onDisappear { self.controller.cancelModelOperation() }" in template
+    assert 'Button("Cancel") { self.generation.cancel() }' in declaration(template, "private var actions:"), "A running summary job keeps its cancel button"
     assert "self.controller.download()" in declaration(template, "private var actions:")
     assert "self.controller.deleteModel(asr: self.asrService ?? AppServices.shared.asr)" in template
     assert "self.$preferences.thinksFirst" in declaration(template, "private var thinkingRow:")
@@ -88,13 +89,13 @@ def main():
     workflow = declaration(wrapper_source, "nonisolated enum MeetingSummaryWorkflow:")
     marker = declaration(source, "struct DictationTextTarget:")
     methods = "\n".join(declaration(template, member).replace("private ", "", 1) for member in (
-        "private var refreshID:", "private var providerID:", "private var providerKey:", "private var providers:",
+        "private var refreshID:", "private var isGenerating:", "private var busy:", "private var providerID:", "private var providerKey:", "private var providers:",
         "private var usesOnDevice:", "private var hasChoices:", "private var needsCustomPrompt:", "private var modelID:",
         "private var modelOptions:", "private var selectedOption:", "private func selectModel(", "private func selectProvider(",
         "private func reloadProviders()", "private func resolveRoute()", "private func generate()",
     ))
     presentation = "\n".join(declaration(wrapper, member).replace("private ", "", 1) for member in (
-        "private var presentedWorkflow:", "private var workflowSelection:",
+        "static func templatesBusy(", "private var templatesBusy:", "private var presentedWorkflow:", "private var workflowSelection:",
     ))
     metadata = "\n".join(declaration(repository, member) for member in (
         "static var builtInProviderIDs:", "func isBuiltIn(", "func providerKey(",
@@ -115,6 +116,7 @@ enum MeetingSummaryInput {
     }
 }
 final class ASRService {}
+typealias MeetingSessionID = UUID
 struct MeetingSession { let id: UUID; var updatedAt: Date }
 @MainActor final class AppServices { static let shared = AppServices(); let asr = ASRService() }
 @MainActor final class SettingsStore {
@@ -128,15 +130,23 @@ struct RecordedRequest { let kind: MeetingSummaryKind; let prompt: String; let p
 @MainActor final class MeetingSummaryController {
     var busy = false
     var checking = false
+    var installed = false
     var model: PrivateAIRegisteredModel?
+}
+@MainActor final class MeetingSummaryGeneration {
+    struct Request { let sessionID: MeetingSessionID; let kind: MeetingSummaryKind; let promptHash: String? }
+    var request: Request?
+    var isRunning = false
+    var savedRevision = 0
     var requests: [RecordedRequest] = []
     var receivedASR: ASRService?
     func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
         requests.append(.init(kind: kind, prompt: customPrompt, provider: route.providerID, model: route.modelID, thinking: nil))
     }
-    func summarizeOnDevice(session: MeetingSession, kind: MeetingSummaryKind, customPrompt: String, thinking: Bool, asr: ASRService) {
+    func summarizeOnDevice(session: MeetingSession, kind: MeetingSummaryKind, model: PrivateAIRegisteredModel, customPrompt: String,
+                           thinking: Bool, asr: ASRService) {
         receivedASR = asr
-        requests.append(.init(kind: kind, prompt: customPrompt, provider: "on-device", model: "synthetic", thinking: thinking))
+        requests.append(.init(kind: kind, prompt: customPrompt, provider: "on-device", model: model.displayName, thinking: thinking))
     }
 }
 @MainActor struct MeetingSummaryRoute {
@@ -155,6 +165,7 @@ struct RecordedRequest { let kind: MeetingSummaryKind; let prompt: String; let p
     let preferences: MeetingSummaryPreferences
     let settings: SettingsStore
     let controller = MeetingSummaryController()
+    let generation = MeetingSummaryGeneration()
     var session: MeetingSession? = .init(id: UUID(), updatedAt: Date(timeIntervalSince1970: 100))
     var isQuiescent = true
     var asrService: ASRService? = ASRService()
@@ -174,7 +185,9 @@ struct RecordedRequest { let kind: MeetingSummaryKind; let prompt: String; let p
     # is explicitly injected to prevent reading/writing application preferences.
     swift += "\n@MainActor final class WorkflowOwner {\n" + stored_workflow + '''
     let templateController = MeetingSummaryController()
+    let templateGeneration = MeetingSummaryGeneration()
     let groundedController = GroundedController()
+    var session: MeetingSession? = .init(id: UUID(), updatedAt: Date(timeIntervalSince1970: 100))
     init(_ defaults: UserDefaults) {
         self._workflow = AppStorage(wrappedValue: .grounded, "MeetingSummaryWorkflow", store: defaults)
     }

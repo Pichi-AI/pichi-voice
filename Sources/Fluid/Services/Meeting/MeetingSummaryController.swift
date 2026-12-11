@@ -108,24 +108,28 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
     @Published private(set) var installed = false
     @Published private(set) var checking = true
     @Published private(set) var downloading = false
-    @Published private(set) var generating = false
     @Published private(set) var deleting = false
     @Published private(set) var progress: PrivateAIModelDownloadProgress?
     @Published private(set) var output = ""
     @Published private(set) var outputProvenance = ""
     @Published private(set) var outputNotice = ""
+    /// The transcript or speaker names changed after the shown summary was written.
+    @Published private(set) var outputIsOutdated = false
     @Published private(set) var error: String?
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     private let store: any MeetingSessionStoring
+    /// The job holding encrypted meetings' summaries; nil uses the app-wide one.
+    private let summaryGeneration: MeetingSummaryGeneration?
 
-    init(store: any MeetingSessionStoring = MeetingSessionStore.shared) {
+    init(store: any MeetingSessionStoring = MeetingSessionStore.shared, summaryGeneration: MeetingSummaryGeneration? = nil) {
         self.store = store
+        self.summaryGeneration = summaryGeneration
         PrivateProfileService.shared.register(self)
     }
 
     var busy: Bool {
-        self.downloading || self.generating || self.deleting
+        self.downloading || self.deleting
     }
 
     var model: PrivateAIRegisteredModel? {
@@ -134,50 +138,54 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
 
     typealias SavedSummary = MeetingSavedSummary
 
-    func refresh(session: MeetingSession?, kind: MeetingSummaryKind, customPrompt: String = "") async {
+    func refresh(session: MeetingSession?, kind: MeetingSummaryKind) async {
         guard PrivateProfileStorage.isReadable(privateProfile) else { return }
         let prior = profileRefreshOperation
         prior?.cancel(); await prior?.value
         let id = UUID()
-        let task = Task { await self.refreshBound(session: session, kind: kind, customPrompt: customPrompt) }
+        let task = Task { await self.refreshBound(session: session, kind: kind) }
         profileRefreshOperation = task
         profileRefreshID = id
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if profileRefreshID == id { profileRefreshOperation = nil; profileRefreshID = nil }
     }
 
-    private func refreshBound(session: MeetingSession?, kind: MeetingSummaryKind, customPrompt: String) async {
+    private func refreshBound(session: MeetingSession?, kind: MeetingSummaryKind) async {
         guard PrivateProfileStorage.isReadable(privateProfile), !Task.isCancelled else { return }
         guard !self.busy else { return }
         let generation = UUID()
         self.generation = generation
-        self.output = ""
-        self.outputProvenance = ""
-        self.outputNotice = ""
+        self.show(nil)
         self.error = nil
         self.checking = true
         let model = self.model
         let store = self.store
-        let promptHash = kind == .custom ? MeetingSummaryInput.fingerprint(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)) : nil
-        let snapshot = await Task.detached(priority: .utility) { () -> (Bool, SavedSummary?) in
+        // An encrypted meeting writes no summary file; the app-wide job keeps its latest summary in memory.
+        let memoryOnly = session?.requiresEncryptedPersistence == true
+            ? (self.summaryGeneration ?? AppServices.shared.meetingSummaryGeneration).memoryOnlySummary(sessionID: session?.id, kind: kind)
+            : nil
+        let snapshot = await Task.detached(priority: .utility) { () -> (installed: Bool, saved: SavedSummary?, isOutdated: Bool) in
             let installed = model.map { PrivateAIIntegrationService.isModelInstalled($0) } ?? false
+            if let session, let memoryOnly { return (installed, memoryOnly, memoryOnly.isOutdated(for: session)) }
             guard let session, session.requiresEncryptedPersistence != true,
                   let directory = try? await store.existingSessionDirectory(for: session.id),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("manual-summary-\(kind.rawValue).json")),
                   let saved = try? JSONDecoder().decode(SavedSummary.self, from: data),
-                  saved.isCurrent(
-                      session: session,
-                      promptHash: promptHash
-                  )
-            else { return (installed, nil) }
-            return (installed, saved)
+                  saved.isShown
+            else { return (installed, nil, false) }
+            return (installed, saved, saved.isOutdated(for: session))
         }.value
         guard self.generation == generation, !Task.isCancelled else { return }
-        self.installed = snapshot.0
-        self.output = snapshot.1?.text ?? ""
-        self.outputProvenance = snapshot.1?.provenance ?? ""
-        self.outputNotice = snapshot.1?.notice ?? ""
+        self.installed = snapshot.installed
+        self.show(snapshot.saved, isOutdated: snapshot.isOutdated)
         self.checking = false
+    }
+
+    private func show(_ saved: SavedSummary?, isOutdated: Bool = false) {
+        self.output = saved?.text ?? ""
+        self.outputProvenance = saved?.provenance ?? ""
+        self.outputNotice = saved?.notice ?? ""
+        self.outputIsOutdated = isOutdated
     }
 
     func download() {
@@ -231,153 +239,11 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
         }
     }
 
-    func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String = "") {
-        guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }
-        guard !self.busy, !self.checking,
-              let selectionLock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
-        self.generating = true
-        self.error = nil
-        self.operation = Task {
-            defer {
-                self.generating = false
-                self.operation = nil
-                MeetingSummaryActivityCoordinator.shared.unlockSelection(selectionLock)
-            }
-            do {
-                try await MeetingSummaryActivityCoordinator.shared.withRemoteSummary {
-                    let (transcript, contentHash) = await Task.detached(priority: .utility) {
-                        (MeetingSummaryInput.transcript(for: session), MeetingSummaryInput.contentFingerprint(for: session))
-                    }.value
-                    guard session.transcriptSegments.contains(where: { !$0.isEcho && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-                        throw MeetingPostProcessingError.invalidOutput
-                    }
-                    try Task.checkCancellation()
-                    let instructions = kind == .custom ? customPrompt.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                    let text = try await MeetingSummaryRemoteService.shared.generate(
-                        transcript: transcript,
-                        kind: kind,
-                        route: route,
-                        customInstructions: instructions,
-                        languageCode: session.languageCode
-                    )
-                    try Task.checkCancellation()
-                    let saved = SavedSummary(
-                        transcriptHash: contentHash,
-                        modelID: route.modelID,
-                        text: text,
-                        providerID: route.providerID,
-                        providerName: route.providerName,
-                        configurationHash: route.configurationHash,
-                        promptVersion: MeetingSummaryInput.currentPromptVersion,
-                        generatedAt: Date(),
-                        promptHash: kind == .custom ? MeetingSummaryInput.fingerprint(instructions) : nil,
-                        transcriptHashVersion: SavedSummary.currentTranscriptHashVersion
-                    )
-                    if session.requiresEncryptedPersistence != true {
-                        guard let directory = try await self.store.existingSessionDirectory(for: session.id) else {
-                            throw MeetingPostProcessingError.checkpointFailed
-                        }
-                        try await Task.detached(priority: .utility) {
-                            try JSONEncoder().encode(saved).write(to: directory.appendingPathComponent("manual-summary-\(kind.rawValue).json"), options: .atomic)
-                        }.value
-                    }
-                    self.output = text
-                    self.outputProvenance = saved.provenance
-                    self.outputNotice = saved.notice
-                }
-            } catch is CancellationError {
-                self.error = nil
-            } catch {
-                self.error = Task.isCancelled ? nil : error.localizedDescription
-            }
-        }
-    }
-
-    /// Summarizes with the on-device model. Unlike a cloud summary it takes the meeting model
-    /// residency, so dictation and other local models make room while it runs.
-    func summarizeOnDevice(
-        session: MeetingSession,
-        kind: MeetingSummaryKind,
-        customPrompt: String = "",
-        thinking: Bool,
-        asr: ASRService
-    ) {
-        guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }
-        guard !self.busy, !self.checking, self.installed, let model,
-              let selectionLock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
-        self.generating = true
-        self.error = nil
-        self.operation = Task {
-            defer {
-                self.generating = false
-                self.operation = nil
-                MeetingSummaryActivityCoordinator.shared.unlockSelection(selectionLock)
-            }
-            do {
-                try await MeetingSummaryActivityCoordinator.shared.withSummary(activity: asr) {
-                    let (transcript, contentHash) = await Task.detached(priority: .utility) {
-                        (MeetingSummaryInput.transcript(for: session), MeetingSummaryInput.contentFingerprint(for: session))
-                    }.value
-                    guard transcript.utf8.count <= MeetingSummaryOnDevice.maximumTranscriptBytes else {
-                        throw MeetingPostProcessingError.inputTooLarge
-                    }
-                    guard session.transcriptSegments.contains(where: { !$0.isEcho && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-                        throw MeetingPostProcessingError.invalidOutput
-                    }
-                    let instructions = kind == .custom ? customPrompt.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-                    guard kind != .custom || !instructions.isEmpty else {
-                        throw LLMError.invalidRequest("Write a custom prompt before generating.")
-                    }
-                    try Task.checkCancellation()
-                    let text = try await asr.withMeetingModelResidency(attemptID: UUID()) {
-                        try MeetingModelResidencyCoordinator.shared.markSummary()
-                        return try await PrivateAIIntegrationService.summarizeMeeting(
-                            transcript,
-                            style: kind.rawValue,
-                            instructions: instructions,
-                            thinking: thinking
-                        )
-                    }
-                    try Task.checkCancellation()
-                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MeetingPostProcessingError.invalidOutput }
-                    let saved = SavedSummary(
-                        transcriptHash: contentHash,
-                        modelID: model.id,
-                        text: text,
-                        providerID: MeetingSummaryOnDevice.providerID,
-                        providerName: MeetingSummaryOnDevice.providerName,
-                        configurationHash: MeetingSummaryInput.fingerprint("\(MeetingSummaryOnDevice.providerID)|\(model.id)|\(thinking)"),
-                        promptVersion: MeetingSummaryInput.currentPromptVersion,
-                        generatedAt: Date(),
-                        promptHash: kind == .custom ? MeetingSummaryInput.fingerprint(instructions) : nil,
-                        modelName: model.displayName,
-                        transcriptHashVersion: SavedSummary.currentTranscriptHashVersion
-                    )
-                    if session.requiresEncryptedPersistence != true {
-                        guard let directory = try await self.store.existingSessionDirectory(for: session.id) else {
-                            throw MeetingPostProcessingError.checkpointFailed
-                        }
-                        try await Task.detached(priority: .utility) {
-                            try JSONEncoder().encode(saved).write(to: directory.appendingPathComponent("manual-summary-\(kind.rawValue).json"), options: .atomic)
-                        }.value
-                    }
-                    self.output = text
-                    self.outputProvenance = saved.provenance
-                    self.outputNotice = saved.notice
-                }
-            } catch is CancellationError {
-                self.error = nil
-            } catch {
-                self.error = Task.isCancelled ? nil : error.localizedDescription
-            }
-        }
-    }
-
     private func receiveProgress(_ progress: PrivateAIModelDownloadProgress) {
         self.progress = progress
     }
 
-    func cancel() {
+    func cancelModelOperation() {
         self.operation?.cancel()
     }
 
@@ -389,7 +255,194 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
         await refresh?.value
         await task?.value
         profileRefreshOperation = nil
-        operation = nil; output = ""; outputProvenance = ""; error = nil; checking = false
+        operation = nil; show(nil); error = nil; checking = false
+    }
+}
+
+/// One app-wide summary job. Views can disappear while the model runs and reattach to its state.
+@MainActor
+final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransitionParticipant {
+    struct Request {
+        let sessionID: MeetingSessionID
+        let kind: MeetingSummaryKind
+        let promptHash: String?
+    }
+
+    @Published private(set) var request: Request?
+    @Published private(set) var isRunning = false
+    @Published private(set) var savedRevision = 0
+    @Published private(set) var error: String?
+    /// The latest summary of an encrypted meeting, which never writes a summary file.
+    private var memoryOnly: (sessionID: MeetingSessionID, kind: MeetingSummaryKind, summary: MeetingSummaryController.SavedSummary)?
+    private var operation: Task<Void, Never>?
+    private let store: any MeetingSessionStoring
+    private let remoteService: MeetingSummaryRemoteService
+    private let activity: MeetingSummaryActivityCoordinator
+
+    init(
+        store: any MeetingSessionStoring = MeetingSessionStore.shared,
+        remoteService: MeetingSummaryRemoteService = .shared,
+        activity: MeetingSummaryActivityCoordinator = .shared
+    ) {
+        self.store = store
+        self.remoteService = remoteService
+        self.activity = activity
+        PrivateProfileService.shared.register(self)
+    }
+
+    func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
+        self.start(session: session, kind: kind, customPrompt: customPrompt) { instructions, promptHash in
+            try await self.activity.withRemoteSummary {
+                let (transcript, contentHash) = try await Self.input(for: session)
+                try Task.checkCancellation()
+                let text = try await self.remoteService.generate(
+                    transcript: transcript, kind: kind, route: route, customInstructions: instructions,
+                    languageCode: session.languageCode
+                )
+                try await self.save(
+                    .init(
+                        transcriptHash: contentHash,
+                        modelID: route.modelID,
+                        text: text,
+                        providerID: route.providerID,
+                        providerName: route.providerName,
+                        configurationHash: route.configurationHash,
+                        promptVersion: MeetingSummaryInput.currentPromptVersion,
+                        generatedAt: Date(),
+                        promptHash: promptHash,
+                        transcriptHashVersion: MeetingSummaryController.SavedSummary.currentTranscriptHashVersion
+                    ),
+                    session: session,
+                    kind: kind
+                )
+            }
+        }
+    }
+
+    func summarizeOnDevice(
+        session: MeetingSession,
+        kind: MeetingSummaryKind,
+        model: PrivateAIRegisteredModel,
+        customPrompt: String,
+        thinking: Bool,
+        asr: ASRService
+    ) {
+        self.start(session: session, kind: kind, customPrompt: customPrompt) { instructions, promptHash in
+            try await self.activity.withSummary(activity: asr) {
+                let (transcript, contentHash) = try await Self.input(
+                    for: session, maximumBytes: MeetingSummaryOnDevice.maximumTranscriptBytes
+                )
+                guard kind != .custom || !instructions.isEmpty else {
+                    throw LLMError.invalidRequest("Write a custom prompt before generating.")
+                }
+                try Task.checkCancellation()
+                let text = try await asr.withMeetingModelResidency(attemptID: UUID()) {
+                    try MeetingModelResidencyCoordinator.shared.markSummary()
+                    return try await PrivateAIIntegrationService.summarizeMeeting(
+                        transcript, style: kind.rawValue, instructions: instructions, thinking: thinking
+                    )
+                }
+                try Task.checkCancellation()
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MeetingPostProcessingError.invalidOutput }
+                try await self.save(
+                    .init(
+                        transcriptHash: contentHash,
+                        modelID: model.id,
+                        text: text,
+                        providerID: MeetingSummaryOnDevice.providerID,
+                        providerName: MeetingSummaryOnDevice.providerName,
+                        configurationHash: MeetingSummaryInput.fingerprint("\(MeetingSummaryOnDevice.providerID)|\(model.id)|\(thinking)"),
+                        promptVersion: MeetingSummaryInput.currentPromptVersion,
+                        generatedAt: Date(),
+                        promptHash: promptHash,
+                        modelName: model.displayName,
+                        transcriptHashVersion: MeetingSummaryController.SavedSummary.currentTranscriptHashVersion
+                    ),
+                    session: session,
+                    kind: kind
+                )
+            }
+        }
+    }
+
+    func cancel() {
+        self.operation?.cancel()
+    }
+
+    /// The summary this app run wrote for an encrypted meeting, if it is still the latest one.
+    func memoryOnlySummary(sessionID: MeetingSessionID?, kind: MeetingSummaryKind) -> MeetingSummaryController.SavedSummary? {
+        guard let memoryOnly, memoryOnly.sessionID == sessionID, memoryOnly.kind == kind else { return nil }
+        return memoryOnly.summary
+    }
+
+    private func start(
+        session: MeetingSession,
+        kind: MeetingSummaryKind,
+        customPrompt: String,
+        work: @escaping (String, String?) async throws -> Void
+    ) {
+        guard PrivateProfileStorage.acceptsNewWork else { return }
+        guard !self.isRunning, let selectionLock = self.activity.lockSelection() else { return }
+        let instructions = kind == .custom ? customPrompt.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let promptHash = kind == .custom ? MeetingSummaryInput.fingerprint(instructions) : nil
+        self.request = Request(sessionID: session.id, kind: kind, promptHash: promptHash)
+        self.memoryOnly = nil
+        self.error = nil
+        self.isRunning = true
+        self.operation = Task {
+            defer {
+                self.operation = nil
+                self.isRunning = false
+                self.activity.unlockSelection(selectionLock)
+            }
+            do {
+                try await work(instructions, promptHash)
+                self.savedRevision += 1
+            } catch is CancellationError {
+                self.error = nil
+            } catch {
+                self.error = Task.isCancelled ? nil : error.localizedDescription
+            }
+        }
+    }
+
+    private static func input(for session: MeetingSession, maximumBytes: Int? = nil) async throws -> (String, String) {
+        try await Task.detached(priority: .utility) {
+            let transcript = MeetingSummaryInput.transcript(for: session)
+            if let maximumBytes, transcript.utf8.count > maximumBytes {
+                throw MeetingPostProcessingError.inputTooLarge
+            }
+            guard session.transcriptSegments.contains(where: { !$0.isEcho && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw MeetingPostProcessingError.invalidOutput
+            }
+            return (transcript, MeetingSummaryInput.contentFingerprint(for: session))
+        }.value
+    }
+
+    private func save(_ summary: MeetingSummaryController.SavedSummary, session: MeetingSession, kind: MeetingSummaryKind) async throws {
+        try Task.checkCancellation()
+        guard session.requiresEncryptedPersistence != true else {
+            self.memoryOnly = (session.id, kind, summary)
+            return
+        }
+        guard let directory = try await self.store.existingSessionDirectory(for: session.id) else {
+            throw MeetingPostProcessingError.checkpointFailed
+        }
+        try Task.checkCancellation()
+        try await Task.detached(priority: .utility) {
+            try JSONEncoder().encode(summary).write(
+                to: directory.appendingPathComponent("manual-summary-\(kind.rawValue).json"), options: .atomic
+            )
+        }.value
+    }
+
+    func prepareForPrivateProfileTransition() async throws {
+        let task = self.operation; task?.cancel()
+        await task?.value
+        self.operation = nil
+        self.request = nil
+        self.memoryOnly = nil
+        self.error = nil
     }
 }
 

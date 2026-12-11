@@ -73359,6 +73359,40 @@
           }
         }
       }
+    },
+    "Match case": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match case"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Учитывать регистр"
+          }
+        }
+      }
+    },
+    "The meeting changed after this summary was written. Regenerate it if needed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting changed after this summary was written. Regenerate it if needed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Встреча изменилась после того, как была написана эта сводка. При необходимости подготовьте её заново."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

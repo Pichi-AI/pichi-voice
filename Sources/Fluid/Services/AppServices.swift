@@ -331,6 +331,8 @@ final class AppServices: ObservableObject {
         return arbiter
     }
 
+    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration()
+
     private var _meetingSessionCoordinator: MeetingSessionCoordinator?
     lazy var meetingLocation = MeetingLocationService()
     var meetingSessionCoordinator: MeetingSessionCoordinator {

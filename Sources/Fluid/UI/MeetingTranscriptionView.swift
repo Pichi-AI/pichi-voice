@@ -317,6 +317,7 @@ struct MeetingTranscriptionView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
     let onOpenVoiceEngine: () -> Void
+    let resumingSummarySessionID: MeetingSessionID?
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
@@ -347,12 +348,25 @@ struct MeetingTranscriptionView: View {
         coordinator: MeetingSessionCoordinator,
         asrService: ASRService,
         historySnapshot: MeetingHistorySnapshot,
+        resumingSummarySessionID: MeetingSessionID? = nil,
         onOpenVoiceEngine: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.asrService = asrService
         self.historySnapshot = historySnapshot
+        self.resumingSummarySessionID = resumingSummarySessionID
         self.onOpenVoiceEngine = onOpenVoiceEngine
+        if let resumingSummarySessionID {
+            if coordinator.state != .completed(resumingSummarySessionID) {
+                // The selection lives in the private projection, which owns this view's private payloads.
+                self._privateState = StateObject(wrappedValue: {
+                    let state = MeetingViewPrivateProjection()
+                    state.selectedHistorySessionID = resumingSummarySessionID
+                    return state
+                }())
+            }
+            self._isMeetingHistoryVisible = State(initialValue: false)
+        }
     }
 
     var body: some View {
@@ -444,7 +458,8 @@ struct MeetingTranscriptionView: View {
             },
             summaryASRService: self.asrService,
             onOpenIntegrations: self.openMeetingIntegrations,
-            onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } }
+            onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } },
+            resumingSummarySessionID: self.resumingSummarySessionID
         )
     }
 
@@ -670,7 +685,7 @@ struct MeetingTranscriptionView: View {
                 MeetingDiarizationModelStore.shared.prepareInBackground()
             }
             async let sources: Void = self.refreshSources(requestPermissions: false)
-            if self.isMeetingHistoryVisible {
+            if self.isMeetingHistoryVisible || self.privateState.selectedHistorySessionID != nil {
                 await self.loadMeetingHistory()
             }
             await sources
@@ -1818,6 +1833,7 @@ struct MeetingTranscriptionCanvas: View {
     var summaryASRService: ASRService? = nil
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((MeetingSession, SessionSpeakerID?) -> Void)? = nil
+    var resumingSummarySessionID: MeetingSessionID? = nil
 
     @Environment(\.theme) private var theme
 
@@ -1953,7 +1969,8 @@ struct MeetingTranscriptionCanvas: View {
                             onOpenIntegrations: self.onOpenIntegrations,
                             onSetLocalUserSpeaker: self.onSetLocalUserSpeaker.map { callback in
                                 { speakerID in callback(session, speakerID) }
-                            }
+                            },
+                            resumesSummary: session.id == self.resumingSummarySessionID
                         )
                     }
                 case let .failed(session, message):

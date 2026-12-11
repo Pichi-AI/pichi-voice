@@ -46,8 +46,7 @@ let result = FluidServeCommand.run(
     accessEnabled: requiresPrivateAccess ? FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier) : false,
     toolPath: executable.path,
     ownerBundleIdentifier: bundleIdentifier,
-    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app",
-    customPrompt: requiresPrivateAccess ? FluidServeMeetings.customSummaryPrompt(bundleIdentifier: bundleIdentifier) : ""
+    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app"
 )
 // A transition may start while the helper reads. Never publish an answer admitted under
 // an earlier generation, including a legacy missing marker replaced during the read.

@@ -31,6 +31,10 @@ def response(status, value):
             f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
 
 
+# What the HTTP server itself sends for a request it cannot parse: status only, no body.
+BARE_400 = b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+
 class FakeSocket:
     def __init__(self, chunks):
         self.chunks = chunks
@@ -85,10 +89,14 @@ class LocalAPILiveHarnessTests(unittest.TestCase):
         stack.enter_context(patch.object(HARNESS, "listener_pids", return_value={12345}))
         return stack
 
-    def scripted_exchange(self, host, port, payload, timeout):
+    def scripted_exchange(self, host, port, payload, timeout, bare=False):
         self.assertEqual((host, port), ("127.0.0.1", 47733))
         first = payload.split(b"\r\n", 1)[0]
-        if first == b"GET /v1/health HTTP/1.1":
+        if first != b"INVALID":
+            self.assertIn(b"\r\nHost: 127.0.0.1:47733\r\n", payload)
+        if first == b"INVALID" or b"\r\nContent-Length: -1\r\n" in payload:
+            raw = BARE_400
+        elif first == b"GET /v1/health HTTP/1.1":
             raw = response(200, {"status": "ok", "version": "1.6.11"})
         elif first.startswith(b"GET /__pichi_regression"):
             raw = response(404, {"error": "Route not found."})
@@ -102,7 +110,7 @@ class LocalAPILiveHarnessTests(unittest.TestCase):
             raw = response(400, {"error": "Synthetic error without any user data"})
         fake = FakeSocket([raw[:13], raw[13:]])
         with patch.object(socket, "socket", return_value=fake) as factory:
-            result = REAL_EXCHANGE(host, port, payload, timeout)
+            result = REAL_EXCHANGE(host, port, payload, timeout, bare)
         self.assertEqual(factory.call_args.args, (socket.AF_INET, socket.SOCK_STREAM))
         self.assertTrue(fake.closed)
         return result
@@ -259,8 +267,8 @@ class LocalAPILiveHarnessTests(unittest.TestCase):
 
     def test_changed_fixture_and_identity_during_response_cannot_pass(self):
         real_exchange = self.scripted_exchange
-        def changed_fixture(*args):
-            result = real_exchange(*args)
+        def changed_fixture(*args, **kwargs):
+            result = real_exchange(*args, **kwargs)
             with self.audio.open("ab") as fixture:
                 fixture.write(b"changed")
             return result
@@ -301,6 +309,25 @@ class LocalAPILiveHarnessTests(unittest.TestCase):
             with self.assertRaises(HARNESS.HarnessError):
                 HARNESS.validate_error(status, value, 400)
 
+    def test_bare_server_rejection_is_only_a_bodyless_status(self):
+        self.assertEqual(HARNESS.parse_response(BARE_400, bare=True), (400, None))
+        HARNESS.validate_bare_error(400, None, 400)
+        with self.assertRaises(HARNESS.HarnessError):
+            HARNESS.parse_response(BARE_400)
+        for raw in [response(400, {"error": "Synthetic"}), BARE_400.replace(b"Content-Length: 0", b"Content-Length: 1") + b"x",
+                    BARE_400.replace(b"Content-Length: 0\r\n", b""), BARE_400.replace(b"HTTP/1.1 400", b"HTTP/1.1 4OO")]:
+            with self.subTest(raw=raw[:40]), self.assertRaises(HARNESS.HarnessError):
+                HARNESS.parse_response(raw, bare=True)
+        for status, value in [(200, None), (400, {"error": "Synthetic"})]:
+            with self.assertRaises(HARNESS.HarnessError):
+                HARNESS.validate_bare_error(status, value, 400)
+
+    def test_requests_name_the_literal_loopback_host_with_its_port(self):
+        self.assertEqual(HARNESS.host_header("127.0.0.1", 47733), "127.0.0.1:47733")
+        self.assertEqual(HARNESS.host_header("::1", 47733), "[::1]:47733")
+        request = HARNESS.request_bytes("[::1]:47733", "GET", "/v1/health")
+        self.assertTrue(request.startswith(b"GET /v1/health HTTP/1.1\r\nHost: [::1]:47733\r\n"), request)
+
     def test_transcription_shape_and_optional_expectations(self):
         valid = {"text": "Синтетическая проверка", "confidence": 0.5, "sampleCount": 16000, "provider": "Synthetic"}
         HARNESS.validate_transcription(200, valid, 16000, "Synthetic", "ПРОВЕРКА")
@@ -338,7 +365,7 @@ class LocalAPILiveHarnessTests(unittest.TestCase):
         router = (ROOT / "Sources/Fluid/Services/LocalAPI/LocalAPIRouter.swift").read_text()
         inference = (ROOT / "Sources/Fluid/Services/LocalAPI/InferenceAPIController.swift").read_text()
         for method, path in [("GET", "/v1/health"), ("POST", "/v1/transcribe")]:
-            self.assertIn(f'self.register(method: "{method}", path: "{path}"', router)
+            self.assertIn(f'(.{method.lower()}, "{path}",', router)
         self.assertIn("struct TranscribeResponse: Encodable", inference)
         for property in ["let text: String", "let confidence: Float", "let sampleCount: Int", "let provider: String"]:
             self.assertIn(property, inference)

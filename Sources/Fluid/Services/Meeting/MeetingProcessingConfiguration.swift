@@ -99,6 +99,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
         let identity = MeetingConfigFingerprintEncoding.encode(entries.flatMap { entry in
             [("id", entry.id.uuidString), ("replacement", entry.replacement)]
                 + entry.triggers.map { ("trigger", $0) }
+                + (entry.caseSensitive ? [("caseSensitive", "true")] : [])
         })
         return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
     }

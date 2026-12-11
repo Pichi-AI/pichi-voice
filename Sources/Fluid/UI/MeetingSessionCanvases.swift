@@ -444,6 +444,7 @@ struct MeetingResultCanvas: View {
     /// Opens FluidMeet settings on Integrations, so adding an agent is one step from any meeting.
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((SessionSpeakerID?) -> Void)? = nil
+    var resumesSummary = false
 
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -476,8 +477,6 @@ struct MeetingResultCanvas: View {
         Self.visibleDocumentSection(selected: self.documentSection, sessionID: self.session.id,
                                     activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id)
     }
-
-    @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
 
     /// Naming is reached by clicking a speaker's name, so the sheet opens on the one clicked.
     private func presentAssignSpeakers(focusing speakerID: SessionSpeakerID?) {
@@ -533,7 +532,7 @@ struct MeetingResultCanvas: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: !rows.isEmpty)
-                    MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }), isEnabled: self.summaryActivity.selectionLock == nil)
+                    MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }))
                 }
 
                 if self.visibleDocumentSection == .summary {
@@ -688,8 +687,8 @@ struct MeetingResultCanvas: View {
             )
         }
         // Prevents an echo toggle left on for one meeting from leaking into the next.
-        .onChange(of: self.session.id) { _, _ in
-            self.documentSection = Self.visibleDocumentSection(selected: .transcript, sessionID: self.session.id,
+        .onChange(of: self.session.id, initial: true) { _, _ in
+            self.documentSection = Self.visibleDocumentSection(selected: self.resumesSummary ? .summary : .transcript, sessionID: self.session.id,
                 activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id)
             self.copied = false
             self.showsProbableEchoes = false
@@ -724,7 +723,7 @@ struct MeetingResultCanvas: View {
 
     private func transcriptParagraph(_ row: MeetingResultTranscriptProjection.Row) -> some View {
         let members = row.memberIDs
-        let editing = self.pendingEditedSegment.flatMap { members.contains($0.id) ? $0 : nil }
+        let editing = self.isQuiescent ? self.pendingEditedSegment.flatMap { members.contains($0.id) ? $0 : nil } : nil
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
         let audioExpanded = self.playback.activeSegmentID == row.id
         return MeetingTranscriptSegmentRow(
