@@ -1421,7 +1421,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     let backendRegistry: MeetingTranscriptionBackendRegistry
     private let backendIDProvider: @MainActor (String) -> MeetingBackendID
     private let usesRecordingBackendPin: Bool
-    private let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
+    let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
     /// filesystem observer; tests inject fixture observations instead of writing audio.
@@ -1579,9 +1579,12 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             guard let attempt = self.memoryAttempts[session.id] else {
                 throw MeetingProcessingError.noRecoverableAudio
             }
+            // Rules were frozen at attempt start for live privacy matching and Stop alike.
+            let ruleHits = attempt.privacyRuleHits
+            defer { ruleHits?.reset() }
             let configuration = Self.withDictionaryEntries(
                 attempt.request.configuration.customDictionaryRewritingEnabled
-                    ? attempt.request.configuration.customDictionaryEntries : self.dictionaryEntriesProvider(),
+                    ? attempt.request.configuration.customDictionaryEntries : attempt.dictionaryRules.entries,
                 in: attempt.request.configuration
             )
             let redactor = attempt.redactor
@@ -1596,7 +1599,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     completed.segments, speakers: completed.speakers, session: session,
                     coverageGaps: completed.coverageGaps.isEmpty
                         ? session.transcriptCoverageGaps ?? [] : completed.coverageGaps,
-                    configuration: configuration, redactor: redactor, privacyIdentity: privacyIdentity
+                    configuration: configuration, redactor: redactor, privacyIdentity: privacyIdentity,
+                    privacyRuleHits: ruleHits?.recordedHits() ?? []
                 )
             }
             if self.managesModelResidency, redactor != nil {
@@ -1876,7 +1880,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         coverageGaps: [MeetingTranscriptCoverageGap],
         configuration: MeetingFinalProcessingConfiguration,
         redactor: (any TranscriptTextRedacting)?,
-        privacyIdentity: String?
+        privacyIdentity: String?,
+        privacyRuleHits: [MeetingPrivacyRuleHit] = []
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
         if configuration.customDictionaryRewritingEnabled && configuration.customDictionaryEntries.isEmpty {
@@ -1888,9 +1893,15 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             context.speakers = speakers
             context.transcriptCoverageGaps = coverageGaps.isEmpty ? nil : coverageGaps
             let groups = try Self.normalizationGroups(segments, in: context)
+            let hitsByFirstSegment = Dictionary(grouping: privacyRuleHits) { $0.pieces.first?.segmentID }
             let turns = groups.map { members -> MeetingTranscriptSegment in
                 var turn = members[0]
                 turn.text = MeetingTranscriptExporter.DisplayParagraph(segments: members).text
+                // Live privacy hid a saved rule's trigger: place the rule's replacement where
+                // canonical processing would, before the same normalizer and final privacy pass.
+                let hits = members.flatMap { hitsByFirstSegment[$0.id] ?? [] }
+                turn.text = MeetingPrivacyRuleHitReplay.splicing(turn.text, members: members, hits: hits,
+                                                                 entries: configuration.customDictionaryEntries)
                 return turn
             }
             let formatted = try await MeetingTranscriptNormalizer.normalize(

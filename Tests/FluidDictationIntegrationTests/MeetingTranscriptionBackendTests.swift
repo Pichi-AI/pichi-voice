@@ -2186,8 +2186,9 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
                 seenConfigurations.append(configuration)
             }
         }
+        static let syntheticText = "обсудим документ сегодня. продолжим встречу после перерыва. Иван Тестов просит копию документа после встречи."
         private nonisolated func batch(frames: Int, offset: Double, track: UUID, provisional: Bool) -> MeetingPCMTranscriptBatch {
-            let text = "обсудим документ сегодня. продолжим встречу после перерыва. Иван Тестов просит копию документа после встречи."
+            let text = Self.syntheticText
             var output = MeetingPCMTranscriptBatch(segments: [.init(id: sourceID,
                 start: .init(value: Int64((offset * 16_000).rounded()), timescale: 16_000),
                 end: .init(value: Int64((offset * 16_000).rounded()) + Int64(frames), timescale: 16_000),
@@ -2278,10 +2279,11 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
         for index in 0..<48_000 { data[index] = 0.1 }
         return try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: .zero)
     }
+    @discardableResult
     private func verifyScheduling(policy: Bool, capability: Bool, privacy: Bool,
                                   refusingPrivacy: Bool = false, permitsProvisionalDisplay: Bool = true,
                                   completesAttempt: Bool = false,
-                                  finalDictionaryRules: [SettingsStore.CustomDictionaryEntry] = []) async throws {
+                                  finalDictionaryRules: [SettingsStore.CustomDictionaryEntry] = []) async throws -> [MeetingTranscriptSegment] {
         let runtime = Runtime(progressive: capability)
         let registered = try descriptor(policy: policy)
         let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: .whisperTiny)
@@ -2298,6 +2300,7 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
         service.meetingModelParticipantsForTesting = []
         let lease = try service.acquireExclusiveActivity(.meeting)
         addTeardownBlock { await MainActor.run { service.releaseExclusiveActivity(lease) } }
+        var published: [MeetingTranscriptSegment] = []
         let observations = Observations()
         let redactor: any TranscriptTextRedacting = refusingPrivacy ? RefusingRedactor() : PersonRedactor(permitsProvisionalDisplay: permitsProvisionalDisplay)
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: { service }, settings: settings,
@@ -2409,27 +2412,170 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
             }
             if !finalDictionaryRules.isEmpty {
                 let text = result.segments.map(\.text).joined(separator: " ")
-                if privacy {
-                    XCTAssertFalse(text.contains("Synthetic participant"),
-                        "Known limitation: final rules cannot match text already hidden during capture")
-                    XCTAssertTrue(text.contains(PIIKind.person.placeholder))
-                } else {
-                    XCTAssertTrue(text.contains("Synthetic participant"),
-                        "Negative control: the same final rule matches when its trigger remains visible")
-                }
+                // Issue #182: the live privacy context recorded the rule hit on the hidden trigger.
+                XCTAssertTrue(text.contains("Synthetic participant"), privacy
+                    ? "A saved rule applies at Stop to a trigger hidden during capture"
+                    : "Negative control: the same final rule matches when its trigger remains visible")
+                XCTAssertFalse(text.contains(PIIKind.person.placeholder))
+                XCTAssertFalse(text.contains("Иван") || text.contains("Тестов"))
             }
+            if privacy {
+                XCTAssertTrue(observations.checkpoints.flatMap(\.segments).allSatisfy {
+                    !$0.text.contains("Synthetic participant") && $0.text.contains(PIIKind.person.placeholder)
+                }, "Protected checkpoints keep the placeholder; only the Stop result changes")
+            }
+            published = result.segments
         } else {
             await pipeline.cancelMemoryAudio(sessionID: session.id)
         }
         XCTAssertTrue(pipeline.memoryAttempts.isEmpty)
+        return published
     }
-    /// Documents a bounded privacy-contract limitation, not sensitive-trigger parity with retained ASR.
-    func testCompletedPCMFinalRulesCannotRestoreMaskedTriggersWithoutReplay() async throws {
+    /// Issue #182: PCM finalization with live privacy equals privacy off and the canonical
+    /// order (saved rules over raw text, then privacy) without another ASR pass.
+    func testCompletedPCMFinalRulesRestoreMaskedTriggersWithoutReplay() async throws {
         let rules: [SettingsStore.CustomDictionaryEntry] = [.init(triggers: ["Иван Тестов"], replacement: "Synthetic participant")]
-        for privacy in [true, false] {
-            try await verifyScheduling(policy: true, capability: true, privacy: privacy,
-                completesAttempt: true, finalDictionaryRules: rules)
+        let protected = try await verifyScheduling(policy: true, capability: true, privacy: true,
+            completesAttempt: true, finalDictionaryRules: rules)
+        let visible = try await verifyScheduling(policy: true, capability: true, privacy: false,
+            completesAttempt: true, finalDictionaryRules: rules)
+        let session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic canonical",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"),
+            audioStorageMode: .memoryOnly, speakerLabelsEnabled: false, piiRedactionEnabled: true),
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        let raw = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 16_000),
+            end: .init(value: 48_000, timescale: 16_000), sourceTrackID: UUID(), speakerID: nil,
+            text: Runtime.syntheticText, originalText: nil, revision: 0, status: .final, overlap: .none, completeness: .complete)
+        let canonical = try await MeetingProcessingPipeline.normalizedPublicationSegments([raw], speakers: [],
+            session: session, coverageGaps: [],
+            configuration: .init(customDictionaryRewritingEnabled: true, customDictionaryEntries: rules),
+            redactor: PersonRedactor(permitsProvisionalDisplay: true), privacyIdentity: nil)
+        XCTAssertEqual(protected.map(\.text), visible.map(\.text))
+        XCTAssertEqual(protected.map(\.text), canonical.map(\.text))
+    }
+
+    /// Live privacy refuses first and recovers for the post-Stop replay, or blocks the final
+    /// Stop pass so the test can cancel it. Person spans only; all words are synthetic.
+    private final nonisolated class ScriptedRedactor: TranscriptTextRedacting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var refusing: Bool
+        private var blocking = false
+        private var blocked = false
+        init(refusing: Bool) { self.refusing = refusing }
+        func recover() { lock.withLock { refusing = false } }
+        func blockNextCall() { lock.withLock { blocking = true } }
+        var isBlocked: Bool { lock.withLock { blocked } }
+        func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
+            let (refuse, block) = lock.withLock { () -> (Bool, Bool) in
+                let block = blocking
+                if block { blocking = false; blocked = true }
+                return (refusing, block)
+            }
+            if refuse { throw RefusingRedactor.Refused() }
+            if block { try await Task.sleep(nanoseconds: 60_000_000_000) }
+            return try await PersonRedactor(permitsProvisionalDisplay: false).redactWithSpans(text)
         }
+    }
+    private struct StrictAttempt {
+        let pipeline: MeetingProcessingPipeline
+        let runtime: Runtime
+        var session: MeetingSession
+        let checkpoints: () -> [MeetingPCMTranscriptBatch]
+    }
+    private func captureStrictAttempt(redactor: any TranscriptTextRedacting,
+                                      rules: [SettingsStore.CustomDictionaryEntry]) async throws -> StrictAttempt {
+        let runtime = Runtime(progressive: true)
+        let registered = try descriptor(policy: true)
+        let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: .whisperTiny)
+        registry.register(.whisperTiny, descriptor: registered) { context in
+            MeetingProviderBackedBackend(descriptor: registered, providerModelID: "whisper-tiny",
+                runtimeFactory: context.parakeetNemotronRuntimeFactory)
+        }
+        let suite = "ProgressivePipelineRules.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .whisperTiny
+        let service = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        service.meetingModelParticipantsForTesting = []
+        let lease = try service.acquireExclusiveActivity(.meeting)
+        addTeardownBlock { await MainActor.run { service.releaseExclusiveActivity(lease) } }
+        let observations = Observations()
+        let pipeline = MeetingProcessingPipeline(asrServiceProvider: { service }, settings: settings,
+            privacyRedactorProvider: { redactor }, backendRegistry: registry,
+            meetingRuntimeFactory: { _ in runtime }, prepareDiarizationDependencies: { _ in
+                XCTFail("Disabled speaker labels cannot prepare speaker weights")
+            }, dictionaryEntriesProvider: { rules })
+        let capture = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic", languageCode: "auto",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"),
+            audioStorageMode: .memoryOnly, speakerLabelsEnabled: false, piiRedactionEnabled: true)
+        var session = MeetingSession(configuration: capture, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        session.recordingBackendID = MeetingBackendID.whisperTiny.rawValue
+        session.recordingASRArtifactFingerprint = "synthetic-pinned-artifact"
+        let sessionID = session.id
+        addTeardownBlock { await pipeline.cancelMemoryAudio(sessionID: sessionID) }
+        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic", format: nil, timebase: session.timebase, health: .waiting, chunks: [])
+        try await pipeline.prepareMemoryAudio(session: session, sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"),
+            checkpoint: { observations.checkpoints.append($0) }, preview: { observations.previews.append($0) })
+        let consumer = try await pipeline.memoryConsumer(for: session.id, track: track, eventHandler: { _ in })
+        XCTAssertTrue(consumer.enqueue(try sample()))
+        try await consumer.finish()
+        session.audioTracks = [track]
+        session.transcriptSegments = observations.checkpoints.flatMap(\.segments)
+        return StrictAttempt(pipeline: pipeline, runtime: runtime, session: session,
+                             checkpoints: { observations.checkpoints })
+    }
+
+    /// A failed live privacy pass leaves no live hit; the post-Stop replay context records it.
+    func testPostStopPrivacyReplayRecordsRuleHitsForFinalization() async throws {
+        let rules: [SettingsStore.CustomDictionaryEntry] = [.init(triggers: ["Иван Тестов"], replacement: "Synthetic participant")]
+        let redactor = ScriptedRedactor(refusing: true)
+        let strict = try await captureStrictAttempt(redactor: redactor, rules: rules)
+        XCTAssertTrue(strict.checkpoints().isEmpty)
+        let attempt = try XCTUnwrap(strict.pipeline.memoryAttempts[strict.session.id])
+        XCTAssertTrue(attempt.recordingConsumer?.requiresSpeechReplay == true)
+        XCTAssertEqual(attempt.privacyRuleHits?.count, 0, "A refused live pass records no hit")
+        redactor.recover()
+        let result = try await strict.pipeline.process(session: strict.session,
+            sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"), progress: { _ in })
+        XCTAssertEqual(strict.runtime.sealedCalls, 1, "Recovery comes from the existing post-Stop replay")
+        let text = result.segments.map(\.text).joined(separator: " ")
+        XCTAssertTrue(text.contains("Synthetic participant"))
+        XCTAssertFalse(text.contains(PIIKind.person.placeholder) || text.contains("Иван") || text.contains("Тестов"))
+        XCTAssertEqual(attempt.privacyRuleHits?.count, 0, "Stop releases the hit ledger")
+        XCTAssertTrue(strict.pipeline.memoryAttempts.isEmpty)
+    }
+
+    /// Cancelling Stop during the final privacy pass publishes nothing and releases the ledger.
+    func testCancelledStopResetsRuleHitLedgerAndAttempt() async throws {
+        let rules: [SettingsStore.CustomDictionaryEntry] = [.init(triggers: ["Иван Тестов"], replacement: "Synthetic participant")]
+        let redactor = ScriptedRedactor(refusing: false)
+        let strict = try await captureStrictAttempt(redactor: redactor, rules: rules)
+        let attempt = try XCTUnwrap(strict.pipeline.memoryAttempts[strict.session.id])
+        XCTAssertEqual(attempt.privacyRuleHits?.count, 1, "Live privacy recorded the hidden trigger")
+        let inferenceBeforeStop = strict.runtime.sealedCalls + strict.runtime.progressiveCalls
+        redactor.blockNextCall()
+        let pipeline = strict.pipeline
+        let session = strict.session
+        let stop = Task { @MainActor in
+            try await pipeline.process(session: session,
+                sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"), progress: { _ in })
+        }
+        let deadline = Date().addingTimeInterval(20)
+        while !redactor.isBlocked, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(redactor.isBlocked, "Stop reached the final privacy pass")
+        stop.cancel()
+        do {
+            _ = try await stop.value
+            XCTFail("A cancelled Stop cannot publish")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "Unexpected error type: \(type(of: error))")
+        }
+        XCTAssertEqual(attempt.privacyRuleHits?.count, 0)
+        XCTAssertTrue(strict.pipeline.memoryAttempts.isEmpty)
+        XCTAssertEqual(strict.runtime.sealedCalls + strict.runtime.progressiveCalls, inferenceBeforeStop)
     }
 
     func testCompletedStrictAttemptRetainsFrozenRuntimeLineageAndProtectedText() async throws {

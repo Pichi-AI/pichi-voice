@@ -57,7 +57,8 @@ extension MeetingProcessingPipeline {
         }
         let state = try MeetingStreamingTranscriptState(attemptID: attemptID, track: track,
             configuration: configuration, privacyContext: attempt.request.session.mode.capturesComputerAudio
-                ? attempt.redactor.map { MeetingTranscriptPrivacyContext(redactor: $0) } : attempt.privacyContext,
+                ? attempt.redactor.map { MeetingTranscriptPrivacyContext(redactor: $0, ruleHits: attempt.privacyRuleHits) }
+                : attempt.privacyContext,
             priorSpeakers: attempt.request.session.speakers)
         let retireSourceTimeline: @Sendable () async -> Void = {
             // Keep every privacy/attribution-held word and the preceding physical ASR

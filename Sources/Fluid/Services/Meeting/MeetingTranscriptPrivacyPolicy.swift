@@ -45,6 +45,19 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
                               provisionalPreviewID: UUID? = nil,
                               provisionalSegmentIDs: Set<UUID> = [],
                               atSpeechBoundary: Bool = false) async throws -> MeetingPCMTranscriptBatch {
+        try await self.redactedBatchWithSpans(batch, using: redactor, contextPrefixes: contextPrefixes,
+            provisionalPreviewID: provisionalPreviewID, provisionalSegmentIDs: provisionalSegmentIDs,
+            atSpeechBoundary: atSpeechBoundary).batch
+    }
+
+    /// The same protected batch plus each segment's merged raw UTF-16 spans. Only the live
+    /// privacy context reads the spans, to place saved dictionary rules (issue #182).
+    static func redactedBatchWithSpans(_ batch: MeetingPCMTranscriptBatch, using redactor: any TranscriptTextRedacting,
+                                       contextPrefixes: [MeetingAudioTrackID: String] = [:],
+                                       provisionalPreviewID: UUID? = nil,
+                                       provisionalSegmentIDs: Set<UUID> = [],
+                                       atSpeechBoundary: Bool = false) async throws
+        -> (batch: MeetingPCMTranscriptBatch, spans: [UUID: [TranscriptRedactedSpan]]) {
         var copy = batch
         let projection = try await self.redactedSegments(copy.segments, using: redactor, contextPrefixes: contextPrefixes,
                                                         provisionalSegmentIDs: provisionalSegmentIDs,
@@ -67,7 +80,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
             copy.speakers[i].diarizationQuality = nil
             copy.speakers[i].identityCandidates = []
         }
-        return copy
+        return (copy, projection.spans)
     }
 
     /// NER sees finalized turns and explicitly stable whole words only. An open turn's
@@ -185,6 +198,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         let segments: [MeetingTranscriptSegment]
         let provisionalText: String?
         let provisionalEnd: TimeInterval?
+        var spans: [UUID: [TranscriptRedactedSpan]] = [:]
     }
 
     private static func redactedSegments(_ segments: [MeetingTranscriptSegment], using redactor: any TranscriptTextRedacting,
@@ -195,6 +209,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         let groups = Dictionary(grouping: segments.indices) { segments[$0].sourceTrackID }
         var provisionalText: String?
         var provisionalEnd: TimeInterval?
+        var spans: [UUID: [TranscriptRedactedSpan]] = [:]
         for (trackID, indices) in groups {
             let ordered = indices.sorted { a, b in
                 segments[a].start == segments[b].start ? a < b : segments[a].start < segments[b].start
@@ -205,8 +220,9 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
             for index in ordered {
                 copy[index].text = projected.canonical[index] ?? segments[index].text
                 copy[index].originalText = nil
-                if projected.redactions[index]?.isEmpty == false {
+                if let redactions = projected.redactions[index], !redactions.isEmpty {
                     copy[index].containsPrivacyReplacement = true
+                    spans[segments[index].id] = redactions
                 }
             }
             // A display prefix belongs to one source. Never join unrelated source contexts.
@@ -223,7 +239,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
                 }.map { segments[$0].nativeTiming?.end ?? segments[$0].end.seconds }.max()
             }
         }
-        return .init(segments: copy, provisionalText: provisionalText, provisionalEnd: provisionalEnd)
+        return .init(segments: copy, provisionalText: provisionalText, provisionalEnd: provisionalEnd, spans: spans)
     }
 
     private struct TextFragment {
@@ -867,7 +883,13 @@ actor MeetingTranscriptPrivacyContext {
     private var previousSpeechObservation: SpeechObservation?
     /// Aggregate support fields only, read after the owned observation completes.
     private(set) var speechAdmissionDiagnosticFields = ""
-    init(redactor: any TranscriptTextRedacting) { self.redactor = redactor }
+    /// Optional attempt-owned rule-hit ledger (issue #182). Hits are computed after the
+    /// cancellation check and committed with the prefix/pending update of the same call.
+    private let ruleHits: MeetingPrivacyRuleHitLedger?
+    init(redactor: any TranscriptTextRedacting, ruleHits: MeetingPrivacyRuleHitLedger? = nil) {
+        self.redactor = redactor
+        self.ruleHits = ruleHits
+    }
 
     /// Metadata only. Streaming attribution must retain acoustic evidence for this lexical
     /// tail and must not advance its safe cursor past words still awaiting privacy context.
@@ -1086,14 +1108,16 @@ actor MeetingTranscriptPrivacyContext {
         }
         let tail = Array(combinedOrdered.suffix(heldCount))
         let heldIDs = Set(tail.map(\.id))
-        var safe = try await MeetingTranscriptPrivacyPolicy.redactedBatch(combined, using: redactor,
+        let projection = try await MeetingTranscriptPrivacyPolicy.redactedBatchWithSpans(combined, using: redactor,
             contextPrefixes: currentTrack.map { [$0: context] } ?? [:],
             provisionalPreviewID: self.provisionalPreviewID, provisionalSegmentIDs: heldIDs)
+        var safe = projection.batch
         try Task.checkCancellation()
         // A checkpoint receives earlier complete segments, never any word from
         // this raw lexical tail. Its stable IDs later use normal store operations.
         safe.segments.removeAll { heldIDs.contains($0.id) }
         let published = combinedOrdered.filter { !heldIDs.contains($0.id) }
+        self.recordRuleHits(published: published, protected: safe.segments, spans: projection.spans)
         prefix = Self.suffix(([context] + published.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         pending = tail.map { segment in var copy = segment; copy.originalText = nil; return copy }
         pendingIsComplete = combined.isComplete
@@ -1118,9 +1142,10 @@ actor MeetingTranscriptPrivacyContext {
         let source = pending
         var batch = MeetingPCMTranscriptBatch(segments: source, isComplete: pendingIsComplete)
         batch.speakerNameFormat = self.speakerNameFormat
-        let safe = try await MeetingTranscriptPrivacyPolicy.redactedBatch(batch, using: redactor,
+        let (safe, spans) = try await MeetingTranscriptPrivacyPolicy.redactedBatchWithSpans(batch, using: redactor,
             contextPrefixes: trackID.map { [$0: prefix] } ?? [:], atSpeechBoundary: true)
         try Task.checkCancellation()
+        self.recordRuleHits(published: source, protected: safe.segments, spans: spans)
         prefix = Self.suffix(([prefix] + source.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         pending.removeAll(keepingCapacity: false)
         pendingPreview = nil; lastSafePreview = nil; lastSafePreviewIdentity = nil
@@ -1140,11 +1165,27 @@ actor MeetingTranscriptPrivacyContext {
         defer { isProcessing = false }
         var batch = MeetingPCMTranscriptBatch(segments: pending, isComplete: pendingIsComplete)
         batch.speakerNameFormat = self.speakerNameFormat
-        let safe = try await MeetingTranscriptPrivacyPolicy.redactedBatch(batch, using: redactor,
+        let (safe, spans) = try await MeetingTranscriptPrivacyPolicy.redactedBatchWithSpans(batch, using: redactor,
             contextPrefixes: trackID.map { [$0: prefix] } ?? [:])
         try Task.checkCancellation()
+        self.recordRuleHits(published: pending, protected: safe.segments, spans: spans)
         self.pending = []; prefix = ""; trackID = nil; lastEnd = nil
         return safe
+    }
+
+    /// Synchronous, so the hits and this call's prefix/pending update commit together. The
+    /// raw strings are the ones this call already holds; only ids, offsets and labels remain.
+    private func recordRuleHits(published: [MeetingTranscriptSegment], protected: [MeetingTranscriptSegment],
+                                spans: [UUID: [TranscriptRedactedSpan]]) {
+        guard let ruleHits, !published.isEmpty else { return }
+        let protectedText = Dictionary(protected.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        var fragments: [MeetingPrivacyRuleHitTracker.Fragment] = []
+        for segment in published {
+            guard let text = protectedText[segment.id] else { return }
+            fragments.append(.init(segmentID: segment.id, raw: segment.text, spans: spans[segment.id] ?? [], protected: text))
+        }
+        let hits = MeetingPrivacyRuleHitTracker.hits(in: fragments, rules: ruleHits.snapshot.rules)
+        ruleHits.commit(hits, replacingWithin: Set(published.map(\.id)))
     }
 
     private nonisolated static func suffix(_ text: String) -> String {

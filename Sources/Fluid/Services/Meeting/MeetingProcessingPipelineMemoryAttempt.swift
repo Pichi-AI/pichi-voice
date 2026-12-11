@@ -33,6 +33,10 @@ final class MeetingMemoryProcessingAttempt {
     private let redactorIdentity: String?
     private var privacyPreparation: Task<Void, Error>?
     let privacyContext: MeetingTranscriptPrivacyContext?
+    /// Saved rules frozen at attempt start; Stop normalization reuses this snapshot.
+    let dictionaryRules: MeetingDictionaryRuleSnapshot
+    /// Live rule hits on hidden text (issue #182), present only with privacy and rules.
+    let privacyRuleHits: MeetingPrivacyRuleHitLedger?
     let checkpoint: @MainActor @Sendable (MeetingPCMTranscriptBatch) async throws -> Void
     let preview: (@MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void)?
     let confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
@@ -70,13 +74,17 @@ final class MeetingMemoryProcessingAttempt {
     init(request: MeetingBackendRequest, descriptor: MeetingBackendDescriptor, runtime: any MeetingParakeetNemotronRunning,
          archive: MeetingMemoryAudioArchive,
          redactor: (any TranscriptTextRedacting)?,
+         dictionaryRules: MeetingDictionaryRuleSnapshot = .empty,
          checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
          preview: (@MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void)?,
          confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil) {
         self.request = request; self.descriptor = descriptor; self.runtime = runtime; self.archive = archive
         self.redactor = redactor; self.checkpoint = checkpoint
         self.redactorIdentity = redactor?.checkpointIdentity
-        self.privacyContext = redactor.map { MeetingTranscriptPrivacyContext(redactor: $0) }
+        self.dictionaryRules = dictionaryRules
+        let ruleHits = redactor == nil ? nil : MeetingPrivacyRuleHitLedger(snapshot: dictionaryRules)
+        self.privacyRuleHits = ruleHits
+        self.privacyContext = redactor.map { MeetingTranscriptPrivacyContext(redactor: $0, ruleHits: ruleHits) }
         self.preview = preview
         self.confidentlyNonSpeech = confidentlyNonSpeech
     }
@@ -325,6 +333,8 @@ extension MeetingProcessingPipeline {
         // Freeze local publication rules before backend discovery can suspend.
         let redactor = session.piiRedactionEnabled == true ? try (frozenPrivacyProvider ?? self.privacyRedactorProvider)() : nil
         if session.piiRedactionEnabled == true, redactor == nil { throw MeetingPrivacyPublicationError.redactorUnavailable }
+        // Live privacy matching and Stop normalization share one saved-rule snapshot.
+        let dictionaryRules = MeetingDictionaryRuleSnapshot(entries: self.dictionaryEntriesProvider())
         let backendID = session.recordingBackendID.map(MeetingBackendID.init(rawValue:)) ?? .productionDefault
         let attemptID = UUID()
         let admissionContext = self.pcmAdmissionContextProvider(session.piiRedactionEnabled == true)
@@ -402,7 +412,7 @@ extension MeetingProcessingPipeline {
         try Task.checkCancellation()
         self.memoryAttempts[session.id] = MeetingMemoryProcessingAttempt(request: request, descriptor: descriptor,
             runtime: runtime, archive: try MeetingMemoryAudioArchive(), redactor: redactor,
-            checkpoint: checkpoint, preview: preview, confidentlyNonSpeech: confidentlyNonSpeech)
+            dictionaryRules: dictionaryRules, checkpoint: checkpoint, preview: preview, confidentlyNonSpeech: confidentlyNonSpeech)
     }
 
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
@@ -589,6 +599,7 @@ extension MeetingProcessingPipeline {
         attempt.streamingFailureTask = nil
         attempt.consumer = nil
         attempt.archive.clear()
+        attempt.privacyRuleHits?.reset()
         if self.memoryAttempts[sessionID] === attempt { self.memoryAttempts.removeValue(forKey: sessionID) }
     }
 
@@ -736,7 +747,9 @@ extension MeetingProcessingPipeline {
                                     track: MeetingAudioTrack) async throws -> MeetingPCMTranscriptBatch {
         let service = self.asrServiceProvider()
         try await attempt.preparePrivacy()
-        let privacy = attempt.redactor.map { MeetingTranscriptPrivacyContext(redactor: $0) }
+        // Live hits name segment IDs that the replay replaces. Only the replay records now.
+        attempt.privacyRuleHits?.reset()
+        let privacy = attempt.redactor.map { MeetingTranscriptPrivacyContext(redactor: $0, ruleHits: attempt.privacyRuleHits) }
         var output = MeetingPCMTranscriptBatch(segments: [])
         var indices: [UUID: Int] = [:]
         func merge(_ batch: MeetingPCMTranscriptBatch) {
