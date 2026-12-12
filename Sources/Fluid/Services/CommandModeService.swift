@@ -797,7 +797,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
     /// programs named in the repository's own configuration.
     nonisolated static func requiresConfirmation(_ command: String) -> Bool {
-        let readOnlyCommands: Set = [
+        let readOnlyCommands: Set<String> = [
             "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
         // Characters that redirect, substitute, group, escape or run code inside zsh globs.
