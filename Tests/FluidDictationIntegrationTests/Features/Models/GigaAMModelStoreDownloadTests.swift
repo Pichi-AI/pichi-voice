@@ -232,6 +232,44 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(fixture.failedBackupRestores, [:], "A restore forgets the earlier failure")
     }
 
+    func testInstalledModelKeepsRememberedFailedRestoreAndIncompleteFolderErasesIt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for _ in 0..<2 {
+            try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        }
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Two complete copies are ambiguous") }
+        catch GigaAMError.missingModels {}
+        let remembered = fixture.failedBackupRestores
+        XCTAssertEqual(remembered.count, 1)
+        XCTAssertEqual(checks.values.count, 2)
+
+        // A complete model installed later is used as it is and leaves the remembered failure alone.
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        try fixture.writeImported(to: target)
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        XCTAssertEqual(fixture.failedBackupRestores, remembered, "An installed model does not touch the remembered failure")
+
+        // Removed again, with the copies unchanged: the failure still applies and nothing is hashed.
+        try FileManager.default.removeItem(at: target)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Still ambiguous") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "The unchanged copies are not hashed again")
+
+        // An incomplete folder at the model path erases the record; once it is gone the copies are weighed again.
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("An empty folder is not a model") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "An incomplete folder at the model path erases the record")
+        try FileManager.default.removeItem(at: target)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Still ambiguous") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 4)
+    }
+
     func testCorruptFullSizeLegacyBackupIsHashedAgainOnlyAfterItChanges() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
