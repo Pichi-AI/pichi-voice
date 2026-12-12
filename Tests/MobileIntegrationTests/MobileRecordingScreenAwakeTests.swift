@@ -152,6 +152,8 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         let host = try RecordingWindow(coordinator: fixture.coordinator, registry: timer.registry)
         defer { host.close() }
 
+        // Start, caption and interruption follow each other within a frame or two. The release must
+        // not depend on SwiftUI delivering each onChange action of that burst.
         _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
         try await fixture.processing.publish("Synthetic live caption")
         try await waitUntil { timer.disabled }
@@ -162,18 +164,20 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         try await waitUntil { !timer.disabled }
         XCTAssertEqual(timer.writes, [true, false])
 
-        // A screen that leaves while captions still run releases on its way out.
+        // A screen that leaves while captions still run releases on its way out. It has its own idle
+        // timer, so a hold left by the first half cannot decide this one.
         let second = try Fixture()
         addTeardownBlock { await second.cleanup() }
-        let secondHost = try RecordingWindow(coordinator: second.coordinator, registry: timer.registry)
+        let secondTimer = IdleTimer()
+        let secondHost = try RecordingWindow(coordinator: second.coordinator, registry: secondTimer.registry)
         defer { secondHost.close() }
         _ = try await second.coordinator.startRecording(configuration: second.configuration)
         try await second.processing.publish("Synthetic live caption")
-        try await waitUntil { timer.disabled }
+        try await waitUntil { secondTimer.disabled }
         secondHost.model.isPresented = false
-        try await waitUntil { !timer.disabled }
+        try await waitUntil { !secondTimer.disabled }
         XCTAssertTrue(second.coordinator.isRecording)
-        XCTAssertEqual(timer.writes, [true, false, true, false])
+        XCTAssertEqual(secondTimer.writes, [true, false])
         #endif
     }
 
