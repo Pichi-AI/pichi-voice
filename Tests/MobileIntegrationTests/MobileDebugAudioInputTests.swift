@@ -414,8 +414,12 @@ final class MobileDebugAudioInputTests: XCTestCase {
             XCTAssertTrue(result.transcriptionDeferred, "Stop carries the deferral even before the coordinator sees the event")
             let chunk = try XCTUnwrap(result.tracks.first?.chunks.first)
             XCTAssertEqual(chunk.finalizationState, .finalized)
-            XCTAssertGreaterThan(retained.savedFrames, retained.probe.snapshot.acceptedFrames,
-                                 "The recording keeps the audio after the rejection")
+            // The rejected packet is written before live recognition sees it, so only audio well past
+            // it proves the recording went on: capture reported at least 0.6 s, the rejection came
+            // at 0.2 s, and live recognition was not offered any packet after it.
+            XCTAssertGreaterThanOrEqual(retained.savedFrames, Self.framesPastRejection,
+                                        "The recording keeps writing the audio after the rejection")
+            XCTAssertEqual(retained.probe.snapshot.offers, 3, "Later packets reach the file without live recognition")
             XCTAssertEqual(retained.probe.snapshot.finishes, 1, "Stop still joins the live consumer")
 
             let strict = try await self.captureWithRejectingLive(input, storage: .memoryOnly)
@@ -425,8 +429,9 @@ final class MobileDebugAudioInputTests: XCTestCase {
 
             let cancelled = try await self.captureWithRejectingLive(input, storage: .retainedFiles, shutdown: true)
             XCTAssertEqual(cancelled.events.interruptions, [.liveTranscriptionDeferred])
-            XCTAssertGreaterThan(cancelled.savedFrames, cancelled.probe.snapshot.acceptedFrames,
-                                 "Shutdown finalizes the audio recorded after the rejection")
+            XCTAssertGreaterThanOrEqual(cancelled.savedFrames, Self.framesPastRejection,
+                                        "Shutdown finalizes the audio recorded after the rejection")
+            XCTAssertEqual(cancelled.probe.snapshot.offers, 3)
         }
     }
 
@@ -571,6 +576,10 @@ final class MobileDebugAudioInputTests: XCTestCase {
             }
         }
     }
+
+    /// 0.6 s at 16 kHz: the capture owner tests wait until capture reports audio this far in, three
+    /// 0.1 s packets past the rejected one, so a runtime that stopped writing there cannot reach it.
+    private nonisolated static let framesPastRejection = 9_600
 
     private struct RejectingLiveCapture {
         let probe: DebugAudioRejectingProbe
