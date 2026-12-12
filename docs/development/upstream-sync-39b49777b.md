@@ -182,7 +182,7 @@ Follow-up commit `8cf86aefe` registers the parent's shortcut routing harness in 
 | --- | --- | --- |
 | `README.md` | 13 | Pichi's text unchanged plus one new section "Pichi Voice CLI on Mac". `README.ru.md` gets the Russian section |
 | `Sources/Fluid/UI/MeetingSessionCanvases.swift` | 9 | Parent's pinned header, calendar chip and invitee line (#1444, #1452). They sit inside Pichi's concealment guard. Parent's speaker "Rename" item not taken |
-| `Tests/FluidDictationIntegrationTests/FluidServeTests.swift` | 7 | Parent's #1437 and #1490 tests run against Pichi's isolated fixture app (section 7) |
+| `Tests/FluidDictationIntegrationTests/FluidServeTests.swift` | 7 | Parent's #1437 and #1490 tests with the parent's paths. The bundled command test runs its copy inside Pichi's isolated fixture app (section 7) |
 | `Sources/Fluid/UI/MainSidebarRow.swift` | 6 | Parent's `highlightInset` and 8 pt corners. Pichi theme roles instead of `Color.primary` tints |
 | `Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift` | 6 | Parent's calendar properties and start path. Pichi's pending speech and init parameters. #1420 on Pichi's sweep sites |
 | `Sources/Fluid/Services/CommandModeService.swift` | 6 | #1409 images. Pichi's operation wrapper, verified model admission, output validity check |
@@ -297,10 +297,10 @@ Rows are in the test exception table of `docs/development/upstream.md`, all mark
 | Test file | Change |
 | --- | --- |
 | `TerminalServiceTests.swift` | `testBackgroundedChildDoesNotHoldResult` uses a 1 s timeout instead of 10 s. Pichi's process-group execution holds the result until the group ends |
-| `MeetingRecoveryTests.swift` | `testNotesTypedDuringAFailedStartSurviveOnTheRecoverableOffer`: the start now succeeds (Pichi keeps capturing when a metadata save fails) and the notes are checked on the active and the completed session |
+| `MeetingRecoveryTests.swift` | `testNotesTypedDuringAFailedStartSurviveOnTheRecoverableOffer` keeps 25 of the parent's 27 lines and all six checks. Only the fault differs: `capture.onStart` cancels the start, because Pichi keeps capturing when the recording-state save fails. Pichi's own path is tested by `testNotesAndAudioSurviveAFailedMetadataSaveWhileRecordingContinues` in `Features/Meeting/MeetingRecoveryTests+PichiStartMetadataSave.swift`: the body this test had at `ca4314521`, plus checks of `metadataPersistenceDelayed`, the continuing recording and the saved audio. For it seven parent declarations lose only `private` (a second row) |
 | `ModelImageSupportTests.swift` | `testStore_keepsEndpointsSeparate` reads the model back as `llava`. Pichi keeps model IDs case-sensitive |
 | `AnalyticsDatabaseTests.swift` | `testActivityUsageModelsAndLatencyShareOneDailySummary` checks anonymous events and `openai/custom_model` |
-| `FluidServeTests.swift` | Isolated fixture app, exit code returned instead of thrown, alias check recreated beside the copy, `pichivoice` names (six bodies differ because Pichi APIs differ) |
+| `FluidServeTests.swift` | The parent's #1437 and #1490 tests keep the parent's `fluidvoice` paths and exit status checks. Only `testTheBundledCommandReallyRunsAndObeysTheSwitch` uses `pichivoice`, for the real bundled helper: it runs its copy inside Pichi's isolated fixture app and recreates the `fv-serve` alias beside the copy. `runProcess` keeps Pichi's file-backed output with a 10 s bound. A second row lists differences that predate this sync: the reader's expected line, the file check after skill removal, the skill marker, English agent labels, the app name arguments and the fixture setup outside the test bodies |
 | `FileTranscriptRenameTests.swift` | `testSpeakerNaming` creates its store with Pichi's `InMemoryFileHistoryDefaults()` instead of the parent's `UserDefaults()` stub, which Pichi replaced before this sync |
 | `CustomDictionaryManualEntryTests.swift` | `testExactCaseOverrideDoesNotDisableBuiltInCorrectionsForOtherCases` (parent 0ef907f33) uses the product spelling from `AppBrand`. Pichi's built-in dictionary corrects the brand's name, not `fluid voice` (a04a7ac5e adapted `DictationE2ETests` the same way) |
 | `OverlayCaptionPresentationTests.swift` | `testAutoSendIndicatorFitsEveryBottomOverlayWithoutResizing` (parent #1375) binds its own `MenuBarManager` to the host ASR. Pichi mounts `ContentView`, which makes that binding, only after account restoration, which the test host never completes. The row also covers the same pre-sync edit of the sibling test (2f1ac1b6d) |
@@ -312,7 +312,7 @@ Other parent test files touched without a body change worth a row: `MeetingRecov
 
 | Area | Tests |
 | --- | --- |
-| Meetings | `MeetingHomeListPichiTests`, `MeetingRecordingPillMuteControlTests`, `MeetingCaptureRelaunchRecoveryPichiTests` (includes the #1363 decision), `MeetingSummaryGenerationPichiTests`, `MeetingOnDeviceSummaryPichiTests`, `MeetingNotesOwnershipPichiTests`, `MeetingNotesPichiTests`, `MeetingCalendarOwnershipPichiTests`, a browser registry test in `MeetingAutoDetectorCallEvidenceTests`, notes cases in the export and lifecycle tests |
+| Meetings | `MeetingHomeListPichiTests`, `MeetingRecordingPillMuteControlTests`, `MeetingCaptureRelaunchRecoveryPichiTests` (includes the #1363 decision), `MeetingSummaryGenerationPichiTests`, `MeetingOnDeviceSummaryPichiTests`, `MeetingNotesOwnershipPichiTests`, `MeetingNotesPichiTests`, `MeetingCalendarOwnershipPichiTests`, a failed metadata save at start in `MeetingRecoveryTests+PichiStartMetadataSave.swift`, a browser registry test in `MeetingAutoDetectorCallEvidenceTests`, notes cases in the export and lifecycle tests |
 | File transcription | `FileTranscriptLibraryTests` |
 | Navigation and settings | `PichiOnboardingSelectionTests`, `PichiCachedPageTests`, `PichiBackupImportWarningTests`, `PichiAISettingsReloadTests`, `PichiMainSidebarRowTests`, `PichiDictionaryHomeRowTests`, three cases in `ChangelogNoteTests` |
 | Command Mode | `CommandImageSupportProfileTests`, `CommandScreenshotProfileTransitionTests` |
@@ -334,7 +334,7 @@ Each result is bound to its revision. Lane harness runs during resolution used w
 | `8cf86aefe` | L0 | Passed (`B-L0-2.log`) |
 | `4bf7ed3b1` (C1) | build-for-testing | TEST BUILD SUCCEEDED |
 | `4bf7ed3b1` (C1) | L0 | Passed, receipt `.build/verify/20261212T023757Z-4bf7ed3b-3016` |
-| `4bf7ed3b1` (C1) | Targeted XCTest, 48 classes, test worktree outside Documents | 917 run, 908 passed, 8 opt-in skips, 1 failure: the parent's #1432 notes test (adapted as in section 7; the adapted body passed, `C1-notes-test-adapted.log`) |
+| `4bf7ed3b1` (C1) | Targeted XCTest, 48 classes, test worktree outside Documents | 917 run, 908 passed, 8 opt-in skips, 1 failure: the parent's #1432 notes test (adapted then with the body that `MeetingRecoveryTests+PichiStartMetadataSave.swift` now keeps, section 7; that body passed, `C1-notes-test-adapted.log`) |
 | `181717d7a` tree (C2), before the commit | build-for-testing | TEST BUILD SUCCEEDED |
 | `181717d7a` tree (C2), before the commit | Quick checks | Localization (both catalogs), build settings, mobile project, plutil, build identity, signed build product (both scripts) and test policy passed. No parent test was lost (script check) |
 | Working trees during C2 lanes | Portable harnesses | The lanes ran the harnesses for Command Mode, CLI, meetings, analytics, UI contrast, settings viewport and page presentation. They passed in the lane notes after the lane fixes. These are not final-head results |
