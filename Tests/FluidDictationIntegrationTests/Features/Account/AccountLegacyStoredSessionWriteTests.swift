@@ -95,6 +95,67 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
         XCTAssertEqual(resumed, 1)
     }
 
+    /// The network returning ends the wait for server validation with a full account read.
+    /// Unchanged data is not written again, so a locked Keychain does not hold the session.
+    func testConnectivityRevalidationOfUnchangedSessionPassesALockedKeychain() async throws {
+        let stored = await self.store.session
+        try await self.dropConnectivityDuringUpload()
+
+        await self.transport.setOffline(false)
+        await self.store.lockSaves(true)
+        await self.service.restoreAfterConnectivity()
+        var saves = await self.store.saveAttempts
+        XCTAssertEqual(saves, 1, "Revalidation of unchanged data attempts no Keychain write")
+        XCTAssertFalse(self.service.isAwaitingProtectedData)
+        XCTAssertFalse(self.service.isAwaitingLegacyServerValidation)
+
+        let response = try await self.upload()
+        XCTAssertEqual(response.status, 202, "The upload resumes while the Keychain is locked")
+        saves = await self.store.saveAttempts
+        let current = await self.store.session
+        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(current, stored)
+    }
+
+    func testConnectivityRevalidationOfChangedSessionWithALockedKeychainStillWaits() async throws {
+        let stored = await self.store.session
+        try await self.dropConnectivityDuringUpload()
+
+        await self.transport.renameWorkspace("Renamed")
+        await self.transport.setOffline(false)
+        await self.store.lockSaves(true)
+        await self.service.restoreAfterConnectivity()
+        XCTAssertTrue(self.service.isAwaitingProtectedData, "Changed data waits until it can be saved")
+        var current = await self.store.session
+        XCTAssertEqual(current, stored)
+        do {
+            _ = try await self.upload()
+            XCTFail("A failed save of changed data must stop the request")
+        } catch is ProtectedDataAccessError {}
+        var uploads = await self.transport.uploads
+        XCTAssertEqual(uploads, 0, "Nothing is sent while changed data cannot be saved")
+
+        await self.store.lockSaves(false)
+        await self.service.restoreAfterProtectedDataAvailable()
+        current = await self.store.session
+        XCTAssertFalse(self.service.isAwaitingProtectedData)
+        XCTAssertEqual(current?.snapshot.organizations.first?.workspaces.first?.name, "Renamed")
+        _ = try await self.upload()
+        uploads = await self.transport.uploads
+        XCTAssertEqual(uploads, 1)
+    }
+
+    /// An upload that meets no network leaves the session waiting for server validation.
+    private func dropConnectivityDuringUpload() async throws {
+        await self.transport.setOffline(true)
+        do {
+            _ = try await self.upload()
+            XCTFail("An offline request must not succeed")
+        } catch is LegacyAccountConnectivityFailure {}
+        XCTAssertTrue(self.service.isAwaitingLegacyServerValidation)
+        XCTAssertEqual(self.service.state, .signedIn)
+    }
+
     func testSameSessionIgnoresOnlyTheVerificationTime() throws {
         let now = Date()
         let cookie = LegacyAccountCookie(value: "synthetic", receivedAt: now, expiresAt: now.addingTimeInterval(3600))
@@ -116,6 +177,7 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
 private actor StoredSessionTransport: LegacyAccountTransporting {
     private var workspaceName = "Demo"
     private var cookie: LegacyAccountCookie?
+    private var offline = false
     private(set) var uploads = 0
 
     nonisolated static func snapshot(workspaceName: String) -> AccountSnapshot {
@@ -127,13 +189,18 @@ private actor StoredSessionTransport: LegacyAccountTransporting {
     }
 
     func renameWorkspace(_ name: String) { self.workspaceName = name }
+    func setOffline(_ offline: Bool) { self.offline = offline }
     func login(email: String, password: String, captchaToken: String?) -> AccountSnapshot {
         self.cookie = .init(value: "synthetic-cookie", receivedAt: Date(), expiresAt: Date().addingTimeInterval(3600))
         return Self.snapshot(workspaceName: self.workspaceName)
     }
-    func account() -> AccountSnapshot { Self.snapshot(workspaceName: self.workspaceName) }
-    func account(validatingWorkspace workspaceID: String, editable: Set<String>) -> AccountSnapshot {
-        Self.snapshot(workspaceName: self.workspaceName)
+    func account() throws -> AccountSnapshot { try self.read() }
+    func account(validatingWorkspace workspaceID: String, editable: Set<String>) throws -> AccountSnapshot {
+        try self.read()
+    }
+    private func read() throws -> AccountSnapshot {
+        if self.offline { throw LegacyAccountConnectivityFailure.unavailable }
+        return Self.snapshot(workspaceName: self.workspaceName)
     }
     func switchOrganization(_ organizationID: String) -> AccountSnapshot { Self.snapshot(workspaceName: self.workspaceName) }
     func perform(_ request: URLRequest) -> LegacyAccountHTTPResponse {

@@ -800,7 +800,7 @@ extension AccountSessionService {
                 guard self.context == expected else { throw AccountError.staleOperation }
                 try self.validateLegacySelection(snapshot, saved: saved)
                 self.account = snapshot
-                try await self.persistLegacySession(snapshot: snapshot, context: expected)
+                try await self.persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
                 try self.check(captured)
                 self.isAwaitingLegacyServerValidation = false; self.presentationError = nil
             } catch is ProtectedDataAccessError {
