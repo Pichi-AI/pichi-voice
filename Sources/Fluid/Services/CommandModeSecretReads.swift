@@ -105,17 +105,28 @@ nonisolated enum CommandModeSecretReads {
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
+    /// Fragments that name a folder: they ask only at the start or the end of a component (.config/gh,
+    /// -f.config, app.config), so the config file of a web project such as vite.config.ts runs.
+    static let folderFragments: Set<String> = [".config"]
+
+    /// Fragments that ask only when no letter follows them (credentials.json, aws-credentials), so a
+    /// name such as CredentialsStore.swift runs.
+    static let wordFragments: Set<String> = ["credentials"]
+
     /// Fragments match path components. One that starts with a dot names a hidden file or folder or
     /// an extension: it asks when a component starts with it (.env.local, .ssh2) or holds it followed
     /// by the end or a character that is not a letter (prod.env, server.pem.bak, -f.ssh). A home
     /// folder such as d.volkov or j.pemberton therefore does not make every command ask. The other
-    /// fragments (keychain, _history, id_rsa) ask anywhere in a component.
+    /// fragments (keychain, _history, id_rsa) ask anywhere in a component, except folderFragments and
+    /// wordFragments.
     static func containsSecretFragment(_ text: String) -> Bool {
         let folded = self.folded(text)
         return folded.split(separator: "/").contains { component in
             self.secretFragments.contains { fragment in
-                guard fragment.hasPrefix(".") else { return component.contains(fragment) }
-                if component.hasPrefix(fragment) { return true }
+                if self.folderFragments.contains(fragment) { return component.hasPrefix(fragment) || component.hasSuffix(fragment) }
+                let isWord = self.wordFragments.contains(fragment)
+                guard fragment.hasPrefix(".") || isWord else { return component.contains(fragment) }
+                if !isWord, component.hasPrefix(fragment) { return true }
                 var rest = component[...]
                 while let range = rest.range(of: fragment) {
                     if range.upperBound == component.endIndex || !component[range.upperBound].isLetter { return true }

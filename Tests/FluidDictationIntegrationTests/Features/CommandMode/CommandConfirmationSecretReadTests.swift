@@ -317,6 +317,24 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertRuns(["cat notes.keynote", "cat README.environment.md", "cat m.keyes.txt", "cat *.yaml", "cat Dockerfile"])
     }
 
+    /// .config names the ~/.config folder, so it asks only at the start or the end of a component,
+    /// and credentials asks only when no letter follows it. The config file of a web project and a
+    /// source file whose name only starts with Credentials run. A file named credentials with any
+    /// extension and a search for the word credentials still ask: they are rare, and a
+    /// credentials.json in a project often holds a key.
+    func testWebProjectConfigFilesAndNamesThatOnlyStartWithCredentialsRun() {
+        self.assertRuns([
+            "cat vite.config.ts", "cat next.config.js", "cat tailwind.config.js", "cat webpack.config.js", "cat eslint.config.js",
+            "cat src/postcss.config.mjs", "cat Sources/CredentialsStore.swift", "cat docs/credentialsHelp.md",
+        ])
+        self.assertAsks([
+            "cat ~/.config/gh/hosts.yml", "cat .config", "cat app.config", "grep -f.config/gh/hosts.yml x",
+            "grep --file=.config/gh/hosts.yml x", "cat ~/proj/credentials", "cat credentials.json", "cat new_user_credentials.csv",
+            "cat .git-credentials", "cat src/credentials.ts", "cat credentials.md", "grep -n credentials README.md", "cat aws-credentials",
+        ])
+        self.assertAsks(["cat hosts.yml"], in: "/Users/synthetic/.config/gh")
+    }
+
     /// mdfind searches the names, contents and attributes of the whole Spotlight index, which a text
     /// check cannot bound. A content query answers whether some file holds a given text, -attr prints
     /// values such as download URLs, and a name query that is part of a secret name lists where key
