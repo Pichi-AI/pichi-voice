@@ -655,7 +655,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 }
 
                 // Ask before any command that is not provably read-only
-                if SettingsStore.shared.commandModeConfirmBeforeExecute, Self.requiresConfirmation(tc.command) {
+                // Pichi: and before a command that would send the profile's first image, whatever the approval setting.
+                if (SettingsStore.shared.commandModeConfirmBeforeExecute && Self.requiresConfirmation(tc.command)) || self.awaitsImageConsent(for: tc.imagePath) {
                     self.pendingCommand = PendingCommand(
                         id: tc.id,
                         command: tc.command,
@@ -1054,7 +1055,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
         // Unknown models are tried; a rejection below records them as text-only.
         let doesAcceptImages = imageSupport.isSupported(model, baseURL: baseURL) != false
-        let screenPrompt = doesAcceptImages
+        // Pichi: once the profile declined to send images, the model is not asked to look.
+        let screenPrompt = doesAcceptImages && self.commandImageSharing == false ? Self.screenWithoutImageSharingPrompt : doesAcceptImages
             ? Self.screenWithImagesPrompt(screenPath: CommandScreenshots.screenPath(forChat: self.currentChatID ?? "unsaved"))
             : Self.screenWithoutImagesPrompt
 
@@ -1154,7 +1156,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         // Add conversation history
         var lastToolCallId: String? = nil
         // Only the newest image is resent so each turn stays small.
-        let latestImageMessageID = doesAcceptImages ? self.conversationHistory.last(where: { $0.image != nil })?.id : nil
+        // Pichi: and no image leaves the device without the profile's consent.
+        let latestImageMessageID = doesAcceptImages && self.commandImageSharing == true ? self.conversationHistory.last(where: { $0.image != nil })?.id : nil
 
         for msg in self.conversationHistory {
             switch msg.role {

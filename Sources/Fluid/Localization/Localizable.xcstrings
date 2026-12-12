@@ -75793,6 +75793,125 @@
           }
         }
       }
+    },
+    "Not attached: sending screenshots and images from Command Mode is turned off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: sending screenshots and images from Command Mode is turned off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: отправка снимков экрана и изображений из режима команд выключена."
+          }
+        }
+      }
+    },
+    "Allow Command Mode to send images?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Command Mode to send images?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить режиму команд отправлять изображения?"
+          }
+        }
+      }
+    },
+    "This command saves a screenshot or an image for the model to look at. Command Mode sends it to the selected model, which may be a cloud service. Your answer is kept; change it in the approval menu.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This command saves a screenshot or an image for the model to look at. Command Mode sends it to the selected model, which may be a cloud service. Your answer is kept; change it in the approval menu."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта команда сохраняет снимок экрана или изображение, чтобы модель могла его посмотреть. Режим команд отправит его выбранной модели, которая может быть облачным сервисом. Ответ сохранится; изменить его можно в меню подтверждения команд."
+          }
+        }
+      }
+    },
+    "Run without images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run without images"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить без изображений"
+          }
+        }
+      }
+    },
+    "Allow and run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow and run"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить и выполнить"
+          }
+        }
+      }
+    },
+    "Send screenshots and images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send screenshots and images"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправлять снимки экрана и изображения"
+          }
+        }
+      }
+    },
+    "Command Mode sends the attached image to the selected model, which may be a cloud service. Your answer is kept; change it in the approval menu.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Mode sends the attached image to the selected model, which may be a cloud service. Your answer is kept; change it in the approval menu."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим команд отправит прикреплённое изображение выбранной модели, которая может быть облачным сервисом. Ответ сохранится; изменить его можно в меню подтверждения команд."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

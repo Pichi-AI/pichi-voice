@@ -19,6 +19,8 @@ nonisolated enum CommandImageCaptures {
         case notRegularFile(path: String)
         case tooLarge(path: String)
         case unreadable(path: String)
+        /// The profile has not allowed Command Mode to send screenshots and images.
+        case sharingOff
 
         var errorDescription: String? {
             switch self {
@@ -34,6 +36,8 @@ nonisolated enum CommandImageCaptures {
                 AppLocalization.format("Not attached: %@ is too large to send.", path)
             case let .unreadable(path):
                 AppLocalization.format("Not attached: couldn't read an image at %@.", path)
+            case .sharingOff:
+                AppLocalization.text("Not attached: sending screenshots and images from Command Mode is turned off.")
             }
         }
     }

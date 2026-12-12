@@ -178,6 +178,7 @@ struct CommandModeView: View {
             self.chatArea
             if let pending = self.service.pendingCommand {
                 self.pendingCommandView(pending)
+                    .commandImageConsent(pending, service: self.service) // Pichi: the first image waits for consent
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, FluidPageLayout.inset)
                     .padding(.bottom, 12)
@@ -505,6 +506,7 @@ struct CommandModeView: View {
                 Text("Run without asking").tag(false)
             }
             .pickerStyle(.inline)
+            CommandImageSharingToggle(settings: self.settings) // Pichi
         } label: {
             Label(self.settings.commandModeConfirmBeforeExecute ? "Ask first" : "Run directly", systemImage: self.settings.commandModeConfirmBeforeExecute ? "checkmark.shield" : "exclamationmark.shield")
         }
@@ -728,6 +730,7 @@ struct CommandModeView: View {
     private func attachImage(at url: URL) {
         let sessionID = self.service.currentChatID
         Task {
+            guard await CommandImageSharingPrompt.allowsSending() else { return } // Pichi: images leave only with consent
             do {
                 let image = try await CommandImageAttachment.load(path: url.path)
                 guard self.service.currentChatID == sessionID else { return }
