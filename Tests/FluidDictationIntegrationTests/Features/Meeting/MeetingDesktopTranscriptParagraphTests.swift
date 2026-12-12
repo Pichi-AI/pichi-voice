@@ -399,4 +399,81 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             window.close()
         }
     }
+
+    /// Integration: the hosted result screen lays out one bounded page of a long turn, with an exact
+    /// document height, instead of the whole transcript in a lazily estimated stack. Pressing Back and
+    /// Next is covered by the navigation unit tests: SwiftUI exposes no native control for them here.
+    @MainActor
+    func testHostedResultLaysOutOneBoundedPageOfLongTranscript() async throws {
+        var source = self.session()
+        let prototype = source.transcriptSegments[0]
+        source.transcriptSegments = (0..<1800).map { index in
+            var word = prototype
+            word.id = UUID()
+            word.text = "слово\(index)"
+            word.start = .init(value: Int64(index), timescale: 10)
+            word.end = .init(value: Int64(index + 1), timescale: 10)
+            word.nativeUnitID = "fixture-\(index)"
+            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
+            return word
+        }
+        let projection = try await self.projection(source)
+        let document = try XCTUnwrap(projection.document(matching: .init(source), includeEchoes: false))
+        XCTAssertGreaterThan(document.pages.count, 2)
+
+        let host = NSHostingView(rootView: AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
+            MeetingResultCanvas(
+                session: source,
+                isQuiescent: true,
+                canUndo: false,
+                onCopyTranscript: { _, _ in },
+                onExportTranscript: { _, _, _ in },
+                onReassignSegments: { _, _ in },
+                onEditTranscriptSegment: { _, _, _ in nil },
+                onNameUnknownSegment: { _, _ in },
+                onUndo: { false },
+                onRenameSession: { _ in },
+                onAssignSpeakers: { _ in nil },
+                onClose: nil
+            )
+        })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+
+        func descendants() -> [NSView] {
+            var views = [host as NSView], found = [NSView]()
+            while let view = views.popLast() { found.append(view); views.append(contentsOf: view.subviews) }
+            return found
+        }
+        func renderedText() -> [String] { descendants().compactMap { ($0 as? NSTextField)?.stringValue } }
+        func documentHeight() -> CGFloat {
+            descendants().compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.max() ?? 0
+        }
+        let firstPage = document.pages[0].map(\.text)
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        repeat {
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+        } while renderedText() != firstPage && ProcessInfo.processInfo.systemUptime < deadline
+
+        XCTAssertEqual(renderedText(), firstPage, "Only the first page of the transcript is laid out")
+        XCTAssertLessThanOrEqual(renderedText().reduce(0) { $0 + $1.count },
+                                 MeetingResultTranscriptProjection.Document.maximumCharactersPerPage)
+        XCTAssertFalse(renderedText().joined().contains(document.pages[1][0].text))
+        let height = documentHeight()
+        XCTAssertGreaterThan(height, 0)
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(documentHeight(), height, "A laid-out page has an exact height, not a lazy estimate")
+        }
+    }
 }
