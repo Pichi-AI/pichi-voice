@@ -48,6 +48,13 @@ nonisolated enum PichiPublicationRetryPolicy {
         }
     }
 
+    /// An explicit retry waits for a server deadline no longer than automatic delivery may.
+    /// The outbox store admits explicit retries by this rule and both platforms offer Retry by it.
+    static func explicitRetryWindowIsOpen(notBefore: Date?, now: Date) -> Bool {
+        guard let notBefore, notBefore > now else { return true }
+        return notBefore.timeIntervalSince(now) <= self.maximumAutomaticDelay
+    }
+
     static func parseRetryAfter(_ header: String?, now: Date) -> PichiPublicationRetryAfter? {
         guard let header, !header.isEmpty, now.timeIntervalSince1970.isFinite else { return nil }
         guard header.utf8.count <= 128 else { return .beyondAutomaticWindow }

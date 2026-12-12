@@ -710,6 +710,7 @@ nonisolated enum MobileCloudCopy {
             return [AppLocalization.format("cloud.status.retryScheduled",
                 date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
         case .paused(let reason): return [pause(reason)]
+        case .serverRetryDelay: return [pause(.retryAfterBeyondBudget)]
         case .accepted(let receipt): return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
         case .acceptedNeedsReview(let receipt, let reason):
             return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue), pause(reason)]
@@ -1098,11 +1099,9 @@ struct MobileCloudRecordingStatus: View {
             case .retryScheduled(let date):
                 cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
                     .disabled(date > Date())
-            case .paused(let reason):
-                switch reason {
-                case .userRequested, .profileTransition, .uncertainDelivery, .retryBudgetExhausted, .transportUnavailable:
+            case .paused, .serverRetryDelay:
+                if PichiCloudPublicationActionPolicy.action(for: status) == .retry {
                     cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                default: EmptyView()
                 }
             case .accepted(let receipt), .acceptedNeedsReview(let receipt, _):
                 cloudButton("action.refresh", action: .reconcile(recordingID)) { try await service.reconcile(recordingID) }

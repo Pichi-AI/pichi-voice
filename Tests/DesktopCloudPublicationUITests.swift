@@ -37,6 +37,13 @@ import Foundation
         check(DesktopCloudPublicationPolicy.action(for: .waitingForSource) == nil, "An unprepared source is not advertised as uploadable")
         check(DesktopCloudPublicationPolicy.action(for: .queued) == .send, "Admitted prepared work can be sent")
         check(DesktopCloudPublicationPolicy.action(for: .paused(.permissionReview)) == nil, "Permission review is not silently retried")
+        check(DesktopCloudPublicationPolicy.action(for: .paused(.transportUnavailable)) == .retry, "A connection pause offers Retry as on mobile")
+        check(DesktopCloudPublicationPolicy.action(for: .paused(.retryAfterBeyondBudget)) == nil, "A server delay that needs review offers no rejected Retry")
+        check(DesktopCloudPublicationPolicy.action(for: .serverRetryDelay(notBefore: nil)) == .retry, "A server delay without a deadline can be retried")
+        check(DesktopCloudPublicationPolicy.action(for: .serverRetryDelay(notBefore: Date().addingTimeInterval(7_200))) == nil,
+              "A server deadline beyond the automatic window offers no rejected Retry")
+        check(DesktopCloudPublicationCopy.status(.serverRetryDelay(notBefore: nil)) == DesktopCloudPublicationCopy.pause(.retryAfterBeyondBudget),
+              "A server delay keeps its pause copy")
         let receipt = PichiPublicationReceipt(schemaVersion: 1, importID: "synthetic-import",
             recordingID: "synthetic-recording", uploadState: .accepted, analysisState: .failed)
         let review = PichiCloudPublicationStatus.acceptedNeedsReview(receipt, .receiptReview)

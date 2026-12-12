@@ -108,6 +108,7 @@ nonisolated enum DesktopCloudPublicationCopy {
         case .conflict: AppLocalization.text("cloud.status.conflict", defaultValue: "Cloud source conflict")
         case let .withheld(reason): self.withheld(reason)
         case let .paused(reason): self.pause(reason)
+        case .serverRetryDelay: self.pause(.retryAfterBeyondBudget)
         }
     }
 }

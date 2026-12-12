@@ -14,6 +14,10 @@ nonisolated enum PichiCloudPublicationStatus: Equatable, Sendable {
     case queued, sending
     case retryScheduled(Date)
     case paused(PichiPublicationPauseReason)
+    /// A `retryAfterBeyondBudget` pause with a usable server deadline (nil: none). An explicit
+    /// retry is admitted once the deadline is within the automatic window; one that needs
+    /// review stays `.paused(.retryAfterBeyondBudget)`.
+    case serverRetryDelay(notBefore: Date?)
     case accepted(PichiPublicationReceipt)
     case acceptedNeedsReview(PichiPublicationReceipt, PichiPublicationPauseReason)
     case conflict
@@ -1235,14 +1239,18 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         return items.filter { retained.contains($0.key) }
     }
 
-    private static func status(_ record: PichiPublicationOutboxRecord) -> PichiCloudPublicationStatus {
+    static func status(_ record: PichiPublicationOutboxRecord) -> PichiCloudPublicationStatus {
         guard record.automaticConsent else { return .localOnly }
         switch record.state {
         case .waitingForSource: return .waitingForSource
         case .queued: return .queued
         case .sending: return .sending
         case .retryScheduled: return .retryScheduled(record.nextAttemptAt ?? .distantFuture)
-        case .paused: return .paused(record.pauseReason ?? .receiptReview)
+        case .paused:
+            if record.pauseReason == .retryAfterBeyondBudget, record.retryAfterRequiresReview != true {
+                return .serverRetryDelay(notBefore: record.retryNotBefore)
+            }
+            return .paused(record.pauseReason ?? .receiptReview)
         case .accepted, .acceptedCleanupPending:
             guard let receipt = record.receipt else { return .paused(.receiptReview) }
             return record.receiptPauseReason.map { .acceptedNeedsReview(receipt, $0) } ?? .accepted(receipt)

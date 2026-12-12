@@ -506,7 +506,7 @@ actor PichiPublicationOutboxStore {
             guard record.transcriptBytes != nil || record.attemptCount == 0 else { throw PichiPublicationOutboxFailure.invalidTransition }
             if let due = record.retryNotBefore, due > now,
                (record.automaticAccountContext != true && record.attemptCount >= PichiPublicationRetryPolicy.maximumAutomaticAttempts)
-                || due.timeIntervalSince(now) > PichiPublicationRetryPolicy.maximumAutomaticDelay {
+                || !PichiPublicationRetryPolicy.explicitRetryWindowIsOpen(notBefore: due, now: now) {
                 throw PichiPublicationOutboxFailure.invalidTransition
             }
             if record.transcriptBytes == nil { record.state = .waitingForSource; record.nextAttemptAt = nil }

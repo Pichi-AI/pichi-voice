@@ -310,7 +310,7 @@ import Foundation
 
 /// Typed decisions only; copy never selects behavior.
 nonisolated enum DesktopCloudPublicationPolicy {
-    enum RecordingAction: Equatable { case send, retry, reconcile }
+    typealias RecordingAction = PichiCloudPublicationRecordingAction
 
     static func needsAssessment(_ receipt: PichiPublicationReceipt) -> Bool {
         receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria
@@ -330,18 +330,8 @@ nonisolated enum DesktopCloudPublicationPolicy {
             (snapshot.availability == .ready || snapshot.availability == .paused)
     }
 
+    /// The shared table of both platforms.
     static func action(for status: PichiCloudPublicationStatus) -> RecordingAction? {
-        switch status {
-        case .queued: .send
-        case .retryScheduled: .retry
-        case let .paused(reason):
-            switch reason {
-            case .userRequested, .profileTransition, .uncertainDelivery,
-                 .retryBudgetExhausted, .retryAfterBeyondBudget: .retry
-            default: nil
-            }
-        case .accepted, .acceptedNeedsReview: .reconcile
-        case .localOnly, .waitingForSource, .withheld, .sending, .conflict: nil
-        }
+        PichiCloudPublicationActionPolicy.action(for: status)
     }
 }
