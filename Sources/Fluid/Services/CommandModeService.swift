@@ -655,7 +655,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 }
 
                 // Ask before any command that is not provably read-only
-                if SettingsStore.shared.commandModeConfirmBeforeExecute, Self.requiresConfirmation(tc.command) {
+                // Pichi: and before a command that would send the profile's first image, whatever the approval setting.
+                if (SettingsStore.shared.commandModeConfirmBeforeExecute && Self.requiresConfirmation(tc.command)) || self.awaitsImageConsent(for: tc.imagePath) {
                     self.pendingCommand = PendingCommand(
                         id: tc.id,
                         command: tc.command,
@@ -870,7 +871,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 imageNote = "Not attached: the selected model can't view images."
             } else {
                 do {
-                    let loaded = try await CommandImageAttachment.load(path: imagePath)
+                    let loaded = try await self.loadCommandImage(path: imagePath)
                     image = loaded
                     imageNote = "Attached \(imagePath) (\(loaded.width)x\(loaded.height)) in the next message."
                 } catch {
@@ -878,6 +879,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 }
             }
         }
+        // Pichi: a capture lasts only until its command's result, also when it was refused or not needed.
+        if let imagePath { self.discardCommandImage(at: imagePath) }
 
         // A command already dispatched cannot be undone. Record its actual outcome
         // even if Escape suppresses every subsequent agent turn and visible output.
@@ -946,7 +949,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         question. Don't take a screenshot when the request is already clear without one (e.g. "create a folder called notes on my Desktop").
         The screenshot may include \(appName)'s own window; ignore it. If screencapture fails, the user needs to allow \(appName) under
         System Settings > Privacy & Security > Screen & System Audio Recording.
-        To look at any other image file (e.g. "what's in ~/Downloads/photo.png"), pass its path as imagePath.
+        Only images in \((screenPath as NSString).deletingLastPathComponent) can be attached. To look at any other image file (e.g. "what's in ~/Downloads/photo.png"), copy it into that folder first and pass the copy's path as imagePath.
         """
     }
 
@@ -1052,7 +1055,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
         // Unknown models are tried; a rejection below records them as text-only.
         let doesAcceptImages = imageSupport.isSupported(model, baseURL: baseURL) != false
-        let screenPrompt = doesAcceptImages
+        // Pichi: once the profile declined to send images, the model is not asked to look.
+        let screenPrompt = doesAcceptImages && self.commandImageSharing == false ? Self.screenWithoutImageSharingPrompt : doesAcceptImages
             ? Self.screenWithImagesPrompt(screenPath: CommandScreenshots.screenPath(forChat: self.currentChatID ?? "unsaved"))
             : Self.screenWithoutImagesPrompt
 
@@ -1152,7 +1156,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         // Add conversation history
         var lastToolCallId: String? = nil
         // Only the newest image is resent so each turn stays small.
-        let latestImageMessageID = doesAcceptImages ? self.conversationHistory.last(where: { $0.image != nil })?.id : nil
+        // Pichi: and no image leaves the device without the profile's consent.
+        let latestImageMessageID = doesAcceptImages && self.commandImageSharing == true ? self.conversationHistory.last(where: { $0.image != nil })?.id : nil
 
         for msg in self.conversationHistory {
             switch msg.role {

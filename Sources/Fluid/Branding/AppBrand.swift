@@ -95,6 +95,14 @@ nonisolated enum AppBrand {
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Caches", isDirectory: true)
         return base.appendingPathComponent(self.storageNamespace, isDirectory: true)
     }
+    /// Every app of a user shares one temporary directory, so this installation's temporary files, such as Command
+    /// Mode's captures, go under its own namespace and never mix with FluidVoice's or another build's.
+    static var temporaryDirectory: URL {
+        self.temporaryDirectory(in: FileManager.default.temporaryDirectory, storageNamespace: self.storageNamespace)
+    }
+    static func temporaryDirectory(in base: URL, storageNamespace: String) -> URL {
+        base.appendingPathComponent(storageNamespace, isDirectory: true)
+    }
     static var keychainService: String { self.bundleIdentifier + ".provider-api-keys" }
     static let keychainAccount = "providerApiKeys"
 

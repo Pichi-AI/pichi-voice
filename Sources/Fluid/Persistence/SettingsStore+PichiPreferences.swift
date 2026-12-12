@@ -17,6 +17,17 @@ extension SettingsStore {
         }
     }
 
+    /// Whether Command Mode may send screenshots and images to its model: nil until the profile is asked, then
+    /// its answer. Kept in the profile like the screen consents of Dictation and Edit Mode, and left out of backups.
+    var commandModeImageSharing: Bool? {
+        get { self.defaults.object(forKey: Keys.commandModeImageSharing) as? Bool }
+        set {
+            guard newValue != self.commandModeImageSharing else { return }
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.commandModeImageSharing)
+        }
+    }
+
     var interfaceLanguage: PichiInterfaceLanguage {
         get { .stored(in: self.defaults) }
         set {

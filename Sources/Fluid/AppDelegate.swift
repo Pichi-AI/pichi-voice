@@ -84,6 +84,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         TypingService.startKeyboardLayoutTracking()
         DictationAccessibilityPreparation.shared.start()
         _ = TranscriptionHistoryStore.shared
+        CommandImageCaptures.removeLeftoversAfterLaunch() // Pichi: screenshots a quit or crash left behind
         #if arch(arm64)
         Task {
             await CompactSpeechModelReleaseCatalog.shared.refreshIfNeeded()

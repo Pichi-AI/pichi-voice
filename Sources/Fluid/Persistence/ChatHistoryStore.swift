@@ -129,7 +129,7 @@ struct ChatSession: Codable, Identifiable, Equatable {
 
 /// Screenshots Command Mode takes for a chat; removed with the chat.
 enum CommandScreenshots {
-    static let root = FileManager.default.temporaryDirectory.appendingPathComponent("CommandModeScreenshots", isDirectory: true)
+    static let root = AppBrand.temporaryDirectory.appendingPathComponent("CommandModeScreenshots", isDirectory: true) // Pichi: per installation
 
     /// Creates the chat's folder so a screenshot command can write into it.
     static func screenPath(forChat id: String) -> String {

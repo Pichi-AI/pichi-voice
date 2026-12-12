@@ -207,6 +207,8 @@ enum CommandScreenshots {
     var attachment: CommandImageAttachment? { nil }
     var selectedModelDoesAcceptImages: Bool? { nil }
     func noteImagesUnsupported(model _: String) { preconditionFailure("Credential admission never sends an image") }
+    var commandImageSharing: Bool? { nil }
+    static var screenWithoutImageSharingPrompt: String { preconditionFailure("An unasked profile keeps the parent's screen prompt") }
 }
 ''')
 apple = Path('Sources/Fluid/Services/AppleIntelligenceCommandProvider.swift').read_text()
