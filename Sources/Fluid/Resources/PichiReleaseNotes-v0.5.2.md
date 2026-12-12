@@ -10,9 +10,10 @@ Safer meeting recording and a few smaller fixes.
 
 - **Meeting recovery.** If live transcription breaks while a meeting is running, Pichi Voice now transcribes the saved audio once after you stop. If that also fails, the text captured so far stays available.
 - **Google Meet mute.** Pichi Voice follows the microphone button in Google Meet more reliably, including when the page redraws the button.
-- **Browser meetings on by default.** On a new installation, meetings in browser tabs are detected from the first launch. The app reads only the address of the active tab, and does not store or send it. Existing installations keep their current choice. You can change it in **Include browser meetings**.
+- **Browser meetings on by default.** On a new installation, meetings in browser tabs are detected from the first launch. Pichi Voice checks the address of the active tab, and on meeting pages it also reads button and heading names to see whether you are in a call. None of this is sent anywhere. Existing installations keep their current choice. You can change it in **Include browser meetings**.
+- **Recording kept when the text is incomplete.** If part of a transcript is missing, the meeting audio is now kept even if you chose to delete it after transcription, so it can be processed again.
 - **Feedback by email.** In the feedback form, **Open email draft** opens a message to hello@pichi.ai in your mail app. You review and send it yourself.
-- **Less disk space used.** Pichi Voice removes leftover temporary speech model files from earlier launches, about 0.8 GB for each launch.
+- **Less disk space used.** From this version on, temporary files of the GigaAM speech model no longer pile up (before, about 0.8 GB for each launch). Files left by earlier versions are not removed automatically.
 - **Memory fixes.** Four cases where the app kept objects in memory after they were no longer needed are fixed.
 
 ### Install
@@ -33,9 +34,10 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 - **Восстановление встречи.** Если живая расшифровка прервалась во время встречи, после остановки Pichi Voice один раз расшифрует сохранённое аудио. Если и это не получится, уже готовый текст останется доступным.
 - **Микрофон в Google Meet.** Pichi Voice надёжнее следит за кнопкой микрофона в Google Meet, в том числе когда страница перерисовывает эту кнопку.
-- **Встречи в браузере включены по умолчанию.** На новой установке встречи во вкладках браузера определяются с первого запуска. Приложение читает только адрес активной вкладки и не сохраняет и не отправляет его. На уже установленных копиях ваш выбор не меняется. Его можно изменить в настройке **Учитывать встречи в браузере**.
+- **Встречи в браузере включены по умолчанию.** На новой установке встречи во вкладках браузера определяются с первого запуска. Приложение проверяет адрес активной вкладки, а на страницах встреч также читает названия кнопок и заголовков, чтобы понять, идёт ли звонок. Эти данные никуда не отправляются. На уже установленных копиях ваш выбор не меняется. Его можно изменить в настройке **Учитывать встречи в браузере**.
+- **Запись сохраняется, если текст неполный.** Если в расшифровке чего-то не хватает, аудио встречи теперь сохраняется, даже если выбрано удаление после расшифровки. Тогда его можно обработать ещё раз.
 - **Отзыв по почте.** В форме обратной связи кнопка **Открыть черновик письма** открывает письмо на hello@pichi.ai в вашей почтовой программе. Вы проверяете и отправляете его сами.
-- **Меньше занятого места на диске.** Pichi Voice удаляет временные файлы речевой модели, оставшиеся от прежних запусков. Каждый запуск оставлял около 0,8 ГБ.
+- **Меньше занятого места на диске.** Начиная с этой версии временные файлы речевой модели GigaAM не накапливаются (раньше около 0,8 ГБ за каждый запуск). Файлы, оставшиеся от прежних версий, сами не удаляются.
 - **Исправления памяти.** Исправлены четыре случая, когда приложение держало в памяти объекты, которые уже не нужны.
 
 ### Установка
