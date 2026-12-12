@@ -1,0 +1,144 @@
+@testable import FluidVoice_Debug
+import AppKit
+import SwiftUI
+import XCTest
+
+/// Pichi: the calendar chip, the invitee line and the home page calendar prompt as the merged
+/// meeting interface draws them. Event titles and names are calendar data and stay verbatim.
+@MainActor
+final class PichiMeetingCalendarUITests: XCTestCase {
+    private var settingsSnapshot: (enabled: Bool, dismissed: Bool)?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.settingsSnapshot = (SettingsStore.shared.meetingCalendarEnabled, SettingsStore.shared.meetingCalendarPromptDismissed)
+    }
+
+    override func tearDown() async throws {
+        if let snapshot = self.settingsSnapshot {
+            SettingsStore.shared.meetingCalendarEnabled = snapshot.enabled
+            SettingsStore.shared.meetingCalendarPromptDismissed = snapshot.dismissed
+        }
+        try await super.tearDown()
+    }
+
+    func testInviteeNamesAreListedInTheInterfaceLanguage() {
+        let names = ["Ada", "Grace", "Linus"]
+        let english = MeetingInviteeLine.spokenList(names, locale: Locale(identifier: "en_US"))
+        let russian = MeetingInviteeLine.spokenList(names, locale: Locale(identifier: "ru_RU"))
+        for list in [english, russian] {
+            let positions = names.compactMap { list.range(of: $0)?.lowerBound }
+            XCTAssertEqual(positions.count, names.count, "Every name is spoken verbatim: \(list)")
+            XCTAssertEqual(positions, positions.sorted(), "The invite's order is kept: \(list)")
+        }
+        XCTAssertNotEqual(english, russian, "The joining words follow the given language")
+        XCTAssertEqual(MeetingInviteeLine.spokenList(names), MeetingInviteeLine.spokenList(names, locale: AppLocalization.locale),
+                       "By default the list follows the interface language, not the system's")
+        XCTAssertEqual(MeetingInviteeLine.spokenList(["Ada"], locale: Locale(identifier: "ru_RU")), "Ada")
+    }
+
+    func testChipAppearsOnlyForALinkedMeetingOrChoicesAndRoutesTheChoice() async throws {
+        let start = Date().addingTimeInterval(-300)
+        let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: start)
+        let review = PichiMeetingUIFixtures.event("Design review", start: start)
+        var linkedSession = PichiMeetingUIFixtures.session("Linked", state: .recording, startedAt: start)
+        linkedSession.linkCalendarEvent(weekly, source: .user)
+        let link = try XCTUnwrap(linkedSession.calendarLink)
+
+        for dark in [false, true] {
+            var chosen: [String] = []
+            var declined = 0
+            let cases: [(link: MeetingCalendarLink?, choices: [MeetingCalendarEvent], shown: Bool)] = [
+                (nil, [], false), (nil, [weekly, review], true), (link, [], true),
+            ]
+            for item in cases {
+                let chip = MeetingCalendarChip(link: item.link, choices: item.choices,
+                                               onChoose: { chosen.append($0.title) }, onDecline: { declined += 1 })
+                let host = PichiMeetingUIHost(VStack { chip; Spacer() }, size: NSSize(width: 420, height: 120), dark: dark)
+                defer { host.close() }
+                await host.settle(timeout: 0.3)
+                let sizing = NSHostingView(rootView: chip.appTheme(dark ? .dark : .light))
+                XCTAssertEqual(sizing.fittingSize.height > 0, item.shown, "dark \(dark): chip shown for \(item.choices.count) choices")
+
+                // Before macOS 27 an AppKit pull-down backs the chip; its items are the menu the user picks from.
+                guard item.shown, let popUp = host.popUpButtons().first else { continue }
+                if item.link == nil {
+                    let titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
+                        items.firstIndex { $0.title == review.title }
+                    }
+                    XCTAssertEqual(titles, [weekly.title, review.title], "dark \(dark): one item per calendar choice, in order")
+                    XCTAssertEqual(chosen, [review.title], "Choosing an event passes that event on")
+                } else {
+                    XCTAssertTrue(host.texts().contains(weekly.title), "A linked chip names the linked meeting")
+                    let titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
+                        items.firstIndex { !$0.isSeparatorItem && !$0.isHidden }
+                    }
+                    XCTAssertEqual(titles?.count, 1, "dark \(dark): a linked chip offers only to unlink: \(titles ?? [])")
+                    XCTAssertFalse(titles?.contains(weekly.title) ?? true, "The unlink item is not the meeting itself")
+                    XCTAssertEqual(declined, 1, "Not this meeting declines the link")
+                }
+            }
+        }
+    }
+
+    func testInviteeLineShowsOtherAttendeesAndStaysHiddenForAnInviteOfOnlyYou() async throws {
+        let event = PichiMeetingUIFixtures.event("Planning", start: Date(), attendees: [
+            PichiMeetingUIFixtures.attendee("Grace"), PichiMeetingUIFixtures.attendee("Ada", organizer: true),
+            PichiMeetingUIFixtures.attendee("Me", me: true),
+        ])
+        XCTAssertEqual(event.otherAttendees.map(\.displayName), ["Grace", "Ada"], "You are left out")
+        for dark in [false, true] {
+            let host = PichiMeetingUIHost(MeetingInviteeLine(event: event), size: NSSize(width: 480, height: 40), dark: dark)
+            defer { host.close() }
+            await host.settle(timeout: 0.3)
+            let sizing = NSHostingView(rootView: MeetingInviteeLine(event: event).appTheme(dark ? .dark : .light))
+            XCTAssertGreaterThan(sizing.fittingSize.width, 0, "dark \(dark): the other attendees are listed")
+        }
+        let nobody = PichiMeetingUIFixtures.event("Solo", start: Date(), attendees: [PichiMeetingUIFixtures.attendee("Me", me: true)])
+        XCTAssertEqual(NSHostingView(rootView: MeetingInviteeLine(event: nobody).appTheme(.light)).fittingSize.height, 0,
+                       "An invite with only you shows no line")
+    }
+
+    func testBlockedCalendarPromptStaysAndAnOffCalendarConnectsThroughTheProvider() async throws {
+        // Denied by macOS after the user turned matching on: the prompt can't be dismissed.
+        let denied = PichiMeetingUIFakeCalendar(access: .denied)
+        let blocked = MeetingCalendarConnection(provider: denied)
+        SettingsStore.shared.meetingCalendarEnabled = true
+        SettingsStore.shared.meetingCalendarPromptDismissed = true
+        await blocked.refresh()
+        XCTAssertTrue(blocked.isBlockedByPermission)
+        XCTAssertTrue(MeetingCalendarConnectBanner.isShown(connection: blocked), "A blocked calendar keeps its prompt")
+        for dark in [false, true] {
+            let host = PichiMeetingUIHost(VStack { MeetingCalendarConnectBanner(connection: blocked); Spacer() },
+                                          size: NSSize(width: 520, height: 200), dark: dark)
+            defer { host.close() }
+            await host.settle(timeout: 0.3)
+            XCTAssertGreaterThan(NSHostingView(rootView: MeetingCalendarConnectBanner(connection: blocked).appTheme(.light))
+                .fittingSize.height, 0)
+        }
+        XCTAssertEqual(denied.accessRequests, 0, "Showing the prompt never asks macOS for access")
+
+        // Not decided yet: the prompt offers to connect, unless the user dismissed it.
+        let undecided = PichiMeetingUIFakeCalendar(access: .notDetermined)
+        let connection = MeetingCalendarConnection(provider: undecided)
+        SettingsStore.shared.meetingCalendarEnabled = false
+        await connection.refresh()
+        XCTAssertFalse(MeetingCalendarConnectBanner.isShown(connection: connection), "A dismissed prompt stays hidden")
+        SettingsStore.shared.meetingCalendarPromptDismissed = false
+        XCTAssertTrue(MeetingCalendarConnectBanner.isShown(connection: connection))
+
+        let size = NSSize(width: 560, height: 260)
+        let host = PichiMeetingUIHost(VStack { MeetingCalendarConnectBanner(connection: connection); Spacer() }, size: size)
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        // The connect button sits under the text on the left; the dismiss button is top right.
+        var clicked = false
+        for point in host.candidatePoints(in: host.view.bounds).sorted(by: { $0.x < $1.x }) where !clicked {
+            host.click(point)
+            clicked = await host.settle(timeout: 0.3) { undecided.accessRequests > 0 }
+        }
+        XCTAssertTrue(clicked, "Connect asks the calendar provider for access\n\(host.dump())")
+        _ = await host.settle(timeout: 2) { !connection.isConnecting }
+        XCTAssertFalse(SettingsStore.shared.meetingCalendarEnabled, "Matching stays off when access is not granted")
+    }
+}
