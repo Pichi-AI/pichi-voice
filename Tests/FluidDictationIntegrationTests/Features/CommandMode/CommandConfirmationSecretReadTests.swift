@@ -111,6 +111,22 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertRuns(["grep -n TODO src/a.swift", "grep -c x a.txt b.txt", "grep -h -e TODO a.txt", "ls -la", "ls -d src"])
     }
 
+    /// zsh expands a glob before grep or ls parse their options, so a glob may become an option when
+    /// the working directory holds a file whose name starts with a dash: *r matches a file named -r,
+    /// *.md one named -rf.md (recursive search with patterns read from .md) and *.swift one named
+    /// -RDx.swift (ls -R with a date format), all checked with zsh 5.9. A literal first character
+    /// other than a dash keeps every expansion an operand.
+    func testGlobsThatMayExpandToAnOptionOfGrepOrLsAsk() {
+        self.assertAsks([
+            "grep -h KEY *r .", "grep x [-]r .", "grep x ?r ~", "grep -h KEY ?r $HOME", "ls ?R", "ls ?R ~/Library",
+            "grep -h TODO *.md ~", "grep -n TODO *.md", "ls *.swift ~/Library", "ls *.swift", "grep x -* .", "ls -?", "ls --*",
+        ])
+        self.assertRuns([
+            "grep -n TODO src/*.swift", "grep -n TODO ./*.md", "ls ./*.swift", "ls ~/[a-z]*.txt", "ls src/*.swift", "cat *.md",
+            "wc -l *.swift", "head -n 3 *.txt",
+        ])
+    }
+
     /// The model chooses the working directory, and relative paths, $PWD and ~+ resolve against it.
     func testWorkingDirectoryInsideASecretLocationAsks() {
         self.assertAsks(["cat id_ed25519", "ls", "cat ~+/config", "pwd"], in: "/Users/synthetic/.ssh")
@@ -133,7 +149,7 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
     func testOrdinaryReadsStillRunWithoutAsking() {
         self.assertRuns([
             "cat README.md", "cat ~/Documents/notes.txt", "ls -la ~/Downloads", "head -n 5 ~/proj/Package.swift", "cat *.md",
-            "ls *.swift", "wc -l src/*.swift", "ls ~/[a-z]*.txt", "cat a.txt | grep x | head -1", "ls && pwd", "mdfind -name report",
+            "ls ./*.swift", "wc -l src/*.swift", "ls ~/[a-z]*.txt", "cat a.txt | grep x | head -1", "ls && pwd", "mdfind -name report",
             "date +%Y-%m-%d", "which git", "stat -f %z a.txt", "echo hello", "cat 'my notes.txt'", "cat \"$HOME/Documents/a b.txt\"",
             "cat ~", "ls ~/", "cat ~+/a.txt",
         ])
@@ -151,6 +167,8 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
             ("cat ~/L*/K*/*", "cat ~/L*/D*/*.txt"),
             ("cat ~root/x", "cat ~/x"),
             ("cat prod.env", "cat prod.txt"),
+            ("grep -n TODO *.md", "grep -n TODO ./*.md"),
+            ("ls *.swift ~/Library", "ls ./*.swift ~/Library"),
         ]
         for pair in pairs {
             XCTAssertTrue(self.asks(pair.asks), "Must ask: \(pair.asks.debugDescription), twin of \(pair.runs.debugDescription)")

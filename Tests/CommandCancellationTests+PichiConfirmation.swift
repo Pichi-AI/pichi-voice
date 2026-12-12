@@ -45,12 +45,14 @@ extension CommandCancellationTests {
         // that may match a secret file, a secret location and a variable outside the short harmless list ask.
         "grep -rn TODO .", "grep -rn 'a b' .", "ls $HOME/[a-z]*", "cat ~/.aws/credentials", "echo $USER_NAME",
         "echo $AWS_SECRET_ACCESS_KEY",
+        // A glob that zsh may expand to an option of grep or ls: a file named -RDx.swift makes ls *.swift recursive.
+        "ls *.swift", "grep -n TODO *.md",
     ]
 
     static let readOnlyCommands = [
         "ls", "ls -la ~/Downloads", "cat README.md", "head -n 5 a.txt", "tail -n 20 a.log", "grep -n TODO a.txt",
         "pwd", "which git", "stat -f %z a.txt", "wc -l a.txt", "mdfind -name report", "date", "date +%Y-%m-%d",
-        "echo hello", "echo $HOME", "ls *.swift", "grep -n 'a b' a.txt", "ls | wc -l", "cat a.txt | grep x | head -1",
+        "echo hello", "echo $HOME", "ls ./*.swift", "grep -n 'a b' a.txt", "ls | wc -l", "cat a.txt | grep x | head -1",
         "ls && pwd", "ls; pwd", "  ls -l  ",
         // Plain parameters are not expanded again, and a '$' before a quote, a space or the end is literal.
         "ls $PWD", "ls $HOME/Documents", "echo $LOGNAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",

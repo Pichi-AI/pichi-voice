@@ -11,7 +11,8 @@ import Foundation
 ///   case or Unicode form that the file system treats as the same name;
 /// - a glob may match a hidden name, the Keychains folder or a file with a secret extension;
 /// - a tilde or parameter form whose value it cannot know, or an expansion it does not model;
-/// - a recursive search or listing, which can enter a secret folder the command does not name.
+/// - a recursive search or listing, which can enter a secret folder the command does not name, and a
+///   glob that zsh may expand to an option of grep or ls, recursion included.
 /// The lists name common secret locations, key formats and credential files; they can never be
 /// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
 /// listed or a key saved with another extension, runs without a prompt. Symbolic and hard links that
@@ -313,7 +314,10 @@ nonisolated enum CommandModeSecretReads {
     /// grep -r and ls -R enter folders the command does not name, including hidden ones. For grep any
     /// short option cluster with r, R or d and any long option starting with --r or --d may recurse
     /// (long options may be abbreviated); for ls a cluster with R or a long option starting with --r.
+    /// zsh expands globs before grep or ls parse options, so a glob that may expand to an option asks.
     static func mayRecurse(_ name: String, arguments: ArraySlice<Word>) -> Bool {
+        guard name == "grep" || name == "ls" else { return false }
+        if arguments.contains(where: self.mayExpandToOption) { return true }
         let options = arguments.map(\.text).filter { $0.hasPrefix("-") }
         switch name {
         case "grep":
@@ -325,5 +329,15 @@ nonisolated enum CommandModeSecretReads {
         default:
             return false
         }
+    }
+
+    /// True when zsh may expand the word to a name that starts with a dash: its first character is a
+    /// glob character, or it starts with a dash and holds one. A file named -r in the working directory
+    /// turns *r into grep -r, one named -rf.md turns *.md into grep -r -f .md, and one named -RDx.swift
+    /// turns *.swift into ls -R -D x.swift (checked with zsh 5.9), so a literal dot does not make the
+    /// word safe. A literal first character other than a dash, as in ./*.md or src/*.swift, does.
+    static func mayExpandToOption(_ word: Word) -> Bool {
+        guard let first = word.isPattern.first else { return false }
+        return first || (word.scalars.first == "-" && word.isPattern.contains(true))
     }
 }
