@@ -267,14 +267,16 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             preferences: fixture.preferences, environment: [:],
             isCompleteBackup: { _, _ in
                 started.signal()
-                release.wait()
+                _ = release.wait(timeout: .now() + 60) // Bounded: a failed test never parks the worker.
                 return false // A hash interrupted by cancellation reports an incomplete copy.
             }
         )
         let preparation = Task { try await store.ensureInstalled() }
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { started.wait(); continuation.resume() }
+        defer { release.signal() }
+        let didStart = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: started.wait(timeout: .now() + 60) == .success) }
         }
+        XCTAssertTrue(didStart, "The preparation never reached the backup check")
         preparation.cancel()
         release.signal()
         _ = try? await preparation.value
