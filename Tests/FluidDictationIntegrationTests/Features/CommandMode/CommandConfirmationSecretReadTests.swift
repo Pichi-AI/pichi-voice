@@ -237,15 +237,18 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
 
     /// The terminal hands the command and the working directory to zsh and chdir as C strings, which
     /// end at a NUL, so zsh can run less than the check reads: cat server.p*<NUL>df would print the
-    /// .pem file. A C0 control character other than tab and newline therefore asks.
+    /// .pem file. A control character other than tab and newline therefore asks: the C0 controls,
+    /// DEL and the C1 controls, which the check does not model either.
     func testControlCharactersInTheCommandOrWorkingDirectoryAsk() {
         self.assertAsks([
             "cat Documents/server.p*\u{0}df", "cat a*\u{0}.txt", "cat notes.txt\u{0}", "cat a.txt\u{1}", "cat a.txt\u{1B}[0m",
-            "cat a.txt\rcat b.txt", "cat a.txt\u{1F}",
+            "cat a.txt\rcat b.txt", "cat a.txt\u{1F}", "cat a\u{7F}b", "cat a\u{80}b", "cat a\u{85}b", "cat a\u{9B}0m", "cat a\u{9F}b",
         ])
         self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/proj\u{0}/.ssh")
         self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/proj\u{7}")
-        self.assertRuns(["cat a.txt\tb.txt", "cat a.txt\nls -la", "cat Documents/*.txt"])
+        self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/pr\u{7F}oj")
+        self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/pr\u{85}oj")
+        self.assertRuns(["cat a.txt\tb.txt", "cat a.txt\nls -la", "cat Documents/*.txt", "cat caf\u{E9}.txt", "cat a\u{A0}b.txt"])
         self.assertRuns(["cat notes.txt"], in: "/Users/synthetic/proj")
     }
 

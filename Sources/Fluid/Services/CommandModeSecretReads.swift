@@ -14,7 +14,7 @@ import Foundation
 /// - a recursive search or listing, which can enter a secret folder the command does not name, and a
 ///   glob that zsh may expand to an option of grep or ls, recursion included;
 /// - any mdfind query other than a name search for one plain word (isPlainNameSearch);
-/// - a control character other than tab and newline in the command or the working directory.
+/// - a control character other than tab and newline (C0, DEL or C1) in the command or the working directory.
 /// The lists name common secret locations, key formats and credential files; they can never be
 /// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
 /// listed or a key saved with another extension, or reached by a pattern whose literal parts are
@@ -93,8 +93,9 @@ nonisolated enum CommandModeSecretReads {
         homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> Bool {
         // TerminalService passes the command and the working directory as C strings, which end at a
-        // NUL, so zsh could run less than this check reads. Other C0 controls ask as well.
-        let isControl: (Unicode.Scalar) -> Bool = { $0.value < 0x20 && $0 != "\t" && $0 != "\n" }
+        // NUL, so zsh could run less than this check reads. The other C0 controls, DEL and the C1
+        // controls ask as well: the check does not model them.
+        let isControl: (Unicode.Scalar) -> Bool = { ($0.value < 0x20 || (0x7F...0x9F).contains($0.value)) && $0 != "\t" && $0 != "\n" }
         if command.unicodeScalars.contains(where: isControl) || (workingDirectory ?? "").unicodeScalars.contains(where: isControl) {
             return true
         }
