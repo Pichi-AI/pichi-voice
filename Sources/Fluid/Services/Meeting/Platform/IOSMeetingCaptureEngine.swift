@@ -23,6 +23,8 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         let writer: MeetingAudioChunkWriter?
         let memoryConsumer: (any MeetingMemoryAudioConsuming)?
         var track: MeetingAudioTrack
+        /// The Stop receipt of a live deferral, independent of when the coordinator sees the event.
+        let continuity: MeetingCaptureContinuityState
     }
 
     private let memoryConsumerFactory: MemoryConsumerFactory?
@@ -109,6 +111,11 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         }
         self.starting = true
         defer { self.starting = false }
+        let continuity = MeetingCaptureContinuityState()
+        let downstream = eventHandler
+        let eventHandler: @Sendable (MeetingCaptureEvent) -> Void = { event in
+            continuity.observe(event); downstream(event)
+        }
         let track = MeetingAudioTrack(id: UUID(), kind: .microphone,
                                       sourceIdentifier: configuration.microphone.captureDeviceID,
                                       sourceDisplayName: configuration.microphone.displayName,
@@ -179,7 +186,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             throw error
         }
         self.active = Capture(sessionID: session.id, runtime: runtime, writer: writer,
-                              memoryConsumer: memoryConsumer, track: track)
+                              memoryConsumer: memoryConsumer, track: track, continuity: continuity)
         return MeetingCaptureStartResult(tracks: [track], firstPresentationTime: nil)
     }
 
@@ -199,8 +206,13 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
                 track.health = active.runtime.healthSnapshot()
                 track.health.status = .stopped
             }
-            do { try await active.memoryConsumer?.finish() } catch { failure = failure ?? error }
-            let result = MeetingCaptureStopResult(tracks: [track], stoppedAt: stoppedAt)
+            var consumerFailure: Error?
+            do { try await active.memoryConsumer?.finish() } catch { consumerFailure = error }
+            // After a live deferral the files hold the whole recording, as on macOS. The live
+            // consumer's own failure is that deferral, already reported, not a Stop failure.
+            let deferred = active.writer != nil && active.continuity.transcriptionDeferred
+            if let consumerFailure, !deferred { failure = failure ?? consumerFailure }
+            let result = MeetingCaptureStopResult(tracks: [track], stoppedAt: stoppedAt, transcriptionDeferred: deferred)
             if let failure { throw MeetingCaptureError.captureStopFailed(failure.localizedDescription, partialResult: result) }
             return result
         }
@@ -337,9 +349,9 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     private let trackID: MeetingAudioTrackID
     private let microphone: MeetingMicrophoneIdentity
     private let writer: MeetingAudioChunkWriter?
-    private let memoryConsumer: (any MeetingMemoryAudioConsuming)?
     private let eventHandler: @Sendable (MeetingCaptureEvent) -> Void
     private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
+    private let liveIntake: IOSMeetingLiveIntake
     // Pauses only when explicitly supplied by a deterministic producer/drain test.
     private let afterAdmission: (@Sendable () -> Void)?
     private var observers: [NSObjectProtocol] = []
@@ -368,10 +380,11 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         self.trackID = trackID
         self.microphone = microphone
         self.writer = writer
-        self.memoryConsumer = memoryConsumer
         self.eventHandler = eventHandler
         self.liveAudioHandler = liveAudioHandler
         self.afterAdmission = afterAdmission
+        self.liveIntake = IOSMeetingLiveIntake(consumer: memoryConsumer, recordsToFile: writer != nil,
+                                               trackID: trackID, eventHandler: eventHandler)
         self.converter = try MeetingCapturePCMConverter()
     }
 
@@ -596,18 +609,10 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
             self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
             return
         }
-        var liveRecognitionTookSample = true
-        if let memoryConsumer {
-            switch memoryConsumer.admit(sample) {
-            case .accepted: break
-            case .shed: liveRecognitionTookSample = false
-            case .rejected:
-                let error = memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
-                    ?? .transcriptionStopped
-                self.fail(error,
-                          kind: .writerBackpressure)
-                return
-            }
+        let liveRecognitionTookSample: Bool
+        do { liveRecognitionTookSample = try self.liveIntake.admit(sample) } catch {
+            self.fail(error, kind: .writerBackpressure)
+            return
         }
         // Tee only after the selected sink accepted this PCM. The coordinator uses this for
         // scalar capture progress in strict mode, without starting a second recognizer.
@@ -682,6 +687,53 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         DebugLogger.shared.error("capture_stopped sessionTrack=\(self.trackID) interruption=\(kind.rawValue) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
         self.eventHandler(.interrupted(kind: kind, trackID: self.trackID, detail: error.localizedDescription))
         self.eventHandler(.interrupted(kind: .captureStoppedUnexpectedly, trackID: self.trackID, detail: error.localizedDescription))
+    }
+}
+
+/// Live recognition's admission of one PCM packet, shared by the microphone and the DEBUG file
+/// runtimes. Live recognition reads the recording; it does not own it. When it rejects PCM for
+/// good (a shed episode past its limit, or a format error) while the same PCM goes to a file,
+/// only the live text ends, as on macOS: the deferral is reported once, later packets skip live
+/// recognition and source activity, and Stop takes one pass over the saved audio. Without a
+/// file no other copy of that audio exists, so the rejection stays terminal for the recording.
+final nonisolated class IOSMeetingLiveIntake: @unchecked Sendable {
+    private let consumer: (any MeetingMemoryAudioConsuming)?
+    private let recordsToFile: Bool
+    private let trackID: MeetingAudioTrackID
+    private let eventHandler: @Sendable (MeetingCaptureEvent) -> Void
+    private let lock = NSLock()
+    private var deferred = false
+
+    init(consumer: (any MeetingMemoryAudioConsuming)?, recordsToFile: Bool, trackID: MeetingAudioTrackID,
+         eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void) {
+        self.consumer = consumer
+        self.recordsToFile = recordsToFile
+        self.trackID = trackID
+        self.eventHandler = eventHandler
+    }
+
+    /// Whether live recognition took the packet, so the live tee may see it. Throws only for a
+    /// rejection that must end the recording.
+    func admit(_ sample: CMSampleBuffer) throws -> Bool {
+        guard let consumer else { return true }
+        guard !self.lock.withLock({ self.deferred }) else { return false }
+        switch consumer.admit(sample) {
+        case .accepted: return true
+        case .shed: return false
+        case .rejected:
+            let error = consumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected) ?? .transcriptionStopped
+            guard self.recordsToFile else { throw error }
+            let first = self.lock.withLock { () -> Bool in
+                defer { self.deferred = true }
+                return !self.deferred
+            }
+            if first {
+                DebugLogger.shared.warning("live_transcription_deferred sessionTrack=\(self.trackID) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
+                self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: self.trackID,
+                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+            }
+            return false
+        }
     }
 }
 

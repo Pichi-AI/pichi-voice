@@ -74,6 +74,8 @@ actor MeetingIOSCaptureStopProbe {
         let writer: MeetingCaptureStopWriterProbe?
         let memoryConsumer: MeetingCaptureStopConsumerProbe?
         var track: MeetingAudioTrack
+        // No live deferral reaches this probe, so its finalizer failures stay Stop failures.
+        let continuity = MeetingCaptureContinuityState()
     }
     private var active: Capture?
     private var stopTask: Task<MeetingCaptureStopResult, Error>?

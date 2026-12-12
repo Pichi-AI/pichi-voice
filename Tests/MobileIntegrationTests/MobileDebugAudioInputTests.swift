@@ -68,9 +68,63 @@ private final nonisolated class DebugAudioFrameCounter: @unchecked Sendable {
     func add(_ frames: Int) { self.lock.withLock { self.count += frames } }
 }
 
+private nonisolated enum DebugAudioSyntheticFailure: Error { case liveRejected }
+
+/// Takes the first packets, then rejects every later one for good, as the shared streaming
+/// consumer does after a shed episode past its limit or a format error. Like that consumer,
+/// its finish reports the rejection again.
+private final nonisolated class DebugAudioRejectingProbe: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    static let reason = "Synthetic live rejection"
+    private let lock = NSLock()
+    private let acceptedPackets: Int
+    private var offers = 0
+    private var acceptedFrames = 0
+    private var finishes = 0
+    init(acceptedPackets: Int) { self.acceptedPackets = acceptedPackets }
+    var snapshot: (acceptedFrames: Int, offers: Int, finishes: Int) {
+        self.lock.withLock { (self.acceptedFrames, self.offers, self.finishes) }
+    }
+    var rejectionReason: String? { Self.reason }
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool { self.admit(sampleBuffer) != .rejected }
+    func admit(_ sampleBuffer: CMSampleBuffer) -> MeetingMemoryAudioAdmission {
+        self.lock.withLock {
+            self.offers += 1
+            guard self.offers <= self.acceptedPackets else { return .rejected }
+            self.acceptedFrames += CMSampleBufferGetNumSamples(sampleBuffer)
+            return .accepted
+        }
+    }
+    func finish() async throws {
+        let rejected = self.lock.withLock { () -> Bool in
+            self.finishes += 1
+            return self.offers > self.acceptedPackets
+        }
+        if rejected { throw DebugAudioSyntheticFailure.liveRejected }
+    }
+}
+
+private final nonisolated class DebugAudioEventProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kinds: [MeetingInterruptionKind] = []
+    private var lastTime: Double?
+    var interruptions: [MeetingInterruptionKind] { self.lock.withLock { self.kinds } }
+    /// The last presentation time a health event reported, in seconds.
+    var lastPresentationSeconds: Double? { self.lock.withLock { self.lastTime } }
+    func record(_ event: MeetingCaptureEvent) {
+        self.lock.withLock {
+            switch event {
+            case let .interrupted(kind, _, _): self.kinds.append(kind)
+            case let .trackHealth(_, health):
+                if let time = health.lastPresentationTime { self.lastTime = Double(time.value) / Double(time.timescale) }
+            default: break
+            }
+        }
+    }
+}
+
 @MainActor
 final class MobileDebugAudioInputTests: XCTestCase {
-    private func withInput(seconds: Double, rate: Double = 48_000,
+    private func withInput(seconds: Double, rate: Double = 48_000, speed: Int = 32,
                            body: (IOSMeetingDebugFileInput) async throws -> Void) async throws {
         let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = support.appendingPathComponent("DebugAudioInput", isDirectory: true)
@@ -103,7 +157,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         }
         let input = try XCTUnwrap(IOSMeetingDebugFileInput.requested(environment: [
             "PICHI_DEBUG_AUDIO_INPUT": "1", "PICHI_DEBUG_AUDIO_FILE": "synthetic.caf",
-            "PICHI_DEBUG_AUDIO_SPEED": "32"], applicationSupport: support))
+            "PICHI_DEBUG_AUDIO_SPEED": String(speed)], applicationSupport: support))
         try await body(input)
     }
 
@@ -247,5 +301,259 @@ final class MobileDebugAudioInputTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(30))
             XCTAssertEqual(probe.snapshot.frames, stopped)
         }
+    }
+
+    // MARK: Live recognition that rejects PCM for good
+
+    /// A file keeps the recording: the first final rejection defers live text once, later
+    /// packets skip live recognition and the live tee, and nothing throws. Without a file the
+    /// same rejection is terminal, and without a consumer every packet reaches the tee.
+    func testLiveIntakeDefersOnceWhenAFileKeepsTheRecording() throws {
+        let samples = try (0..<4).map { try Self.sample(second: $0) }
+        let trackID = UUID()
+
+        let events = DebugAudioEventProbe()
+        let probe = DebugAudioRejectingProbe(acceptedPackets: 1)
+        let intake = IOSMeetingLiveIntake(consumer: probe, recordsToFile: true, trackID: trackID,
+                                          eventHandler: { events.record($0) })
+        XCTAssertEqual(try samples.map { try intake.admit($0) }, [true, false, false, false])
+        XCTAssertEqual(events.interruptions, [.liveTranscriptionDeferred], "The deferral is reported once")
+        XCTAssertEqual(probe.snapshot.offers, 2, "After the deferral live recognition is not offered more PCM")
+
+        let strictEvents = DebugAudioEventProbe()
+        let strict = IOSMeetingLiveIntake(consumer: DebugAudioRejectingProbe(acceptedPackets: 1), recordsToFile: false,
+                                          trackID: trackID, eventHandler: { strictEvents.record($0) })
+        XCTAssertTrue(try strict.admit(samples[0]))
+        XCTAssertThrowsError(try strict.admit(samples[1])) { error in
+            XCTAssertEqual(error as? MeetingCapturePCMError, .transcriptionRejected(DebugAudioRejectingProbe.reason))
+        }
+        XCTAssertTrue(strictEvents.interruptions.isEmpty, "The runtime reports a terminal rejection itself")
+
+        let plain = IOSMeetingLiveIntake(consumer: nil, recordsToFile: true, trackID: trackID, eventHandler: { _ in
+            XCTFail("No consumer, no live event")
+        })
+        XCTAssertEqual(try samples.map { try plain.admit($0) }, [true, true, true, true])
+    }
+
+    #if DEBUG
+    /// The microphone runtime writes every admitted second to the file after live recognition
+    /// rejected PCM, and Stop succeeds. Without a file the rejection still stops the recording.
+    func testMicrophoneRuntimeKeepsWritingAfterLiveRejectionOnlyWithAFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LiveRejection.\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-live-rejection",
+            sourceDisplayName: "Synthetic PCM", format: nil,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+            health: .waiting, chunks: [], captureMethod: .audioEngine)
+        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+        let probe = DebugAudioRejectingProbe(acceptedPackets: 1)
+        let events = DebugAudioEventProbe()
+        let live = DebugAudioFrameCounter()
+        let runtime = try IOSMeetingMicrophoneRuntime(trackID: track.id,
+            microphone: .init(captureDeviceID: "synthetic-live-rejection", coreAudioUID: nil, displayName: "Synthetic PCM"),
+            writer: writer, memoryConsumer: probe, eventHandler: { events.record($0) },
+            liveAudioHandler: { _, sample in live.add(CMSampleBufferGetNumSamples(sample)) })
+        for second in 1...3 {
+            runtime.acceptForTesting(try Self.pcm(), time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: Double(second))))
+        }
+        try await runtime.stop()
+        let stopped = await writer.stop()
+        XCTAssertEqual(events.interruptions, [.liveTranscriptionDeferred], "Only live text ends; nothing stops the recording")
+        XCTAssertEqual(live.frames, probe.snapshot.acceptedFrames, "Only PCM live recognition took reaches the live tee")
+        XCTAssertLessThan(live.frames, 48_000)
+        let chunk = try XCTUnwrap(stopped.chunks.first)
+        XCTAssertEqual(chunk.finalizationState, .finalized)
+        let audio = try AVAudioFile(forReading: directory.appendingPathComponent(chunk.relativeFilePath))
+        XCTAssertEqual(audio.length, 48_000, "Every second after the rejection is in the file")
+
+        let strictEvents = DebugAudioEventProbe()
+        let strict = try IOSMeetingMicrophoneRuntime(trackID: UUID(),
+            microphone: .init(captureDeviceID: "synthetic-live-rejection", coreAudioUID: nil, displayName: "Synthetic PCM"),
+            writer: nil, memoryConsumer: DebugAudioRejectingProbe(acceptedPackets: 1),
+            eventHandler: { strictEvents.record($0) }, liveAudioHandler: nil)
+        for second in 1...3 {
+            strict.acceptForTesting(try Self.pcm(), time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: Double(second))))
+        }
+        do {
+            try await strict.stop()
+            XCTFail("Without a file the rejected PCM has no other copy, so the recording stops")
+        } catch {
+            XCTAssertEqual(error as? MeetingCapturePCMError, .transcriptionRejected(DebugAudioRejectingProbe.reason))
+        }
+        XCTAssertEqual(strictEvents.interruptions, [.writerBackpressure, .captureStoppedUnexpectedly])
+    }
+    #endif
+
+    /// The capture owner with a file: the recording runs on past the rejection, Stop succeeds and
+    /// carries the deferral receipt, and the consumer's own failure is not a Stop failure. A
+    /// recording without a file stops, as before. Shutdown in the middle of a deferred recording
+    /// still finalizes the saved audio.
+    func testCaptureOwnerKeepsTheRecordingAndReportsTheDeferralAtStop() async throws {
+        try await self.withInput(seconds: 1, speed: 4) { input in
+            let retained = try await self.captureWithRejectingLive(input, storage: .retainedFiles)
+            XCTAssertEqual(retained.events.interruptions, [.liveTranscriptionDeferred])
+            let result = try retained.result.get()
+            XCTAssertTrue(result.transcriptionDeferred, "Stop carries the deferral even before the coordinator sees the event")
+            let chunk = try XCTUnwrap(result.tracks.first?.chunks.first)
+            XCTAssertEqual(chunk.finalizationState, .finalized)
+            XCTAssertGreaterThan(retained.savedFrames, retained.probe.snapshot.acceptedFrames,
+                                 "The recording keeps the audio after the rejection")
+            XCTAssertEqual(retained.probe.snapshot.finishes, 1, "Stop still joins the live consumer")
+
+            let strict = try await self.captureWithRejectingLive(input, storage: .memoryOnly)
+            XCTAssertEqual(strict.events.interruptions, [.sourceLost, .captureStoppedUnexpectedly])
+            XCTAssertThrowsError(try strict.result.get())
+            XCTAssertEqual(strict.savedFrames, 0, "No file appears without one")
+
+            let cancelled = try await self.captureWithRejectingLive(input, storage: .retainedFiles, shutdown: true)
+            XCTAssertEqual(cancelled.events.interruptions, [.liveTranscriptionDeferred])
+            XCTAssertGreaterThan(cancelled.savedFrames, cancelled.probe.snapshot.acceptedFrames,
+                                 "Shutdown finalizes the audio recorded after the rejection")
+        }
+    }
+
+    /// The recording screen's service flow with the real capture owner: live recognition rejects
+    /// PCM during a recording that keeps a file. The meeting keeps recording, and the live text
+    /// shows the deferral reason the screen renders; Stop joins the live attempt and takes one
+    /// pass over the saved audio, so the stored transcript is complete and nothing was lost.
+    /// Without a file the recording is interrupted, as before.
+    func testRecordingContinuesWhenLiveTextEndsAndStopUsesTheSavedAudio() async throws {
+        for storage in [MeetingAudioStorageMode.retainedFiles, .memoryOnly] {
+            try await self.withInput(seconds: 1, speed: 4) { input in
+                let suite = "LiveRejectionFlow.\(UUID().uuidString)"
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let settings = SettingsStore(defaults: defaults)
+                settings.selectedSpeechModel = .parakeetTDTv2
+                settings.meetingTranscriptionBackendID = .productionDefault
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("LiveRejectionFlow-\(UUID())")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let probe = DebugAudioRejectingProbe(acceptedPackets: 2)
+                let processing = DebugAudioProcessing()
+                let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in probe })
+                let coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: root), capture: capture,
+                    processing: processing, audioArbiter: DebugAudioArbiter(), settings: settings,
+                    registeredModelsExistOnDisk: { _ in true })
+                // A recording without a file always feeds the in-memory consumer; one with a file
+                // only for live speaker processing.
+                var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live rejection",
+                    microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage,
+                    speakerProcessingMode: storage == .retainedFiles ? .streaming : .afterRecording)
+                configuration.languageCode = "en"
+                let session = try await coordinator.startRecording(configuration: configuration)
+                @MainActor func events(_ kind: MeetingInterruptionKind) -> Int {
+                    coordinator.activeSession?.events.filter { $0.kind == kind }.count ?? 0
+                }
+                let ended: MeetingInterruptionKind = storage == .retainedFiles ? .liveTranscriptionDeferred : .captureStoppedUnexpectedly
+                for _ in 0..<500 where events(ended) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(events(ended), 1, "\(storage)")
+                if storage == .memoryOnly {
+                    XCTAssertEqual(coordinator.state, .interrupted(session.id), "Without a file the recording still stops")
+                    XCTAssertEqual(events(.liveTranscriptionDeferred), 0)
+                    await coordinator.shutdownForTermination()
+                    return
+                }
+                XCTAssertEqual(coordinator.state, .recordingDegraded(session.id), "The recording continues, as on macOS")
+                XCTAssertEqual(coordinator.liveTranscript.availability, .unavailable(reason:
+                    AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+                XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false, "Missed live text is never complete")
+                XCTAssertEqual(events(.captureStoppedUnexpectedly), 0)
+                let result = try await coordinator.stopAndTranscribe()
+                XCTAssertEqual(processing.cancelCount, 1, "The live attempt is joined before the saved-audio pass")
+                XCTAssertEqual(processing.processCount, 1, "Stop processes the saved audio exactly once")
+                XCTAssertEqual(result.state, .completed)
+                XCTAssertEqual(result.transcriptIsComplete, true, "The saved audio covers what live text missed")
+                XCTAssertTrue(result.hasRetryableAudio)
+                XCTAssertEqual(result.events.filter { $0.kind == .liveTranscriptionDeferred }.count, 1)
+                XCTAssertEqual(result.audioTracks.first?.chunks.first?.finalizationState, .finalized)
+                await coordinator.shutdownForTermination()
+            }
+        }
+    }
+
+    private struct RejectingLiveCapture {
+        let probe: DebugAudioRejectingProbe
+        let events: DebugAudioEventProbe
+        let result: Result<MeetingCaptureStopResult, Error>
+        let savedFrames: Int
+    }
+
+    private func captureWithRejectingLive(_ input: IOSMeetingDebugFileInput, storage: MeetingAudioStorageMode,
+                                          shutdown: Bool = false) async throws -> RejectingLiveCapture {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let probe = DebugAudioRejectingProbe(acceptedPackets: 2)
+        let events = DebugAudioEventProbe()
+        let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in probe })
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live rejection",
+            microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage, speakerProcessingMode: .streaming)
+        let timebase = MeetingTimebaseMetadata(startedHostTime: mach_absolute_time(), machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil)
+        let session = MeetingSession(configuration: configuration, timebase: timebase)
+        let origin = AVAudioTime.seconds(forHostTime: timebase.startedHostTime)
+        _ = try await capture.start(session: session, configuration: configuration,
+            sessionDirectory: dir, eventHandler: { events.record($0) })
+        // Wait for the rejection, then for capture to report audio well past it.
+        for _ in 0..<500 where !events.interruptions.contains(where: { $0 == .liveTranscriptionDeferred || $0 == .captureStoppedUnexpectedly })
+            || (storage == .retainedFiles && (events.lastPresentationSeconds ?? 0) - origin < 0.6) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let result: Result<MeetingCaptureStopResult, Error>
+        if shutdown {
+            await capture.shutdownForTermination()
+            result = .failure(CancellationError())
+        } else {
+            do { result = .success(try await capture.stop(sessionID: session.id)) } catch { result = .failure(error) }
+        }
+        var savedFrames = 0
+        let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        for file in files where file.pathExtension == "caf" {
+            savedFrames += Int((try? AVAudioFile(forReading: file).length) ?? 0)
+        }
+        return RejectingLiveCapture(probe: probe, events: events, result: result, savedFrames: savedFrames)
+    }
+
+    private nonisolated static func sample(second: Int) throws -> CMSampleBuffer {
+        try MeetingCapturePCMConverter.sampleBuffer(buffer: self.pcm(),
+            presentationTime: CMTime(value: Int64(second * 16_000), timescale: 16_000))
+    }
+
+    private nonisolated static func pcm() throws -> AVAudioPCMBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                                sampleRate: 16_000, channels: 1, interleaved: false))
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+        pcm.frameLength = 16_000
+        let output = try XCTUnwrap(pcm.floatChannelData?[0])
+        for index in 0..<16_000 { output[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
+        return pcm
+    }
+}
+
+@MainActor
+private final class DebugAudioArbiter: MeetingAudioActivityArbitrating {
+    func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { MeetingAudioActivityLease(id: UUID()) }
+    func release(_ lease: MeetingAudioActivityLease) async {}
+}
+
+/// Synthetic processing: no model. The saved-audio pass returns the session's text as complete.
+@MainActor
+private final class DebugAudioProcessing: MeetingProcessingControlling {
+    private(set) var cancelCount = 0
+    private(set) var processCount = 0
+    func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor {
+        try XCTUnwrap(MeetingTranscriptionBackendRegistry.makeDefault().descriptor(for: backendID))
+    }
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {}
+    func cancelMemoryAudio(sessionID: MeetingSessionID) async { self.cancelCount += 1 }
+    func process(session: MeetingSession, sessionDirectory: URL,
+                 progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
+        self.processCount += 1
+        let attempt = MeetingProcessingAttempt(id: UUID(), startedAt: session.startedAt, completedAt: Date(), stage: .completed,
+            pipelineVersion: 13, asrProvider: "synthetic", asrModel: "synthetic", languageCode: session.languageCode,
+            diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil)
+        return MeetingProcessingResult(speakers: session.speakers, segments: session.transcriptSegments, attempt: attempt)
     }
 }
