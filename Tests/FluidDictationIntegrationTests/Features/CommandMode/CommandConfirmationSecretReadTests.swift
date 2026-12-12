@@ -203,4 +203,18 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         ])
         self.assertRuns(["ls Library/[K-_]eyboards", "ls Library/[PQ]references", "cat [Rr]EADME.md", "ls ~/[a-z]*.txt"])
     }
+
+    /// The terminal hands the command and the working directory to zsh and chdir as C strings, which
+    /// end at a NUL, so zsh can run less than the check reads: cat server.p*<NUL>df would print the
+    /// .pem file. A C0 control character other than tab and newline therefore asks.
+    func testControlCharactersInTheCommandOrWorkingDirectoryAsk() {
+        self.assertAsks([
+            "cat Documents/server.p*\u{0}df", "cat a*\u{0}.txt", "cat notes.txt\u{0}", "cat a.txt\u{1}", "cat a.txt\u{1B}[0m",
+            "cat a.txt\rcat b.txt", "cat a.txt\u{1F}",
+        ])
+        self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/proj\u{0}/.ssh")
+        self.assertAsks(["cat notes.txt"], in: "/Users/synthetic/proj\u{7}")
+        self.assertRuns(["cat a.txt\tb.txt", "cat a.txt\nls -la", "cat Documents/*.txt"])
+        self.assertRuns(["cat notes.txt"], in: "/Users/synthetic/proj")
+    }
 }

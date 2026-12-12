@@ -64,6 +64,12 @@ nonisolated enum CommandModeSecretReads {
         environment: [String: String],
         homeDirectory: String
     ) -> Bool {
+        // TerminalService passes the command and the working directory as C strings, which end at a
+        // NUL, so zsh could run less than this check reads. Other C0 controls ask as well.
+        let isControl: (Unicode.Scalar) -> Bool = { $0.value < 0x20 && $0 != "\t" && $0 != "\n" }
+        if command.unicodeScalars.contains(where: isControl) || (workingDirectory ?? "").unicodeScalars.contains(where: isControl) {
+            return true
+        }
         let directory = workingDirectory.flatMap { $0.isEmpty ? nil : $0 } ?? homeDirectory
         if self.containsSecretFragment(directory) { return true }
         var values = environment.filter { self.harmlessParameters.contains($0.key) }
