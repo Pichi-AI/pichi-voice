@@ -57,8 +57,9 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
     }
 
-    /// The real panel on screen: a recording whose gate opens two seconds later is shown, nothing
-    /// changes it, and the panel's own timed wake offers the Retry, which the store then admits.
+    /// The real panel on screen: a recording whose gate opens two seconds after the panel last
+    /// evaluated its actions is shown, nothing else changes it, and the panel's own timed wake
+    /// offers the Retry, which the store then admits.
     func testShownPanelOffersRetryWhenItsGateOpens() async throws {
         let flow = try await CloudRetryFlow.start(name: "DesktopCloudRetryPanel")
         addTeardownBlock { @MainActor in
@@ -70,11 +71,22 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
         guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
             return XCTFail("Unexpected status \(status)")
         }
-        let panels = CloudRetryPanelWindow(flow: flow, id: id)
+        // The panel first shows the recording on a wall clock two hours back, so no Retry can
+        // appear however long hosting takes on a loaded machine.
+        let clock = CloudRetryWallClock(offset: -7_200)
+        let panels = CloudRetryPanelWindow(flow: flow, id: id, now: { clock.now() })
         defer { panels.close() }
         try await flow.wait { panels.panelHeight > 0 && panels.panelHeight == panels.referenceHeight }
 
+        // Then its clock stands two seconds before the gate. The offset is never positive, since
+        // the gate opened at most two seconds after the server answered, so the store admits the
+        // press. The panel evaluates once for the clock change; only its timed wake adds the Retry.
+        let opensOnPanel = Date().addingTimeInterval(2)
+        clock.offset = opensAt.timeIntervalSince(opensOnPanel)
+        XCTAssertLessThanOrEqual(clock.offset, 0)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
         try await flow.wait { panels.panelHeight > panels.referenceHeight }
+        XCTAssertGreaterThanOrEqual(Date(), opensOnPanel, "The action appears only once the gate opens on the panel's clock")
         XCTAssertGreaterThanOrEqual(Date(), opensAt, "The action appears only once the gate opens")
         XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the panel")
         try await panels.pressAction()

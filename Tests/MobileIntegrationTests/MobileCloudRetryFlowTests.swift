@@ -68,8 +68,9 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
     }
 
-    /// The real row on screen: a recording whose gate opens two seconds later is shown, nothing
-    /// changes it, and the row's own timed wake adds the Retry control once the gate opens.
+    /// The real row on screen: a recording whose gate opens two seconds after the row last
+    /// evaluated its actions is shown, nothing else changes it, and the row's own timed wake adds
+    /// the Retry control once the gate opens.
     func testShownRowOffersRetryWhenItsGateOpens() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
@@ -87,11 +88,22 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
             return XCTFail("Unexpected status \(status)")
         }
-        let rows = try CloudRetryRowWindow(flow: flow, interaction: interaction, id: id)
+        // The row first shows the recording on a wall clock two hours back, so no Retry can
+        // appear however long hosting takes on a loaded simulator.
+        let clock = CloudRetryWallClock(offset: -7_200)
+        let rows = try CloudRetryRowWindow(flow: flow, interaction: interaction, id: id, now: { clock.now() })
         defer { rows.close() }
-
         try await flow.wait { rows.rowHeight > 0 && rows.rowHeight == rows.referenceHeight }
+
+        // Then its clock stands two seconds before the gate. The offset is never positive, since
+        // the gate opened at most two seconds after the server answered. The row evaluates once
+        // for the clock change; only its timed wake adds the control.
+        let opensOnRow = Date().addingTimeInterval(2)
+        clock.offset = opensAt.timeIntervalSince(opensOnRow)
+        XCTAssertLessThanOrEqual(clock.offset, 0)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
         try await flow.wait { rows.rowHeight > rows.referenceHeight }
+        XCTAssertGreaterThanOrEqual(Date(), opensOnRow, "The control appears only once the gate opens on the row's clock")
         XCTAssertGreaterThanOrEqual(Date(), opensAt, "The control appears only once the gate opens")
         XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the row")
         XCTAssertEqual(MobileCloudRecordingControl.control(for: status, legacySend: false), .retry(waitsUntil: nil))
