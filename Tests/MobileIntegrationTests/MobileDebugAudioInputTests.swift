@@ -677,9 +677,15 @@ final class MobileDebugAudioInputTests: XCTestCase {
                     AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
                 XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false, "Missed live text is never complete")
                 XCTAssertEqual(events(.captureStoppedUnexpectedly), 0)
-                // Let the recording write some audio, so Stop has something to finalize.
-                try await Task.sleep(for: .milliseconds(200))
+                // The file keeps receiving audio while live text is unavailable: wait for the track to
+                // report recorded audio, so Stop has something to finalize.
+                @MainActor func hasRecordedAudio() -> Bool {
+                    coordinator.activeSession?.audioTracks.first?.health.lastPresentationTime != nil
+                }
+                for _ in 0..<500 where !hasRecordedAudio() { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertTrue(hasRecordedAudio(), "The recording receives audio without live text: \(label)")
                 let result = try await coordinator.stopAndTranscribe()
+                XCTAssertGreaterThanOrEqual(processing.cancelCount, 1, "The live attempt is joined before the saved-audio pass")
                 XCTAssertEqual(processing.processCount, 1, "Stop processes the saved audio exactly once")
                 XCTAssertEqual(result.state, .completed)
                 XCTAssertEqual(result.transcriptIsComplete, true, "The saved audio covers what live text missed")
