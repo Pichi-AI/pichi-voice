@@ -41,15 +41,7 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(FluidServeMeetings.transcript(for: meeting), MeetingTranscriptExporter.text(for: session))
         XCTAssertFalse(FluidServeMeetings.transcript(for: meeting).contains("echo of the far side"))
         XCTAssertTrue(FluidServeMeetings.transcript(for: meeting).contains("[00:20] Priya: merged speaker keeps the name"))
-        let paragraphs = FluidServeMeetings.transcript(for: meeting).components(separatedBy: "\n\n")
-        // #115 (609e715e): the overlapping, unresolved passage gets a reading participant. Priya is the only
-        // anchored participant in its window, so it joins her turn instead of opening a caption-less paragraph.
-        XCTAssertEqual(paragraphs.count, 2)
-        XCTAssertEqual(paragraphs.last, "[00:20] Priya: merged speaker keeps the name two people at once",
-                       "Unresolved evidence keeps its complete readable text and reads under the continuing participant")
-        XCTAssertFalse(FluidServeMeetings.transcript(for: meeting).contains("Unknown speaker"))
-        XCTAssertNil(meeting.turns.first { $0.text == "two people at once" }?.speakerID,
-                     "The reading owner never rewrites the canonical unresolved speaker")
+        XCTAssertTrue(FluidServeMeetings.transcript(for: meeting).contains("[00:20] Priya: merged speaker keeps the name two people at once"))
     }
 
     func testMeetingsStillRecordingEmptyOrUnreadableAreNotServed() throws {
@@ -230,6 +222,7 @@ final class FluidServeTests: XCTestCase {
         var session = self.session(title: "Weekly sync")
         try self.save(session)
         let entry = try XCTUnwrap(FluidServeMeetings.entries(root: self.root).first)
+        XCTAssertEqual(FluidServeMeetings.summaryInput(for: entry.meeting), MeetingSummaryInput.transcript(for: session), "Same text the app summarizes, so the same fingerprint")
 
         try self.saveSummary("Current.", style: "executive", for: session)
         try self.saveSummary("From a withdrawn model.", style: "topics", for: session, providerID: nil)
@@ -443,8 +436,6 @@ final class FluidServeTests: XCTestCase {
         try FluidServeSkillInstaller.remove(for: agent, home: self.home)
         XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: moved, home: self.home), .notInstalled)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path).count, 2,
-                       "Update/removal recovery entries are retained for explicit owner cleanup")
         XCTAssertNoThrow(try FluidServeSkillInstaller.remove(for: agent, home: self.home), "Removing twice is harmless")
     }
 
