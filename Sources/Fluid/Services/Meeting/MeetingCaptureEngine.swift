@@ -3048,13 +3048,6 @@ nonisolated enum MeetingAVCaptureFailureAdmission {
             && currentGeneration == eventGeneration
             && activeToken === eventToken
     }
-
-    /// A timing loss of the current candidate is charged at once only after its gate committed.
-    /// Before that its PCM still waits behind the gate, which holds the loss for the flush
-    /// (`takeDeferredTimingLoss()`), so a discarded candidate takes its loss along.
-    static func chargesTimingLossNow(accepted: Bool, gate: MeetingVoiceProcessingCommitGate) -> Bool {
-        accepted && gate.admitTimingLoss()
-    }
 }
 
 /// Bounds wall-clock time even when `operation` ignores cancellation; a late operation finishes detached, result discarded.
