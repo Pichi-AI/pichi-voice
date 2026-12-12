@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// Pichi: Command Mode attaches a command's image only from its own capture folder (`CommandScreenshots.root`)
+/// Pichi: Command Mode attaches a command's image only from its own capture folder (`CommandScreenshots.root`,
+/// under this build's namespace in the temporary folder that all apps share, see `AppBrand.temporaryDirectory`)
 /// and keeps each capture only until it has been read for sending. The parent's `imagePath` read any file the
 /// app could read, and its screenshots stayed in the temporary folder after a quit or crash. The folder is an
 /// argument everywhere, so tests use one of their own.

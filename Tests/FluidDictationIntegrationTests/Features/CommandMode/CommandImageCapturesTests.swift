@@ -212,6 +212,50 @@ final class CommandImageCapturesTests: XCTestCase {
         XCTAssertEqual(removed, 1)
     }
 
+    /// Every app of a user shares one temporary directory. Each build keeps its captures under its own bundle
+    /// identifier, so its folder limit and launch cleanup never reach FluidVoice's or another build's captures.
+    @MainActor
+    func testEachBuildKeepsItsCapturesInItsOwnFolder() async throws {
+        let temporary = FileManager.default.temporaryDirectory
+        XCTAssertEqual(CommandScreenshots.root, AppBrand.temporaryDirectory.appendingPathComponent("CommandModeScreenshots", isDirectory: true))
+        XCTAssertEqual(AppBrand.temporaryDirectory.lastPathComponent, AppBrand.storageNamespace(for: Bundle.main.bundleIdentifier))
+        XCTAssertNotEqual(CommandScreenshots.root.deletingLastPathComponent().standardizedFileURL, temporary.standardizedFileURL,
+                          "not the parent's folder, which every build and FluidVoice share")
+
+        let identifiers: [String?] = ["ai.pichi.voice", "ai.pichi.voice.debug", "com.example.other-voice", nil, "../escape", "a/b"]
+        let folders = identifiers.map { AppBrand.temporaryDirectory(in: temporary, storageNamespace: AppBrand.storageNamespace(for: $0)) }
+        XCTAssertEqual(Set(folders.prefix(4)).count, 4, "two identifiers never share a folder")
+        XCTAssertEqual(folders[4], folders[3], "a malformed identifier gets the fixed unbundled folder")
+        XCTAssertEqual(folders[5], folders[3])
+        for folder in folders {
+            XCTAssertEqual(folder.deletingLastPathComponent().standardizedFileURL, temporary.standardizedFileURL, folder.path)
+        }
+
+        // One build's launch cleanup leaves a sibling build's captures and the parent's shared folder alone.
+        let scratch = temporary.appendingPathComponent("CommandImageCaptures-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let own = AppBrand.temporaryDirectory(in: scratch, storageNamespace: "ai.pichi.voice.debug")
+            .appendingPathComponent("CommandModeScreenshots", isDirectory: true)
+        let sibling = AppBrand.temporaryDirectory(in: scratch, storageNamespace: "ai.pichi.voice")
+            .appendingPathComponent("CommandModeScreenshots", isDirectory: true)
+        let shared = scratch.appendingPathComponent("CommandModeScreenshots", isDirectory: true)
+        let launch = Date()
+        var captures: [URL] = []
+        for folder in [own, sibling, shared] {
+            let chat = folder.appendingPathComponent("chat", isDirectory: true)
+            try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
+            let file = chat.appendingPathComponent("screen.png")
+            try self.bytes.write(to: file)
+            try self.setModified(file, to: launch.addingTimeInterval(-60))
+            captures.append(file)
+        }
+        let removed = await CommandImageCaptures.removeLeftoversAfterLaunch(folder: own, launchedAt: launch).value
+        XCTAssertEqual(removed, 1)
+        XCTAssertFalse(self.exists(captures[0]), "the build's own leftover goes")
+        XCTAssertTrue(self.exists(captures[1]), "another build's capture stays")
+        XCTAssertTrue(self.exists(captures[2]), "a capture in the parent's shared folder stays")
+    }
+
     func testRefusalsNameThePathInTheInterfaceLanguage() throws {
         let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
         defer {
