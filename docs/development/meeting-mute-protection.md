@@ -26,7 +26,7 @@ Discovery is bounded and cached. Control geometry follows movement and resizing 
 
 ## Audio boundary
 
-The existing gate adds a `latchedTransitions` policy for online recordings; `freshObservations` remains available for its original contract and regression tests. The latched policy has no observation expiry or heartbeat requirement. A missing frame cannot close an enabled microphone or reopen a muted one.
+The gate admits PCM under one policy, `latchedTransitions`; the earlier `freshObservations` lease policy was removed on 2026-12-12 because no recording selected it. The latched policy has no observation expiry or heartbeat requirement. A missing frame cannot close an enabled microphone or reopen a muted one.
 
 The one-second owned-PCM quarantine remains bounded at 2 MiB and 256 buffers across copies, queued work and delivery. Invalid PCM and unverified acquisition timestamps are rejected. Diagnostics, persistence and live ASR share the admission boundary, with an additional writer/live recheck for retired queued buffers. Quota overflow rejects that block without changing the remembered mute state.
 

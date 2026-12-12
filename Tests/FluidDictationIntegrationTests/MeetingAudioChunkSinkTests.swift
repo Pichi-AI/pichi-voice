@@ -1581,8 +1581,8 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertTrue(gate.submit(privateTail, deliveryQueue: fixture.deliveryQueue) { fixture.writer.enqueue($0) })
 
         clock.set(1_000.50)
-        gate.setAdmitted(false, observedAtHostTime: clock.now(), unsafeStartHostTime: clock.now())
-        // The old confirmation covers speech ending before 1000.20, never the private tail.
+        gate.setAdmitted(false, observedAtHostTime: clock.now(), unsafeStartHostTime: Clock.ticks(1_000.38))
+        // The key-up boundary confirms speech ending before 1000.33, never the private tail.
         XCTAssertFalse(gate.permitsReleasedSample(privateTail))
         XCTAssertTrue(fixture.writer.enqueue(privateTail))
         gate.finishInput()
@@ -1795,7 +1795,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         let writer: MeetingAudioChunkWriter
         let clockContext: MeetingRecordingClockContext?
 
-        init(admissionPolicy: MeetingMicrophonePrivacyGate.Configuration.AdmissionPolicy = .freshObservations,
+        init(admissionPolicy: MeetingMicrophonePrivacyGate.Configuration.AdmissionPolicy = .latchedTransitions,
              recordingClockPolicy: Bool = false,
              onChunkFinalized: @escaping @Sendable () -> Void = {}) throws {
             self.directory = FileManager.default.temporaryDirectory.appendingPathComponent("FluidVoice-WriterPrivacy-\(UUID().uuidString)", isDirectory: true)
