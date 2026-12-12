@@ -14,6 +14,7 @@ extension MeetingProcessingPipeline {
     nonisolated static func makeMemoryAudioConsumer(
         chunkSeconds: Double = 12,
         maximumPendingSeconds: Double = 60,
+        maximumShedSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds,
         initialChunkSeconds: Double? = nil,
         sourceTimeline: MeetingPCMSourceTimeline? = nil,
         recognize: @escaping @Sendable ([Float], TimeInterval) async throws -> MeetingPCMTranscriptBatch,
@@ -21,14 +22,17 @@ extension MeetingProcessingPipeline {
         didProcessWindow: (@Sendable (MeetingPCMWindowProcessingFeedback) async throws -> Void)? = nil,
         finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)? = nil,
         diagnostic: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingMemoryAudio") },
+        liveCoverageLost: (@Sendable () -> Void)? = nil,
         failure: @escaping @Sendable (Error) -> Void
     ) throws -> any MeetingMemoryAudioConsuming {
         try MeetingPipelineMemoryAudioConsumer(chunkSeconds: chunkSeconds,
                                               maximumPendingSeconds: maximumPendingSeconds,
+                                              maximumShedSeconds: maximumShedSeconds,
                                               initialChunkSeconds: initialChunkSeconds,
                                               sourceTimeline: sourceTimeline,
                                               recognition: .sealed(recognize), checkpoint: checkpoint, didProcessWindow: didProcessWindow,
-                                              finalize: finalize, diagnostic: diagnostic, failure: failure)
+                                              finalize: finalize, diagnostic: diagnostic,
+                                              liveCoverageLost: liveCoverageLost, failure: failure)
     }
 
     /// The same bounded transport can start one recognizer while an attribution window is
@@ -38,6 +42,7 @@ extension MeetingProcessingPipeline {
     nonisolated static func makeProgressiveMemoryAudioConsumer(
         chunkSeconds: Double = 12,
         maximumPendingSeconds: Double = 60,
+        maximumShedSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds,
         initialPreviewSeconds: Double = 3,
         previewIntervalSeconds: Double = 3,
         confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
@@ -48,17 +53,20 @@ extension MeetingProcessingPipeline {
         didProcessWindow: (@Sendable (MeetingPCMWindowProcessingFeedback) async throws -> Void)? = nil,
         finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)? = nil,
         diagnostic: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingMemoryAudio") },
+        liveCoverageLost: (@Sendable () -> Void)? = nil,
         failure: @escaping @Sendable (Error) -> Void
     ) throws -> any MeetingMemoryAudioConsuming {
         try MeetingPipelineMemoryAudioConsumer(chunkSeconds: chunkSeconds,
                                               maximumPendingSeconds: maximumPendingSeconds,
+                                              maximumShedSeconds: maximumShedSeconds,
                                               initialChunkSeconds: initialPreviewSeconds,
                                               confidentlyNonSpeech: confidentlyNonSpeech,
                                               pauseEndpointSilenceSeconds: pauseEndpointSilenceSeconds,
                                               sourceTimeline: sourceTimeline,
                                               recognition: .progressive(intervalSeconds: previewIntervalSeconds, recognize),
                                               checkpoint: checkpoint, didProcessWindow: didProcessWindow,
-                                              finalize: finalize, diagnostic: diagnostic, failure: failure)
+                                              finalize: finalize, diagnostic: diagnostic,
+                                              liveCoverageLost: liveCoverageLost, failure: failure)
     }
 
 }
@@ -259,7 +267,11 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
 /// tail, queued jobs AND in-flight recognition. A checkpoint retains only text, and remains
 /// serialized with recognition. The default 60-second ceiling is 3,840,000 PCM bytes, regardless
 /// of meeting duration, allowing short native model/IO stalls without an expanding queue.
-/// There is no audio file operation,
+/// A full budget does not end live transcription. The consumer sheds new packets, which the
+/// recording keeps, seals the open window like a source gap, and admits audio again once the
+/// worker has drained the backlog to half the budget. Each episode is counted and reported
+/// once. Invalid PCM, a changed format, a failed recognizer and an episode longer than the
+/// shed bound stay terminal. There is no audio file operation,
 /// path, materializer or provider-selection switch anywhere in this consumer.
 private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemoryAudioConsuming, @unchecked Sendable {
     fileprivate enum Recognition: Sendable {
@@ -303,6 +315,9 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     private let finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)?
     private let failure: @Sendable (Error) -> Void
     private let diagnostic: @Sendable (String) -> Void
+    private let liveCoverageLost: (@Sendable () -> Void)?
+    private let lowWaterPendingFrames: Int
+    private var shed: MeetingLiveAudioShedMeter
     private var accepting = true
     private var terminalError: Error?
     private var tail: [Float] = []
@@ -321,7 +336,8 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         self.lock.withLock { (self.terminalError as? MeetingMemoryAudioError)?.localizedDescription }
     }
 
-    init(chunkSeconds: Double, maximumPendingSeconds: Double, initialChunkSeconds: Double?,
+    init(chunkSeconds: Double, maximumPendingSeconds: Double, maximumShedSeconds: Double,
+         initialChunkSeconds: Double?,
          confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
          pauseEndpointSilenceSeconds: Double? = nil,
          sourceTimeline: MeetingPCMSourceTimeline? = nil,
@@ -330,10 +346,12 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
          didProcessWindow: (@Sendable (MeetingPCMWindowProcessingFeedback) async throws -> Void)? = nil,
          finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)?,
          diagnostic: @escaping @Sendable (String) -> Void,
+         liveCoverageLost: (@Sendable () -> Void)? = nil,
          failure: @escaping @Sendable (Error) -> Void) throws {
         guard chunkSeconds.isFinite, maximumPendingSeconds.isFinite,
               chunkSeconds >= 0.25, chunkSeconds <= 30,
-              maximumPendingSeconds >= chunkSeconds, maximumPendingSeconds <= 120 else {
+              maximumPendingSeconds >= chunkSeconds, maximumPendingSeconds <= 120,
+              maximumShedSeconds.isFinite, maximumShedSeconds >= 0, maximumShedSeconds <= 3_600 else {
             throw MeetingMemoryAudioError.invalidBudget
         }
         let initial = initialChunkSeconds ?? chunkSeconds
@@ -343,6 +361,8 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         self.chunkFrames = Int((chunkSeconds * 16_000).rounded())
         self.initialChunkFrames = Int((initial * 16_000).rounded())
         self.maximumPendingFrames = Int((maximumPendingSeconds * 16_000).rounded())
+        self.lowWaterPendingFrames = self.maximumPendingFrames / 2
+        self.shed = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: maximumShedSeconds)
         self.recognition = recognition
         self.sourceTimeline = sourceTimeline
         if let sourceTimeline, let confidentlyNonSpeech {
@@ -372,57 +392,98 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         self.finalize = finalize
         self.failure = failure
         self.diagnostic = diagnostic
+        self.liveCoverageLost = liveCoverageLost
         if self.previewIntervalFrames == nil { self.tail.reserveCapacity(self.chunkFrames) }
     }
 
-    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool { self.admit(sampleBuffer) != .rejected }
+
+    func admit(_ sampleBuffer: CMSampleBuffer) -> MeetingMemoryAudioAdmission {
         var rejected: Error?
-        let accepted = self.lock.withLock { () -> Bool in
-            guard self.accepting, self.terminalError == nil else { return false }
+        var overloadNote: String?
+        var announcesCoverageLoss = false
+        let admission = self.lock.withLock { () -> MeetingMemoryAudioAdmission in
+            guard self.accepting, self.terminalError == nil else { return .rejected }
             let frameCount = CMSampleBufferGetNumSamples(sampleBuffer)
-            guard frameCount > 0, frameCount <= 65_536,
-                  frameCount <= self.maximumPendingFrames - self.pendingFrames else {
+            guard frameCount > 0, frameCount <= 65_536 else {
                 rejected = frameCount > 0 ? MeetingMemoryAudioError.overload : MeetingMemoryAudioError.invalidPCM
-                return false
+                return .rejected
             }
+            // The packet contract is checked before the budget, so a malformed packet is a
+            // terminal violation even while the consumer is shedding.
             guard CMSampleBufferIsValid(sampleBuffer), CMSampleBufferDataIsReady(sampleBuffer),
                   let description = CMSampleBufferGetFormatDescription(sampleBuffer),
                   let contract = try? MeetingPCMFormatContract(formatDescription: description),
-                  contract.sampleRate == 16_000, contract.channelCount == 1,
-                  let copied = MeetingLiveSampleCopy.copy(sampleBuffer),
-                  let data = copied.buffer.floatChannelData?[0] else {
+                  contract.sampleRate == 16_000, contract.channelCount == 1 else {
                 rejected = MeetingMemoryAudioError.invalidPCM
-                return false
+                return .rejected
             }
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             guard pts.isNumeric, pts >= .zero else {
                 rejected = MeetingMemoryAudioError.invalidPCM
-                return false
+                return .rejected
             }
             if self.sourceTimeline == nil, let expectedPTS, abs(CMTimeGetSeconds(pts - expectedPTS)) > 1.0 / 16_000 {
                 rejected = MeetingMemoryAudioError.timelineDiscontinuity
-                return false
+                return .rejected
             }
             guard frameCount <= Int.max - self.acceptedSourceFrames else {
                 rejected = MeetingMemoryAudioError.invalidPCM
-                return false
+                return .rejected
+            }
+            // A full budget opens a shed episode. It closes only at the low-water mark, so a
+            // saturated worker cannot alternate between single admitted and shed packets.
+            let fits = frameCount <= self.maximumPendingFrames - self.pendingFrames
+            if !fits || (self.shed.isShedding && self.pendingFrames > self.lowWaterPendingFrames) {
+                if self.sourceTimeline == nil {
+                    // Without a source timeline, window offsets stay on the admitted PTS clock.
+                    self.expectedPTS = pts + CMTime(value: Int64(frameCount), timescale: 16_000)
+                    self.acceptedSourceFrames += frameCount
+                }
+                switch self.shed.shed(frames: frameCount, sampleRate: 16_000) {
+                case .started:
+                    // The worker must never wait for audio that is being withheld.
+                    self.sealSourceBoundaryLocked()
+                    self.startWorkerIfNeededLocked()
+                    announcesCoverageLoss = self.shed.episodes == 1
+                    overloadNote = "overload state=shedding episode=\(self.shed.episodes) pendingFrames=\(self.pendingFrames) budgetFrames=\(self.maximumPendingFrames) resumeAtFrames=\(self.lowWaterPendingFrames)"
+                case .continued: break
+                case .exhausted:
+                    rejected = MeetingMemoryAudioError.overload
+                    return .rejected
+                }
+                return .shed
+            }
+            guard let copied = MeetingLiveSampleCopy.copy(sampleBuffer),
+                  let data = copied.buffer.floatChannelData?[0] else {
+                rejected = MeetingMemoryAudioError.invalidPCM
+                return .rejected
             }
             let sourceStartFrame = self.acceptedSourceFrames
             guard (0..<frameCount).allSatisfy({ data[$0].isFinite }) else {
                 rejected = MeetingMemoryAudioError.invalidPCM
-                return false
+                return .rejected
             }
+            let recovered = self.shed.resume()
             if let sourceTimeline {
                 do {
+                    var mapping = MeetingCaptureClockMetadata.read(from: sampleBuffer)?.mapping
+                    // Withheld packets are unknown time for the compact clock, like a muted
+                    // interval: the first admitted packet starts a new measured span.
+                    if recovered != nil, mapping?.spans.isEmpty == false {
+                        mapping?.spans[0].discontinuityBefore = true
+                    }
                     if try sourceTimeline.record(sourceStartSample: sourceStartFrame, frameCount: frameCount,
-                        presentationTime: CMTimeGetSeconds(pts),
-                        clockMapping: MeetingCaptureClockMetadata.read(from: sampleBuffer)?.mapping) {
+                        presentationTime: CMTimeGetSeconds(pts), clockMapping: mapping) {
                         self.sealSourceBoundaryLocked()
                     }
                 } catch {
                     rejected = error
-                    return false
+                    return .rejected
                 }
+            }
+            if let recovered {
+                overloadNote = "overload state=recovered episode=\(self.shed.episodes) \(recovered.logFields) pendingFrames=\(self.pendingFrames) budgetFrames=\(self.maximumPendingFrames)"
             }
             self.expectedPTS = pts + CMTime(value: Int64(frameCount), timescale: 16_000)
             self.acceptedSourceFrames += frameCount
@@ -462,10 +523,12 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                 }
             }
             self.startWorkerIfNeededLocked()
-            return true
+            return .accepted
         }
+        if let overloadNote { self.diagnostic(overloadNote) }
+        if announcesCoverageLoss { self.liveCoverageLost?() }
         if let rejected { self.fail(rejected) }
-        return accepted
+        return admission
     }
 
     /// Called with the transport lock held. A measured source gap is an ASR boundary,
@@ -535,13 +598,21 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             }
             self.startWorkerIfNeededLocked()
             let worker = self.worker
+            // Stop can arrive before the backlog reached the low-water mark.
+            let openShed = self.terminalError == nil ? self.shed.resume() : nil
+            let shedFrames = self.shed.total.frames
+            let shedEpisodes = self.shed.episodes
             let task = Task { [self] in
+                if let openShed {
+                    self.diagnostic("overload state=ended episode=\(shedEpisodes) \(openShed.logFields) budgetFrames=\(self.maximumPendingFrames)")
+                }
                 // Caller cancellation cannot abandon already owned recognition or privacy tails.
                 await worker?.value
                 let priorError = self.lock.withLock { self.terminalError }
                 do {
                     if let finalize, var batch = try await finalize() {
-                        if priorError != nil { batch.isComplete = false }
+                        // Withheld audio is in the recording but not in this transcript.
+                        if priorError != nil || shedFrames > 0 { batch.isComplete = false }
                         if !batch.segments.isEmpty || !batch.speakers.isEmpty || !batch.speakerRevisions.isEmpty
                             || batch.protectedSourceThroughSample != nil || !batch.protectedSourceIntervals.isEmpty {
                             try await self.checkpoint(batch)
@@ -620,9 +691,9 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     }
 
     private func fail(_ error: Error) {
-        let pending = self.lock.withLock { () -> (Int, Int)? in
+        let pending = self.lock.withLock { () -> (Int, Int, String)? in
             guard self.terminalError == nil else { return nil }
-            let state = (self.pendingFrames, self.jobs.count)
+            let state = (self.pendingFrames, self.jobs.count, self.shed.open.map { " \($0.logFields)" } ?? "")
             self.terminalError = error
             self.accepting = false
             self.tail.removeAll(keepingCapacity: false)
@@ -647,7 +718,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                     kind = "source_timeline_\(timelineFailure.rawValue)"
                 } else { kind = String(reflecting: type(of: error)) }
             }
-            self.diagnostic("stopped errorKind=\(kind) pendingFrames=\(pending.0) queuedWindows=\(pending.1) budgetFrames=\(self.maximumPendingFrames)")
+            self.diagnostic("stopped errorKind=\(kind) pendingFrames=\(pending.0) queuedWindows=\(pending.1) budgetFrames=\(self.maximumPendingFrames)\(pending.2)")
             self.failure(error)
         }
     }
@@ -655,6 +726,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
 
 /// The recording owns its RAM archive independently of optional live recognition. A slow or
 /// failed recognizer can catch up after Stop without stopping capture or losing accepted audio.
+/// Audio the live recognizer shed is in the archive, so it also requests the complete replay.
 /// Only archive/PCM errors reject capture. This does not create a file fallback.
 final nonisolated class MeetingArchivedMemoryAudioConsumer: MeetingMemoryAudioConsuming, @unchecked Sendable {
     private let lock = NSLock()
@@ -662,6 +734,7 @@ final nonisolated class MeetingArchivedMemoryAudioConsumer: MeetingMemoryAudioCo
     private let speech: any MeetingMemoryAudioConsuming
     private var accepting = true
     private var rejectedSpeech = false
+    private var shedSpeech = false
     private var archiveFailure: Error?
     private var expectedPTS: CMTime?
     private var finishing: Task<Void, Error>?
@@ -671,7 +744,7 @@ final nonisolated class MeetingArchivedMemoryAudioConsumer: MeetingMemoryAudioCo
         self.speech = speech
     }
 
-    var requiresSpeechReplay: Bool { self.lock.withLock { self.rejectedSpeech } }
+    var requiresSpeechReplay: Bool { self.lock.withLock { self.rejectedSpeech || self.shedSpeech } }
     var rejectionReason: String? { self.lock.withLock { self.archiveFailure?.localizedDescription } }
 
     func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool {
@@ -691,7 +764,13 @@ final nonisolated class MeetingArchivedMemoryAudioConsumer: MeetingMemoryAudioCo
                 }
                 try self.archive.append(UnsafeBufferPointer(start: data, count: Int(copied.buffer.frameLength)))
                 self.expectedPTS = pts + CMTime(value: Int64(frames), timescale: 16_000)
-                if !self.rejectedSpeech, !self.speech.enqueue(sampleBuffer) { self.rejectedSpeech = true }
+                if !self.rejectedSpeech {
+                    switch self.speech.admit(sampleBuffer) {
+                    case .accepted: break
+                    case .shed: self.shedSpeech = true
+                    case .rejected: self.rejectedSpeech = true
+                    }
+                }
                 return true
             } catch {
                 self.archiveFailure = error

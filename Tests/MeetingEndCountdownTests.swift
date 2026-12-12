@@ -112,6 +112,7 @@ struct MeetingStillRecordingNudgeContent: View {
         await self.replacementCallAfterMicrophoneResumes()
         self.nativeWindowLossRequiresStoppedAudio()
         self.targetWithdrawalCannotRearmShutdown()
+        self.endWatchReturnsAfterLockAndUnlock()
         await self.detectorEvidence()
         await self.controllerActions()
         await self.stopAction()

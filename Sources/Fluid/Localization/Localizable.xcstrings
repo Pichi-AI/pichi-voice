@@ -3349,6 +3349,23 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
+    "A moment of microphone audio was skipped. Recording continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A moment of microphone audio was skipped. Recording continues."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фрагмент звука с микрофона пропущен. Запись продолжается."
+          }
+        }
+      }
+    },
     "A one-time download. It stays on this Mac.": {
       "localizations": {
         "ru": {
@@ -30565,6 +30582,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Встреча недоступна. Повторите попытку в FluidMeet в приложении FluidVoice."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудиопроцессор Fluid Speech Pro отсутствует в приложении. Переустановите FluidVoice, чтобы восстановить его."
           }
         }
       },

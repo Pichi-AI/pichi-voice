@@ -25,7 +25,9 @@ public actor GigaAMRuntime {
     private var loadedIdentity: String?
     private let resources: @Sendable () -> GigaAMResourcePolicy
     /// Where derived graphs are staged and compiled; tests inject a private directory.
-    var compiledModelStore: GigaAMCompiledModelStore = .process
+    var compiledModelStore: GigaAMCompiledModelStore
+    /// Persistent compiled graphs of the default Core ML model, or nil to compile per load.
+    public var compiledModelCacheDirectory: URL? { self.compiledModelStore.cacheDirectory }
 
     func setCompiledModelStore(_ store: GigaAMCompiledModelStore) { self.compiledModelStore = store }
     public private(set) var executionStatus: GigaAMExecutionStatus?
@@ -37,13 +39,19 @@ public actor GigaAMRuntime {
     init(windowInferenceForTesting: @escaping @Sendable ([Float], Bool) throws -> GigaAMTranscript) throws {
         self.resources = { .current }
         self.frontend = try GigaAMFrontend()
+        self.compiledModelStore = .process
         self.windowInferenceForTesting = windowInferenceForTesting
     }
     #endif
 
-    public init(resources: @escaping @Sendable () -> GigaAMResourcePolicy = { .current }) throws {
+    /// `compiledModelCacheDirectory` keeps the compiled graphs of the default Core ML model
+    /// across loads and launches. The app passes a directory in its own caches; without
+    /// one, each load compiles into the temporary directory and removes it on unload.
+    public init(resources: @escaping @Sendable () -> GigaAMResourcePolicy = { .current },
+                compiledModelCacheDirectory: URL? = nil) throws {
         self.resources = resources
         self.frontend = try GigaAMFrontend()
+        self.compiledModelStore = .process(cacheDirectory: compiledModelCacheDirectory)
     }
 
     public var isReady: Bool {
@@ -115,7 +123,13 @@ public actor GigaAMRuntime {
                     let native: GigaAMCoreMLInference
                     #if os(macOS)
                     if descriptor == GigaAMModelCatalog.coreMLModel {
-                        native = try Self.compileDerivedGraph(from: modelURL, short: false, frameCount: configuration.featureFrameCount, store: self.compiledModelStore)
+                        native = try Self.compileDerivedGraph(
+                            from: modelURL,
+                            fingerprint: descriptor.fingerprint,
+                            short: false,
+                            frameCount: configuration.featureFrameCount,
+                            store: self.compiledModelStore
+                        )
                     } else {
                         native = try GigaAMCoreMLInference(packageURL: modelURL, featureFrameCount: configuration.featureFrameCount)
                     }
@@ -154,14 +168,26 @@ public actor GigaAMRuntime {
         }
     }
 
-    private static func compileDerivedGraph(from package: URL, short: Bool, frameCount: Int, store: GigaAMCompiledModelStore) throws -> GigaAMCoreMLInference {
+    /// Both derived graphs of one build; a change to either recipe gives new cache entries.
+    static let derivedGraphRecipes = "encoder:\(GigaAMEncoderGraph.specSHA256)/short:\(GigaAMShortGraph.specSHA256)"
+
+    /// `fingerprint` belongs to the package the caller has just verified.
+    private static func compileDerivedGraph(from package: URL, fingerprint: String, short: Bool, frameCount: Int,
+                                            store: GigaAMCompiledModelStore) throws -> GigaAMCoreMLInference {
+        let materialize: (URL) throws -> Void = { staging in
+            if short {
+                try GigaAMShortGraph.materialize(from: package, into: staging)
+            } else {
+                try GigaAMEncoderGraph.materialize(from: package, into: staging)
+            }
+        }
+        if store.cacheDirectory != nil {
+            let key = GigaAMCompiledModelStore.CacheKey(fingerprint: fingerprint, derivation: Self.derivedGraphRecipes, graph: "\(frameCount)")
+            return try GigaAMCoreMLInference(cachedGraph: key, featureFrameCount: frameCount, store: store, stage: materialize)
+        }
         let staging = store.newURL(extension: GigaAMCompiledModelStore.packageExtension)
         defer { try? FileManager.default.removeItem(at: staging) }
-        if short {
-            try GigaAMShortGraph.materialize(from: package, into: staging)
-        } else {
-            try GigaAMEncoderGraph.materialize(from: package, into: staging)
-        }
+        try materialize(staging)
         try Task.checkCancellation()
         return try GigaAMCoreMLInference(packageURL: staging, featureFrameCount: frameCount, store: store)
     }
@@ -178,11 +204,17 @@ public actor GigaAMRuntime {
     /// package. Canonical recognition stays available if preparation fails.
     public func prepareAdaptivePreview() throws -> Bool {
         try Task.checkCancellation()
-        guard let package = self.loadedURL, self.descriptor == GigaAMModelCatalog.coreMLModel,
+        guard let package = self.loadedURL, let descriptor = self.descriptor, descriptor == GigaAMModelCatalog.coreMLModel,
               self.executionStatus?.backend == .neuralEngine else { return false }
         if self.shortCoreML != nil { return true }
         do {
-            let short = try Self.compileDerivedGraph(from: package, short: true, frameCount: GigaAMShortGraph.frameCount, store: self.compiledModelStore)
+            let short = try Self.compileDerivedGraph(
+                from: package,
+                fingerprint: descriptor.fingerprint,
+                short: true,
+                frameCount: GigaAMShortGraph.frameCount,
+                store: self.compiledModelStore
+            )
             try short.load(computeUnits: .cpuAndNeuralEngine)
             try Task.checkCancellation()
             self.shortCoreML = short

@@ -86,4 +86,42 @@ final class ChangelogNoteTests: XCTestCase {
                        ["Changes", "A small fix.", "<a name=\"sample\"></a>"])
         XCTAssertTrue(blocks.compactMap(\.anchor).isEmpty)
     }
+
+    /// Links in a fetched release body open only in-page anchors and http(s) pages.
+    @MainActor
+    func testReleaseBodyLinksOpenOnlyAnchorsAndWebPages() throws {
+        let body = """
+        [Русский](#release-ru) [Download](https://example.org/a) [Old](http://example.org/b) [Local](file:///etc/hosts)
+        [App](x-fixture-app://run) [Mail](mailto:someone@example.org) [Script](javascript:alert(1)) [Relative](docs/page)
+
+        <a name="release-ru"></a>
+
+        ## Русский
+        """
+        let releaseURL = try XCTUnwrap(URL(string: "https://example.org/releases/tag/v1"))
+        let release = SimpleUpdater.ReleaseNote(version: "v1", title: "Example", notes: body, publishedAt: nil,
+                                                url: releaseURL, isPrerelease: false)
+        var positions: [ChangelogReleaseCard.Position] = []
+        let card = ChangelogReleaseCard(release: release, isLatest: true, theme: .dark, scrollTo: { positions.append($0) })
+        let blocks = card.noteBlocks
+        let links = blocks[0].text.runs.compactMap(\.link)
+        XCTAssertEqual(links.count, 8)
+        let anchor = try XCTUnwrap(blocks.firstIndex { $0.anchor == "release-ru" })
+        XCTAssertEqual(links.map { card.linkTarget($0, in: blocks) }, [
+            .note(anchor),
+            .web(try XCTUnwrap(URL(string: "https://example.org/a"))),
+            .web(try XCTUnwrap(URL(string: "http://example.org/b"))),
+            .discarded, .discarded, .discarded, .discarded, .discarded,
+        ])
+        // An anchor missing from the body resolves against the release page, never another scheme.
+        let missing = try XCTUnwrap(URL(string: "#elsewhere"))
+        XCTAssertEqual(card.linkTarget(missing, in: blocks), .web(try XCTUnwrap(URL(string: "https://example.org/releases/tag/v1#elsewhere"))))
+        let unpublished = ChangelogReleaseCard(release: .init(version: "v1", title: "Example", notes: body, publishedAt: nil,
+                                                              url: nil, isPrerelease: false), isLatest: true, theme: .dark, scrollTo: { _ in })
+        XCTAssertEqual(unpublished.linkTarget(missing, in: blocks), .discarded)
+
+        _ = card.openLink(links[0], in: blocks)
+        _ = card.openLink(links[3], in: blocks)
+        XCTAssertEqual(positions.map(\.index), [anchor], "Only the in-page anchor scrolls; a discarded link has no effect")
+    }
 }

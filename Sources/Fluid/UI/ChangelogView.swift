@@ -256,17 +256,40 @@ struct ChangelogReleaseCard: View {
         )
     }
 
-    func openLink(_ url: URL, in blocks: [ChangelogNote]) -> OpenURLAction.Result {
+    enum LinkTarget: Equatable {
+        case note(Int)
+        case web(URL)
+        case discarded
+    }
+
+    /// Release bodies come from the network, so only an in-page anchor or an http(s) page may be opened.
+    /// Any other scheme (file, custom app schemes, mail) is discarded instead of handed to the system.
+    func linkTarget(_ url: URL, in blocks: [ChangelogNote]) -> LinkTarget {
         guard url.relativeString.hasPrefix("#"), let fragment = url.fragment(percentEncoded: false) else {
-            return .systemAction
+            return Self.isWebPage(url) ? .web(url) : .discarded
         }
-        if let index = blocks.firstIndex(where: { $0.anchor == fragment }) {
+        if let index = blocks.firstIndex(where: { $0.anchor == fragment }) { return .note(index) }
+        guard let releaseURL = self.release.url,
+              let target = URL(string: url.relativeString, relativeTo: releaseURL)?.absoluteURL,
+              Self.isWebPage(target) else { return .discarded }
+        return .web(target)
+    }
+
+    func openLink(_ url: URL, in blocks: [ChangelogNote]) -> OpenURLAction.Result {
+        switch self.linkTarget(url, in: blocks) {
+        case let .note(index):
             self.scrollTo(Position(release: self.release, index: index))
             return .handled
+        case let .web(target):
+            return .systemAction(target)
+        case .discarded:
+            return .discarded
         }
-        guard let releaseURL = self.release.url,
-              let target = URL(string: url.relativeString, relativeTo: releaseURL) else { return .discarded }
-        return .systemAction(target.absoluteURL)
+    }
+
+    private static func isWebPage(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        return url.host?.isEmpty == false
     }
 }
 

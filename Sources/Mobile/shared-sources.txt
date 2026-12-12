@@ -61,6 +61,8 @@ Sources/Fluid/Services/ExternalCoreMLModelRegistry.swift
 Sources/Fluid/Services/ExternalCoreMLTranscriptionProvider.swift
 Sources/Fluid/Services/FileLogger.swift
 Sources/Fluid/Services/FluidAudioProvider.swift
+Sources/Fluid/Services/LocalParakeetModelLoader.swift
+Sources/Fluid/Resources/FluidSpeechProPreprocessor.mlpackage
 Sources/Fluid/Services/Meeting/AEC/MeetingAECModels.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingAnalysisManifest.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingAnalysisManifestBuilder.swift

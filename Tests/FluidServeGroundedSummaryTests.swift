@@ -598,7 +598,7 @@ struct FluidServeGroundedSummaryTests {
     }
 
     /// Genuine production codec payload, not whitespace padding: long word-level transcripts
-    /// with compact provenance must remain readable within explicit aggregate limits.
+    /// with compact provenance must remain readable within the per-file manifest limit.
     private static func checkLongWordManifest(_ check: (Bool, String) -> Void, root: URL) throws {
         let track = UUID(), speaker = UUID()
         var session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic long word transcript",
@@ -638,8 +638,6 @@ struct FluidServeGroundedSummaryTests {
         let turns = object["turns"] as! [[String: Any]]
         check(json.exitCode == 0 && turns.count == 10_000 && turns.last?["text"] as? String == "LongManifestLastWord",
               "Long JSON projection preserves every fragment and ends at the final word")
-        check(FluidServeMeetings.maximumManifestBytes <= FluidServeMeetings.maximumTotalReadBytes,
-              "A per-file allowance never bypasses the unchanged aggregate read budget")
     }
 
     /// Uses production codecs/projection/export without an app host, audio, models or user data.

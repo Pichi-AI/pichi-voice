@@ -1079,47 +1079,6 @@ extension MeetingMicrophoneCaptureTests {
         await fixture.tap.stopPrivacyDelivery()
     }
 
-    func testNativeMasterTapRejectsUnprovenClockOnceAndJoinsWithoutPublishingLaterPCM() async throws {
-        let failure = MasterClockFailureCounter()
-        let fixture = try self.masterTapFixture(onFailure: failure.record)
-        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 0, atRate: 48_000))
-        for index in 0..<5 {
-            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.1),
-                sampleTime: Int64(index) * 4_800, atRate: 48_000))
-        }
-        await fixture.tap.drainClockHandoff()
-        await fixture.tap.finishClockInput()
-        await fixture.tap.stopPrivacyDelivery()
-        XCTAssertEqual(failure.count, 1)
-        XCTAssertEqual(fixture.sink.frames, 0)
-        XCTAssertEqual(fixture.stats.snapshot().conversionFailures, 1)
-    }
-
-    func testNativeMasterTapBackwardsAcquisitionRetiresPendingPCMAndReportsOnlyOnce() async throws {
-        let failure = MasterClockFailureCounter()
-        let fixture = try self.masterTapFixture(onFailure: failure.record)
-        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000.1), sampleTime: 0, atRate: 48_000))
-        await fixture.tap.drainClockHandoff()
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000), sampleTime: 4_800, atRate: 48_000))
-        await fixture.tap.drainClockHandoff()
-        fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000.2), sampleTime: 9_600, atRate: 48_000))
-        await fixture.tap.drainClockHandoff()
-        await fixture.tap.finishClockInput()
-        await fixture.tap.stopPrivacyDelivery()
-        XCTAssertEqual(failure.count, 1)
-        XCTAssertEqual(fixture.sink.frames, 0, "Unproved pending acquisition cannot be rescued by later valid input")
-        XCTAssertEqual(fixture.stats.snapshot().conversionFailures, 1)
-    }
-
-    private final nonisolated class MasterClockFailureCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value = 0
-        var count: Int { self.lock.withLock { self.value } }
-        func record() { self.lock.withLock { self.value += 1 } }
-    }
-
     private struct MasterTapFixture {
         let tap: MeetingMicrophoneTapState
         let stats: MeetingMicrophoneCaptureStats

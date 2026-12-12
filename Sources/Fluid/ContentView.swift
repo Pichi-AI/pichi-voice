@@ -569,11 +569,13 @@ struct ContentView: View {
             }
             // Local UI diagnostics, same defaults gate as GlobalHotkeyManager+DebugTrigger.
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.toggleSidebar"))) { _ in
-                guard UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled") else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.toggleSidebar()
             }
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.openSettings"))) { _ in
-                guard UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled") else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.menuBarManager.openPreferencesFromUI()
             }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in

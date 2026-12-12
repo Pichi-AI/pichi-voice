@@ -196,7 +196,7 @@ final class GigaAMCompiledModelOwnershipTests: XCTestCase {
     }
 
     /// Smallest valid neural-network specification: one float32 input, one activation layer.
-    private static func tinyModelData() -> Data {
+    static func tinyModelData() -> Data {
         func varint(_ value: Int) -> [UInt8] {
             var v = UInt64(value), out = [UInt8]()
             repeat {

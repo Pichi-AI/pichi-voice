@@ -99,14 +99,13 @@ nonisolated enum FluidServeMeetings {
         var generatedAt: Date?
     }
 
-    // Word-level provenance can exceed 4 MiB in an ordinary long meeting. A single manifest
-    // may use the whole existing command-wide 64 MiB read budget; that aggregate cap, the
-    // session/entry limits and the no-follow descriptor checks remain unchanged.
+    // Word-level provenance can exceed 4 MiB in an ordinary long meeting. Each file has its own
+    // cap and a manifest over it is skipped. There is no cap on the library as a whole: like the
+    // parent's reader, a large library keeps every meeting readable instead of failing every
+    // command. The directory entry bound only stops a runaway enumeration.
     static let maximumManifestBytes = 64 * 1024 * 1024
     static let maximumSummaryBytes = 2 * 1024 * 1024
-    static let maximumDirectoryEntries = 1024
-    static let maximumSessions = 256
-    static let maximumTotalReadBytes = 64 * 1024 * 1024
+    static let maximumDirectoryEntries = 100_000
 
     struct Entry: Equatable {
         var meeting: Meeting
@@ -115,7 +114,6 @@ nonisolated enum FluidServeMeetings {
         fileprivate let ownedRoot: URL
         fileprivate let rootIdentity: FluidServeFileBoundary.Identity
         fileprivate let directoryIdentity: FluidServeFileBoundary.Identity
-        fileprivate let budget: FluidServeFileBoundary.Budget
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.meeting == rhs.meeting && lhs.directory == rhs.directory
                 && lhs.rootIdentity == rhs.rootIdentity && lhs.directoryIdentity == rhs.directoryIdentity
@@ -235,31 +233,45 @@ nonisolated enum FluidServeMeetings {
     }
 
     static func checkedEntries(root: URL, since: Date? = nil) throws -> [Entry] {
+        var entries: [Entry] = []
+        try self.forEachCheckedEntry(root: root, since: since) { entries.append($0) }
+        return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
+    }
+
+    /// The number of meetings checkedEntries would return. Each decoded session is released before
+    /// the next manifest is read, so `status` holds one manifest at a time however large the library is.
+    static func checkedEntryCount(root: URL) throws -> Int {
+        var count = 0
+        try self.forEachCheckedEntry(root: root, since: nil) { _ in count += 1 }
+        return count
+    }
+
+    private static func forEachCheckedEntry(root: URL, since: Date?, _ body: (Entry) -> Void) throws {
         _ = try self.guestAccessToken(root: root)
         let owned: FluidServeFileBoundary.Directory
         do { owned = try .open(root) }
-        catch FluidServeFileBoundary.Rejection.missing { return [] }
-        let budget = FluidServeFileBoundary.Budget(maximumBytes: self.maximumTotalReadBytes)
+        catch FluidServeFileBoundary.Rejection.missing { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
-        var entries: [Entry] = []
-        var inspected = 0
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
             guard let id = UUID(uuidString: name) else { continue }
-            inspected += 1
-            guard inspected <= self.maximumSessions else { throw FluidServeFileBoundary.Rejection.limitExceeded }
-            let directory = try owned.child(name)
-            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes, budget: budget),
-                  let session = try? decoder.decode(MeetingSession.self, from: file.data),
-                  session.id == id,
-                  (try? session.validateTranscriptStructure()) != nil else { continue }
-            let meeting = Meeting(source: session)
-            guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { continue }
-            if let since, meeting.startedAt < since { continue }
-            entries.append(Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
-                ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity, budget: budget))
+            try autoreleasepool {
+                let directory = try owned.child(name)
+                let manifest: FluidServeFileBoundary.File?
+                // An oversized manifest is skipped like an undecodable one; unsafe files still fail the command.
+                do { manifest = try directory.read("session.json", maximumBytes: self.maximumManifestBytes) }
+                catch FluidServeFileBoundary.Rejection.tooLarge { return }
+                guard let file = manifest,
+                      let session = try? decoder.decode(MeetingSession.self, from: file.data),
+                      session.id == id,
+                      (try? session.validateTranscriptStructure()) != nil else { return }
+                let meeting = Meeting(source: session)
+                guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { return }
+                if let since, meeting.startedAt < since { return }
+                body(Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
+                    ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity))
+            }
         }
-        return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
     }
 
     /// `reference` is `latest`, a full id, or the first characters of one.
@@ -308,9 +320,14 @@ nonisolated enum FluidServeMeetings {
         let legacyHash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: entry.source, timeZone: timeZone))
         let contentHash = MeetingSummaryInput.contentFingerprint(for: entry.source, timeZone: timeZone)
         let customPromptHash = MeetingSummaryInput.fingerprint(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
+        // An oversized summary is left out like an undecodable one; unsafe or changed files still fail the command.
+        func readSummary(_ name: String) throws -> FluidServeFileBoundary.File? {
+            do { return try directory.read(name, maximumBytes: self.maximumSummaryBytes) }
+            catch FluidServeFileBoundary.Rejection.tooLarge { return nil }
+        }
         var summaries = try names.compactMap { name -> SavedSummary? in
             let style = String(name.dropFirst(prefix.count).dropLast(".json".count))
-            guard let file = try directory.read(name, maximumBytes: self.maximumSummaryBytes, budget: entry.budget),
+            guard let file = try readSummary(name),
                   let stored = try? JSONDecoder().decode(Stored.self, from: file.data),
                   stored.providerID != nil, stored.promptVersion == MeetingSummaryInput.currentPromptVersion,
                   stored.promptHash == (style == "custom" ? customPromptHash : nil),
@@ -330,7 +347,7 @@ nonisolated enum FluidServeMeetings {
                 generatedAt: stored.generatedAt
             )
         }
-        if let file = try directory.read("pichi-meeting-summary.json", maximumBytes: self.maximumSummaryBytes, budget: entry.budget),
+        if let file = try readSummary("pichi-meeting-summary.json"),
            let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: file.data),
            let current = try? artifact.validated(for: entry.source) {
             summaries.append(SavedSummary(style: "sources",

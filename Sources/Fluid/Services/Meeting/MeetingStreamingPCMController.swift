@@ -60,6 +60,12 @@ private nonisolated enum MeetingStreamingPCMCallContext {
     @TaskLocal static var controllerID: UUID?
 }
 
+nonisolated extension MeetingStreamingPCMController {
+    /// True on the worker that runs the commands of a live attempt. Diagnostics use it to
+    /// tell inference repeated for every live window from the same work in file processing.
+    static var isRunningLiveWindow: Bool { MeetingStreamingPCMCallContext.controllerID != nil }
+}
+
 /// Keeps native resources on one owned stack across windows. The existing PCM transport owns
 /// the audio budget; this mailbox admits at most one command and never copies its PCM. The
 /// creator must finish or cancelAndWait before releasing the attempt. Preview callbacks must

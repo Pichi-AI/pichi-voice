@@ -455,6 +455,14 @@ final class AppServices: ObservableObject {
                 detector: detector
             )
         }
+        // Lock, sleep and user switch drop the end watch; a recording that kept running is watched again.
+        detector.onRearmed = { [weak self, weak detector] in
+            Self.synchronizeMeetingEndWatch(
+                state: self?._meetingSessionCoordinator?.state,
+                session: self?._meetingSessionCoordinator?.activeSession,
+                detector: detector
+            )
+        }
         detector.onPromptRequested = { [weak detector] request in
             guard !MeetingRecordingSourcePromptController.shared.isPresented else {
                 detector?.timeoutDismissed(episodeID: request.episodeID)

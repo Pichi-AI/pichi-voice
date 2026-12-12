@@ -6,7 +6,8 @@ extension GlobalHotkeyManager {
     /// Lets a local script run the exact hotkey toggle path for latency
     /// reproduction. Inert unless the defaults flag is set on this machine.
     func registerDebugToggleTriggerIfEnabled() {
-        guard UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled") else { return }
+        guard Self.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                       flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("\(AppBrand.bundleIdentifier).debug.toggleRecording"),
             object: nil,
@@ -40,5 +41,12 @@ extension GlobalHotkeyManager {
             }
         }
         DebugLogger.shared.info("Debug toggle trigger enabled", source: "GlobalHotkeyManager")
+    }
+
+    /// Any process of the same user can write the defaults flag and post these notifications, which
+    /// would record under this app's microphone grant and paste. Shipped builds never honour it;
+    /// debug and diagnostics-enabled local builds keep the trigger.
+    nonisolated static func debugTriggerAllowed(diagnosticsEnabled: Bool, flag: Bool) -> Bool {
+        diagnosticsEnabled && flag
     }
 }

@@ -2,8 +2,10 @@
 import CoreMedia
 import Foundation
 
-/// Bounds capture callbacks before any PCM copy or asynchronous work is allocated. A rejection
-/// closes intake; the platform adapter publishes an interruption instead of silently losing audio.
+/// Bounds capture callbacks before any PCM copy or asynchronous work is allocated. By default a
+/// rejection closes intake and the platform adapter publishes an interruption instead of
+/// silently losing audio. An owner that sheds a counted interval instead keeps the gate open
+/// (`closeOnRejection: false`) and resumes at `isAtLowWater`.
 final nonisolated class MeetingPCMIntakeGate: @unchecked Sendable {
     struct Reservation: Sendable {
         fileprivate let bytes: Int
@@ -25,12 +27,18 @@ final nonisolated class MeetingPCMIntakeGate: @unchecked Sendable {
         self.closeOnRejection = closeOnRejection
     }
 
+    /// The packet shape every reservation requires. A shedding owner checks it first, so a
+    /// malformed packet stays a contract violation and is never counted as overload.
+    static func admits(frames: Int, channels: Int, sampleRate: Double) -> Bool {
+        frames > 0 && channels > 0 && channels <= 8
+            && sampleRate.isFinite && sampleRate >= 8_000 && sampleRate <= 192_000
+            && frames <= 65_536
+    }
+
     func reserve(frames: Int, channels: Int, sampleRate: Double) -> Reservation? {
         self.lock.withLock {
             guard self.accepting else { return nil }
-            guard frames > 0, channels > 0, channels <= 8,
-                  sampleRate.isFinite, sampleRate >= 8_000, sampleRate <= 192_000,
-                  frames <= 65_536
+            guard Self.admits(frames: frames, channels: channels, sampleRate: sampleRate)
             else { if self.closeOnRejection { self.accepting = false }; return nil }
             let bytes = frames * channels * MemoryLayout<Float>.stride
             let seconds = Double(frames) / sampleRate
@@ -61,6 +69,110 @@ final nonisolated class MeetingPCMIntakeGate: @unchecked Sendable {
     }
 
     var retainedBytes: Int { self.lock.withLock { self.queuedBytes } }
+
+    /// Half of both limits is free again. Resuming only here keeps a saturated owner from
+    /// alternating between single admitted and shed packets.
+    var isAtLowWater: Bool {
+        self.lock.withLock {
+            self.queuedBytes <= self.maximumBytes / 2 && self.queuedSeconds <= self.maximumSeconds / 2
+        }
+    }
+}
+
+/// Accounting for bounded shedding of live audio by one source. The owner decides when its
+/// backlog is full and when it is back at the low-water mark; this value counts what was
+/// withheld from live recognition, so every episode is reported once with exact frames and
+/// audio duration. An episode that withholds more than `maximumEpisodeSeconds` means the
+/// consumer did not recover, and the owner ends live transcription as before.
+nonisolated struct MeetingLiveAudioShedMeter: Sendable {
+    struct Episode: Sendable, Equatable {
+        var frames = 0
+        var seconds: Double = 0
+        var logFields: String { "shedFrames=\(self.frames) shedMs=\(Int((self.seconds * 1000).rounded()))" }
+    }
+    enum Step: Sendable, Equatable { case started, continued, exhausted(Episode) }
+
+    /// Five minutes: the 60 second budget with a 30 second low-water mark needs the worker to
+    /// finish 30 seconds of audio before admission resumes. A worker that could not do that
+    /// while 300 seconds of audio arrived ran slower than a tenth of real time or made no
+    /// progress, which is a failed recognizer and not a transient stall.
+    static let defaultMaximumEpisodeSeconds: Double = 300
+
+    let maximumEpisodeSeconds: Double
+    private(set) var open: Episode?
+    private(set) var total = Episode()
+    private(set) var episodes = 0
+
+    init(maximumEpisodeSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds) {
+        precondition(maximumEpisodeSeconds.isFinite && maximumEpisodeSeconds >= 0)
+        self.maximumEpisodeSeconds = maximumEpisodeSeconds
+    }
+
+    var isShedding: Bool { self.open != nil }
+
+    /// Counts one withheld packet. The exhausted episode stays open: its owner turns terminal.
+    mutating func shed(frames: Int, sampleRate: Double) -> Step {
+        let started = self.open == nil
+        var episode = self.open ?? Episode()
+        let seconds = Double(frames) / sampleRate
+        episode.frames += frames
+        episode.seconds += seconds
+        self.total.frames += frames
+        self.total.seconds += seconds
+        if started { self.episodes += 1 }
+        self.open = episode
+        if episode.seconds > self.maximumEpisodeSeconds + 0.000_001 { return .exhausted(episode) }
+        return started ? .started : .continued
+    }
+
+    /// Closes the open episode when admission resumes or the source ends.
+    mutating func resume() -> Episode? {
+        defer { self.open = nil }
+        return self.open
+    }
+}
+
+/// Capture timing loss uses the same episode accounting. A packet the recording clock cannot place
+/// is withheld; the next published packet closes the episode, and an episode that withholds more
+/// than `timingLossEpisodeSeconds` means the producer has no usable timeline and escalates.
+nonisolated extension MeetingLiveAudioShedMeter {
+    static let timingLossEpisodeSeconds: Double = 2
+
+    static func timingLoss() -> Self { Self(maximumEpisodeSeconds: Self.timingLossEpisodeSeconds) }
+
+    /// The same bound for a run of implausible clock intervals: a device whose timing never
+    /// settles for that long has no usable timeline either.
+    static func exceedsTimingLossEpisode(_ seconds: Double) -> Bool {
+        seconds > Self.timingLossEpisodeSeconds + 0.000_001
+    }
+
+    /// A packet whose own duration cannot be read is charged 10 ms, so malformed input still
+    /// exhausts the episode instead of never adding up.
+    mutating func shedUntimed(frames: Int, sampleRate: Double) -> Step {
+        guard frames > 0, sampleRate.isFinite, sampleRate > 0 else { return self.shed(frames: 480, sampleRate: 48_000) }
+        return self.shed(frames: frames, sampleRate: sampleRate)
+    }
+
+    /// Charges one dropped packet together with anything the clock retired with it, such as a
+    /// pending predecessor whose end a backwards stamp left unproven.
+    mutating func shedUntimed(_ sample: CMSampleBuffer?, retired: (frames: Int, sampleRate: Double)? = nil) -> Step {
+        var packets: [(frames: Int, sampleRate: Double)] = retired.map { [$0] } ?? []
+        if let sample {
+            let rate = CMSampleBufferGetFormatDescription(sample)
+                .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate } ?? 0
+            packets.append((CMSampleBufferGetNumSamples(sample), rate))
+        }
+        if packets.isEmpty { packets.append((0, 0)) }
+        var step = Step.continued
+        for packet in packets {
+            switch self.shedUntimed(frames: packet.frames, sampleRate: packet.sampleRate) {
+            case let .exhausted(episode): return .exhausted(episode)
+            case .started: step = .started
+            case .continued: break
+            }
+        }
+        return step
+    }
 }
 
 nonisolated enum MeetingCapturePCMError: LocalizedError, Equatable {

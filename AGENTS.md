@@ -67,7 +67,7 @@ Distinguish portable checks, unit tests, integration tests, native UI evidence, 
 
 ## Data, resources and completion
 
-**NEVER:** Commit private recordings, dictionaries, voice profiles, credentials, signing material, model weights or private evaluation datasets. Use synthetic or approved public fixtures with appropriate licenses. Ignoring data does not remove it from existing Git history.
+**NEVER:** Commit private recordings, dictionaries, voice profiles, credentials, signing material, model weights or private evaluation datasets. The single exception, confirmed by the owner, is the parent's unchanged `Sources/Fluid/Resources/FluidSpeechProPreprocessor.mlpackage`; see [Upstream strategy](docs/development/upstream.md#model-weights-from-the-parent). Use synthetic or approved public fixtures with appropriate licenses. Ignoring data does not remove it from existing Git history.
 
 Own the lifetime of everything started or reserved: agents, processes, models, ports, simulators, containers, caches and worktrees. Release task-owned resources when no longer needed, join child cleanup and preserve needed evidence and user data in independently verified copies before deleting originals. Do not stop or delete another session's resources, shared models or the user's active work. Use supported shutdown and worktree lifecycle operations; see [cleanup](docs/development/agent-workflow.md#resource-lifecycle-and-cleanup).
 

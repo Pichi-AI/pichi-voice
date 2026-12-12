@@ -90,9 +90,14 @@ nonisolated enum MeetingCommunicationModuleHost {
     }
 
     static func recognizesCallURL(host: String, path: String) -> Bool {
-        self.snapshot.registry.modules.contains { module in
+        self.serviceName(host: host, path: path) != nil
+    }
+
+    /// The display name of the module that recognizes a call address, for the detection prompt.
+    static func serviceName(host: String, path: String) -> String? {
+        self.snapshot.registry.modules.first { module in
             module.descriptor.validation != .researchOnly && module.descriptor.urlRules.contains { $0.matches("https://" + host + path) }
-        }
+        }?.descriptor.displayName
     }
 }
 

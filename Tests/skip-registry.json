@@ -101,6 +101,14 @@
    "layer": "L4-hardware-or-manual",
    "reason": "FLUIDVOICE_ECHO_PROBE not set"
   },
+  "FluidDictationIntegrationTests/MeetingLiveCaptionScalingTests/testMeasureLiveCaptionViewCostForWordSizedTranscripts()": {
+   "layer": "diagnostic-tool",
+   "reason": "Set PICHI_CAPTION_SCALING_MEASURE=1 to measure live caption scaling"
+  },
+  "FluidDictationIntegrationTests/MeetingLiveCaptionScalingTests/testMeasureProtectedHistoryProjectionCost()": {
+   "layer": "diagnostic-tool",
+   "reason": "Set PICHI_CAPTION_SCALING_MEASURE=1 to measure live caption scaling"
+  },
   "FluidDictationIntegrationTests/MeetingLiveReplayTests/testCompareBeforeAndAfterCancellationWithFinalASR()": {
    "layer": "diagnostic-tool",
    "reason": "Set FLUIDVOICE_COMPARISON_REPLAY=1 and explicit comparison inputs to run this experiment."

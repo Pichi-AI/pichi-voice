@@ -26,7 +26,7 @@ def main() -> None:
         layout = declaration(ui, "enum MeetingPromptLayout")
         (work / "Controller.swift").write_text("import AppKit\nimport Combine\nimport SwiftUI\n" + layout + "\n@MainActor\n" + controller)
         services = (ROOT / "Sources/Fluid/Services/AppServices.swift").read_text()
-        callback = declaration(services, "detector.onAutomaticTargetChanged =")
+        callback = declaration(services, "detector.onAutomaticTargetChanged =") + "\n" + declaration(services, "detector.onRearmed =")
         gate = declaration(services, "static func recordingSessionID(") + "\n" + declaration(services, "static func meetingEndWatchApplication(") + "\n" + declaration(services, "static func synchronizeMeetingEndWatch(")
         can_stop = declaration(services, "private func canStopMeetingAfterEndConfirmation(").replace("private func", "func", 1)
         stop = declaration(services, "private func stopMeetingAfterEndConfirmation(").replace("private func", "func", 1)
@@ -75,7 +75,7 @@ def main() -> None:
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAppRegistry.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingBrowserCallEvidence.swift",
             work / "Signals.swift", work / "Fixtures.swift", work / "Controller.swift", work / "SessionGate.swift",
-            work / "Tests.swift",
+            work / "Tests.swift", ROOT / "Tests/MeetingEndCountdownTests+PichiEndWatch.swift",
         ]
         executable = work / "tests"
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-I", str(work), *map(str, sources), "-o", str(executable)], check=True, env=env)

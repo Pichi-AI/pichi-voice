@@ -205,6 +205,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var retainedPCMDisplayDirty = false
     private var retainedPCMPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]
     private var retainedPCMAcknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement] = [:]
+    /// The recording whose live recognition shed an interval and kept running.
+    private var liveAudioShedSessionID: MeetingSessionID?
 
     private struct PCMDisplayAcknowledgement {
         var throughSample: Int?
@@ -2752,7 +2754,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         try? await self.store.save(session)
         let liveDeferred = session.audioStorageMode != .memoryOnly
             && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
-        let recoverSavedPCM = joinedDeferredPCM && liveDeferred && session.hasRetryableAudio
+        // A shed interval is in the saved audio too. The live attempt has consumed all its
+        // admitted input by now: join it and take the same single pass a deferral takes.
+        // Without saved audio the live result stays and is marked partial.
+        let shedSavedPCM = detachedRetainedPCM && !joinedDeferredPCM && session.hasRetryableAudio
+            && (stopResult.liveAudioShed || self.liveAudioShedSessionID == session.id)
+        if shedSavedPCM { await self.processing.cancelMemoryAudio(sessionID: session.id) }
+        let recoverSavedPCM = shedSavedPCM || (joinedDeferredPCM && liveDeferred && session.hasRetryableAudio)
         let processed = try await self.process(
             session,
             generation: generation,
@@ -2973,10 +2981,21 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else { throw CancellationError() }
         switch event {
         case let .checkpoint(batch):
-            let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
-            // A newer queued snapshot already contains all admitted words and revisions.
-            if session.state != .preparing { self.enqueuePersistence(session) }
+            // A silent or still-held window stores nothing: it only acknowledges measured
+            // source time. Its cost must not grow with the meeting, so it takes no segment
+            // index, no queued whole-session write and no rebuilt reading history.
+            let storesNothing = self.retainedPCMStoresNothing(batch)
+            if !storesNothing {
+                let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
+                // A newer queued snapshot already contains all admitted words and revisions.
+                if session.state != .preparing { self.enqueuePersistence(session) }
+            }
             guard self.canShowRetainedPCM(generation: generation) else { return }
+            // The shown history already holds every stored word when nothing was stored
+            // and no projection is running or owed. A window behind a pending projection
+            // keeps its order: its acknowledgement follows the words shown before it.
+            let historyIsCurrent = storesNothing && self.retainedPCMProjection == nil
+                && !self.retainedPCMDisplayDirty && self.liveTranscript.availability == .available
             if let kind = batch.sourceTrack?.kind {
                 let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
                 let preview = batch.livePreview.flatMap { value in
@@ -2986,6 +3005,16 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if batch.protectedSourceThroughSample != nil || !batch.protectedSourceIntervals.isEmpty {
                     self.retainedPCMAcknowledgements[source, default: .init()].append(batch)
                 }
+                if historyIsCurrent {
+                    let shown = self.liveTranscript.settingPartial(preview, for: source)
+                    if shown.partials != self.liveTranscript.partials { self.showRetainedPCM(shown) }
+                }
+            }
+            if historyIsCurrent {
+                let acknowledgements = self.retainedPCMAcknowledgements
+                self.retainedPCMAcknowledgements.removeAll(keepingCapacity: true)
+                self.acknowledgeRetainedPCM(acknowledgements)
+                return
             }
             self.retainedPCMDisplayDirty = true
             if self.retainedPCMProjection == nil {
@@ -3002,6 +3031,32 @@ final class MeetingSessionCoordinator: ObservableObject {
             if self.retainedPCMProjection == nil {
                 let preview = self.liveTranscript.settingPartial(partial, for: source)
                 self.showRetainedPCM(preview)
+            }
+        }
+    }
+
+    /// Whether applying the batch would leave the stored session as it is. Track, words,
+    /// revisions, speakers, time domain and the completeness claim are everything
+    /// `applyMemoryTranscript` writes besides the change stamp.
+    private func retainedPCMStoresNothing(_ batch: MeetingPCMTranscriptBatch) -> Bool {
+        guard batch.segments.isEmpty, batch.speakerRevisions.isEmpty, batch.echoRevisions.isEmpty,
+              let session = self.activeSession, session.transcriptTimeDomain == .meetingRelative,
+              session.transcriptIsComplete == ((session.transcriptIsComplete ?? true) && batch.isComplete)
+        else { return false }
+        if let track = batch.sourceTrack, !session.audioTracks.contains(where: { $0.id == track.id }) { return false }
+        return batch.mergingSpeakers(into: session.speakers) == session.speakers
+    }
+
+    private func acknowledgeRetainedPCM(_ acknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement]) {
+        guard let capture = self.pendingSpeechCapture else { return }
+        for (source, acknowledgement) in acknowledgements {
+            if let through = acknowledgement.throughSample {
+                self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
+                    throughSample: through, transcriptRevision: self.liveTranscript.revision)
+            }
+            if !acknowledgement.intervals.isEmpty {
+                self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
+                    intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
             }
         }
     }
@@ -3038,18 +3093,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             ), !Task.isCancelled, self.canShowRetainedPCM(generation: generation) else { return }
             snapshot.partials = self.retainedPCMDisplayDirty ? partials : self.retainedPCMPartials
             self.showRetainedPCM(snapshot)
-            if let capture = self.pendingSpeechCapture {
-                for (source, acknowledgement) in acknowledgements {
-                    if let through = acknowledgement.throughSample {
-                        self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
-                            throughSample: through, transcriptRevision: self.liveTranscript.revision)
-                    }
-                    if !acknowledgement.intervals.isEmpty {
-                        self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
-                            intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
-                    }
-                }
-            }
+            self.acknowledgeRetainedPCM(acknowledgements)
         }
     }
 
@@ -3282,13 +3326,17 @@ final class MeetingSessionCoordinator: ObservableObject {
                         )
                 ))
             }
-            if !result.isComplete, result.coverageGaps.isEmpty {
+            // Input dropped before the writer is missing from the saved audio as well, so no
+            // later pass or retry can cover it, and the receipt must not promise that.
+            if !result.isComplete || lostCaptureInput, result.coverageGaps.isEmpty {
                 session.events.append(MeetingSessionEvent(
                     id: UUID(),
                     occurredAt: Date(),
                     kind: .transcriptCoverageIncomplete,
                     trackID: nil,
-                    detail: liveCoverageIncomplete
+                    detail: lostCaptureInput
+                        ? "Some captured audio was lost before it reached the saved recording."
+                        : liveCoverageIncomplete
                         ? AppLocalization.text("Transcription can be retried from the saved audio.")
                         : "Some recognized text could not be safely placed on the meeting timeline."
                 ))
@@ -3526,11 +3574,18 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.state = .recording(session.id)
                 self.degradeReason = nil
             }
+        case let .liveAudioShed(trackID, detail):
+            // Live recognition continues. The session takes the coverage receipt now, and
+            // Stop processes the saved audio once when the recording kept it.
+            self.liveAudioShedSessionID = session.id
+            self.handleCaptureEvent(.interrupted(kind: .transcriptCoverageIncomplete, trackID: trackID, detail: detail),
+                                    generation: generation)
+            return
         case let .interrupted(kind, trackID, detail):
             if kind == .transcriptCoverageIncomplete {
                 if session.events.contains(where: { $0.kind == kind }) { return }
                 session.transcriptIsComplete = false
-                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_microphone_frames")
+                self.processingLogger("Meeting live transcript coverage incomplete reason=withheld_live_frames track=\(trackID?.uuidString ?? "none")")
             }
             if kind == .liveTranscriptionDeferred {
                 if session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) { return }

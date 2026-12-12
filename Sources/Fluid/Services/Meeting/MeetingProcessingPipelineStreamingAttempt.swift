@@ -6,10 +6,12 @@ extension MeetingProcessingPipeline {
     /// and speaker-only revisions. A streaming attempt never archives or replays its audio.
     func makeStreamingMemoryConsumer(
         attempt: MeetingMemoryProcessingAttempt, track: MeetingAudioTrack,
-        service: any MeetingASRServicing
+        service: any MeetingASRServicing,
+        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void
     ) async throws -> any MeetingMemoryAudioConsuming {
         let configuration = attempt.request.configuration
         let attemptID = attempt.request.attemptID
+        let retainsAudio = attempt.request.session.audioStorageMode != .memoryOnly
         let runtime = attempt.runtime
         let publication = attempt.streamingPublication
         let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void = { try await publication.publish($0) }
@@ -73,7 +75,9 @@ extension MeetingProcessingPipeline {
                 try await checkpoint(batch)
             }
             try await publishPreview(emission)
-            Self.logStreamingEmission(emission, attemptID: attemptID, phase: phase)
+            // Progress arrives several times a second for every source. Its line belongs to
+            // verbose diagnostics; window, finish and overload lines stay in the support log.
+            Self.logStreamingEmission(emission, attemptID: attemptID, phase: phase, level: .debug)
         }
         let sessionID = attempt.request.session.id
         let backendID = attempt.descriptor.id.rawValue
@@ -102,7 +106,16 @@ extension MeetingProcessingPipeline {
                 try await DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
                     let started = ProcessInfo.processInfo.systemUptime
                     DebugLogger.shared.info("prepare_started session=\(sessionID) backend=\(backendID) model=\(configuration.asrModel) captureAdmitted=true", source: "MeetingMemoryAudio")
+                    // Checkpoints, previews and capture events of a live meeting all cross the
+                    // main actor. The watchdog names a stall there while this scope is active.
+                    let watchdog = MeetingMainActorStallWatchdog(report: { event in
+                        DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
+                            DebugLogger.shared.info(event.logLine, source: "MeetingMemoryAudio")
+                        }
+                    })
+                    watchdog.start()
                     defer {
+                        watchdog.stop()
                         let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                         DebugLogger.shared.info("streaming_scope_finished elapsedMs=\(elapsed)", source: "MeetingMemoryAudio")
                     }
@@ -220,6 +233,14 @@ extension MeetingProcessingPipeline {
                     DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
                         DebugLogger.shared.info(message, source: "MeetingMemoryAudio")
                     }
+                }, liveCoverageLost: {
+                    // Live recognition continues after a shed interval. The session takes the
+                    // coverage receipt, so its transcript is never labelled complete, and a
+                    // recording with saved audio is processed from it once after Stop.
+                    eventHandler(.liveAudioShed(trackID: track.id,
+                        detail: retainsAudio
+                            ? AppLocalization.text("Transcription can be retried from the saved audio.")
+                            : AppLocalization.text("Some recorded audio was not transcribed.")))
                 }, failure: { _ in
                     Task { @MainActor in await attempt.cancelStreamingAfterFailure() }
                     // The transport rejects subsequent input and preserves completed text.
@@ -240,16 +261,132 @@ extension MeetingProcessingPipeline {
     }
 
     private nonisolated static func logStreamingEmission(
-        _ emission: MeetingStreamingTranscriptState.Emission, attemptID: UUID, phase: String
+        _ emission: MeetingStreamingTranscriptState.Emission, attemptID: UUID, phase: String,
+        level: DebugLogger.LogLevel = .info
     ) {
+        guard level != .debug || DebugLogger.diagnosticsEnabled else { return }
         let value = emission.diagnostics
         let known = emission.safeBatch.segments.filter { $0.speakerID != nil }.count
         let uptimeMS = Int64(ProcessInfo.processInfo.systemUptime * 1_000)
         let stageTiming = " privacyMs=\(value.privacyMilliseconds) attributionMs=\(value.attributionMilliseconds)"
         DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
-            DebugLogger.shared.info(
+            DebugLogger.shared.log(
                 "attemptID=\(attemptID) uptimeMs=\(uptimeMS) phase=\(phase) mode=streaming replay=false acceptedThroughSample=\(value.acceptedThroughSample) processedThroughSample=\(value.diarizationProcessedThroughSample) asrStableThroughSample=\(value.asrStableThroughSample) committedThroughSample=\(value.committedThroughSample) privacySafeThroughSample=\(value.privacySafeThroughSample) retainActivityFromSample=\(emission.retainActivityFromSample) pendingWords=\(value.pendingProtectedWords) retainedWords=\(value.retainedAttributionWords) insertedWords=\(value.insertedWords) revisedWords=\(value.revisedWords) knownCount=\(known)"
-                + stageTiming, source: "MeetingStreamingPCM")
+                + stageTiming, level: level, source: "MeetingStreamingPCM")
+        }
+    }
+}
+
+/// Timing rules of the main actor stall watchdog, free of clocks and tasks. One probe is a
+/// trivial hop to the main actor. A probe that waits longer than the threshold is a stall:
+/// it is reported once when first seen and once more, with its full duration, when served.
+nonisolated struct MeetingMainActorStallMeter: Sendable {
+    enum Event: Equatable, Sendable {
+        case began(waitedMilliseconds: Int)
+        case ended(durationMilliseconds: Int)
+
+        var logLine: String {
+            switch self {
+            case let .began(waited): "main_actor_stall state=began waitedMs=\(waited)"
+            case let .ended(duration): "main_actor_stall state=ended durationMs=\(duration)"
+            }
+        }
+    }
+
+    let threshold: TimeInterval
+    private var sentAt: TimeInterval?
+    private var reported = false
+
+    init(threshold: TimeInterval = 2) {
+        self.threshold = threshold
+    }
+
+    var isWaiting: Bool { self.sentAt != nil }
+
+    mutating func probeSent(at now: TimeInterval) {
+        self.sentAt = now
+        self.reported = false
+    }
+
+    /// The probe has not been served yet.
+    mutating func probeStillWaiting(at now: TimeInterval) -> Event? {
+        guard let sentAt = self.sentAt, !self.reported, now - sentAt > self.threshold else { return nil }
+        self.reported = true
+        return .began(waitedMilliseconds: Self.milliseconds(now - sentAt))
+    }
+
+    /// The probe was served. A stall that outlasted the threshold before the waiting check
+    /// could see it still ends with its duration.
+    mutating func probeServed(at now: TimeInterval) -> Event? {
+        guard let sentAt = self.sentAt else { return nil }
+        let waited = now - sentAt
+        let stalled = self.reported || waited > self.threshold
+        self.sentAt = nil
+        self.reported = false
+        return stalled ? .ended(durationMilliseconds: Self.milliseconds(waited)) : nil
+    }
+
+    private static func milliseconds(_ seconds: TimeInterval) -> Int { Int(max(0, min(86_400, seconds)) * 1_000) }
+}
+
+/// Watches the main actor for the lifetime of one streaming scope. A utility task sends one
+/// probe at a time and checks on it twice a second. It captures no stack and holds no audio.
+nonisolated final class MeetingMainActorStallWatchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var meter: MeetingMainActorStallMeter
+    private var task: Task<Void, Never>?
+    private let interval: TimeInterval
+    private let now: @Sendable () -> TimeInterval
+    private let hop: @Sendable () async -> Void
+    private let report: @Sendable (MeetingMainActorStallMeter.Event) -> Void
+
+    init(threshold: TimeInterval = 2, interval: TimeInterval = 0.5,
+         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         hop: @escaping @Sendable () async -> Void = { await MainActor.run {} },
+         report: @escaping @Sendable (MeetingMainActorStallMeter.Event) -> Void) {
+        self.meter = MeetingMainActorStallMeter(threshold: threshold)
+        self.interval = interval
+        self.now = now
+        self.hop = hop
+        self.report = report
+    }
+
+    func start() {
+        self.lock.withLock {
+            guard self.task == nil else { return }
+            let nanoseconds = UInt64(max(0.001, self.interval) * 1_000_000_000)
+            self.task = Task.detached(priority: .utility) { [self] in
+                while !Task.isCancelled {
+                    self.check()
+                    try? await Task.sleep(nanoseconds: nanoseconds)
+                }
+            }
+        }
+    }
+
+    /// A probe that is still waiting finishes on its own and reports the end of its stall.
+    func stop() {
+        let task = self.lock.withLock { () -> Task<Void, Never>? in
+            defer { self.task = nil }
+            return self.task
+        }
+        task?.cancel()
+    }
+
+    private func check() {
+        let time = self.now()
+        let (event, sends) = self.lock.withLock { () -> (MeetingMainActorStallMeter.Event?, Bool) in
+            if self.meter.isWaiting { return (self.meter.probeStillWaiting(at: time), false) }
+            self.meter.probeSent(at: time)
+            return (nil, true)
+        }
+        if let event { self.report(event) }
+        guard sends else { return }
+        Task.detached(priority: .utility) { [self] in
+            await self.hop()
+            let served = self.now()
+            let event = self.lock.withLock { self.meter.probeServed(at: served) }
+            if let event { self.report(event) }
         }
     }
 }

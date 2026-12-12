@@ -453,6 +453,26 @@ final class OllamaChatTransportTests: XCTestCase {
         XCTAssertEqual(body["stream"] as? Bool, true)
     }
 
+    /// Native chunks carry whole calls; the OpenAI-compatible accumulator must not collect them a second time.
+    func testNativeStreamingReturnsEachToolCallOnceAcrossChunks() async throws {
+        let context = OllamaTransportContext(body: """
+        {"message":{"role":"assistant","content":"Сохраняю.","tool_calls":[{"function":{"name":"save_note","arguments":{"title":"Итоги"}}}]},"done":false}
+        {"message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"save_note","arguments":{"title":"Ёлка"}}},{"function":{"name":"open_note","arguments":{"title":"Итоги"}}}]},"done":false}
+        {"message":{"role":"assistant","content":""},"done":true,"done_reason":"stop"}
+
+        """, chunkSize: 11)
+        defer { context.cleanup() }
+        let callbacks = OllamaCallbackProbe()
+        var config = self.config(streaming: true)
+        config.onToolCallStart = { callbacks.append(.tool($0)) }
+        let result = try await context.client.call(config)
+        XCTAssertEqual(result.content, "Сохраняю.")
+        XCTAssertEqual(result.toolCalls.map(\.name), ["save_note", "save_note", "open_note"])
+        XCTAssertEqual(result.toolCalls.map { $0.getString("title") }, ["Итоги", "Ёлка", "Итоги"])
+        XCTAssertEqual(Set(result.toolCalls.map(\.id)).count, 3)
+        XCTAssertEqual(callbacks.events.filter { if case .tool = $0 { return true }; return false }.count, 3)
+    }
+
     func testNativeStreamingSplitThinkingTagsStayOutOfContentCallbacks() async throws {
         let context = OllamaTransportContext(body: """
         {"message":{"role":"assistant","content":"<thi"},"done":false}
