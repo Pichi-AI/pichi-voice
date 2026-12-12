@@ -25,7 +25,6 @@ enum ToolbarInkTests {
         let locale: Locale
         @ViewBuilder private var label: some View {
             switch self.kind {
-            case "sidebar": ProductionToolbarSidebarFixture()
             case "theme": ProductionToolbarThemeFixture()
             case "issue": ProductionToolbarIssueFixture()
             case "update": ProductionToolbarUpdateFixture()
@@ -126,7 +125,7 @@ enum ToolbarInkTests {
                 }
                 let pageKinds = ["page", "page-stale-host", "page-image", "page-disabled", "page-image-disabled", "page-automatic"]
                 let kinds = brand == "inverted" ? pageKinds
-                    : ["sidebar", "theme", "issue", "update", "today-empty", "today-active"] + pageKinds
+                    : ["theme", "issue", "update", "today-empty", "today-active"] + pageKinds
                 for language in ["en", "ru"] {
                     for kind in kinds {
                         let state = State(theme: theme)

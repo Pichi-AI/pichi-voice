@@ -4,12 +4,12 @@ import Foundation
 /// Fixed author-compiled variants of the same runtime. Experimental profiles are selected
 /// explicitly by a registered inference adapter, never by package-name guessing or fallback.
 /// Keeping this below the composite backend registry avoids another model-specific pipeline.
-nonisolated enum MeetingNemotronModelProfile: String, CaseIterable, Sendable {
+nonisolated enum MeetingNemotronModelProfile: String, CaseIterable {
     case fast32SplitW8A8 = "fast32-split-w8a8"
     case experimentalFast32FP16CPU = "experimental-fast32-fp16-cpu"
     case experimentalFast128FP16CPU = "experimental-fast128-fp16-cpu"
 
-    enum ComputePreference: String, Sendable {
+    enum ComputePreference: String {
         case devicePreferred
         case cpuOnly
     }
@@ -116,7 +116,7 @@ nonisolated enum MeetingNemotronModelProfile: String, CaseIterable, Sendable {
 // `recheck` re-walks the package when it is opened and refuses a missing or changed artifact.
 
 /// A validated local Nemotron model package plus the facts measured while validating it.
-nonisolated struct MeetingNemotronModelArtifact: Equatable, Sendable {
+nonisolated struct MeetingNemotronModelArtifact: Equatable {
     let packageURL: URL
     let totalByteCount: Int64
     let fileCount: Int
@@ -145,8 +145,8 @@ nonisolated struct MeetingNemotronModelArtifact: Equatable, Sendable {
 
     /// The new model is author-compiled and must never enter the legacy package compiler.
     var compiledModelURL: URL? {
-        guard packageURL.pathExtension == "nemotronbundle" else { return nil }
-        return packageURL.appendingPathComponent(self.profile.compiledModelFileName, isDirectory: true)
+        guard self.packageURL.pathExtension == "nemotronbundle" else { return nil }
+        return self.packageURL.appendingPathComponent(self.profile.compiledModelFileName, isDirectory: true)
     }
 }
 

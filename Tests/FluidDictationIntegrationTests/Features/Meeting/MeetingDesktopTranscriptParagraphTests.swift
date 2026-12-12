@@ -240,6 +240,8 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
             let content = AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
                 MeetingResultCanvas(session: source, isQuiescent: true, canUndo: false,
+                    // A preview never saves notes; the source session stays unchanged.
+                    notes: MeetingNotesModel { _, _ in throw CancellationError() },
                     onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
                     onReassignSegments: { _, _ in }, onEditTranscriptSegment: { _, _, _ in nil },
                     onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },

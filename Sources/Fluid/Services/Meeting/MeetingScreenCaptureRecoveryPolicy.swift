@@ -12,7 +12,8 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
     static func shouldRetry(_ error: Error) -> Bool {
         if let error = error as? MeetingCaptureError {
             switch error {
-            case .applicationUnavailable, .noCaptureDisplay, .microphoneUnavailable: return true
+            // Several copies after a relaunch may still hold the call, so recovery waits for one.
+            case .applicationUnavailable, .applicationAmbiguous, .noCaptureDisplay, .microphoneUnavailable: return true
             default: return false
             }
         }

@@ -42,6 +42,8 @@ nonisolated enum MeetingCaptureError: LocalizedError {
     case wrongActiveSession
     case applicationNotSelected
     case applicationUnavailable(String)
+    /// Recovery found several running copies of the app and cannot tell which one holds the call.
+    case applicationAmbiguous(String)
     case noCaptureDisplay
     case microphoneUnavailable
     case microphonePermissionDenied
@@ -64,6 +66,8 @@ nonisolated enum MeetingCaptureError: LocalizedError {
             return AppLocalization.text("Choose the application that contains the online meeting.")
         case let .applicationUnavailable(name):
             return AppLocalization.format("%@ is no longer available to record.", name)
+        case let .applicationAmbiguous(name):
+            return AppLocalization.format("More than one %@ is running, so recording could not tell which one has the call.", name)
         case .noCaptureDisplay:
             return AppLocalization.text("No display is available for meeting-audio capture.")
         case .microphoneUnavailable:
@@ -133,6 +137,11 @@ nonisolated enum MeetingCaptureEvent: Sendable {
     #endif
     case chunkFinalized(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk, format: MeetingAudioFormat)
     case interrupted(kind: MeetingInterruptionKind, trackID: MeetingAudioTrackID?, detail: String?)
+    /// The captured meeting app is no longer available to capture (for example the host ended the call),
+    /// and stream recovery could not re-attach to it. Persisted as `captureStoppedUnexpectedly`, but the call
+    /// is over: the coordinator transcribes the preserved audio instead of waiting for a manual retry.
+    /// Pichi's recovery retries an unavailable app without limit, so capture does not report this yet.
+    case sourceApplicationEnded(detail: String?)
     /// Live recognition shed an interval that the recording kept, and continues. The session
     /// stores the coverage receipt with this detail; Stop takes one pass over saved audio.
     case liveAudioShed(trackID: MeetingAudioTrackID?, detail: String)

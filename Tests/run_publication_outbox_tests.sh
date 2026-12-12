@@ -42,7 +42,10 @@ PY_SUPPORT
 # The fixtures compare generated titles across interface languages, so Bundle.main needs the real entry.
 python3 -S -B Tests/Support/write_localized_title_resources.py "$task_test_dir" "In-room meeting"
 python3 -S -B Tests/Support/write_attribution_standalone_types.py "$task_test_dir/AttributionTypes.swift"
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
+    -D PICHI_MEETING_MODELS_STANDALONE \
     -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Persistence/ProtectedDataAccessError.swift \
     Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
@@ -55,6 +58,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \

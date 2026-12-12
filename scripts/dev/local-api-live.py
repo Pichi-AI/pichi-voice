@@ -150,13 +150,20 @@ def target(args, port):
     return result
 
 
-def request_bytes(method, path, body=b"", content_type="application/json", length=None):
+def host_header(host, port):
+    # The Local API refuses every Host except its literal loopback address with the port.
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def request_bytes(authority, method, path, body=b"", content_type="application/json", length=None):
     size = len(body) if length is None else length
-    return (f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\n"
+    return (f"{method} {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: {content_type}\r\n"
             f"Content-Length: {size}\r\nConnection: close\r\n\r\n").encode("ascii") + body
 
 
-def parse_response(raw):
+def parse_response(raw, bare=False):
+    """Return (status, JSON object). With bare=True, return (status, None) for the status-only
+    answer the HTTP server sends itself when it cannot parse a request."""
     require(len(raw) <= MAX_HEADER_BYTES + MAX_BODY_BYTES, "response_too_large")
     headers, separator, body = raw.partition(b"\r\n\r\n")
     require(separator and len(headers) <= MAX_HEADER_BYTES and len(body) <= MAX_BODY_BYTES,
@@ -173,6 +180,10 @@ def parse_response(raw):
             key = key.lower().strip()
             require(key not in fields, "duplicate_response_header")
             fields[key] = value.strip()
+        if bare:
+            require(not body and fields.get("content-length") == "0" and "transfer-encoding" not in fields,
+                    "invalid_response_headers")
+            return status_code, None
         require(fields.get("content-type", "").lower().split(";", 1)[0] == "application/json"
                 and fields.get("content-length") == str(len(body)) and "transfer-encoding" not in fields,
                 "invalid_response_headers")
@@ -183,7 +194,7 @@ def parse_response(raw):
         raise HarnessError("invalid_response_encoding") from None
 
 
-def exchange(host, port, payload, timeout):
+def exchange(host, port, payload, timeout, bare=False):
     # Numeric addresses bypass DNS/proxies; redirects are never followed.
     family = socket.AF_INET6 if host == "::1" else socket.AF_INET
     deadline = time.monotonic() + timeout
@@ -207,7 +218,7 @@ def exchange(host, port, payload, timeout):
             separator = raw.find(b"\r\n\r\n")
             require(separator <= MAX_HEADER_BYTES if separator >= 0 else len(raw) <= MAX_HEADER_BYTES,
                     "response_header_too_large")
-    return parse_response(bytes(raw))
+    return parse_response(bytes(raw), bare)
 
 
 def validate_health(status_code, value, version):
@@ -218,6 +229,11 @@ def validate_health(status_code, value, version):
 def validate_error(status_code, value, expected):
     require(status_code == expected and set(value) == {"error"} and isinstance(value["error"], str)
             and bool(value["error"].strip()), "error_contract_failed")
+
+
+def validate_bare_error(status_code, value, expected):
+    # Unparsable requests never reach a route, so no JSON error body is expected.
+    require(status_code == expected and value is None, "error_contract_failed")
 
 
 def validate_transcription(status_code, value, samples, expected_provider=None, expected_text=None):
@@ -251,15 +267,17 @@ def run_live(args):
     require(args.expect_provider is None or bool(args.expect_provider.strip()), "empty_provider_expectation")
     fingerprint, samples = audio_fixture(args.synthetic_audio)
     app = target(args, port)
+    authority = host_header(host, port)
     rows = []
-    cases = [("socket_health", request_bytes("GET", "/v1/health"), "health", 200)]
-    cases += [(name, request_bytes(method, path, body), "error", status_code)
+    cases = [("socket_health", request_bytes(authority, "GET", "/v1/health"), "health", 200)]
+    cases += [(name, request_bytes(authority, method, path, body), "error", status_code)
               for name, method, path, body, status_code in ERROR_CASES]
+    # The HTTP server answers requests it cannot parse itself, with a bare 400 and no JSON body.
     cases += [
-        ("malformed_http", b"INVALID\r\n\r\n", "error", 400),
-        ("invalid_content_length", request_bytes("POST", "/v1/transcribe", length=-1), "error", 400),
-        ("empty_audio_body", request_bytes("POST", "/v1/transcribe", content_type="audio/wav"), "error", 400),
-        ("synthetic_path_transcription", request_bytes("POST", "/v1/transcribe",
+        ("malformed_http", b"INVALID\r\n\r\n", "bare_error", 400),
+        ("invalid_content_length", request_bytes(authority, "POST", "/v1/transcribe", length=-1), "bare_error", 400),
+        ("empty_audio_body", request_bytes(authority, "POST", "/v1/transcribe", content_type="audio/wav"), "error", 400),
+        ("synthetic_path_transcription", request_bytes(authority, "POST", "/v1/transcribe",
              json.dumps({"path": str(args.synthetic_audio)}).encode()), "transcription", 200),
     ]
     for name, payload, kind, expected in cases:
@@ -268,13 +286,16 @@ def run_live(args):
         try:
             app.verify()
             verify_fixture(args.synthetic_audio, fingerprint)
-            status_code, value = exchange(host, port, payload, args.timeout if kind == "transcription" else min(args.timeout, 5))
+            status_code, value = exchange(host, port, payload, args.timeout if kind == "transcription" else min(args.timeout, 5),
+                                          bare=kind == "bare_error")
             app.verify()
             verify_fixture(args.synthetic_audio, fingerprint)
             if kind == "health":
                 validate_health(status_code, value, app.version)
             elif kind == "error":
                 validate_error(status_code, value, expected)
+            elif kind == "bare_error":
+                validate_bare_error(status_code, value, expected)
             else:
                 validate_transcription(status_code, value, samples, args.expect_provider, args.expect_text_contains)
             row.update(status="PASS", httpStatus=status_code)

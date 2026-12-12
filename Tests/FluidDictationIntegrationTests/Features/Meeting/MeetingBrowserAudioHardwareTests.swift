@@ -578,6 +578,8 @@ fileprivate final class BrowserCaptureEvents: @unchecked Sendable {
             switch event {
             case .audioComparisonProbeStarted:
                 XCTFail("Ordinary continuity capture must not arm diagnostic recording")
+            case .sourceApplicationEnded:
+                XCTFail("Pichi recovery keeps retrying while the captured app is gone")
             case .microphoneEchoProtectionChanged:
                 break // Presentation status cannot change continuity counters or persisted interruptions.
             case .microphoneMuteStateChanged:

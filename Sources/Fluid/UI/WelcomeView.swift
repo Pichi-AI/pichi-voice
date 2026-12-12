@@ -5,16 +5,17 @@ import SwiftUI
 
 /// Presentation only: preserve the user's selected model and the language catalog's order.
 enum OnboardingModelRecommendation {
-    static func defaultRoutes(forLanguageID languageID: String, from availableRoutes: [VoiceEngineLanguageRoute]) -> [VoiceEngineLanguageRoute] {
+    static func defaultRoutes(forLanguageID languageID: String, from availableRoutes: [VoiceEngineLanguageRoute], memoryBytes: UInt64) -> [VoiceEngineLanguageRoute] {
         guard let first = availableRoutes.first else { return [] }
-        guard languageID == "en" else { return [first] }
-        if let english = availableRoutes.first(where: { $0.model == .parakeetTDTv2 }),
-           let mini = availableRoutes.first(where: { $0.model == .fluidParakeetMini })
-        {
-            return [english, mini]
+        // Pichi: where the distribution's default model leads the catalog (GigaAM for Russian), it stays featured.
+        if first.model == SettingsStore.SpeechModel.defaultModel { return [first] }
+        if let model = DashboardModelRecommendationPolicy.speechModel(
+            memoryBytes: memoryBytes, language: languageID, available: availableRoutes.map(\.model)
+        ), let route = availableRoutes.first(where: { $0.model == model }) {
+            return [route]
         }
-        // Mini has the same architecture gate and a newer OS gate. Keep the
-        // established cards when either preferred model is unavailable.
+        guard languageID == "en" else { return [first] }
+        // Keep the established fallbacks when the current model is unavailable.
         var routes = [first]
         if let builtIn = availableRoutes.first(where: { $0.model == .appleSpeech || $0.model == .appleSpeechAnalyzer }),
            builtIn.id != first.id
@@ -23,11 +24,37 @@ enum OnboardingModelRecommendation {
         }
         return routes
     }
+
+    /// The language and route onboarding opens with; a nil route keeps the featured recommendation.
+    static func initialSelection(
+        storedLanguageID: String,
+        storedRoutes: [VoiceEngineLanguageRoute],
+        defaultRoutes: [VoiceEngineLanguageRoute],
+        allRoutes: [VoiceEngineLanguageRoute],
+        isSelected: (VoiceEngineLanguageRoute) -> Bool
+    ) -> (languageID: String, routeID: String?)? {
+        if let route = storedRoutes.first(where: isSelected) {
+            return (route.language.id, route.id)
+        }
+        if !storedRoutes.isEmpty {
+            // No saved model fits this language, so the featured recommendation stays the choice.
+            return (storedLanguageID, nil)
+        }
+        // Pichi: among routes that fit the saved model, the distribution's default language comes first.
+        if let route = (defaultRoutes + allRoutes).first(where: isSelected) {
+            return (route.language.id, route.id)
+        }
+        // Pichi: otherwise the distribution's default language opens with its featured recommendation.
+        guard let route = defaultRoutes.first else { return nil }
+        return (route.language.id, nil)
+    }
 }
 
 struct WelcomeView: View {
     @EnvironmentObject var appServices: AppServices
+    @ObservedObject var meetingHistory: MeetingHistorySnapshot
     @Binding var selectedSidebarItem: SidebarItem?
+    @Binding var requestedMeetingRoute: MeetingRoute?
     let accessibilityEnabled: Bool
     let openAccessibilitySettings: () -> Void
     let openFluidIntelligenceDemo: () -> Void
@@ -36,7 +63,9 @@ struct WelcomeView: View {
     var body: some View {
         DashboardView(
             asr: self.appServices.asr,
+            meetingHistory: self.meetingHistory,
             selectedSidebarItem: self.$selectedSidebarItem,
+            requestedMeetingRoute: self.$requestedMeetingRoute,
             accessibilityEnabled: self.accessibilityEnabled,
             openAccessibilitySettings: self.openAccessibilitySettings,
             openFluidIntelligenceDemo: self.openFluidIntelligenceDemo,
@@ -64,6 +93,7 @@ struct OnboardingFlowView: View {
     @ObservedObject private var accountSession = AppServices.shared.accountSession
     @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
     @StateObject private var aiSetup = OnboardingAISetupController.live
+    @State private var recommendationMemoryBytes: UInt64 = 0
     @StateObject private var ownerVoice = MeetingOwnerVoiceEnrollmentModel(audioArbiter: AppServices.shared.meetingAudioActivityArbiter)
 
     @Binding var currentStep: Int
@@ -265,17 +295,16 @@ struct OnboardingFlowView: View {
             return selectedRoute
         }
 
-        if let selectedRoute = self.selectedLanguageRoutes.first(where: { self.isRouteSelectedInSettings($0) }) {
-            return selectedRoute
-        }
-
-        return self.selectedLanguageRoutes.first
+        // A saved model is adopted once, by syncOnboardingSelectionFromSettings. Otherwise, until the user taps a card,
+        // the choice is the featured recommendation; a model this flow applied for an earlier language is not a choice.
+        return self.defaultDisplayedModelRoutes.first
     }
 
     private var defaultDisplayedModelRoutes: [VoiceEngineLanguageRoute] {
         OnboardingModelRecommendation.defaultRoutes(
             forLanguageID: self.selectedOnboardingLanguage?.id ?? self.selectedLanguageID,
-            from: self.selectedLanguageRoutes
+            from: self.selectedLanguageRoutes,
+            memoryBytes: self.recommendationMemoryBytes
         )
     }
 
@@ -429,6 +458,11 @@ struct OnboardingFlowView: View {
         .animation(self.reduceMotion ? FluidOnboardingMotion.crossfade : FluidOnboardingMotion.step, value: self.currentStep)
         .background {
             FluidOnboardingWindowTransparency()
+        }
+        .task {
+            let hardware = await PrivateAIMacHardware.current()
+            guard !Task.isCancelled else { return }
+            self.recommendationMemoryBytes = hardware.memoryBytes
         }
         .onAppear {
             self.installations.refresh()
@@ -1059,7 +1093,7 @@ struct OnboardingFlowView: View {
         withTransaction(transaction) {
             self.selectedLanguageID = language.id
             self.settings.onboardingSelectedLanguageID = language.id
-            self.selectedModelRouteID = VoiceEngineLanguageCatalog.routes(for: language).first?.id
+            self.selectedModelRouteID = nil
             self.isShowingOtherModelRoutes = false
             self.isLanguageSearchFocused = false
             if language.isPopular {
@@ -1071,32 +1105,30 @@ struct OnboardingFlowView: View {
     }
 
     private func syncOnboardingSelectionFromSettings() {
-        let storedLanguageID = self.settings.onboardingSelectedLanguageID
-        let storedLanguageRoutes = VoiceEngineLanguageCatalog.routes(forLanguageID: storedLanguageID)
-        let defaultLanguageRoutes = VoiceEngineLanguageCatalog.defaultOnboardingLanguage()
-            .map { VoiceEngineLanguageCatalog.routes(for: $0) } ?? []
-        let route = storedLanguageRoutes.first { route in
-            self.isRouteModelAndLanguageSettingsSelected(route)
-        } ?? storedLanguageRoutes.first ?? defaultLanguageRoutes.first { route in
-            self.isRouteModelAndLanguageSettingsSelected(route)
-        } ?? defaultLanguageRoutes.first
+        let allRoutes = VoiceEngineLanguageCatalog.allLanguages()
+            .flatMap { VoiceEngineLanguageCatalog.routes(for: $0) }
 
-        guard let route else {
-            if self.selectedModelRouteID == nil {
-                self.selectedModelRouteID = self.selectedLanguageRoutes.first?.id
-            }
+        let storedLanguageID = self.settings.onboardingSelectedLanguageID
+        guard case let (languageID, routeID)? = OnboardingModelRecommendation.initialSelection(
+            storedLanguageID: storedLanguageID,
+            storedRoutes: VoiceEngineLanguageCatalog.routes(forLanguageID: storedLanguageID),
+            defaultRoutes: VoiceEngineLanguageCatalog.defaultOnboardingLanguage()
+                .map { VoiceEngineLanguageCatalog.routes(for: $0) } ?? [],
+            allRoutes: allRoutes,
+            isSelected: { self.isRouteModelAndLanguageSettingsSelected($0) }
+        ) else {
             return
         }
 
-        guard self.selectedLanguageID != route.language.id || self.selectedModelRouteID != route.id else {
+        guard self.selectedLanguageID != languageID || self.selectedModelRouteID != routeID else {
             return
         }
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            self.selectedLanguageID = route.language.id
-            self.selectedModelRouteID = route.id
+            self.selectedLanguageID = languageID
+            self.selectedModelRouteID = routeID
             self.isShowingOtherModelRoutes = false
             self.languageSearchText = ""
             self.isLanguageSearchFocused = false

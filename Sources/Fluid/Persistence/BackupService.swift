@@ -70,11 +70,11 @@ struct SettingsBackupPayload: Codable, Equatable {
     let hotkeyMode: HotkeyActivationMode?
     var holdSpaceToMute: Bool? = nil
     let enableStreamingPreview: Bool
-    // Optional so backups created before incremental Parakeet finalization still decode.
+    /// Optional so backups created before incremental Parakeet finalization still decode.
     let experimentalParakeetUnifiedFinalEnabled: Bool?
-    // Optional to preserve compatibility with older backups.
+    /// Optional to preserve compatibility with older backups.
     let returnDictationToStartingField: Bool?
-    // Optional so backups created before History performance details still decode.
+    /// Optional so backups created before History performance details still decode.
     let showHistoryPerformanceMetrics: Bool?
     // Optional so backups created before the silence filter still decode.
     let skipSilentRecordingsEnabled: Bool?
@@ -82,9 +82,9 @@ struct SettingsBackupPayload: Codable, Equatable {
     let copyTranscriptionToClipboard: Bool
     let textInsertionMode: SettingsStore.TextInsertionMode
     let spokenSendEnabled: Bool?
-    let spokenSendImmediatelyEnabled: Bool?
     let spokenSendPhrase: String?
     let spokenSendKey: SettingsStore.SpokenSendKey?
+    let spokenSendWait: SettingsStore.SpokenSendWait?
     let preferredInputDeviceUID: String?
     // Optional so backups created before microphone priority ordering still decode.
     // swiftlint:disable:next discouraged_optional_collection
@@ -153,6 +153,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     var dictationPromptConfigurations: [String: SettingsStore.DictationPromptConfiguration]? = nil
     var dictionaryCorrectionArchiveEnabled: Bool? = nil
     var automaticDictionaryPromptDelay: SettingsStore.AutomaticDictionaryPromptDelay? = nil
+    // swiftlint:disable:next discouraged_optional_collection
+    var autoSendDictationShortcuts: [HotkeyShortcut]? = nil
 
     // Nonsecret folder/scope metadata only. Old backups preserve current values.
     // swiftlint:disable:next discouraged_optional_collection
@@ -176,6 +178,9 @@ struct AppBackupDocument: Codable, Equatable {
     // Optional so backups created before pronunciation matching still decode.
     // swiftlint:disable:next discouraged_optional_collection
     let pronunciationProfiles: [PronunciationDictionaryProfile]?
+    // Absent in older backups; restoring one of those keeps the current file transcripts.
+    // swiftlint:disable:next discouraged_optional_collection
+    var fileTranscriptionHistory: [FileTranscriptionEntry]? = nil
 
     /// A copy, so every other field, including ones added later, passes through unchanged.
     nonisolated func redactingProviderCredentials() -> Self {
@@ -222,6 +227,7 @@ final class BackupService {
         let profile = PrivateProfileStorage.current
         let settingsStore = SettingsStore.shared.boundToCurrentPrivateProfile()
         let historyStore = TranscriptionHistoryStore.shared
+        let fileHistoryStore = FileTranscriptionHistoryStore.shared
         let pronunciationStore = PronunciationDictionaryStore.shared
         let archiveEnabled = settingsStore.dictionaryCorrectionArchiveEnabled
         try await historyStore.waitUntilLoaded()
@@ -239,7 +245,8 @@ final class BackupService {
             promptProfiles: settingsStore.dictationPromptProfiles,
             appPromptBindings: settingsStore.appPromptBindings,
             transcriptionHistory: historyStore.makeBackupPayload(),
-            pronunciationProfiles: pronunciationProfiles
+            pronunciationProfiles: pronunciationProfiles,
+            fileTranscriptionHistory: fileHistoryStore.makeBackupPayload()
         )
     }
 
@@ -300,6 +307,9 @@ final class BackupService {
         // Commit settings, History and synchronous observers together before
         // yielding to another actor, keeping the settings/History snapshot consistent.
         TranscriptionHistoryStore.shared.restore(from: document.transcriptionHistory)
+        if let fileTranscriptionHistory = document.fileTranscriptionHistory {
+            FileTranscriptionHistoryStore.shared.restore(from: fileTranscriptionHistory)
+        }
         // Arm model retirement before admission reopens, including imports whose
         // unchanged idle preference has no further actor hop. UI notification
         // delivery must never decide whether the next capture uses stale state.

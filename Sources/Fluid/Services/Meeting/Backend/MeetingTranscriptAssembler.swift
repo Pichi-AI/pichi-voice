@@ -1145,7 +1145,7 @@ nonisolated struct MeetingTranscriptAssembler {
     /// Reconciliation may validate an already admitted identity against this exact scope.
     /// Product identities are still admitted and created only by this assembler.
     static func speakerID(attemptID: UUID, token: MeetingBackendSpeakerToken) -> SessionSpeakerID {
-        Self.stableUUID("speaker:\(attemptID.uuidString):\(Self.scopedClusterID(for: token))")
+        self.stableUUID("speaker:\(attemptID.uuidString):\(self.scopedClusterID(for: token))")
     }
 
     /// The protected publication owner supplies the first word of an unresolved bout. This

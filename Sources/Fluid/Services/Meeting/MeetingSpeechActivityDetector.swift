@@ -87,7 +87,10 @@ nonisolated struct MeetingLocalSileroActivityModel: MeetingSpeechActivityFrameMo
 }
 
 nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFrameModel> {
-    static var version: String { "speech-shadow-b2-v3" }
+    static var version: String {
+        "speech-shadow-b2-v3"
+    }
+
     struct Frame: Codable, Equatable {
         enum Unknown: String, Codable { case invalidInput, invalidClock, unscoredCoverage, contextWarmup, modelFailure, budgetCooldown, cancelled, disabled }
         let start: Double
@@ -97,7 +100,9 @@ nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFra
         /// Scheduling telemetry, independent of whether a finite same-source score is valid.
         let budgetExceeded: Bool
         /// Window-level activity only; not a voiced-duration annotation or near-end decision.
-        var active: Bool? { self.probability.map { $0 >= 0.85 } }
+        var active: Bool? {
+            self.probability.map { $0 >= 0.85 }
+        }
     }
 
     private var model: Model

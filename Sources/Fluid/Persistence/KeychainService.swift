@@ -1,6 +1,6 @@
 import Foundation
-import Security
 import LocalAuthentication
+import Security
 
 enum KeychainServiceError: Error, LocalizedError {
     case invalidData
@@ -31,7 +31,7 @@ enum KeychainServiceError: Error, LocalizedError {
 /// Lightweight helper for storing provider API keys in the system Keychain.
 /// Keys are stored as generic passwords scoped to the FluidVoice service.
 final class KeychainService: @unchecked Sendable {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private static let profiles = PrivateProfileStoreCache<KeychainService>()
@@ -150,7 +150,6 @@ final class KeychainService: @unchecked Sendable {
         for waiter in waiters { waiter.resume() }
     }
 
-
     var readiness: Readiness {
         guard self.profileIsReadable else { return .unavailable }
         return self.cacheLock.withLock { self.admissionClosed ? .unavailable : self.readinessState }
@@ -235,7 +234,7 @@ final class KeychainService: @unchecked Sendable {
             return try await self.performIO {
                 self.ioLock.lock()
                 defer { self.ioLock.unlock() }
-                var current = self.canonicalizedKeys(try self.readStoredKeys(), mapping: canonicalProviderIDs)
+                var current = try self.canonicalizedKeys(self.readStoredKeys(), mapping: canonicalProviderIDs)
                 let proposed = self.canonicalizedKeys(values, mapping: canonicalProviderIDs)
                 let known = self.canonicalizedKeys(knownValues, mapping: canonicalProviderIDs)
                 var affected = Set(providerIDs.map { self.canonicalProviderID($0, mapping: canonicalProviderIDs) })
@@ -312,7 +311,7 @@ final class KeychainService: @unchecked Sendable {
         self.ioLock.lock()
         defer { self.ioLock.unlock() }
         // A failed aggregate or legacy read aborts before any write or cleanup.
-        var keys = self.canonicalizedKeys(try self.readStoredKeys(interactive: interactive), mapping: canonicalProviderIDs)
+        var keys = try self.canonicalizedKeys(self.readStoredKeys(interactive: interactive), mapping: canonicalProviderIDs)
         let legacy = try self.legacyProviderEntries(interactive: interactive)
         let normalizedLegacy = legacy.reduce(into: [String: String]()) { values, pair in
             let key = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -6,7 +6,9 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
     case automation = "Automation & storage"
     case integrations = "Integrations"
 
-    var id: String { self.rawValue }
+    var id: String {
+        self.rawValue
+    }
 
     var symbol: String {
         switch self {
@@ -20,7 +22,7 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: AppLocalization.text("Choose your audio sources and transcript language.")
         case .automation: AppLocalization.text("Choose when to see a recording prompt and how long to keep audio.")
-        case .integrations: AppLocalization.text("Connect your meeting notes to the AI assistants you already use.")
+        case .integrations: AppLocalization.text("Connect your calendar and the AI assistants you already use.")
         }
     }
 }
@@ -52,7 +54,7 @@ struct MeetingRecordingSettingsSheet: View {
     @State private var openedDraft: MeetingTranscriptionSetupDraft
     @State private var openedRetentionPolicy: MeetingAudioRetentionPolicy
 
-    // Keeps the existing sheet's bindings and callbacks together at its presentation boundary.
+    /// Keeps the existing sheet's bindings and callbacks together at its presentation boundary.
     init(
         draft: Binding<MeetingTranscriptionSetupDraft>,
         retentionPolicy: Binding<MeetingAudioRetentionPolicy>,
@@ -128,7 +130,7 @@ struct MeetingRecordingSettingsSheet: View {
             HStack(spacing: 0) {
                 self.sectionRail
                 Divider()
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         self.sectionHeading
                         switch self.selectedSection {
@@ -443,7 +445,7 @@ struct MeetingRecordingSettingsSheet: View {
                     ) {
                         Toggle("Detect meetings automatically", isOn: self.$draft.autoDetectEnabled)
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .meetingHoverFeedback()
                             .accessibilityLabel("Detect meetings automatically")
                     }
@@ -473,7 +475,7 @@ struct MeetingRecordingSettingsSheet: View {
                         ) {
                             Toggle("Include browser meetings", isOn: self.$draft.browserDetectionEnabled)
                                 .labelsHidden()
-                                .toggleStyle(.switch)
+                                .fluidSwitch()
                                 .meetingHoverFeedback()
                                 .accessibilityLabel("Also check browser tabs")
                         }
@@ -525,6 +527,8 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var integrationSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            MeetingCalendarSettings()
+
             MeetingAgentIntegrations()
 
             Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")

@@ -833,7 +833,7 @@ extension AIEnhancementSettingsView {
                     Button("Done") { self.showingPromptProviderSetup = false }
                         .fluidGlassAction()
                 }
-                ScrollView { self.addedExternalProvidersSection }
+                FluidScrollView { self.addedExternalProvidersSection }
             }
             .padding(24)
             .frame(width: 640, height: 520)
@@ -1123,12 +1123,14 @@ extension AIEnhancementSettingsView {
                                 Text("Where custom styles apply")
                                     .font(self.theme.typography.bodyStrong)
                                 self.promptRoutingScopeRow(mode: mode)
-                                Text(isSelectedAppsOnly
-                                    ? "Custom styles run only in the apps listed below. Other apps use the built-in prompt for the selected mode."
-                                    : "Your chosen custom style can run in any app. Add an app rule below to use a different style there.")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.theme.palette.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(
+                                    isSelectedAppsOnly
+                                        ? "Custom styles run only in the apps listed below. Other apps use the built-in prompt for the selected mode."
+                                        : "Your chosen custom style can run in any app. Add an app rule below to use a different style there."
+                                )
+                                .font(.fluidSystem(.caption))
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
                                 self.appPromptBindingsSection(mode: mode, isEmphasized: isSelectedAppsOnly, isEnabled: true)
                             }
                             .padding(.top, 12)
@@ -1745,7 +1747,7 @@ extension AIEnhancementSettingsView {
 
     func promptEditorSheet(mode: PromptEditorMode) -> some View {
         VStack(spacing: 0) {
-            ScrollView {
+            FluidScrollView {
                 VStack(spacing: 14) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1868,7 +1870,7 @@ extension AIEnhancementSettingsView {
                                 Text("Test prompt · \(hotkeyDisplay)")
                                     .font(.fluidSystem(.caption))
                             }
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .disabled(!canTest)
 
                             if !canTest {
@@ -1908,6 +1910,7 @@ extension AIEnhancementSettingsView {
                                         get: { self.promptTest.lastTranscriptionText },
                                         set: { _ in }
                                     ))
+                                    .fluidSmallScrollbars()
                                     .font(.fluidSystem(.caption, design: .monospaced))
                                     .frame(minHeight: 70)
                                     .scrollContentBackground(.hidden)
@@ -1929,6 +1932,7 @@ extension AIEnhancementSettingsView {
                                         get: { self.promptTest.lastOutputText },
                                         set: { _ in }
                                     ))
+                                    .fluidSmallScrollbars()
                                     .font(.fluidSystem(.caption, design: .monospaced))
                                     .frame(minHeight: 110)
                                     .scrollContentBackground(.hidden)

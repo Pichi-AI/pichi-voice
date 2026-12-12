@@ -32,7 +32,8 @@ values += declaration(assembler, 'nonisolated enum MeetingWordBoundaryRecovery {
 values += declaration(assembler, 'nonisolated enum MeetingUnitEchoVerdict:')
 values += declaration((meeting / 'MeetingStreamingPCMController.swift').read_text(), 'nonisolated struct MeetingStreamingPCMObservation:')
 provider = (meeting / 'Backend/MeetingUnitEchoVerdictProvider.swift').read_text()
-values += declaration(provider, 'nonisolated struct MeetingPositionedEchoUnit:')
+# SwiftFormat (parent #1385) dropped the redundant Sendable, so the unit struct has no conformance list.
+values += declaration(provider, 'nonisolated struct MeetingPositionedEchoUnit {')
 values += declaration(provider, 'nonisolated enum MeetingPositionedEchoScoring {')
 # Only the application record shell is inert. The production raw-evidence owner, observation,
 # anonymous token/native unit values, native activity/boundary rules and echo scorer are actual.

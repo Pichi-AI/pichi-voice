@@ -3,7 +3,7 @@ import Foundation
 
 /// Simple terminal command execution service
 /// All responses are JSON-parsable for easy AI processing
-nonisolated final class TerminalService: Sendable {
+final nonisolated class TerminalService: Sendable {
     // MARK: - JSON Response Types
 
     struct CommandResult: Codable, Sendable {
@@ -33,6 +33,7 @@ nonisolated final class TerminalService: Sendable {
                 3. Verify the result
 
                 Returns JSON with: success (bool), output (stdout), error (stderr), exitCode, purpose.
+                If imagePath is set, the image at that path is shown to you after the command finishes.
                 """,
                 "parameters": [
                     "type": "object",
@@ -55,6 +56,13 @@ nonisolated final class TerminalService: Sendable {
                             Example: 'Checking if config.json exists'
                             """,
                         ],
+                        "imagePath": [
+                            "type": "string",
+                            "description": """
+                            Optional path of an image file to look at once the command succeeds, such as a screenshot \
+                            the command just saved. The image is attached to the conversation.
+                            """,
+                        ],
                     ],
                     "required": ["command", "purpose"],
                 ],
@@ -64,7 +72,9 @@ nonisolated final class TerminalService: Sendable {
 
     // MARK: - Execution
 
-    /// Execute a terminal command and return JSON-parsable result
+    /// Execute a terminal command and return JSON-parsable result.
+    /// `@concurrent` keeps it off the caller's actor; command-mode callers are on the main actor.
+    @concurrent
     func execute(
         command: String,
         workingDirectory: String? = nil,

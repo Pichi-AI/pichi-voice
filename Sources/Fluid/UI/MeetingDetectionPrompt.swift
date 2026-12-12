@@ -18,7 +18,7 @@ private enum MeetingPromptLayout {
 }
 
 /// Floating "Meeting detected" prompt, deliberately separate from
-/// `MeetingRecordingPillController`. The pill's contract (state-driven order-out, fixed 84×32
+/// `MeetingRecordingPillController`. The pill's contract (state-driven order-out, fixed
 /// size, recording a11y label) fights a prompt mode, so this reuses only the shared panel
 /// factory, not the pill's controller.
 @MainActor
@@ -715,7 +715,9 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
     private var presentationProfile: PrivateProfileSnapshot?
     private let now: () -> TimeInterval
 
-    var presentationID: UUID? { self.countdown.ticket?.generation }
+    var presentationID: UUID? {
+        self.countdown.ticket?.generation
+    }
 
     init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now

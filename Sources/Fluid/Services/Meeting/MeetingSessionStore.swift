@@ -31,16 +31,26 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
 }
 
-// Test/custom stores retain their existing behavior unless they provide the lighter reads.
+/// Test/custom stores retain their existing behavior unless they provide the lighter reads.
 nonisolated extension MeetingSessionStoring {
     func prepareAutomaticCapture() async throws -> Bool { false }
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
         let protectedPublication = try await self.prepareAutomaticCapture()
         return .init(requiresEncryptedPersistence: protectedPublication, requiresPIIRedaction: protectedPublication)
     }
-    func loadHistory() async throws -> [MeetingSession] { try await self.loadAll() }
-    func loadHistoryForMaintenance() async throws -> [MeetingSession] { try await self.loadHistory() }
-    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await self.load(id: id) }
+
+    func loadHistory() async throws -> [MeetingSession] {
+        try await self.loadAll()
+    }
+
+    func loadHistoryForMaintenance() async throws -> [MeetingSession] {
+        try await self.loadHistory()
+    }
+
+    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.load(id: id)
+    }
+
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
         // A custom facade must promise source identity, rather than split unrelated lookups.
         throw CocoaError(.featureUnsupported)
@@ -64,7 +74,6 @@ nonisolated extension MeetingSessionStoring {
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
         throw CocoaError(.featureUnsupported)
     }
-
 }
 
 private final nonisolated class MeetingSessionFileSystem: @unchecked Sendable {
@@ -158,7 +167,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         guard self.fileSystem.manager.fileExists(atPath: self.rootDirectory.path) else { return false }
         let indexURL = self.rootDirectory.appendingPathComponent("index.json")
         if self.fileSystem.manager.fileExists(atPath: indexURL.path) {
-            let indexBytes = try self.readEncryptionProbeFile(indexURL, maximumBytes: 8 * 1_024 * 1_024)
+            let indexBytes = try self.readEncryptionProbeFile(indexURL, maximumBytes: 8 * 1024 * 1024)
             let index = try self.decoder.decode(SessionIndex.self, from: indexBytes)
             if index.encryptedSessionIDs?.isEmpty == false { return true }
         }
@@ -219,7 +228,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         var data = Data()
         while data.count < maximumBytes {
-            let next = try handle.read(upToCount: min(64 * 1_024, maximumBytes - data.count)) ?? Data()
+            let next = try handle.read(upToCount: min(64 * 1024, maximumBytes - data.count)) ?? Data()
             if next.isEmpty { break }
             data.append(next)
         }
@@ -516,7 +525,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             let maximum = MeetingRecordingCipher.maximumManifestBytes + MeetingRecordingCipher.envelopeOverhead
             var envelope = prefix
             while envelope.count <= maximum {
-                let next = try file.read(upToCount: min(64 * 1_024, maximum + 1 - envelope.count)) ?? Data()
+                let next = try file.read(upToCount: min(64 * 1024, maximum + 1 - envelope.count)) ?? Data()
                 if next.isEmpty { break }
                 envelope.append(next)
             }

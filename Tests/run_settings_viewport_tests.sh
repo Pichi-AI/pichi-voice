@@ -7,7 +7,7 @@ task_scroll_source="${PICHI_SETTINGS_VIEWPORT_SOURCE:-$task_repo_dir/Sources/Flu
 task_bundle_dir="$task_test_dir/SettingsHeaderFixture.app"
 mkdir -p "$task_bundle_dir/Contents/MacOS" "$task_bundle_dir/Contents/Resources"
 
-# Exercise the actual settings rows, card, page padding and NSViewRepresentable.
+# Exercise the actual settings rows, section, page padding, scroll view and content panel.
 # Inert bindings/services avoid persistent settings, audio and visible windows.
 python3 -S - "$task_test_dir" "$task_scroll_source" <<'PY'
 from pathlib import Path
@@ -17,8 +17,14 @@ out=Path(sys.argv[1])
 src=Path('Sources/Fluid/UI/SettingsView.swift').read_text()
 assert src.count('                        Label("App Settings",')==1
 assert src.count('    private func settingsToggleRow(')==1
+assert src.count('    private func settingsSection<Content: View>(')==1
+# The fixture mirrors this production nesting: a section, its header and rows, page padding, one scroll view.
+assert src.count('                self.settingsSection {\n                    VStack(alignment: .leading, spacing: 14) {\n                        // Section header\n                        Label("App Settings",')==1
+assert src.count('            let standardSections = VStack(alignment: .leading, spacing: 32) {')==1
+assert src.count('        FluidScrollView {\n')==1 and src.count('            .fluidPageContent()\n')==1
 header=src[src.index('                        Label("App Settings",'):src.index('\n                        VStack(spacing: 16)',src.index('                        Label("App Settings",'))]
 helper=src[src.index('    private func settingsToggleRow('):src.index('    private func backupUtilityRow()',src.index('    private func settingsToggleRow('))]
+section=src[src.index('    private func settingsSection<Content: View>('):src.index('\n    private func ',src.index('    private func settingsSection<Content: View>(')+1)]
 rows=src[src.index('                            // Launch at startup'):src.index('                            HStack {',src.index('                            // Launch at startup'))]
 status_source=Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 status_marker='    private(set) var launchAtStartupStatusMessage =\n'
@@ -36,8 +42,8 @@ struct RealContent:View {
  var settingsTitleText:Color {theme.palette.primaryText}
  var settingsSecondaryText:Color {theme.palette.primaryText}
  var body:some View {
- VStack(spacing:16) {
-  ThemedCard(style:.standard) {
+ VStack(alignment:.leading,spacing:32) {
+  self.settingsSection {
    VStack(alignment:.leading,spacing:14) {
 '''+header+'''VStack(spacing:16) {
  ForEach(0..<5) {i in
@@ -46,11 +52,11 @@ struct RealContent:View {
  }.background(Marker(name:"row\\(i)"))
  }
  }
-   }.padding(16)
+   }
   }
- }.padding(.bottom,28).fluidPageContent(width:.expanding)
+ }.fluidPageContent()
  }
-'''+helper+'}\n'
+'''+helper+section+'}\n'
 (out/'RealContent.swift').write_text(fragment)
 theme=Path('Sources/Fluid/Theme/ThemeEnvironment.swift').read_text()
 a=theme.index('struct AdaptiveAppTheme<Content: View>: View {');b=theme.index('// MARK: - Color Hex Initializer')
@@ -72,9 +78,12 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Branding/BrandDistribution.swift Sources/Fluid/Branding/BrandAppearanceController.swift \
     Sources/Fluid/Theme/FluidTypography.swift \
     Sources/Fluid/Theme/AppTheme.swift "$task_test_dir/ThemeEnvironment.swift" \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
+    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift Sources/Fluid/Theme/NativeButtonStyles.swift \
+    Sources/Fluid/Theme/Components/FluidDropdown.swift \
     Sources/Fluid/Theme/Components/ThemedCard.swift \
+    Sources/Fluid/Theme/Components/FluidScrollView.swift Sources/Fluid/Theme/Components/MainWindowChrome.swift \
     Sources/Fluid/Theme/Components/WindowSizingComponents.swift \
+    Sources/Fluid/UI/AppNavigationState.swift Sources/Fluid/UI/MainSidebarRow.swift Sources/Fluid/UI/MainSidebarRow+Pichi.swift \
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift \
     "$task_test_dir/Doubles.swift" "$task_test_dir/Scroll.swift" \
@@ -89,7 +98,8 @@ import sys
 out=Path(sys.argv[1])
 report=json.loads((out/'report.json').read_text())
 paths=[Path(sys.argv[2]),Path('Sources/Fluid/UI/SettingsView.swift'),
-       Path('Sources/Fluid/Theme/Components/ThemedCard.swift'),
+       Path('Sources/Fluid/Theme/Components/FluidScrollView.swift'),
+       Path('Sources/Fluid/Theme/Components/MainWindowChrome.swift'),
        Path('Sources/Fluid/Theme/Components/FluidPageLayout.swift'),
        Path('Sources/Fluid/Persistence/SettingsStore.swift'),
        Path('Sources/Fluid/Branding/BrandAppearanceController.swift'),

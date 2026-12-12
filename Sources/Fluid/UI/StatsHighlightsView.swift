@@ -12,7 +12,7 @@ struct StatsHighlightsView: View {
     @State private var pinnedHour: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 32) {
             self.sectionHeading("Your next chapter", subtitle: AppLocalization.format("%lld of 18 milestones reached", self.snapshot.totalMilestonesAchieved))
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 16) {

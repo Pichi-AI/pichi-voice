@@ -71,30 +71,37 @@ nonisolated final class DebugLogger: @unchecked Sendable {
     }
 }
 
-// UI admission runs production Generate/resolveRoute bodies. The controller is
+// UI admission runs production Generate/resolveRoute bodies. The summary job is
 // an effect recorder, and every resulting HTTP request still uses the injected
 // session below. No NSApplication, private runtime or app defaults are accessed.
 @MainActor final class TemplateSummaryAdmissionOwner {
     struct Session {}
+    struct OnDeviceModel {}
     final class Controller {
-        let busy = false
         let checking = false
+        let installed = false
+    }
+    final class Generation {
         var route: MeetingSummaryRoute?
         var dispatchCount = 0
         func summarize(session _: Session, kind _: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt _: String) {
             self.route = route
             self.dispatchCount += 1
         }
-        func summarizeOnDevice(session _: Session, kind _: MeetingSummaryKind, customPrompt _: String, thinking _: Bool, asr _: ASRService) {
+        func summarizeOnDevice(session _: Session, kind _: MeetingSummaryKind, model _: OnDeviceModel, customPrompt _: String,
+                               thinking _: Bool) {
             fatalError("Template credential admission cannot invoke a private runtime")
         }
     }
     let settings: SettingsStore
     let preferences = MeetingSummaryPreferences(defaults: UserDefaults())
     let controller = Controller()
+    let generation = Generation()
     var session: Session? = Session()
     let isQuiescent = true
+    let busy = false
     let usesOnDevice = false
+    let onDeviceModel: OnDeviceModel? = nil
     let needsCustomPrompt = false
     let asrService: ASRService? = nil
     var route: MeetingSummaryRoute?
@@ -299,12 +306,12 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
                                      remote: MeetingSummaryRemoteService) async throws -> MeetingSummaryRoute {
         let owner = TemplateSummaryAdmissionOwner(selection: selection, settings: settings)
         owner.generate()
-        guard let route = owner.controller.route else {
-            self.check(owner.controller.dispatchCount == 0 && owner.readinessIssue != nil,
-                "Rejected actual Generate click must not dispatch the controller")
+        guard let route = owner.generation.route else {
+            self.check(owner.generation.dispatchCount == 0 && owner.readinessIssue != nil,
+                "Rejected actual Generate click must not dispatch the summary job")
             throw LLMError.invalidRequest("Synthetic template admission rejected")
         }
-        self.check(owner.controller.dispatchCount == 1 && route.providerID != "stale-display",
+        self.check(owner.generation.dispatchCount == 1 && route.providerID != "stale-display",
             "Actual Generate action must replace its cached presentation route with fresh verified admission")
         let result = try await remote.generate(transcript: "Synthetic meeting only.", kind: .executive, route: route)
         self.check(result == "Synthetic summary", "Admitted template route reaches only the intercepted transport")
@@ -387,7 +394,7 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
                 "intercepted_requests": AdmissionURLProtocol.requestCount,
                 "unexpected_urls": AdmissionURLProtocol.unexpectedURLCount,
                 "credential_backend": "injected_only", "transport": "explicit_session_protocol_classes",
-                "tested_callers": ["MeetingSummaryRoute.resolve + RemoteService + LLMClient", "MeetingSummaryView.generate + fresh resolveRoute + recorded controller dispatch + RemoteService + LLMClient", "CommandModeService.callLLM + LLMClient", "InferenceAPIController.handle + DictationPostProcessingService.process + LLMClient", "DictationStopSnapshot.capture + ContentView post-ASR AI/raw fallback block + processTextWithAIMetrics + LLMClient", "ContentView explicit/global processTextWithAIMetrics + LLMClient", "AppServices selectedRoute + actual prewarmLocalModel and LocalAIModelResidencyTransport.isReady"],
+                "tested_callers": ["MeetingSummaryRoute.resolve + RemoteService + LLMClient", "MeetingSummaryView.generate + fresh resolveRoute + recorded summary job dispatch + RemoteService + LLMClient", "CommandModeService.callLLM + LLMClient", "InferenceAPIController.handle + DictationPostProcessingService.process + LLMClient", "DictationStopSnapshot.capture + ContentView post-ASR AI/raw fallback block + processTextWithAIMetrics + LLMClient", "ContentView explicit/global processTextWithAIMetrics + LLMClient", "AppServices selectedRoute + actual prewarmLocalModel and LocalAIModelResidencyTransport.isReady"],
                 "revision": ProcessInfo.processInfo.environment["PICHI_ADMISSION_SOURCE_REVISION"] ?? "unknown",
                 "source_dirty": ProcessInfo.processInfo.environment["PICHI_ADMISSION_SOURCE_DIRTY"] != "0",
             ]
@@ -409,8 +416,8 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
         self.check(service.loadedKeys == nil && settings.commandModeModelCatalog().contains { $0.providerID == "openai" },
             "Actual template click starts with old verified display data but no loaded credential snapshot")
         owner.generate()
-        self.check(owner.controller.dispatchCount == 0 && owner.route == nil && owner.readinessIssue != nil,
-            "Actual Generate must invalidate the formerly verified cached route before any controller dispatch")
+        self.check(owner.generation.dispatchCount == 0 && owner.route == nil && owner.readinessIssue != nil,
+            "Actual Generate must invalidate the formerly verified cached route before any summary job dispatch")
         backend.unblockFailure()
         await self.waitUntil { settled && service.readiness == .unavailable }
     }
@@ -579,8 +586,8 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
         await self.load(service)
         self.check(settings.loadedProviderAPIKeys == ["custom:api-local": "replacement-local-key"]
             && AdmissionURLProtocol.requestCount == admittedRequests
-            && MeetingSummaryActivityCoordinator.shared.activeCount == 1,
-            "Credential refresh changes only future API admissions while the current operation owns processing")
+            && MeetingSummaryActivityCoordinator.shared.activeCount == 0,
+            "Credential refresh changes only future API admissions; since #1407 only Private AI cleanup holds summary processing")
         AdmissionURLProtocol.releaseResponse()
         let admittedResult = try await admittedTask.value
         let admittedBody = try JSONSerialization.jsonObject(with: admittedResult.body) as? [String: String]

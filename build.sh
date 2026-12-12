@@ -239,9 +239,13 @@ except (ValueError, OSError) as error:
     fi
     rm -f "${entitlements_file}"
 
-    # fv-serve is embedded and signed by the Xcode build; fail here rather than ship an app without it.
-    if [ ! -x "${app_path}/Contents/Helpers/fv-serve" ]; then
-        echo "fv-serve is missing from the built app: ${app_path}" >&2
+    # pichivoice is embedded and signed by the Xcode build; fail here rather than ship an app without it.
+    if [ ! -x "${app_path}/Contents/Helpers/pichivoice" ]; then
+        echo "pichivoice is missing from the built app: ${app_path}" >&2
+        exit 1
+    fi
+    if [ ! -L "${app_path}/Contents/Helpers/fv-serve" ]; then
+        echo "The fv-serve alias is missing from the built app: ${app_path}" >&2
         exit 1
     fi
 

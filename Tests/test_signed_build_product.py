@@ -41,10 +41,11 @@ elif command == 'xcodebuild':
         (framework / 'Versions/A/CTranscribe').write_text('synthetic binary')
         (framework / 'CTranscribe').write_text('old root binary')
         (framework / 'Resources').mkdir()
-        helper = pathlib.Path(os.environ['MOCK_APP_PATH']) / 'Contents/Helpers/fv-serve'
+        helper = pathlib.Path(os.environ['MOCK_APP_PATH']) / 'Contents/Helpers/pichivoice'
         helper.parent.mkdir(parents=True)
         helper.write_text('synthetic helper')
         helper.chmod(0o755)
+        (helper.parent / 'fv-serve').symlink_to('pichivoice')
 elif command == 'mktemp':
     if len(args) != 1 or not args[0].endswith('/fluidvoice-entitlements.XXXXXX'):
         sys.exit('Unexpected mktemp invocation')

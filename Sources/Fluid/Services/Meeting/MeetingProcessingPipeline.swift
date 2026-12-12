@@ -1432,9 +1432,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     /// inject a fake here; production wires ASRService and the Nemotron model locator.
     let meetingRuntimeFactory: MeetingParakeetNemotronRuntimeFactory
     let idleResourcePreparation: (@MainActor @Sendable (MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)?)?
-    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = {
-        asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
-    }()
+    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
+
     /// Parakeet+Nemotron path only: makes the diarization model available before planning, which
     /// requires it installed. Production downloads it here when the background download has not
     /// finished; tests inject nothing and supply the model themselves.
@@ -1476,9 +1475,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.chunkObserver = chunkObserver
         self.echoVerdictProvider = echoVerdictProvider
         self.meetingRuntimeFactory = meetingRuntimeFactory ?? { [asrServiceProvider] request in
-            MeetingParakeetNemotronRuntime(
+            try MeetingParakeetNemotronRuntime(
                 asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: request.configuration)
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: request.configuration)
             )
         }
         // The existing runtime factory is request-bound. An optional, registered resource
@@ -1486,8 +1485,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.idleResourcePreparation = idleResourcePreparation ?? (meetingRuntimeFactory == nil ? { [asrServiceProvider] configuration in
             let service = asrServiceProvider()
             guard service.supportsPreparedProviderAdoption, try await service.retireIdleSpeechResidency() else { return nil }
-            let runtime = MeetingParakeetNemotronRuntime(asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: configuration))
+            let runtime = try MeetingParakeetNemotronRuntime(
+                asrServiceProvider: asrServiceProvider,
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: configuration)
+            )
             return try await runtime.prepareIdleResources(configuration: configuration)
         } : nil)
         self.diarizationSupported = diarizationSupported
@@ -1635,8 +1636,11 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // for new captures changed. Live PCM finalization has no retained inference pin.
         let usesRecordingPin = self.usesRecordingBackendPin && (
             session.effectiveSpeakerProcessingMode == .streaming
-                || (session.processingAttempts.count <= 1
-                    && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
+                || (
+                    session.processingAttempts.count <= 1
+                        && session.processingAttempts.allSatisfy { $0.completedAt == nil }
+                )
+        )
         if let retainedPin {
             backendID = retainedPin.backendID
         } else if usesRecordingPin, let recordingBackendID = session.recordingBackendID {
@@ -1875,7 +1879,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         privacyIdentity: String?
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
-        if configuration.customDictionaryRewritingEnabled && configuration.customDictionaryEntries.isEmpty {
+        if configuration.customDictionaryRewritingEnabled, configuration.customDictionaryEntries.isEmpty {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
         let worker = Task.detached(priority: .utility) {
@@ -1971,7 +1975,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                next.start.seconds - previous.end.seconds <= Self.canonicalTurnMergeGapSeconds,
                next.end.seconds - groups[index][0].start.seconds <= Self.canonicalTurnMaximumDurationSeconds,
                // Bound the character diff as well as the normalizer's own input budget.
-               lengths[index] + next.text.utf8.count + 1 <= 4_096,
+               lengths[index] + next.text.utf8.count + 1 <= 4096,
                !latestCompleted.contains(where: {
                    !next.isEcho && $0.sourceTrackID != next.sourceTrackID && $0.start >= previous.end
                }),

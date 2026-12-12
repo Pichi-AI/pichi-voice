@@ -15,7 +15,7 @@ enum MeetingCoordinatorState: Equatable {
     case failed(MeetingSessionID?, MeetingSessionFailure)
 }
 
-struct MeetingAudioActivityLease: Equatable, Sendable {
+struct MeetingAudioActivityLease: Equatable {
     var id: UUID
 }
 
@@ -36,7 +36,6 @@ protocol ASRActivityLeasing: AnyObject {
     func completeMeetingAudioHandback(_ lease: ASRActivityLease) async
 }
 
-
 extension ASRActivityLeasing {
     func acquireForegroundActivity(_ activity: ASRExclusiveActivity) async throws -> ASRActivityLease {
         try Task.checkCancellation()
@@ -52,13 +51,28 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
     private weak var activeASRService: (any ASRActivityLeasing)?
     private var releaseTask: Task<Void, Never>?
     private var releaseTaskLease: MeetingAudioActivityLease?
+    private let isSummaryRunning: @MainActor () -> Bool
 
+    #if os(macOS)
+    init(
+        asrServiceProvider: @escaping @MainActor () throws -> any ASRActivityLeasing,
+        isSummaryRunning: @escaping @MainActor () -> Bool = { MeetingSummaryActivityCoordinator.shared.isSummarizing }
+    ) {
+        self.asrServiceProvider = asrServiceProvider
+        self.isSummaryRunning = isSummaryRunning
+    }
+    #else
+    /// Pichi: the mobile app shares this file but has no on-device meeting summaries to wait for.
     init(asrServiceProvider: @escaping @MainActor () throws -> any ASRActivityLeasing) {
         self.asrServiceProvider = asrServiceProvider
+        self.isSummaryRunning = { false }
     }
+    #endif
 
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease {
         guard self.meetingLease == nil else { throw MeetingCoordinatorError.recordingAlreadyActive }
+        // A summary holds model residency, which this meeting's processing will need.
+        guard !self.isSummaryRunning() else { throw MeetingCoordinatorError.summaryInProgress }
         let asrService = try self.asrServiceProvider()
         let sharedLease = try await asrService.acquireForegroundActivity(.meeting)
         let lease = MeetingAudioActivityLease(id: UUID())
@@ -113,6 +127,7 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
 }
 
 @MainActor
+// swiftlint:disable:next type_body_length
 final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var state: MeetingCoordinatorState = .idle
     @Published private(set) var activeSession: MeetingSession?
@@ -138,6 +153,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Advances when a retention sweep commits an audio deletion. History projections reload on
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
+    @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
     /// When live captions last heard words in the current recording. Nil without live captions.
     private(set) var lastLiveSpeechAt: Date?
 
@@ -223,7 +239,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             // These ranges only retire waveform annotations. The saved transcript and
             // audio remain authoritative if a stalled presenter misses older annotations.
-            if self.intervals.count > 1_024 { self.intervals.removeFirst(self.intervals.count - 1_024) }
+            if self.intervals.count > 1024 { self.intervals.removeFirst(self.intervals.count - 1024) }
         }
     }
     private var operationGeneration: UUID?
@@ -286,8 +302,14 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private enum TranscriptCorrection {
-        case editText(segmentID: MeetingTranscriptSegmentID, previousText: String, previousOriginalText: String?,
-                      previousUserTextEdited: Bool?, previousPrivacyReplacement: Bool?, previousRevision: Int)
+        case editText(
+            segmentID: MeetingTranscriptSegmentID,
+            previousText: String,
+            previousOriginalText: String?,
+            previousUserTextEdited: Bool?,
+            previousPrivacyReplacement: Bool?,
+            previousRevision: Int
+        )
         case rename(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)
         case reassign([SpeakerAssignmentCorrection])
         case localUserRole([(speakerID: SessionSpeakerID, previousIsLocalUser: Bool,
@@ -333,6 +355,13 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let registeredModelsExistOnDisk: @MainActor (String) -> Bool?
     private let processingLogger: @MainActor (String) -> Void
     private let onRecordingStarted: (@MainActor () -> Void)?
+    private let calendarProvider: any MeetingCalendarProviding
+    private let isCalendarEnabled: @MainActor () -> Bool
+    private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
+    private let detectedCallApplication: @MainActor () -> MeetingApplicationIdentity?
+    /// Seconds after recording starts to look again when no meeting was found: an invite made
+    /// just before the call may not have synced to this Mac yet.
+    private let calendarRetryDelays: [TimeInterval]
     private static let correctionUndoStackCap = 50
 
     init(
@@ -355,7 +384,25 @@ final class MeetingSessionCoordinator: ObservableObject {
         validateFrozenRecordingConfiguration: @escaping @MainActor (MeetingFinalProcessingConfiguration) throws -> Void = { _ in },
         registeredModelsExistOnDisk: @escaping @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") },
-        onRecordingStarted: (@MainActor () -> Void)? = nil
+        onRecordingStarted: (@MainActor () -> Void)? = nil,
+        // Pichi: the mobile app shares this file, and only the Mac reads Apple Calendar and browser tabs.
+        calendarProvider: any MeetingCalendarProviding = {
+            #if os(macOS)
+            return EventKitMeetingCalendarProvider()
+            #else
+            return MeetingUnavailableCalendarProvider()
+            #endif
+        }(),
+        isCalendarEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingCalendarEnabled },
+        readCallLink: @escaping @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink? = { application in
+            #if os(macOS)
+            return await MeetingCallLinkReader.read(application)
+            #else
+            return nil
+            #endif
+        },
+        detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
+        calendarRetryDelays: [TimeInterval] = [20, 60, 180]
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(store: store)
@@ -376,6 +423,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.registeredModelsExistOnDisk = registeredModelsExistOnDisk
         self.processingLogger = processingLogger
         self.onRecordingStarted = onRecordingStarted
+        self.calendarProvider = calendarProvider
+        self.isCalendarEnabled = isCalendarEnabled
+        self.readCallLink = readCallLink
+        self.detectedCallApplication = detectedCallApplication
+        self.calendarRetryDelays = calendarRetryDelays
         self.locationPreferenceObserver = settings.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.settings.meetingLocationEnabled else { return }
@@ -572,7 +624,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     nonisolated static func legacyCaptionStorage(
         for configuration: MeetingCaptureConfiguration, speechDeferred: Bool
     ) -> MeetingLiveAudioFIFO.Storage? {
-        guard !Self.usesPCMProcessing(configuration) else { return nil }
+        guard !self.usesPCMProcessing(configuration) else { return nil }
         guard configuration.maskSavedVoices == true else { return .anonymousFile }
         return speechDeferred ? nil : .memoryOnly
     }
@@ -1040,62 +1092,79 @@ final class MeetingSessionCoordinator: ObservableObject {
                   !Task.isCancelled
             else { throw CancellationError() }
             if Self.usesPCMProcessing(configuration), !speechDeferredAtStart {
-              do {
-                self.memoryCheckpointGeneration = generation
-                if session.audioStorageMode != .memoryOnly, configuration.effectiveSpeakerProcessingMode == .streaming {
-                    let id = session.id
-                    let delivery = MeetingProtectedPCMDelivery(consume: { [weak self] event in
-                        guard let self else { throw CancellationError() }
-                        try self.acceptRetainedPCM(event, sessionID: id, generation: generation)
-                    }, failed: { [weak self] error in
-                        guard !(error is CancellationError), let self else { return }
-                        self.handleCaptureEvent(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")),
-                            generation: generation)
-                    })
-                    self.retainedPCMDelivery = delivery
-                    try await self.processing.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
-                        privacyRedactor: recordingRedactor, delivery: delivery,
-                        trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
-                            await pendingSpeechCapture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
-                                start: start, end: end) ?? false
+                do {
+                    self.memoryCheckpointGeneration = generation
+                    if session.audioStorageMode != .memoryOnly, configuration.effectiveSpeakerProcessingMode == .streaming {
+                        let id = session.id
+                        let delivery = MeetingProtectedPCMDelivery(consume: { [weak self] event in
+                            guard let self else { throw CancellationError() }
+                            try self.acceptRetainedPCM(event, sessionID: id, generation: generation)
+                        }, failed: { [weak self] error in
+                            guard !(error is CancellationError), let self else { return }
+                            self.handleCaptureEvent(
+                                .interrupted(
+                                    kind: .liveTranscriptionDeferred,
+                                    trackID: nil,
+                                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")
+                                ),
+                                generation: generation
+                            )
                         })
-                } else {
-                    _ = try await self.processing.prepareMemoryAudio(
-                        session: session, sessionDirectory: sessionDirectory, privacyRedactor: recordingRedactor, checkpoint: { [weak self] batch in
-                        guard let self, self.memoryCheckpointGeneration == generation else { throw CancellationError() }
-                        try await self.checkpointMemoryTranscript(batch, sessionID: session.id, generation: generation)
-                    }, trackPreview: { [weak self] kind, partial in
-                        guard let self, self.memoryCheckpointGeneration == generation,
-                              self.activeSession?.id == session.id else { throw CancellationError() }
-                        let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
-                        self.liveTranscript = self.liveTranscript.settingPartial(partial, for: source)
-                        self.liveTranscript.revision += 1
-                        self.liveTranscript.availability = .available
-                        self.reconcilePendingSpeech()
-                        // This is an accepted protected display value, not durable history or a
-                        // rendered frame. Optional chaining also avoids metadata work when off.
-                        MeetingTimelineTrace.shared?.record("protected_live_publication", fields: [
-                            "sessionID": session.id.uuidString, "generation": generation.uuidString,
-                            "stage": "pcm-protected-preview", "source": source == .you ? "you" : "them",
-                            "transcriptRevision": String(self.liveTranscript.revision),
-                            "partialPresent": String(self.liveTranscript.partials[source] != nil),
-                            "partialID": self.liveTranscript.partials[source]?.id.uuidString ?? "unavailable",
-                            "sourceStartSeconds": self.liveTranscript.partials[source].map { String($0.start) } ?? "unavailable",
-                            "sourceEndSeconds": self.liveTranscript.partials[source]?.end.map { String($0) } ?? "unavailable",
-                            "utf16Count": String(self.liveTranscript.partials[source]?.text.utf16.count ?? 0),
-                            "publicationScope": "accepted-coordinator-assignment-not-render-frame"])
-                    }, trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
-                        await pendingSpeechCapture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
-                            start: start, end: end) ?? false
-                    })
+                        self.retainedPCMDelivery = delivery
+                        try await self.processing.prepareMemoryAudio(
+                            session: session,
+                            sessionDirectory: sessionDirectory,
+                            privacyRedactor: recordingRedactor,
+                            delivery: delivery,
+                            trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
+                                await pendingSpeechCapture?.awaitConfidentNonSpeech(
+                                    source: kind == .microphone ? .you : .them,
+                                    start: start,
+                                    end: end
+                                ) ?? false
+                            }
+                        )
+                    } else {
+                        _ = try await self.processing.prepareMemoryAudio(
+                            session: session, sessionDirectory: sessionDirectory, privacyRedactor: recordingRedactor, checkpoint: { [weak self] batch in
+                                guard let self, self.memoryCheckpointGeneration == generation else { throw CancellationError() }
+                                try await self.checkpointMemoryTranscript(batch, sessionID: session.id, generation: generation)
+                            }, trackPreview: { [weak self] kind, partial in
+                                guard let self, self.memoryCheckpointGeneration == generation,
+                                      self.activeSession?.id == session.id else { throw CancellationError() }
+                                let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+                                self.liveTranscript = self.liveTranscript.settingPartial(partial, for: source)
+                                self.liveTranscript.revision += 1
+                                self.liveTranscript.availability = .available
+                                self.reconcilePendingSpeech()
+                                // This is an accepted protected display value, not durable history or a
+                                // rendered frame. Optional chaining also avoids metadata work when off.
+                                MeetingTimelineTrace.shared?.record("protected_live_publication", fields: [
+                                    "sessionID": session.id.uuidString, "generation": generation.uuidString,
+                                    "stage": "pcm-protected-preview", "source": source == .you ? "you" : "them",
+                                    "transcriptRevision": String(self.liveTranscript.revision),
+                                    "partialPresent": String(self.liveTranscript.partials[source] != nil),
+                                    "partialID": self.liveTranscript.partials[source]?.id.uuidString ?? "unavailable",
+                                    "sourceStartSeconds": self.liveTranscript.partials[source].map { String($0.start) } ?? "unavailable",
+                                    "sourceEndSeconds": self.liveTranscript.partials[source]?.end.map { String($0) } ?? "unavailable",
+                                    "utf16Count": String(self.liveTranscript.partials[source]?.text.utf16.count ?? 0),
+                                    "publicationScope": "accepted-coordinator-assignment-not-render-frame",
+                                ])
+                            }, trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
+                                await pendingSpeechCapture?.awaitConfidentNonSpeech(
+                                    source: kind == .microphone ? .you : .them,
+                                    start: start,
+                                    end: end
+                                ) ?? false
+                            }
+                        )
+                    }
+                } catch {
+                    if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
+                    await self.finishMemoryCheckpointDrain(sessionID: session.id)
+                    self.memoryCheckpointGeneration = nil
+                    speechDeferredAtStart = true
                 }
-              } catch {
-                if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
-                await self.finishMemoryCheckpointDrain(sessionID: session.id)
-                self.memoryCheckpointGeneration = nil
-                speechDeferredAtStart = true
-              }
             }
             if speechDeferredAtStart {
                 self.handleCaptureEvent(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
@@ -1115,7 +1184,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 eventHandler: { [weak self] event in
                     // Preserve failure/recovery emission order across the capture-to-main hop.
                     DispatchQueue.main.async { [weak self] in
-                        self?.handleCaptureEvent(event, generation: generation)
+                        self?.routeCaptureEvent(event, generation: generation)
                     }
                 },
                 liveAudioHandler: { [weak liveTranscriptionCoordinator, pendingSpeechCapture] kind, sampleBuffer in
@@ -1165,6 +1234,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.degradeReason = hasOtherDegradedTrack ? .sticky : (self.degradeReason ?? .startupWriterFailure)
             }
             session.updatedAt = Date()
+            self.carryLiveNotes(into: &session)
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
             self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
@@ -1212,6 +1282,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
             self.beginLocationCapture(for: session, generation: generation)
+            self.scheduleCalendarMatch(for: session)
             self.onRecordingStarted?()
             return session
         } catch {
@@ -1239,6 +1310,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if let latestSession = self.activeSession, latestSession.id == session.id {
                 session.events = latestSession.events
+                session.notes = latestSession.notes
             }
             let hadRetainedPCM = self.retainedPCMDelivery != nil
             await self.finishMemoryCheckpointDrain(sessionID: session.id)
@@ -1256,7 +1328,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.state = .failed
             session.failures.append(failure)
             session.updatedAt = Date()
-            try? await self.store.save(session)
+            await self.flushQueuedPersistence()
+            try? await self.saveCarryingLiveNotes(&session)
             self.activeSession = hasRecoverableAudio ? session : nil
             self.trackHealth = hasRecoverableAudio
                 ? Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
@@ -1876,8 +1949,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard session.activeSpeakers.contains(where: { $0.id == speakerID }) else {
                 throw MeetingDomainError.speakerNotFound
             }
-            let indicesByID = Dictionary(uniqueKeysWithValues:
-                session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            let indicesByID = Dictionary(
+                uniqueKeysWithValues:
+                session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) }
+            )
             var selectedIDs = Set<MeetingTranscriptSegmentID>()
             var selectedIndices: [Int] = []
             // Validate every requested identity before touching the mutation copy. Repeated
@@ -2138,7 +2213,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         var expiredIDs: [MeetingSessionID] = []
         for session in sessions where session.retention.audioDeletedAt == nil && Self.isSweepEligible(session, policy: policy) {
             guard let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt) else { continue }
-            if deadline <= now {
+            if deadline.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate {
                 expiredIDs.append(session.id)
             } else if nextDeadline.map({ deadline < $0 }) ?? true {
                 nextDeadline = deadline
@@ -2189,7 +2264,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                   session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: currentPolicy),
                   let deadline = currentPolicy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
             else { continue }
-            guard deadline <= Date() else {
+            guard deadline.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate else {
                 if nextDeadline.map({ deadline < $0 }) ?? true { nextDeadline = deadline }
                 continue
             }
@@ -2428,20 +2503,20 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Clears only in-memory private projections. Stored recovery offers remain unchanged in
     /// their original profile; changing accounts must not dismiss or delete an unfinished meeting.
     func prepareForPrivateProfileTransition() async throws {
-        guard isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
-        let timer = retentionTimerTask
-        timer?.cancel(); await timer?.value; retentionTimerTask = nil; sweepPending = false
-        if isReadingRetentionSessions {
-            await withCheckedContinuation { retentionReadWaiters.append($0) }
+        guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        let timer = self.retentionTimerTask
+        timer?.cancel(); await timer?.value; self.retentionTimerTask = nil; self.sweepPending = false
+        if self.isReadingRetentionSessions {
+            await withCheckedContinuation { self.retentionReadWaiters.append($0) }
         }
-        locationTask?.cancel(); await locationTask?.value; locationTask = nil
-        await restoreTask?.value
-        await flushQueuedPersistence()
-        guard isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
-        restoreTask = nil; activeSession = nil; latestCompletedSession = nil
-        trackHealth = [:]; liveTranscript = .empty; pendingSpeech = .empty
-        correctionUndoStacks.removeAll(); lastLiveSpeechAt = nil; captureStopHandoff = nil
-        state = .idle
+        self.locationTask?.cancel(); await self.locationTask?.value; self.locationTask = nil
+        await self.restoreTask?.value
+        await self.flushQueuedPersistence()
+        guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        self.restoreTask = nil; self.activeSession = nil; self.latestCompletedSession = nil
+        self.trackHealth = [:]; self.liveTranscript = .empty; self.pendingSpeech = .empty
+        self.correctionUndoStacks.removeAll(); self.lastLiveSpeechAt = nil; self.captureStopHandoff = nil
+        self.state = .idle
     }
 
     private func restoreRecoverableSessionIfNeeded() async {
@@ -2592,8 +2667,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
 
         let wasCapturing = [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state)
-        if (wasCapturing || session.endedAt == nil),
-           let joined = self.takeCaptureStopHandoff(sessionID: session.id, generation: captureStopGeneration) {
+        if wasCapturing || session.endedAt == nil,
+           let joined = self.takeCaptureStopHandoff(sessionID: session.id, generation: captureStopGeneration)
+        {
             Self.apply(joined.result, to: &session)
             if let failure = joined.failure { session.failures.append(failure) }
             // The capture owner has already joined and released this exact Stop. A second
@@ -2760,6 +2836,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.state = .processing
         session.processingAttempts.append(Self.pendingProcessingAttempt())
         session.updatedAt = Date()
+        self.carryLiveNotes(into: &session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         try? await self.store.save(session)
@@ -2788,7 +2865,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         diagnosticsStopSucceeded = true
         #endif
         let elapsed = stopClock.duration(to: .now).components
-        let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1_000_000_000_000_000
+        let milliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1_000_000_000_000_000
         self.processingLogger("Meeting stop_to_ready session=\(processed.id) mode=\(processed.effectiveSpeakerProcessingMode.rawValue) tracks=\(processed.audioTracks.count) elapsedMs=\(Int(milliseconds)) transcriptComplete=\(processed.transcriptIsComplete == true) resourcesHandedBack=true")
         return processed
     }
@@ -3232,7 +3309,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 try Task.checkCancellation()
-                try await self.store.save(session)
+                try await self.saveCarryingLiveNotes(&session)
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
@@ -3352,6 +3429,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                         : "Some recognized text could not be safely placed on the meeting timeline."
                 ))
             }
+            await self.finalizeCalendarContext(&session)
+            guard self.operationGeneration == generation else { throw CancellationError() }
+            MeetingCalendarSpeakerNamer.applyNames(to: &session)
             session.state = .completed
             session = await MeetingAutomaticNaming.applyingInBackground(to: session)
             guard self.operationGeneration == generation,
@@ -3365,7 +3445,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
-                try await self.store.save(session)
+                try await self.saveCarryingLiveNotes(&session)
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -3410,7 +3490,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 session.state = hadVisibleTranscript ? .completed : .interrupted
                 session.updatedAt = Date()
                 await self.flushQueuedPersistence()
-                try? await self.store.save(session)
+                try? await self.saveCarryingLiveNotes(&session)
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
                 throw error
@@ -3437,7 +3517,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
-            try? await self.store.save(session)
+            try? await self.saveCarryingLiveNotes(&session)
             self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
             await self.releaseActivityLease()
             if keepPartial { diagnosticOutcome = "partial"; return session }
@@ -3462,11 +3542,12 @@ final class MeetingSessionCoordinator: ObservableObject {
         var requiresPersistence = true
         self.liveTranscriptionCoordinator?.recordComparisonCaptureEvent(event)
         switch event {
-        #if os(macOS)
-        case let .microphoneMuteStateChanged(muteState):
-            if self.microphoneMuteState != muteState { self.microphoneMuteState = muteState }
-            return // Ephemeral status only; no polling observations are written into meeting history.
-        #endif
+        case .sourceApplicationEnded: return // routeCaptureEvent converts it before it gets here.
+            #if os(macOS)
+            case let .microphoneMuteStateChanged(muteState):
+                if self.microphoneMuteState != muteState { self.microphoneMuteState = muteState }
+                return // Ephemeral status only; no polling observations are written into meeting history.
+            #endif
         case let .audioComparisonProbeStarted(probe):
             self.liveTranscriptionCoordinator?.attachComparisonProbe(probe)
             return // Diagnostic-only: no recording, persistence, navigation or transcript writes.
@@ -3793,7 +3874,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         session.updatedAt = Date()
         await self.flushQueuedPersistence()
-        try? await self.store.save(session)
+        try? await self.saveCarryingLiveNotes(&session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         self.state = .interrupted(session.id)
@@ -4100,6 +4181,61 @@ private extension MeetingSessionCoordinator {
     }
 }
 
+// MARK: - Notes
+
+extension MeetingSessionCoordinator {
+    /// Skips the mutation gate while capture or processing owns the session, so autosave doesn't wait behind
+    /// other edits. Callers retry on activityInProgress.
+    /// Pichi: like the other edits, notes typed for a meeting shown in one profile never reach another
+    /// profile's meeting with the same ID (`expectedOwnership`).
+    @discardableResult
+    func updateNotes(sessionID: MeetingSessionID, to text: String, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        let notes = MeetingSession.normalizedNotes(text)
+        // A passive recovery offer has no in-flight save to carry the notes, so it takes the gated path.
+        if var session = self.activeSession, session.id == sessionID,
+           self.captureGeneration != nil || self.operationGeneration != nil
+        {
+            try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+            guard session.notes != notes else { return session }
+            session.notes = notes
+            session.updatedAt = Date()
+            self.activeSession = session
+            // Otherwise the next start, stop, processing or failure save carries these notes (carryLiveNotes).
+            if self.isRecording { self.enqueuePersistence(session) }
+            return session
+        }
+        guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+
+        await self.ensureRestored()
+        await self.flushQueuedPersistence()
+        var target = try await self.resolveSession(sessionID)
+        try self.assertSafeToMutate(sessionID: sessionID)
+        try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
+        guard target.notes != notes else { return target }
+        target.notes = notes
+        target.updatedAt = Date()
+        try await self.store.save(target)
+        self.refreshSlots(with: target)
+        return target
+    }
+
+    /// Start, stop and processing finish from an earlier snapshot; notes typed meanwhile live only on activeSession.
+    private func carryLiveNotes(into session: inout MeetingSession) {
+        guard let live = self.activeSession, live.id == session.id else { return }
+        session.notes = live.notes
+    }
+
+    /// Re-saves until no edit landed during the await, so the stored copy ends with the latest notes.
+    private func saveCarryingLiveNotes(_ session: inout MeetingSession) async throws {
+        repeat {
+            self.carryLiveNotes(into: &session)
+            try await self.store.save(session)
+        } while self.activeSession?.id == session.id && self.activeSession?.notes != session.notes
+    }
+}
+
 enum MeetingCoordinatorError: LocalizedError {
     case featureDisabled
     case recordingAlreadyActive
@@ -4111,6 +4247,7 @@ enum MeetingCoordinatorError: LocalizedError {
     case maintenanceInProgress
     case unsupportedRetranscriptionLanguage
     case retainedTranscriptionDeferred
+    case summaryInProgress
 
     var errorDescription: String? {
         switch self {
@@ -4134,6 +4271,8 @@ enum MeetingCoordinatorError: LocalizedError {
             return String(localized: "Choose a language the meeting transcription model supports.")
         case .retainedTranscriptionDeferred:
             return AppLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
+        case .summaryInProgress:
+            return AppLocalization.text("Wait for the meeting summary to finish, then try again.")
         }
     }
 }
@@ -4168,5 +4307,195 @@ extension MeetingSessionCoordinator {
         if let current = self.activeSession, current.id == sessionID { return current }
         if let completed = self.latestCompletedSession, completed.id == sessionID { return completed }
         return session
+    }
+}
+
+private extension MeetingSessionCoordinator {
+    /// A meeting app that can no longer be captured cannot resume the call. Stop like any other
+    /// unexpected stop, then transcribe the preserved audio through the same path as the Retry button.
+    /// If that cannot start, the session keeps its usual retry offer.
+    func routeCaptureEvent(_ event: MeetingCaptureEvent, generation: UUID) {
+        guard case let .sourceApplicationEnded(detail) = event else {
+            self.handleCaptureEvent(event, generation: generation)
+            return
+        }
+        guard self.captureGeneration == generation, let sessionID = self.activeSession?.id else { return }
+        self.handleCaptureEvent(
+            .interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: detail),
+            generation: generation
+        )
+        guard let interruption = self.interruptionTask else { return }
+        Task { @MainActor [weak self] in
+            await interruption.value
+            guard let self, self.terminationTask == nil,
+                  let session = self.activeSession, session.id == sessionID,
+                  session.state == .interrupted, session.hasRetryableAudio
+            else { return }
+            do {
+                _ = try await self.retryProcessing(sessionID: sessionID)
+            } catch {
+                DebugLogger.shared.log("Meeting \(sessionID): transcription after the meeting app ended did not start: \(error)")
+            }
+        }
+    }
+}
+
+extension MeetingSessionCoordinator {
+    /// `order` is the full list Settings shows, so ties follow it even before the user reorders.
+    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String]) {
+        let provider = self.calendarProvider
+        let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
+        let savedOrder = SettingsStore.shared.meetingCalendarOrder
+        let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
+        return await Task.detached(priority: .utility) {
+            let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+            let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
+            return (events, order)
+        }.value
+    }
+
+    private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
+        guard let session = self.activeSession, session.id == sessionID, self.isRecording else { return false }
+        return session.calendarLink == nil && session.calendarLinkDeclined != true && self.isCalendarEnabled()
+    }
+
+    /// Runs beside capture so a slow calendar read can never delay recording.
+    private func scheduleCalendarMatch(for session: MeetingSession) {
+        self.calendarChoices = []
+        guard self.isCalendarEnabled() else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var call: MeetingCallLink?
+            var savedCall: MeetingCallLink?
+            var waited: TimeInterval = 0
+            for attempt in 0...self.calendarRetryDelays.count {
+                if attempt > 0 {
+                    let delay = self.calendarRetryDelays[attempt - 1]
+                    try? await Task.sleep(nanoseconds: UInt64(max(0, delay - waited) * 1_000_000_000))
+                    waited = delay
+                }
+                // The user can disconnect Calendar mid-recording, and macOS access stays granted.
+                guard self.isCalendarEnabled() else {
+                    self.calendarChoices = []
+                    return
+                }
+                // Detection can confirm a call after recording starts, so a missing call is read again.
+                if call == nil { call = await self.currentCall(for: session) }
+                let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
+                guard self.canLinkCalendarEvent(to: session.id) else {
+                    if !self.isCalendarEnabled() { self.calendarChoices = [] }
+                    return
+                }
+                let match = MeetingCalendarEventMatcher.match(
+                    events: events,
+                    recordingStart: session.startedAt,
+                    call: call,
+                    calendarOrder: order
+                )
+                DebugLogger.shared.log(
+                    "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
+                    source: "Calendar"
+                )
+                switch match {
+                case let .matched(event):
+                    await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
+                    if self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
+                    return
+                case .none, .choices:
+                    if call != savedCall {
+                        await self.saveCalendarContext(call: call, event: nil, sessionID: session.id)
+                        savedCall = call
+                    }
+                    guard self.canLinkCalendarEvent(to: session.id) else { return }
+                    if case let .choices(events) = match { self.calendarChoices = events }
+                }
+            }
+        }
+    }
+
+    /// A recording of all computer audio has no captured app, so the call auto-detection confirmed stands in.
+    private func currentCall(for session: MeetingSession) async -> MeetingCallLink? {
+        guard session.mode.capturesComputerAudio,
+              let application = session.capturedApplication ?? self.detectedCallApplication()
+        else { return nil }
+        return await self.readCallLink(application)
+    }
+
+    /// A link missed here is retried when processing finishes.
+    private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
+        guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
+        _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            $0.callLink = call
+            if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
+                $0.linkCalendarEvent(event, source: .automatic)
+            }
+        }
+    }
+
+    @discardableResult
+    func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID, expectedOwnership: expectedOwnership) {
+            $0.linkCalendarEvent(event, source: .user)
+        }
+        self.calendarChoices = []
+        return session
+    }
+
+    @discardableResult
+    func declineCalendarEvent(sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        let previous = self.activeSession?.calendarLink?.event
+        let session = try await self.updateRecordingCalendarLink(sessionID: sessionID, expectedOwnership: expectedOwnership) {
+            $0.unlinkCalendarEvent(declined: true)
+        }
+        self.calendarChoices = previous.map { [$0] } ?? []
+        return session
+    }
+
+    /// Follows `renameRecordingSession`: the serialized queue keeps this save behind newer audio state.
+    private func updateRecordingCalendarLink(
+        sessionID: MeetingSessionID,
+        expectedOwnership: MeetingProfileOwnership? = nil,
+        _ update: (inout MeetingSession) -> Void
+    ) async throws -> MeetingSession {
+        // The audio sweep started with recording, or another calendar save, can hold the gate briefly.
+        for _ in 0..<10 {
+            guard self.activeSession?.id == sessionID, self.isRecording else { break }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        guard !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting,
+              var session = self.activeSession, session.id == sessionID, self.isRecording
+        else { throw MeetingCoordinatorError.activityInProgress }
+        // Pichi: a choice made for one profile's recording never changes another profile's meeting.
+        try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+        update(&session)
+        self.activeSession = session
+        try await self.persistence.save(session)
+        if let current = self.activeSession, current.id == sessionID { return current }
+        return session
+    }
+
+    private func finalizeCalendarContext(_ session: inout MeetingSession) async {
+        self.calendarChoices = []
+        // A meeting the user picked stays; one the app picked while recording is checked against the full recording.
+        guard session.calendarLink?.source != .user, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
+        let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        let match = MeetingCalendarEventMatcher.match(
+            events: events,
+            recordingStart: session.startedAt,
+            recordingEnd: session.endedAt,
+            call: session.callLink,
+            calendarOrder: order
+        )
+        if case let .matched(event) = match {
+            if event.id != session.calendarLink?.event.id { session.linkCalendarEvent(event, source: .automatic) }
+        } else if let linked = session.calendarLink?.event, let end = session.endedAt,
+                  MeetingCalendarEventMatcher.overlap(linked, start: session.startedAt, end: end) == 0
+        {
+            // Linked as it was about to start, but the recording ended first.
+            session.unlinkCalendarEvent(declined: false)
+        }
     }
 }

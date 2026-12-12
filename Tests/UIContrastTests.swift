@@ -316,13 +316,11 @@ struct UIContrastTests {
                             let background = self.components(theme.palette.cardBackground)
                             let accentRGB = self.components(theme.palette.accent)
                             let badgeBackground = zip(accentRGB, background).map { $0 * 0.25 + $1 * 0.75 }
-                            try self.verify(DeleteRoleFixture(), name: "delete-\(suffix)", theme: theme, scheme: scheme,
-                                textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory)
                             try self.verify(ActiveBadgeFixture(), name: "active-\(suffix)", theme: theme, scheme: scheme,
                                 textBackground: badgeBackground, directory: directory)
                             try self.verify(LiquidBar(fillPercent: 0.9, color: accent, secondaryColor: .cyan, icon: "target", label: "Accuracy"),
                                 name: "accuracy-\(suffix)", theme: theme, scheme: scheme, textBackground: background, directory: directory)
-                            checks += 3
+                            checks += 2
                         }
                         for (variant, accentHex) in [("brand", brandAccent), ("saved-pale", savedPaleAccent)] {
                             let theme = AppTheme.adaptive(accent: Color(hex: accentHex)!, colorScheme: scheme, package: package)
@@ -333,11 +331,11 @@ struct UIContrastTests {
                             // Actual accessibility fallback controls use the same paired
                             // foreground as active native glass. Label pixels are rendered from
                             // fail-closed source excerpts, not copied surrogate labels.
-                            try self.verify(ChooseFileActionFixture(),
-                                name: "fallback-choose-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
+                            try self.verify(TranscribeFileActionFixture(),
+                                name: "fallback-transcribe-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
                                 directory: directory, expectedForeground: foreground, labelOnly: true)
-                            try self.verify(CopyTranscriptActionFixture(),
-                                name: "fallback-copy-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
+                            try self.verify(SaveSpeakerNamesActionFixture(),
+                                name: "fallback-save-speakers-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
                                 directory: directory, expectedForeground: foreground, labelOnly: true)
                             try self.verify(ExploreReleaseActionFixture(),
                                 name: "fallback-explore-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
@@ -433,7 +431,7 @@ struct UIContrastTests {
                 if let failure { throw failure }
             }
         }
-        print("Actual delete, active badge and metric foreground: \(checks) native rendering checks passed")
+        print("Actual active badge, accuracy bar and metric foreground: \(checks) native rendering checks passed")
         print("Actual fallback actions, toast and preserved semantic ink: \(actionChecks) rendering checks passed")
         for (name, background, ink, accent) in [("gray-accent", "#FFFFFF", "#000000", "#949494"),
                                                 ("opposite-inks", "#606060", "#FFFFFF", "#000000"),

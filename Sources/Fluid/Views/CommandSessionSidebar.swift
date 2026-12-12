@@ -38,7 +38,9 @@ struct CommandSessionSidebar: View {
         case active = "Active"
         case archived = "Archived"
 
-        var isArchived: Bool { self == .archived }
+        var isArchived: Bool {
+            self == .archived
+        }
     }
 
     private struct SessionPresentation: Equatable {
@@ -214,7 +216,7 @@ struct CommandSessionSidebar: View {
             }
         }
         return ScrollViewReader { proxy in
-            ScrollView {
+            FluidScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(items) { item in
                         switch item {
@@ -307,9 +309,17 @@ struct CommandSessionSidebar: View {
             case archive
         }
 
-        private var showsActions: Bool { self.keyboardSelected || self.hovered || self.focusedControl != nil }
-        private var actionTitle: String { AppLocalization.text(self.row.isArchived ? "Restore session" : "Archive session") }
-        private var openHint: String { AppLocalization.text(self.row.isArchived ? "Restore and open this session" : "Open this session") }
+        private var showsActions: Bool {
+            self.keyboardSelected || self.hovered || self.focusedControl != nil
+        }
+
+        private var actionTitle: String {
+            AppLocalization.text(self.row.isArchived ? "Restore session" : "Archive session")
+        }
+
+        private var openHint: String {
+            AppLocalization.text(self.row.isArchived ? "Restore and open this session" : "Open this session")
+        }
 
         var body: some View {
             Button {

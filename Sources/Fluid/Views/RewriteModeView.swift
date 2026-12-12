@@ -48,7 +48,7 @@ struct RewriteModeView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding()
+            .padding(FluidPageLayout.inset)
             .background(self.theme.palette.windowBackground)
 
             HStack(spacing: 6) {
@@ -60,7 +60,7 @@ struct RewriteModeView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal)
+            .padding(.horizontal, FluidPageLayout.inset)
             .padding(.bottom, 8)
             .background(self.theme.palette.windowBackground)
 
@@ -69,7 +69,7 @@ struct RewriteModeView: View {
 
             Divider()
 
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Original Text Section
                     if !self.service.originalText.isEmpty {
@@ -176,7 +176,7 @@ struct RewriteModeView: View {
                 }
                 .padding()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, FluidPageLayout.inset)
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -245,13 +245,13 @@ struct RewriteModeView: View {
                         .fixedSize()
                 }
             }
-            .padding()
+            .padding(FluidPageLayout.inset)
             .background(self.theme.palette.windowBackground)
 
             // Thinking view (real-time, during processing)
             if self.service.isProcessing && self.settings.showThinkingTokens && !self.service.streamingThinkingText.isEmpty {
                 self.thinkingView
-                    .padding(.horizontal)
+                    .padding(.horizontal, FluidPageLayout.inset)
                     .padding(.bottom, 8)
             }
         }
@@ -398,7 +398,7 @@ struct RewriteModeView: View {
                         .font(.fluidSystem(.caption2))
                 }
                 .foregroundStyle(self.isHoveringHowTo ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, FluidPageLayout.inset)
                 .padding(.vertical, 8)
                 .background(self.isHoveringHowTo ? self.theme.palette.cardBackground : Color.clear)
                 .cornerRadius(4)
@@ -463,7 +463,7 @@ struct RewriteModeView: View {
                         self.howToItem("\"Summarize this\"")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, FluidPageLayout.inset)
                 .padding(.bottom, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -503,7 +503,7 @@ struct RewriteModeView: View {
 
             // Expanded content
             if self.isThinkingExpanded {
-                ScrollView(.vertical, showsIndicators: true) {
+                FluidScrollView(.vertical, showsIndicators: true) {
                     Text(self.service.streamingThinkingText)
                         .font(.fluidSystem(size: 11))
                         .foregroundStyle(self.theme.palette.secondaryText)

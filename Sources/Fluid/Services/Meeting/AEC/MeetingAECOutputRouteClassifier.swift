@@ -1,7 +1,7 @@
 import AudioToolbox
 import Foundation
 
-nonisolated enum MeetingAECOutputRouteDisposition: String, Equatable, Sendable {
+nonisolated enum MeetingAECOutputRouteDisposition: String, Equatable {
     case physicallyClosed
     case supportedSpeaker
     case ambiguous

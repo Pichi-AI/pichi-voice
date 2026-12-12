@@ -125,17 +125,17 @@ nonisolated extension MeetingScreenCaptureAudioSettings {
                                            displayName: $0.applicationName)
             }
             var requested = application
-            // Only recovery may rebind a selected bundle after its original process exits.
-            // Multiple running copies still require the user to choose the process.
+            // Only recovery may rebind a selected bundle after its original process exits. Several
+            // running copies stay ambiguous: recovery reports that and keeps retrying until one remains.
             if allowApplicationRelaunch, !candidates.contains(where: {
                 $0.processID == application.processID && $0.bundleIdentifier == application.bundleIdentifier
             }) {
                 requested.processID = nil
             }
-            let resolved = try MeetingRecordingSourceResolver.resolve(
-                mode: .onlineCall, source: MeetingRecordingSource(application: requested),
-                target: nil, applications: candidates
-            )
+            let source = MeetingRecordingSource(application: requested)
+            let resolved = try allowApplicationRelaunch
+                ? MeetingRecordingSourceResolver.resolveRecovery(source: source, applications: candidates)
+                : MeetingRecordingSourceResolver.resolve(mode: .onlineCall, source: source, target: nil, applications: candidates)
             guard let runningApplication = applications.first(where: { $0.processID == resolved?.processID }) else {
                 throw MeetingCaptureError.applicationUnavailable(application.displayName)
             }

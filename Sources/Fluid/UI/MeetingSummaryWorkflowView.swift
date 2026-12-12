@@ -21,6 +21,7 @@ struct MeetingSummaryWorkflowView: View {
     @Environment(\.theme) private var theme
     @AppStorage("MeetingSummaryWorkflow", store: PrivateProfileDefaults.shared) private var workflow = MeetingSummaryWorkflow.grounded
     @StateObject private var templateController = MeetingSummaryController()
+    @ObservedObject private var templateGeneration = AppServices.shared.meetingSummaryGeneration
     @ObservedObject private var groundedController: PichiMeetingSummaryController
 
     init(session: MeetingSession? = nil, asrService: ASRService? = nil, isQuiescent: Bool = true) {
@@ -30,16 +31,27 @@ struct MeetingSummaryWorkflowView: View {
         self.groundedController = AppServices.shared.meetingSummaryController(for: session?.id)
     }
 
+    /// A template summary job outlives its view, so it keeps this meeting's templates open until it ends.
+    static func templatesBusy(controllerBusy: Bool, runningSessionID: MeetingSessionID?, sessionID: MeetingSessionID?) -> Bool {
+        controllerBusy || (runningSessionID != nil && runningSessionID == sessionID)
+    }
+
+    private var templatesBusy: Bool {
+        Self.templatesBusy(controllerBusy: self.templateController.busy,
+                           runningSessionID: self.templateGeneration.isRunning ? self.templateGeneration.request?.sessionID : nil,
+                           sessionID: self.session?.id)
+    }
+
     /// An active attempt remains visible even if another window changes the stored preference.
     private var presentedWorkflow: MeetingSummaryWorkflow {
-        if self.templateController.busy { return .templates }
+        if self.templatesBusy { return .templates }
         if self.groundedController.generating || self.groundedController.checking { return .grounded }
         return self.workflow
     }
 
     private var workflowSelection: Binding<MeetingSummaryWorkflow> {
         Binding(get: { self.presentedWorkflow }, set: { choice in
-            guard !self.templateController.busy, !self.groundedController.generating, !self.groundedController.checking else { return }
+            guard !self.templatesBusy, !self.groundedController.generating, !self.groundedController.checking else { return }
             self.workflow = choice
         })
     }
@@ -57,7 +69,7 @@ struct MeetingSummaryWorkflowView: View {
                     }
                     .pickerStyle(.menu)
                     .font(self.theme.typography.bodySmall)
-                    .disabled(self.templateController.busy || self.groundedController.generating || self.groundedController.checking)
+                    .disabled(self.templatesBusy || self.groundedController.generating || self.groundedController.checking)
                     .accessibilityIdentifier("meeting-summary-workflow")
                     switch self.presentedWorkflow {
                     case .grounded:

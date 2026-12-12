@@ -77,12 +77,17 @@ assert 'if route.savesHistory { privateOutput?.preserveLocalResult(text: "", aud
 assert source.index("let audioSnapshot = self.asr.consumeLastCompletedAudioSnapshot()", processing_start) < preserve
 print("Content capture PCM wiring: conceal preservation precedes the empty-result exit; original PCM reaches the existing output owner.")
 PY_CALLER
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O \
+    -D PICHI_MEETING_MODELS_STANDALONE \
     -module-cache-path "$task_test_dir/module-cache" \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \

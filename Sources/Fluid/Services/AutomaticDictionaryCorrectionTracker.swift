@@ -20,7 +20,7 @@ enum AutomaticDictionarySuggestionOutcome {
 
 @MainActor
 final class AutomaticDictionarySuggestionPolicy {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     static var shared: AutomaticDictionarySuggestionPolicy {
@@ -102,7 +102,7 @@ final class AutomaticDictionarySuggestionPolicy {
             .filter { now.timeIntervalSince($0) <= self.configuration.occurrenceWindow }
             .count
         guard !record.isAccepted,
-              record.dismissedUntil.map({ $0 <= now }) ?? true,
+              record.dismissedUntil.map({ $0.timeIntervalSinceReferenceDate <= now.timeIntervalSinceReferenceDate }) ?? true,
               occurrenceCount >= (requiredOccurrences ?? self.configuration.requiredOccurrences),
               self.sessionIgnoreCount < self.configuration.maximumSessionIgnores
         else {
@@ -280,7 +280,7 @@ final class AutomaticDictionaryCorrectionTracker {
         dictionaryReplacements: [DictionaryHistoryReplacement] = [],
         correctionRecording: DictionaryCorrectionRecording? = nil
     ) {
-        guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
+        guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else { return }
         self.cancel()
         guard Self.shouldObserve(automaticLearningEnabled: SettingsStore.shared.automaticDictionaryLearningEnabled,
                   acousticFeedbackEnabled: DictionaryMatcherExperiment.collectNegatives,
@@ -332,8 +332,10 @@ final class AutomaticDictionaryCorrectionTracker {
     func prepareForPrivateProfileTransition() async {
         let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask] +
             (Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)).map(Optional.some)
-        cancel()
-        for task in tasks { await task?.value }
+        self.cancel()
+        for task in tasks {
+            await task?.value
+        }
     }
 
     func handleObservedValueChange() {
@@ -671,8 +673,12 @@ final class AutomaticDictionaryCorrectionTracker {
             allowsInsertionAtEnd: true,
             knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []
         )
-        let repeated = AutomaticDictionaryCorrectionDetector.candidate(before: pending.beforeValue, after: pending.afterValue,
-            insertedRange: pending.insertedRange, allowsInsertionAtEnd: true)
+        let repeated = AutomaticDictionaryCorrectionDetector.candidate(
+            before: pending.beforeValue,
+            after: pending.afterValue,
+            insertedRange: pending.insertedRange,
+            allowsInsertionAtEnd: true
+        )
         let repetitionPlan = repeated.flatMap { value in
             value.sourceUTF16Range.flatMap { DictionaryCorrectionReplacementPlan(sourceText: pending.sourceMap.text,
                 range: $0, replacement: value.correctedText) }
@@ -802,7 +808,9 @@ final class AutomaticDictionaryCorrectionTracker {
         let revocations = Array(self.correctionRevocations.values)
         self.evidencePreparationTasks[preparationID] = Task { @MainActor [weak self, approval] in
             defer { self?.evidencePreparationTasks.removeValue(forKey: preparationID) }
-            for task in revocations { await task.value }
+            for task in revocations {
+                await task.value
+            }
             guard !Task.isCancelled, approval.isValid, let self, self.suggestionGeneration == generation else { return }
             self.saveWordWithoutAudio(wordCandidate, approval: approval, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested)
         }

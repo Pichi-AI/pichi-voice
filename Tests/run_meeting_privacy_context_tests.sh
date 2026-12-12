@@ -68,13 +68,18 @@ swift build --package-path Vendor/RussianMorphology --scratch-path "$task_morpho
 # SwiftPM's native Xcode layout puts the public module and static product here.
 task_morphology_products="$task_morphology_dir/out/Products/Debug"
 task_morphology_module="$task_morphology_dir/out/Intermediates.noindex/GeneratedModuleMaps/CRussianMorphology.modulemap"
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
+    -D PICHI_MEETING_MODELS_STANDALONE \
     -I "$task_morphology_products" -L "$task_morphology_products" -lPichiRussianMorphology -lc++ \
     -Xcc "-fmodule-map-file=$task_morphology_module" \
     -Xcc "-I$PWD/Vendor/RussianMorphology/Sources/CRussianMorphology/include" \
     -module-cache-path "$task_test_dir/module-cache" "${task_link_args[@]}" \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \

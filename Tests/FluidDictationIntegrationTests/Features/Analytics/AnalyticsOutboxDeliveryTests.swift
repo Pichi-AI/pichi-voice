@@ -25,6 +25,8 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
         for day in 0..<3 {
             try database.recordActivity(.app, at: firstDay.addingTimeInterval(Double(day) * 86_400))
         }
+        // Recording a day summarizes the days before it; summarize the last day too.
+        try database.finalizeDays(before: firstDay.addingTimeInterval(3 * 86_400))
         // Older rows sort first, so they share the batch with every valid row.
         try self.insertUndeliverableOutboxRows(url: url, createdAt: firstDay.addingTimeInterval(-86_400))
         let now = firstDay.addingTimeInterval(30 * 86_400)
@@ -36,7 +38,7 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
         )
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         let batch = try XCTUnwrap(body["batch"] as? [[String: Any]])
-        XCTAssertEqual(batch.map { $0["event"] as? String }, Array(repeating: AnalyticsEvent.activeUser.rawValue, count: 3))
+        XCTAssertEqual(batch.map { $0["event"] as? String }, Array(repeating: AnalyticsEvent.dailySummary.rawValue, count: 3))
 
         try database.completeUpload(ids: items.map(\.id), status: 200, at: now)
         XCTAssertFalse(try database.hasPendingOutboxItems())

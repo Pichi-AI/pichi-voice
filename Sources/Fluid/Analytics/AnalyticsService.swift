@@ -48,7 +48,7 @@ final class AnalyticsService {
         }
     }
 
-    /// Records one active-user event per local day.
+    /// Marks the local day active; it is reported in that day's `daily_summary`.
     func recordAppActivity() {
         self.submit { core, context in
             await core.recordActivity(.app, context: context)

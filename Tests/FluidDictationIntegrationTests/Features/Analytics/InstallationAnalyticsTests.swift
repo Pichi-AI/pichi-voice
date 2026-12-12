@@ -50,6 +50,8 @@ final class InstallationAnalyticsTests: XCTestCase {
         let profile = try AnalyticsDatabase(url: profileURL, distinctID: "legacy-profile", appVersion: "0.4.1")
         let oldDate = Date().addingTimeInterval(-14 * 86_400)
         try profile.recordActivity(.app, at: oldDate)
+        // The finished day becomes its daily summary row.
+        try profile.finalizeDays(before: Date())
         let previousRows = try profile.readyOutbox(limit: 10, at: Date())
         XCTAssertEqual(previousRows.count, 1)
 

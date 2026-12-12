@@ -4,7 +4,7 @@ import Combine
 import CoreGraphics
 import SwiftUI
 
-nonisolated struct MeetingApplicationOption: Identifiable, Equatable, Sendable {
+nonisolated struct MeetingApplicationOption: Identifiable, Equatable {
     let id: String
     let identity: MeetingApplicationIdentity
     var icon: MeetingApplicationIcon?
@@ -317,10 +317,11 @@ struct MeetingTranscriptionView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
     let onOpenVoiceEngine: () -> Void
+    let resumingSummarySessionID: MeetingSessionID?
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var cachedSystemDefaultMicrophoneUID: String?
     /// Which tab the settings sheet opens on; set just before it is shown.
@@ -328,6 +329,7 @@ struct MeetingTranscriptionView: View {
     @State private var applications: [MeetingApplicationOption] = []
     @State private var microphones: [MeetingMicrophoneOption] = []
     @State private var isRefreshingSources = false
+    @State private var lastSourceRefresh: Date?
     @State private var isStarting = false
     @State private var isStopping = false
     @State private var isRetrying = false
@@ -339,146 +341,82 @@ struct MeetingTranscriptionView: View {
     @State private var modelReadinessRevision = 0
     @State private var cachedStorageStatus: MeetingStorageStatus = .checking
     @State private var cachedStorageReady = false
+    @State private var storageReadinessRevision = 0
     @ObservedObject var historySnapshot: MeetingHistorySnapshot
-    // Reopen history on each visit; narrow-window selection must not hide it permanently.
-    @State private var isMeetingHistoryVisible = true
+    /// `route` keeps the open meeting in `privateState`, which clears it with the other private payloads.
+    @State private var isNewRecordingRoute = false
+    @Binding private var requestedRoute: MeetingRoute?
+    /// Held without observing: only the editor and Copy button re-render as notes change, not this page.
+    @State private var notes: MeetingNotesModel
+    @State private var notesTabSessionID: MeetingSessionID?
 
     init(
         coordinator: MeetingSessionCoordinator,
         asrService: ASRService,
         historySnapshot: MeetingHistorySnapshot,
+        requestedRoute: Binding<MeetingRoute?> = .constant(nil),
+        resumingSummarySessionID: MeetingSessionID? = nil,
         onOpenVoiceEngine: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.asrService = asrService
         self.historySnapshot = historySnapshot
+        // Pichi: each notes save names the profile that owned the meeting when the notes were typed.
+        self._notes = State(initialValue: .meetingView(coordinator: coordinator, historySnapshot: historySnapshot))
+        self._requestedRoute = requestedRoute
+        self.resumingSummarySessionID = resumingSummarySessionID
         self.onOpenVoiceEngine = onOpenVoiceEngine
+        if let resumingSummarySessionID, coordinator.state != .completed(resumingSummarySessionID) {
+            // The selection lives in the private projection, which owns this view's private payloads.
+            self._privateState = StateObject(wrappedValue: {
+                let state = MeetingViewPrivateProjection()
+                state.selectedHistorySessionID = resumingSummarySessionID
+                return state
+            }())
+        }
     }
 
     var body: some View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
         self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
-        .sheet(isPresented: self.$privateState.isShowingMeetingSettings) {
-            self.recordingSettingsSheet(projection: projection)
-        }
-        .alert(
-            "Delete Meeting?",
-            isPresented: self.deleteMeetingIsPresented
-        ) {
-            self.deleteMeetingActions(projection: projection)
-        } message: {
-            Text("The recording and transcript will be permanently deleted from this Mac.")
-        }
-        .alert(
-            "Delete Audio?",
-            isPresented: self.deleteAudioIsPresented
-        ) {
-            self.deleteAudioActions(projection: projection)
-        } message: {
-            Text("The transcript stays; the audio files are deleted from this Mac.")
-        }
-        .onDisappear {
-            if let requestID = self.screenPermissionGuideID {
-                PermissionDragGuideController.shared.dismiss(requestID: requestID)
-                self.screenPermissionGuideID = nil
+            .sheet(isPresented: self.$privateState.isShowingMeetingSettings) {
+                self.recordingSettingsSheet(projection: projection)
             }
-        }
+            .alert(
+                "Delete Meeting?",
+                isPresented: self.deleteMeetingIsPresented
+            ) {
+                self.deleteMeetingActions(projection: projection)
+            } message: {
+                Text("The recording and transcript will be permanently deleted from this Mac.")
+            }
+            .alert(
+                "Delete Audio?",
+                isPresented: self.deleteAudioIsPresented
+            ) {
+                self.deleteAudioActions(projection: projection)
+            } message: {
+                Text("The transcript stays; the audio files are deleted from this Mac.")
+            }
+            .onDisappear {
+                if let requestID = self.screenPermissionGuideID {
+                    PermissionDragGuideController.shared.dismiss(requestID: requestID)
+                    self.screenPermissionGuideID = nil
+                }
+            }
     }
 
-    private func meetingHeader(projection: MeetingViewPrivateProjection.Stamp?, geometry: GeometryProxy) -> MeetingTranscriptionHeader {
+    private func meetingHeader(projection: MeetingViewPrivateProjection.Stamp?, screen: MeetingScreen) -> MeetingTranscriptionHeader {
         MeetingTranscriptionHeader(
-            state: self.canvasState,
-            isMeetingHistoryVisible: self.isMeetingHistoryVisible,
-            isSummaryRunning: self.summaryActivity.selectionLock != nil,
-            onNewMeeting: { if self.privateState.accepts(projection) { self.startNewMeeting(hideHistory: geometry.size.width < 900) } },
-            onOpenMeetingSettings: { if self.privateState.accepts(projection) { self.openMeetingSettings() } },
-            onToggleMeetingHistory: { if self.privateState.accepts(projection) { self.toggleMeetingHistory() } }
-        )
-    }
-
-    private func meetingCanvas(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> MeetingTranscriptionCanvas {
-        MeetingTranscriptionCanvas(
-            setupDraft: self.$privateState.setupDraft,
-            state: self.canvasState,
-            pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
-            microphoneMuteState: self.coordinator.microphoneMuteState,
-            onToggleMicrophone: self.coordinator.isMicrophoneControlPending ? nil : {
-                Task { await self.coordinator.toggleMicrophoneRecording(expectedSessionID: activeSessionID) }
-            },
-            applications: self.applications,
-            microphones: self.microphones,
-            readiness: self.readiness,
-            errorMessage: self.privateState.actionErrorMessage,
-            onStart: { if self.privateState.accepts(projection) { self.startRecording() } },
-            onStop: { self.stopAndTranscribe(expectedSessionID: activeSessionID) },
-            onRetrySession: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0.id, languageCode: MeetingRetranscriptionLanguage.failedAttemptLanguage(for: $0)) } },
-            onRestartSession: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0.id, restarting: true) } },
-            onRetranscribe: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0, languageCode: $1) } },
-            onRevealAudio: { if self.privateState.accepts(projection) { self.revealCapturedAudio($0) } },
-            onRecordAgain: { if self.privateState.accepts(projection) { self.recordAgain($0) } },
-            onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
-            onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
-            onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
-            onEditTranscriptSegment: { source, segmentID, text, revision in
-                guard self.privateState.accepts(projection) else { return nil }
-                return await self.editTranscriptSegment(source: source, segmentID: segmentID, text: text, revision: revision)
-            },
-            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentID: $1, displayName: $2) } },
-            onUndoCorrection: { source in
-                guard self.privateState.accepts(projection) else { return false }
-                return await self.undoTranscriptCorrection(source: source)
-            },
-            onRenameSession: { if self.privateState.accepts(projection) { self.renameMeetingSession(source: $0, to: $1) } },
-            onAssignSpeakers: { source, edits in
-                guard self.privateState.accepts(projection) else { return nil }
-                return await self.assignSpeakers(source: source, edits: edits)
-            },
-            canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
-            isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
-            onRepairSetup: self.repairRecordingSetup,
-            onEditSetup: self.openMeetingSettings,
-            isRetrying: self.isRetrying,
-            onCloseSelection: self.closeCanvasAction.map { action in
-                { if self.privateState.accepts(projection) { action() } }
-            },
-            summaryASRService: self.asrService,
-            onOpenIntegrations: self.openMeetingIntegrations,
-            onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } }
-        )
-    }
-
-    private func meetingHistoryInspector(projection: MeetingViewPrivateProjection.Stamp?, geometry: GeometryProxy) -> MeetingHistoryInspector {
-        MeetingHistoryInspector(
-            privateState: self.privateState,
-            sessions: self.profileService.isPrivateDataVisible ? self.historySnapshot.sessions : [],
-            selectedSessionID: Binding(
-                get: { self.privateState.selectedHistorySessionID },
-                set: {
-                    if self.privateState.accepts(projection), self.canBrowseMeetingHistory, self.summaryActivity.selectionLock == nil {
-                        self.privateState.selectedHistorySessionID = $0
-                        if geometry.size.width < 900 { self.isMeetingHistoryVisible = false }
-                    }
-                }
+            actions: MeetingHeaderActions(
+                screen: screen,
+                isQuiescent: self.coordinator.isQuiescent,
+                isSummaryRunning: self.summaryActivity.selectionLock != nil
             ),
-            errorMessage: self.historySnapshot.errorMessage,
-            isLoading: !self.historySnapshot.hasLoaded,
-            isQuiescent: self.coordinator.isQuiescent,
-            onRefresh: { self.privateState.run { _ in await self.loadMeetingHistory() } },
-            onRetry: { id in
-                if self.privateState.accepts(projection) {
-                    let source = self.historySnapshot.sessions.first { $0.id == id }
-                    self.retryProcessingSession(id: id, languageCode: source.flatMap(MeetingRetranscriptionLanguage.failedAttemptLanguage(for:)))
-                }
-            },
-            onRevealAudio: { if self.privateState.accepts(projection) { self.revealCapturedAudio($0) } },
-            onExportAudio: { if self.privateState.accepts(projection) { self.exportAudio($0) } },
-            onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: false) } },
-            onDeleteAudioRequest: { if self.privateState.accepts(projection) { self.privateState.pendingDeleteAudioSession = $0 } },
-            onDeleteRequest: { if self.privateState.accepts(projection) { self.privateState.pendingDeleteSession = $0 } },
-            onRename: { if self.privateState.accepts(projection) { self.renameMeetingSession(source: $0, to: $1) } },
-            onRecordAgain: { if self.privateState.accepts(projection) { self.recordAgain($0) } },
-            onOpenIntegrations: self.openMeetingIntegrations
+            onBack: { if self.privateState.accepts(projection) { self.goHome() } },
+            onNewRecording: { if self.privateState.accepts(projection) { self.openRecordingView() } },
+            onOpenMeetingSettings: { if self.privateState.accepts(projection) { self.openMeetingSettings() } }
         )
     }
 
@@ -499,114 +437,136 @@ struct MeetingTranscriptionView: View {
     }
 
     private func meetingLayout(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                self.meetingHeader(projection: projection, geometry: geometry)
-                .padding(.horizontal, FluidPageLayout.inset)
-                .padding(.vertical, 12)
-                Divider()
-
-                ZStack(alignment: .trailing) {
-                    self.meetingCanvas(projection: projection, activeSessionID: activeSessionID)
-                    .padding(.trailing, self.isMeetingHistoryVisible && geometry.size.width >= 900 ? 272 : 0)
-                    .allowsHitTesting(!self.isMeetingHistoryVisible || geometry.size.width >= 900)
-                    .accessibilityHidden(self.isMeetingHistoryVisible && geometry.size.width < 900)
-
-                    if self.isMeetingHistoryVisible {
-                        if geometry.size.width < 900 {
-                            Button {
-                                self.isMeetingHistoryVisible = false
-                            } label: {
-                                self.theme.palette.windowBackground.opacity(0.65)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Close meeting history")
-                        }
-                        self.meetingHistoryInspector(projection: projection, geometry: geometry)
-                        .frame(width: min(272, geometry.size.width))
-                        .disabled(self.summaryActivity.selectionLock != nil)
-                        .help(self.summaryActivity.selectionLock == nil ? AppLocalization.text("Meeting history") : AppLocalization.text("Finish or cancel the summary before switching meetings."))
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(self.theme.palette.separator)
-                                .frame(width: 1)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
+        let screen = self.screen
+        let isShowingHome = if case .home = screen { true } else { false }
+        return ZStack {
+            switch screen {
+            case .home:
+                self.homeList
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            case let .canvas(state):
+                VStack(spacing: 0) {
+                    self.meetingHeader(projection: projection, screen: screen)
+                        .padding(.horizontal, FluidPageLayout.inset)
+                        .padding(.vertical, 12)
+                    Divider()
+                    self.canvas(for: state)
                 }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
-            .opacity(self.profileService.isPrivateDataVisible ? 1 : 0)
-            .allowsHitTesting(self.profileService.isPrivateDataVisible)
-            .disabled(!self.profileService.isPrivateDataVisible)
-            .accessibilityHidden(!self.profileService.isPrivateDataVisible)
-            .overlay {
-                self.concealedCaptureControls(activeSessionID: activeSessionID)
-            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(self.pageAnimation, value: isShowingHome)
+        .opacity(self.profileService.isPrivateDataVisible ? 1 : 0)
+        .allowsHitTesting(self.profileService.isPrivateDataVisible)
+        .disabled(!self.profileService.isPrivateDataVisible)
+        .accessibilityHidden(!self.profileService.isPrivateDataVisible)
+        .overlay {
+            self.concealedCaptureControls(activeSessionID: activeSessionID)
         }
     }
 
     private func meetingPresentation(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> some View {
         self.meetingLayout(projection: projection, activeSessionID: activeSessionID)
-        .background(self.theme.palette.contentBackground)
-        .onChange(of: self.profileService.projectionRevision) { _, _ in self.privateState.clearPayloads() }
-        .clipped()
-        .onAppear { self.reattachActiveSummary() }
-        .onChange(of: self.appServices.activeMeetingSummarySession?.id) { _, _ in self.reattachActiveSummary() }
-        .task { self.prepareMeetingPresentation() }
-        .onChange(of: self.settings.selectedSpeechModel) { _, _ in
-            guard self.privateState.capture() != nil else { return }
-            if self.settings.meetingRecordingDefaults.languageCode == nil, self.coordinator.isQuiescent {
-                self.privateState.setupDraft.languageCode = PichiMeetingProviderFactory.defaultLanguageCode(for: self.settings.selectedSpeechModel.rawValue) ?? "ru"
+            .background(self.theme.palette.contentBackground)
+            .onChange(of: self.profileService.projectionRevision) { _, _ in self.privateState.clearPayloads() }
+            .clipped()
+            .onAppear { self.reattachActiveSummary() }
+            .onChange(of: self.appServices.activeMeetingSummarySession?.id) { _, _ in self.reattachActiveSummary() }
+            .onFluidPagePresented {
+                if CPUArchitecture.isAppleSilicon && !self.isRegisteredMeetingProviderSelected {
+                    MeetingDiarizationModelStore.shared.prepareInBackground()
+                }
             }
-            self.privateState.run { _ in await self.refreshModelReadiness() }
-        }
-        .onChange(of: self.privateState.setupDraft.mode) { _, _ in
-            self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
-            self.regenerateDefaultTitleIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
-            guard self.privateState.capture() != nil else { return }
-            self.privateState.pendingBackupSetupRefresh = true
-            self.applyPendingBackupSetupRefresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange)) { _ in
-            guard self.privateState.capture() != nil else { return }
-            self.privateState.pendingSourceChoiceRefresh = true
-            self.applyPendingSourceChoiceRefresh()
-        }
-        .onChange(of: self.canRefreshSetupAfterBackupRestore) { _, canRefresh in
-            if canRefresh {
+            .task { await self.prepareMeetingPresentation() }
+            .task(id: self.requestedRoute) {
+                guard let requestedRoute = self.requestedRoute else { return }
+                self.requestedRoute = nil
+                // A route requested while the profile is hidden is dropped, like other page actions.
+                guard self.privateState.capture() != nil else { return }
+                switch requestedRoute {
+                case .home:
+                    guard self.summaryActivity.selectionLock == nil else { return }
+                    if case .completed = self.coordinator.state {
+                        guard self.startNewMeeting() else { return }
+                    }
+                    self.privateState.actionErrorMessage = nil
+                    self.route = .home
+                case .newRecording: self.openRecordingView()
+                case let .meeting(id): self.openMeeting(id)
+                }
+            }
+            .onChange(of: self.settings.selectedSpeechModel) { _, _ in
+                guard self.privateState.capture() != nil else { return }
+                if self.settings.meetingRecordingDefaults.languageCode == nil, self.coordinator.isQuiescent {
+                    self.privateState.setupDraft.languageCode = PichiMeetingProviderFactory.defaultLanguageCode(for: self.settings.selectedSpeechModel.rawValue) ?? "ru"
+                }
+                self.privateState.run { _ in await self.refreshModelReadiness() }
+            }
+            .onChange(of: self.privateState.setupDraft.mode) { _, _ in
+                self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+                self.regenerateDefaultTitleIfNeeded()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
+                guard self.privateState.capture() != nil else { return }
+                self.privateState.pendingBackupSetupRefresh = true
                 self.applyPendingBackupSetupRefresh()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange)) { _ in
+                guard self.privateState.capture() != nil else { return }
+                self.privateState.pendingSourceChoiceRefresh = true
                 self.applyPendingSourceChoiceRefresh()
             }
-        }
-        .onChange(of: self.privateState.setupDraft.selectedApplicationID) { _, _ in
-            self.regenerateDefaultTitleIfNeeded()
-        }
-        .onChange(of: self.privateState.setupDraft.applicationAudioScope) { _, _ in
-            self.selectPreferredApplication(from: self.applications.map(\.identity))
-            self.regenerateDefaultTitleIfNeeded()
-        }
-        .onChange(of: self.privateState.setupDraft.usesAutomaticApplication) { _, automatic in
-            guard automatic, self.privateState.setupDraft.applicationAudioScope == .selectedApplication else { return }
-            self.selectPreferredApplication(from: self.applications.map(\.identity))
-        }
-        .onChange(of: self.appServices.meetingAutomaticTarget) { _, _ in
-            guard self.privateState.setupDraft.applicationAudioScope == .selectedApplication, self.privateState.setupDraft.usesAutomaticApplication, !self.privateState.isShowingMeetingSettings,
-                  self.coordinator.isQuiescent, !self.isStarting else { return }
-            self.selectPreferredApplication(from: self.applications.map(\.identity))
-            self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
-        }
-        .onChange(of: self.coordinator.state) { _, state in
-            if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
-                self.privateState.run { _ in await self.loadMeetingHistory() }
+            .onChange(of: self.canRefreshSetupAfterBackupRestore) { _, canRefresh in
+                if canRefresh {
+                    self.applyPendingBackupSetupRefresh()
+                    self.applyPendingSourceChoiceRefresh()
+                }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            self.refreshMeetingPresentationOnActivation()
-        }
+            .onChange(of: self.privateState.setupDraft.selectedApplicationID) { _, _ in
+                self.regenerateDefaultTitleIfNeeded()
+            }
+            .onChange(of: self.privateState.setupDraft.applicationAudioScope) { _, _ in
+                self.selectPreferredApplication(from: self.applications.map(\.identity))
+                self.regenerateDefaultTitleIfNeeded()
+            }
+            .onChange(of: self.privateState.setupDraft.usesAutomaticApplication) { _, automatic in
+                guard automatic, self.privateState.setupDraft.applicationAudioScope == .selectedApplication else { return }
+                self.selectPreferredApplication(from: self.applications.map(\.identity))
+            }
+            .onChange(of: self.appServices.meetingAutomaticTarget) { _, _ in
+                guard self.privateState.setupDraft.applicationAudioScope == .selectedApplication, self.privateState.setupDraft.usesAutomaticApplication, !self.privateState.isShowingMeetingSettings,
+                      self.coordinator.isQuiescent, !self.isStarting else { return }
+                self.selectPreferredApplication(from: self.applications.map(\.identity))
+                self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+            }
+            .onChange(of: self.coordinator.state) { _, state in
+                if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
+                    self.privateState.run { _ in await self.loadMeetingHistory() }
+                }
+            }
+            .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
+                if let session = self.notesSession {
+                    self.notes.show(session)
+                } else {
+                    self.notes.flush()
+                    // Only the hand-off from recording to its result opens on Notes, not later visits.
+                    self.notesTabSessionID = nil
+                }
+            }
+            .onAppear {
+                self.appServices.meetingNotes = self.notes
+                // Pichi: notes typed just before a profile switch are saved for the profile that owns them.
+                self.profileService.register(self.notes)
+            }
+            .onDisappear {
+                self.notes.flush()
+                // A newer meeting view may already have registered its own model.
+                if self.appServices.meetingNotes === self.notes { self.appServices.meetingNotes = nil }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                self.refreshMeetingPresentationOnActivation()
+            }
     }
 
     private func recordingSettingsSheet(projection: MeetingViewPrivateProjection.Stamp?) -> some View {
@@ -660,31 +620,163 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    // Keep owned lifecycle tasks outside the large SwiftUI expression so each
-    // async-let scope is type-checked independently of the view's modifier chain.
-    private func prepareMeetingPresentation() {
-        self.privateState.pendingSourceChoiceRefresh = true
-        self.applyPendingSourceChoiceRefresh()
-        self.privateState.run { _ in
-            if CPUArchitecture.isAppleSilicon && !self.isRegisteredMeetingProviderSelected {
-                MeetingDiarizationModelStore.shared.prepareInBackground()
-            }
-            async let sources: Void = self.refreshSources(requestPermissions: false)
-            if self.isMeetingHistoryVisible {
-                await self.loadMeetingHistory()
-            }
-            await sources
+    /// Keep owned lifecycle tasks outside the large SwiftUI expression so each
+    /// async-let scope is type-checked independently of the view's modifier chain.
+    /// The private projection owns the page load, so a profile transition cancels and
+    /// joins it; leaving the page still cancels it through the view's task.
+    private func prepareMeetingPresentation() async {
+        _ = await self.privateState.result { _ -> Bool? in
+            await self.refreshPageData()
+            return nil
         }
     }
 
     private func refreshMeetingPresentationOnActivation() {
         self.privateState.run { _ in
             async let sources: Void = self.refreshSources(requestPermissions: false)
-            if self.isMeetingHistoryVisible {
-                await self.loadMeetingHistory()
-            }
+            await self.loadMeetingHistory()
             await sources
         }
+    }
+
+    /// The parent's route. The open meeting stays in the private projection, which clears it
+    /// with the other private payloads on a profile transition.
+    private var route: MeetingRoute {
+        get { Self.route(openMeetingID: self.privateState.selectedHistorySessionID, isNewRecording: self.isNewRecordingRoute) }
+        nonmutating set {
+            self.privateState.selectedHistorySessionID = newValue.meetingID
+            self.isNewRecordingRoute = newValue == .newRecording
+        }
+    }
+
+    static func route(openMeetingID: MeetingSessionID?, isNewRecording: Bool) -> MeetingRoute {
+        if let openMeetingID { return .meeting(openMeetingID) }
+        return isNewRecording ? .newRecording : .home
+    }
+
+    private var screen: MeetingScreen {
+        MeetingScreen(route: self.route, canvasState: self.canvasState)
+    }
+
+    /// The meeting whose notes are on screen, if any. A concealed meeting's notes stay off screen.
+    private var notesSession: MeetingSession? {
+        guard case let .canvas(state) = self.screen else { return nil }
+        switch state {
+        case let .recording(session, _, _), let .stopping(session, _, _), let .processing(session, _), let .result(session):
+            return session.isLocalContentConcealed ? nil : session
+        case let .failed(session, _):
+            return session?.isLocalContentConcealed == false ? session : nil
+        case .setup:
+            return nil
+        }
+    }
+
+    private var pageAnimation: Animation? {
+        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+    }
+
+    private var homeList: some View {
+        MeetingHomeList(
+            sessions: self.profileService.isPrivateDataVisible ? self.historySnapshot.sessions : [],
+            historyErrorMessage: self.historySnapshot.errorMessage,
+            actionErrorMessage: self.privateState.actionErrorMessage,
+            isLoading: !self.historySnapshot.hasLoaded,
+            isQuiescent: self.coordinator.isQuiescent,
+            canStartRecording: MeetingHeaderActions(
+                screen: .home,
+                isQuiescent: self.coordinator.isQuiescent,
+                isSummaryRunning: self.summaryActivity.selectionLock != nil
+            ).canStartRecording,
+            actions: self.homeActions
+        )
+        // The list keeps its search and rename drafts in view state; a profile change starts them over.
+        .id(self.profileService.projectionRevision)
+    }
+
+    private var homeActions: MeetingHomeActions {
+        let projection = self.privateState.capture()
+        let listed = { self.historySnapshot.sessions }
+        return MeetingHomeActions(
+            openMeeting: { self.openMeeting($0) },
+            startRecording: { self.openRecordingView() },
+            retry: { id in
+                let session = self.historySnapshot.sessions.first { $0.id == id }
+                self.retryProcessingSession(
+                    id: id,
+                    languageCode: session.flatMap(MeetingRetranscriptionLanguage.failedAttemptLanguage(for:))
+                )
+            },
+            revealAudio: { self.revealCapturedAudio($0) },
+            exportAudio: { self.exportAudio($0) },
+            exportTranscript: { self.exportTranscript($0, format: $1, includeEchoes: false) },
+            // Deletion and rename keep the listed session, whose profile ownership the store checks.
+            requestAudioDeletion: MeetingHomeActions.forListedSession(in: listed) { self.privateState.pendingDeleteAudioSession = $0 },
+            requestDeletion: MeetingHomeActions.forListedSession(in: listed) { self.privateState.pendingDeleteSession = $0 },
+            rename: MeetingHomeActions.renamingListedSession(in: listed) { self.renameMeetingSession(source: $0, to: $1) },
+            recordAgain: { self.recordAgain($0) },
+            openIntegrations: self.openMeetingIntegrations,
+            openSettings: self.openMeetingSettings
+        )
+        .admitted { self.privateState.accepts(projection) }
+    }
+
+    private func canvas(for state: MeetingTranscriptionCanvasState) -> some View {
+        let projection = self.privateState.capture()
+        let activeSessionID = self.coordinator.activeSession?.id
+        return MeetingTranscriptionCanvas(
+            setupDraft: self.$privateState.setupDraft,
+            state: state,
+            pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
+            microphoneMuteState: self.coordinator.microphoneMuteState,
+            onToggleMicrophone: self.coordinator.isMicrophoneControlPending ? nil : {
+                Task { await self.coordinator.toggleMicrophoneRecording(expectedSessionID: activeSessionID) }
+            },
+            applications: self.applications,
+            microphones: self.microphones,
+            readiness: self.readiness,
+            errorMessage: self.privateState.actionErrorMessage,
+            notes: self.notes,
+            notesTabSessionID: self.$notesTabSessionID,
+            onStart: { if self.privateState.accepts(projection) { self.startRecording() } },
+            onStop: { self.stopAndTranscribe(expectedSessionID: activeSessionID) },
+            onRetrySession: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0.id, languageCode: MeetingRetranscriptionLanguage.failedAttemptLanguage(for: $0)) } },
+            onRestartSession: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0.id, restarting: true) } },
+            onRetranscribe: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0, languageCode: $1) } },
+            onRevealAudio: { if self.privateState.accepts(projection) { self.revealCapturedAudio($0) } },
+            onRecordAgain: { if self.privateState.accepts(projection) { self.recordAgain($0) } },
+            onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
+            onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
+            onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
+            onEditTranscriptSegment: { source, segmentID, text, revision in
+                guard self.privateState.accepts(projection) else { return nil }
+                return await self.editTranscriptSegment(source: source, segmentID: segmentID, text: text, revision: revision)
+            },
+            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentID: $1, displayName: $2) } },
+            onUndoCorrection: { source in
+                guard self.privateState.accepts(projection) else { return false }
+                return await self.undoTranscriptCorrection(source: source)
+            },
+            onRenameSession: { if self.privateState.accepts(projection) { self.renameMeetingSession(source: $0, to: $1) } },
+            onAssignSpeakers: { source, edits in
+                guard self.privateState.accepts(projection) else { return nil }
+                return await self.assignSpeakers(source: source, edits: edits)
+            },
+            canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
+            isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
+            onRepairSetup: self.repairRecordingSetup,
+            onEditSetup: self.openMeetingSettings,
+            isRetrying: self.isRetrying,
+            onCloseSelection: self.closeCanvasAction.map { action in
+                { if self.privateState.accepts(projection) { action() } }
+            },
+            summaryASRService: self.asrService,
+            onOpenIntegrations: self.openMeetingIntegrations,
+            onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } },
+            calendarChoices: self.coordinator.calendarChoices,
+            onChooseCalendarEvent: { if self.privateState.accepts(projection) { self.chooseCalendarEvent(source: $0, event: $1) } },
+            onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
+            resumingSummarySessionID: self.resumingSummarySessionID
+        )
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
@@ -692,8 +784,8 @@ struct MeetingTranscriptionView: View {
         // A live summary owns a frozen session even when history has not loaded yet.
         // Reopening Meet must expose its progress and cancellation despite the lock.
         if let active = self.appServices.activeMeetingSummarySession { return .result(active) }
-        if let selectedHistorySession, self.canBrowseMeetingHistory {
-            return .history(selectedHistorySession)
+        if let selectedMeeting, self.isCaptureIdle {
+            return .history(selectedMeeting)
         }
 
         return MeetingTranscriptionCanvasState.coordinatorCanvas(
@@ -715,39 +807,28 @@ struct MeetingTranscriptionView: View {
             ?? (resumed?.id == selectedID && resumed?.isLocalContentConcealed == false ? resumed : nil)
     }
 
-    private var selectedHistorySession: MeetingSession? {
-        Self.summarySessionSelection(active: self.appServices.activeMeetingSummarySession,
-            selectedID: self.privateState.selectedHistorySessionID, history: self.historySnapshot.sessions,
-            resumed: self.privateState.resumedSummarySession)
+    private var selectedMeeting: MeetingSession? {
+        Self.summarySessionSelection(
+            active: self.appServices.activeMeetingSummarySession,
+            selectedID: self.route.meetingID,
+            history: self.historySnapshot.sessions,
+            resumed: self.privateState.resumedSummarySession
+        )
     }
 
     private func reattachActiveSummary() {
         guard self.privateState.capture() != nil else { return }
         guard let session = self.appServices.activeMeetingSummarySession, !session.isLocalContentConcealed else { return }
         self.privateState.resumedSummarySession = session
-        self.privateState.selectedHistorySessionID = session.id
-        self.isMeetingHistoryVisible = false
+        self.route = .meeting(session.id)
     }
 
-    /// Closing a history selection returns to whatever is underneath; closing the just-finished
-    /// meeting's own result/failure returns to the new-meeting screen.
     private var closeCanvasAction: (() -> Void)? {
-        guard self.summaryActivity.selectionLock == nil else { return nil }
-        if self.privateState.selectedHistorySessionID != nil {
-            return {
-                guard self.summaryActivity.selectionLock == nil else { return }
-                self.privateState.selectedHistorySessionID = nil
-            }
-        }
-        switch self.coordinator.state {
-        case .completed, .failed, .interrupted:
-            return { self.startNewMeeting() }
-        default:
-            return nil
-        }
+        guard self.summaryActivity.selectionLock == nil, self.isCaptureIdle else { return nil }
+        return self.goHome
     }
 
-    private var canBrowseMeetingHistory: Bool {
+    private var isCaptureIdle: Bool {
         switch self.coordinator.state {
         case .idle, .completed, .interrupted, .failed:
             return true
@@ -864,6 +945,36 @@ struct MeetingTranscriptionView: View {
               self.settings.selectedSpeechModel.rawValue == selectedModelID else { return }
         self.cachedModelReady = ready
         self.cachedSpeakerModelReady = speakerReady
+    }
+
+    /// How a page visit refreshes its data. The parent checks again at most every 30 seconds.
+    enum PageRefresh: Equatable {
+        case full, afterSettling, skip
+    }
+
+    /// A profile transition empties the history snapshot, so the next visit loads it in full.
+    static func pageRefresh(lastRefresh: Date?, historyLoaded: Bool, now: Date = Date()) -> PageRefresh {
+        guard let lastRefresh, historyLoaded else { return .full }
+        return now.timeIntervalSince(lastRefresh) >= 30 ? .afterSettling : .skip
+    }
+
+    @MainActor
+    private func refreshPageData() async {
+        switch Self.pageRefresh(lastRefresh: self.lastSourceRefresh, historyLoaded: self.historySnapshot.hasLoaded) {
+        case .skip:
+            return
+        case .afterSettling:
+            // The cached setup is on screen, so the check can wait for the page to settle.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+        case .full:
+            self.privateState.pendingSourceChoiceRefresh = true
+            self.applyPendingSourceChoiceRefresh()
+        }
+        self.lastSourceRefresh = Date()
+        async let sources: Void = self.refreshSources(requestPermissions: false)
+        await self.loadMeetingHistory()
+        await sources
     }
 
     @MainActor
@@ -999,6 +1110,7 @@ struct MeetingTranscriptionView: View {
             defer { self.isStarting = false }
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.startRecording(configuration: configuration)
                 guard self.privateState.accepts(stamp) else { return }
                 // A restore or another window's settings change supersedes this older start.
@@ -1050,10 +1162,11 @@ struct MeetingTranscriptionView: View {
         guard let expectedSessionID, self.coordinator.activeSession?.id == expectedSessionID else { return }
         let stamp = self.privateState.capture()
         guard !self.isStopping else { return }
+        self.notes.flush()
         self.isStopping = true
         self.privateState.actionErrorMessage = nil
-        // Stop is an explicit "show me my meeting"; a stale sidebar pick must not hijack the outcome.
-        self.privateState.selectedHistorySessionID = nil
+        // Stop is an explicit "show me my meeting"; an open meeting must not hijack the outcome.
+        self.route = .home
         Task {
             defer { self.isStopping = false }
             guard self.coordinator.activeSession?.id == expectedSessionID else { return }
@@ -1071,11 +1184,12 @@ struct MeetingTranscriptionView: View {
         guard !self.isRetrying, self.summaryActivity.selectionLock == nil else { return }
         self.isRetrying = true
         self.privateState.actionErrorMessage = nil
-        self.privateState.selectedHistorySessionID = nil
+        self.route = .home
         Task {
             defer { self.isRetrying = false }
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 if restarting {
                     _ = try await self.coordinator.restartProcessing(sessionID: id)
                 } else {
@@ -1094,6 +1208,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 self.historySnapshot.applyCommitted(saved)
@@ -1109,6 +1224,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
@@ -1127,6 +1243,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.nameUnknownSegment(
                     sessionID: source.id,
                     segmentID: segmentID,
@@ -1144,6 +1261,7 @@ struct MeetingTranscriptionView: View {
     private func editTranscriptSegment(source: MeetingSession, segmentID: MeetingTranscriptSegmentID, text: String, revision: Int) async -> String? {
         await self.privateState.result { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.editTranscriptText(sessionID: source.id, segmentID: segmentID, text: text, expectedRevision: revision, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1154,10 +1272,42 @@ struct MeetingTranscriptionView: View {
         }
     }
 
+    /// Calendar choices change only the live recording, under the same profile check as a rename.
+    private func chooseCalendarEvent(source: MeetingSession, event: MeetingCalendarEvent) {
+        self.privateState.actionErrorMessage = nil
+        self.privateState.run { stamp in
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.chooseCalendarEvent(event, sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
+                guard self.privateState.accepts(stamp) else { return }
+                self.historySnapshot.applyCommitted(saved)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func declineCalendarEvent(source: MeetingSession) {
+        self.privateState.actionErrorMessage = nil
+        self.privateState.run { stamp in
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.declineCalendarEvent(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
+                guard self.privateState.accepts(stamp) else { return }
+                self.historySnapshot.applyCommitted(saved)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func assignSpeakers(source: MeetingSession, edits: MeetingSpeakerEdits) async -> String? {
         await self.privateState.result { stamp in
             self.privateState.actionErrorMessage = nil
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1172,6 +1322,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 self.historySnapshot.applyCommitted(saved)
@@ -1186,6 +1337,7 @@ struct MeetingTranscriptionView: View {
         await self.privateState.result { stamp in
             self.privateState.actionErrorMessage = nil
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1203,9 +1355,10 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 try await self.coordinator.deleteSession(id: source.id, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
-                if self.privateState.selectedHistorySessionID == source.id { self.privateState.selectedHistorySessionID = nil }
+                if self.route == .meeting(source.id) { self.route = .home }
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
                 self.privateState.actionErrorMessage = error.localizedDescription
@@ -1221,6 +1374,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.deleteAudio(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
@@ -1240,9 +1394,10 @@ struct MeetingTranscriptionView: View {
         Task {
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.recordAgain(from: session.id, configuration: configuration)
                 guard self.privateState.accepts(stamp) else { return }
-                self.privateState.selectedHistorySessionID = nil
+                self.route = .home
                 self.resetDraftTitleToDefault()
                 await self.loadMeetingHistory()
             } catch {
@@ -1398,28 +1553,40 @@ struct MeetingTranscriptionView: View {
         MeetingAudioExporter.sanitizedExportName(title)
     }
 
-    private func toggleMeetingHistory() {
-        let willShowHistory = !self.isMeetingHistoryVisible
-        withAnimation(self.accessibilityReduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            self.isMeetingHistoryVisible.toggle()
-        }
-        if willShowHistory, self.historySnapshot.sessions.isEmpty {
-            self.privateState.run { _ in await self.loadMeetingHistory() }
+    private func openMeeting(_ id: MeetingSessionID) {
+        guard self.isCaptureIdle, self.summaryActivity.selectionLock == nil else { return }
+        self.privateState.actionErrorMessage = nil
+        self.route = .meeting(id)
+    }
+
+    private func openRecordingView() {
+        guard self.isCaptureIdle, self.startNewMeeting() else { return }
+        self.route = .newRecording
+    }
+
+    /// Leaving an open meeting must not resolve a recovery offer waiting underneath it.
+    private func goHome() {
+        guard self.summaryActivity.selectionLock == nil else { return }
+        if self.route.meetingID != nil {
+            self.privateState.actionErrorMessage = nil
+            self.route = .home
+        } else if self.startNewMeeting() {
+            self.route = .home
         }
     }
 
-    private func startNewMeeting(hideHistory: Bool = false) {
-        guard self.privateState.capture() != nil else { return }
-        guard self.summaryActivity.selectionLock == nil else { return }
+    private func startNewMeeting() -> Bool {
+        guard self.privateState.capture() != nil else { return false }
+        guard self.summaryActivity.selectionLock == nil else { return false }
         do {
             try self.coordinator.resetForNewMeeting()
-            self.privateState.selectedHistorySessionID = nil
-            if hideHistory { self.isMeetingHistoryVisible = false }
             self.selectPreferredApplication(from: self.applications.map(\.identity))
             self.resetDraftTitleToDefault()
             self.privateState.actionErrorMessage = nil
+            return true
         } catch {
             self.privateState.actionErrorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -1428,23 +1595,22 @@ struct MeetingTranscriptionView: View {
         guard let stamp = self.privateState.capture() else { return }
         await self.historySnapshot.refresh(afterRestoring: self.coordinator)
         guard self.privateState.accepts(stamp), self.historySnapshot.errorMessage == nil else { return }
-        if let selectedHistorySessionID = self.privateState.selectedHistorySessionID,
-           !self.historySnapshot.sessions.contains(where: { $0.id == selectedHistorySessionID }),
-           self.privateState.resumedSummarySession?.id != selectedHistorySessionID
+        if let id = self.route.meetingID, !self.historySnapshot.sessions.contains(where: { $0.id == id }),
+           self.privateState.resumedSummarySession?.id != id
         {
-            self.privateState.selectedHistorySessionID = nil
+            self.route = .home
         }
     }
 
-    // Restore updates future setup only; a running meeting and an open editing sheet
-    // keep their draft until the existing activity/dismissal events reach a safe point.
+    /// Restore updates future setup only; a running meeting and an open editing sheet
+    /// keep their draft until the existing activity/dismissal events reach a safe point.
     private var canRefreshSetupAfterBackupRestore: Bool {
         self.coordinator.isQuiescent && !self.isStarting && !self.isStopping &&
             !self.isRetrying && !self.isRefreshingSources && !self.privateState.isShowingMeetingSettings
     }
 
-    // Refresh only the future app choice. An open sheet or active capture keeps
-    // its current input until it closes; rapid changes coalesce to the latest choice.
+    /// Refresh only the future app choice. An open sheet or active capture keeps
+    /// its current input until it closes; rapid changes coalesce to the latest choice.
     private func applyPendingSourceChoiceRefresh() {
         guard self.privateState.capture() != nil, self.privateState.pendingSourceChoiceRefresh, self.canRefreshSetupAfterBackupRestore else { return }
         self.privateState.pendingSourceChoiceRefresh = false
@@ -1542,7 +1708,8 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.applicationSelectionWasEdited,
            self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
-           !self.privateState.setupDraft.usesAutomaticApplication, application == nil {
+           !self.privateState.setupDraft.usesAutomaticApplication, application == nil
+        {
             self.privateState.actionErrorMessage = AppLocalization.text("Choose an available audio source or Automatic before saving.")
             return
         }
@@ -1651,12 +1818,21 @@ struct MeetingTranscriptionView: View {
     private func refreshCachedReadiness() {
         self.cachedMicrophoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         self.cachedScreenCaptureAccess = CGPreflightScreenCaptureAccess()
-        let storage = Self.storageReadiness(trackCount: MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode))
-        self.cachedStorageStatus = storage.status
-        self.cachedStorageReady = storage.ready
+        self.storageReadinessRevision += 1
+        let revision = self.storageReadinessRevision
+        let trackCount = MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode)
+        Task {
+            // Volume capacity queries can block, so keep them off the main thread.
+            let storage = await Task.detached(priority: .userInitiated) {
+                Self.storageReadiness(trackCount: trackCount)
+            }.value
+            guard self.storageReadinessRevision == revision else { return }
+            self.cachedStorageStatus = storage.status
+            self.cachedStorageReady = storage.ready
+        }
     }
 
-    private static func storageReadiness(trackCount: Int) -> (status: MeetingStorageStatus, ready: Bool) {
+    private nonisolated static func storageReadiness(trackCount: Int) -> (status: MeetingStorageStatus, ready: Bool) {
         guard let applicationSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
@@ -1683,6 +1859,21 @@ enum MeetingTranscriptExportFormat {
         case .markdown: return "md"
         case .json: return "json"
         }
+    }
+}
+
+/// What `MeetingNotesModel.show` needs to see: a new meeting, or an update to the shown one.
+private struct MeetingNotesSessionKey: Equatable {
+    let id: MeetingSessionID
+    let notes: String?
+    let state: MeetingSessionState
+    let updatedAt: Date
+
+    init(_ session: MeetingSession) {
+        self.id = session.id
+        self.notes = session.notes
+        self.state = session.state
+        self.updatedAt = session.updatedAt
     }
 }
 
@@ -1766,7 +1957,7 @@ enum MeetingTranscriptionCanvasState {
     }
 
     static func interrupted(_ session: MeetingSession?) -> Self {
-        .failed(session: session, message: Self.interruptedMessage(for: session))
+        .failed(session: session, message: self.interruptedMessage(for: session))
     }
 
     /// Wording follows the same processing-attempt predicate as the canvas title, so a recording
@@ -1783,6 +1974,72 @@ enum MeetingTranscriptionCanvasState {
     }
 }
 
+/// Where the user navigated; live capture and unresolved sessions can still take over the screen.
+enum MeetingRoute: Equatable {
+    case home
+    case newRecording
+    case meeting(MeetingSessionID)
+
+    var meetingID: MeetingSessionID? {
+        if case let .meeting(id) = self { id } else { nil }
+    }
+}
+
+enum MeetingScreen {
+    case home
+    case canvas(MeetingTranscriptionCanvasState)
+
+    init(route: MeetingRoute, canvasState: MeetingTranscriptionCanvasState) {
+        if route != .newRecording, case .setup(isStarting: false, _) = canvasState {
+            self = .home
+        } else {
+            self = .canvas(canvasState)
+        }
+    }
+}
+
+/// Pichi: the meeting page binds the parent's list actions to its private projection.
+extension MeetingHomeActions {
+    /// Every action runs only while `admits()` holds. The page passes its projection stamp check,
+    /// so actions captured before a profile switch do nothing afterwards.
+    func admitted(when admits: @escaping () -> Bool) -> MeetingHomeActions {
+        MeetingHomeActions(
+            openMeeting: { if admits() { self.openMeeting($0) } },
+            startRecording: { if admits() { self.startRecording() } },
+            retry: { if admits() { self.retry($0) } },
+            revealAudio: { if admits() { self.revealAudio($0) } },
+            exportAudio: { if admits() { self.exportAudio($0) } },
+            exportTranscript: { if admits() { self.exportTranscript($0, $1) } },
+            requestAudioDeletion: { if admits() { self.requestAudioDeletion($0) } },
+            requestDeletion: { if admits() { self.requestDeletion($0) } },
+            rename: { if admits() { self.rename($0, $1) } },
+            recordAgain: { if admits() { self.recordAgain($0) } },
+            openIntegrations: { if admits() { self.openIntegrations() } },
+            openSettings: { if admits() { self.openSettings() } }
+        )
+    }
+
+    /// Resolves a listed id to its session, so the action carries the profile ownership the session
+    /// was listed with. An id that is no longer listed does nothing.
+    static func forListedSession(
+        in sessions: @escaping () -> [MeetingSession],
+        _ action: @escaping (MeetingSession) -> Void
+    ) -> (MeetingSessionID) -> Void {
+        { id in
+            if let session = sessions().first(where: { $0.id == id }) { action(session) }
+        }
+    }
+
+    static func renamingListedSession(
+        in sessions: @escaping () -> [MeetingSession],
+        _ rename: @escaping (MeetingSession, String) -> Void
+    ) -> (MeetingSessionID, String) -> Void {
+        { id, title in
+            if let session = sessions().first(where: { $0.id == id }) { rename(session, title) }
+        }
+    }
+}
+
 struct MeetingTranscriptionCanvas: View {
     @Binding var setupDraft: MeetingTranscriptionSetupDraft
 
@@ -1794,6 +2051,8 @@ struct MeetingTranscriptionCanvas: View {
     let microphones: [MeetingMicrophoneOption]
     let readiness: MeetingSetupReadiness
     let errorMessage: String?
+    let notes: MeetingNotesModel
+    var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
     let onStart: () -> Void
     let onStop: () -> Void
     let onRetrySession: (MeetingSession) -> Void
@@ -1818,31 +2077,28 @@ struct MeetingTranscriptionCanvas: View {
     var summaryASRService: ASRService? = nil
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((MeetingSession, SessionSpeakerID?) -> Void)? = nil
+    var calendarChoices: [MeetingCalendarEvent] = []
+    var onChooseCalendarEvent: (MeetingSession, MeetingCalendarEvent) -> Void = { _, _ in }
+    var onDeclineCalendarEvent: (MeetingSession) -> Void = { _ in }
+    var resumingSummarySessionID: MeetingSessionID? = nil
 
     @Environment(\.theme) private var theme
 
-    /// Recording renders outside the ScrollView so the live captions card can fill the height;
-    /// its transcript list is its own scroller, and nested scrolling would fight it.
-    private var fillsCanvasHeight: Bool {
-        switch self.state {
-        case .recording, .stopping, .result: true
-        default: false
-        }
-    }
-
     var body: some View {
         Group {
-            if self.fillsCanvasHeight {
+            switch self.state {
+            // A concealed result shows only the concealment notice, which scrolls with the default inset.
+            case .result where self.concealedSettledSession == nil:
                 self.canvasContent
-                    .frame(maxWidth: 820)
-                    .padding(self.theme.metrics.spacing.lg * 2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                ScrollView {
+            case .recording, .stopping:
+                // The live transcript owns its scroller and fills the remaining height.
+                self.canvasContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(FluidPageLayout.inset)
+            default:
+                FluidScrollView {
                     self.canvasContent
-                        .frame(maxWidth: 720)
-                        .padding(self.theme.metrics.spacing.lg * 2)
-                        .frame(maxWidth: .infinity)
+                        .fluidPageContent()
                 }
             }
         }
@@ -1851,18 +2107,17 @@ struct MeetingTranscriptionCanvas: View {
     }
 
     private var concealedSettledSession: MeetingSession? {
-        switch state {
-        case .result(let session) where session.isLocalContentConcealed: return session
-        case .failed(let session, _) where session?.isLocalContentConcealed == true: return session
+        switch self.state {
+        case let .result(session) where session.isLocalContentConcealed: return session
+        case let .failed(session, _) where session?.isLocalContentConcealed == true: return session
         default: return nil
         }
     }
 
-    @ViewBuilder
     private var canvasContent: some View {
         Group {
             if let session = concealedSettledSession {
-                VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     MeetingLocalContentConcealmentView()
                     DesktopCloudRecordingStatusView(sessionID: session.id,
                         publication: AppServices.shared.cloudPublication, account: AppServices.shared.accountSession,
@@ -1882,43 +2137,48 @@ struct MeetingTranscriptionCanvas: View {
                         onRepairSetup: self.onRepairSetup,
                         onEditSetup: self.onEditSetup ?? self.onRepairSetup
                     )
-                case let .recording(session, trackHealth, liveTranscript):
+                // One branch for both, so Stop keeps the canvas (and its open Notes tab) instead of replacing it.
+                case let .recording(session, trackHealth, liveTranscript), let .stopping(session, trackHealth, liveTranscript):
+                    let isStopping = if case .stopping = self.state { true } else { false }
                     MeetingRecordingCanvas(
                         session: session,
                         trackHealth: trackHealth,
                         liveTranscript: liveTranscript,
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
-                        onToggleMicrophone: self.onToggleMicrophone,
-                        isStopping: false,
+                        onToggleMicrophone: isStopping ? nil : self.onToggleMicrophone,
+                        isStopping: isStopping,
+                        notes: self.notes,
                         onStop: self.onStop,
-                        onRename: { self.onRenameSession(session, $0) },
-                        errorMessage: self.errorMessage
-                    )
-                case let .stopping(session, trackHealth, liveTranscript):
-                    MeetingRecordingCanvas(
-                        session: session,
-                        trackHealth: trackHealth,
-                        liveTranscript: liveTranscript,
-                        pendingSpeech: self.pendingSpeech,
-                        microphoneMuteState: self.microphoneMuteState,
-                        isStopping: true,
-                        onStop: self.onStop
+                        onRename: isStopping ? nil : { self.onRenameSession(session, $0) },
+                        calendarChoices: isStopping ? [] : self.calendarChoices,
+                        onChooseCalendarEvent: { self.onChooseCalendarEvent(session, $0) },
+                        onDeclineCalendarEvent: { self.onDeclineCalendarEvent(session) },
+                        errorMessage: isStopping ? nil : self.errorMessage,
+                        notesTabSessionID: self.notesTabSessionID
                     )
                 case let .processing(session, stage):
-                    MeetingProcessingCanvas(session: session, stage: stage)
+                    MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes)
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                        DesktopCloudRecordingStatusView(sessionID: session.id,
+                        // The result canvas pads itself, so notices above it take the action error's inset.
+                        DesktopCloudRecordingStatusView(
+                            sessionID: session.id,
                             publication: AppServices.shared.cloudPublication,
-                            account: AppServices.shared.accountSession, profiles: .shared)
+                            account: AppServices.shared.accountSession,
+                            profiles: .shared
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, FluidPageLayout.inset)
+                        .padding(.top, FluidPageLayout.inset)
                         if let errorMessage, !errorMessage.isEmpty {
                             Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.warning)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 760, alignment: .leading)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-result-action-error")
                         }
                         if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel) {
@@ -1926,12 +2186,16 @@ struct MeetingTranscriptionCanvas: View {
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,
                             canUndo: self.canUndoCorrection(session.id),
+                            notes: self.notes,
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -1953,7 +2217,9 @@ struct MeetingTranscriptionCanvas: View {
                             onOpenIntegrations: self.onOpenIntegrations,
                             onSetLocalUserSpeaker: self.onSetLocalUserSpeaker.map { callback in
                                 { speakerID in callback(session, speakerID) }
-                            }
+                            },
+                            resumesSummary: session.id == self.resumingSummarySessionID,
+                            resumesNotes: session.id == self.notesTabSessionID.wrappedValue
                         )
                     }
                 case let .failed(session, message):
@@ -1965,7 +2231,8 @@ struct MeetingTranscriptionCanvas: View {
                         onRestartSession: self.onRestartSession,
                         onRevealAudio: self.onRevealAudio,
                         onRecordAgain: self.onRecordAgain,
-                        onClose: self.onCloseSelection
+                        onClose: self.onCloseSelection,
+                        notes: self.notes
                     )
                 }
             }
@@ -1973,67 +2240,81 @@ struct MeetingTranscriptionCanvas: View {
     }
 }
 
-struct MeetingPageActionAvailability: Equatable {
-    let showsNewMeeting: Bool
-    let canStartNewMeeting: Bool
+struct MeetingHeaderActions: Equatable {
+    let showsBack: Bool
+    let canGoBack: Bool
+    let showsNewRecording: Bool
+    let canStartRecording: Bool
     let canEditSetup: Bool
 
-    init(state: MeetingTranscriptionCanvasState, isSummaryRunning: Bool) {
-        switch state {
-        case .result, .failed:
-            self.showsNewMeeting = true
+    init(screen: MeetingScreen, isQuiescent: Bool, isSummaryRunning: Bool) {
+        let offersRecording: Bool
+        switch screen {
+        case .home:
+            self.showsBack = false
+            self.showsNewRecording = false
             self.canEditSetup = true
-        case let .setup(isStarting, _):
-            self.showsNewMeeting = false
+            offersRecording = true
+        case .canvas(.result), .canvas(.failed):
+            self.showsBack = true
+            self.showsNewRecording = true
+            self.canEditSetup = true
+            offersRecording = true
+        case let .canvas(.setup(isStarting, _)):
+            self.showsBack = !isStarting
+            self.showsNewRecording = false
             self.canEditSetup = !isStarting
-        case .recording, .stopping, .processing:
-            self.showsNewMeeting = false
+            offersRecording = false
+        case .canvas(.recording), .canvas(.stopping), .canvas(.processing):
+            self.showsBack = false
+            self.showsNewRecording = false
             self.canEditSetup = false
+            offersRecording = false
         }
-        self.canStartNewMeeting = self.showsNewMeeting && !isSummaryRunning
+        self.canGoBack = !isSummaryRunning
+        self.canStartRecording = offersRecording && isQuiescent && !isSummaryRunning
     }
 }
 
 private struct MeetingTranscriptionHeader: View {
-    let state: MeetingTranscriptionCanvasState
-    let isMeetingHistoryVisible: Bool
-    let isSummaryRunning: Bool
-    let onNewMeeting: () -> Void
+    let actions: MeetingHeaderActions
+    let onBack: () -> Void
+    let onNewRecording: () -> Void
     let onOpenMeetingSettings: () -> Void
-    let onToggleMeetingHistory: () -> Void
     @Environment(\.fluidPageToolbarVisible) private var isPageVisible
 
     var body: some View {
-        let availability = MeetingPageActionAvailability(state: self.state, isSummaryRunning: self.isSummaryRunning)
         FluidGlassControlGroup {
             HStack(spacing: 12) {
-                if availability.showsNewMeeting {
-                    Button(action: self.onNewMeeting) {
-                        Label("Meeting Home", systemImage: "house")
+                if self.actions.showsBack {
+                    Button(action: self.onBack) {
+                        Label("Meetings", systemImage: "chevron.left")
                     }
                     .fluidGlassAction()
-                    .disabled(!availability.canStartNewMeeting)
-                    .keyboardShortcut("n", modifiers: .command)
-                    .help(self.isSummaryRunning ? AppLocalization.text("Finish or cancel the summary before returning to Meeting Home") : AppLocalization.text("Return to Meeting Home"))
-                    .accessibilityHint("Return to Meeting Home; the current meeting stays saved")
+                    .disabled(!self.actions.canGoBack)
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help(self.actions.canGoBack ? AppLocalization.text("Back to your meetings") : AppLocalization.text("Finish or cancel the summary before returning to your meetings"))
+                    .accessibilityHint("Return to the meeting list; the current meeting stays saved")
                 }
                 Spacer(minLength: 8)
+                if self.actions.showsNewRecording {
+                    MeetingHeaderIconButton(
+                        systemImage: "plus",
+                        label: AppLocalization.text("New recording"),
+                        action: self.onNewRecording
+                    )
+                    .disabled(!self.actions.canStartRecording)
+                    .keyboardShortcut("n", modifiers: .command)
+                    .accessibilityHint("Open the recording view to start a new meeting")
+                }
+
                 MeetingHeaderIconButton(
                     systemImage: "gearshape",
                     label: AppBrand.text("FluidMeet settings"),
                     action: self.onOpenMeetingSettings
                 )
-                .disabled(!availability.canEditSetup)
+                .disabled(!self.actions.canEditSetup)
                 .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-
-                MeetingHeaderIconButton(
-                    systemImage: self.isMeetingHistoryVisible
-                        ? "rectangle.righthalf.inset.filled"
-                        : "sidebar.right",
-                    label: self.isMeetingHistoryVisible ? AppLocalization.text("Hide meeting history") : AppLocalization.text("Show meeting history"),
-                    isSelected: self.isMeetingHistoryVisible,
-                    action: self.onToggleMeetingHistory
-                )
             }
         }
         .disabled(!self.isPageVisible)
@@ -2043,496 +2324,18 @@ private struct MeetingTranscriptionHeader: View {
 private struct MeetingHeaderIconButton: View {
     let systemImage: String
     let label: String
-    var isSelected = false
     let action: () -> Void
 
     @Environment(\.theme) private var theme
     var body: some View {
         Button(action: self.action) {
             Label(self.label, systemImage: self.systemImage)
-                .foregroundStyle(self.isSelected ? self.theme.palette.accentText : self.theme.palette.primaryText)
+                .foregroundStyle(self.theme.palette.primaryText)
         }
         .labelStyle(.iconOnly)
         .fluidGlassAction(circular: true)
         .help(self.label)
         .accessibilityLabel(self.label)
-        .accessibilityAddTraits(self.isSelected ? .isSelected : [])
-    }
-}
-
-private struct MeetingHistoryInspector: View {
-    @ObservedObject var privateState: MeetingViewPrivateProjection
-    let sessions: [MeetingSession]
-    @Binding var selectedSessionID: MeetingSessionID?
-    let errorMessage: String?
-    let isLoading: Bool
-    let isQuiescent: Bool
-    let onRefresh: () -> Void
-    let onRetry: (MeetingSessionID) -> Void
-    let onRevealAudio: (MeetingSession) -> Void
-    let onExportAudio: (MeetingSession) -> Void
-    let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat) -> Void
-    let onDeleteAudioRequest: (MeetingSession) -> Void
-    let onDeleteRequest: (MeetingSession) -> Void
-    let onRename: (MeetingSession, String) -> Void
-    let onRecordAgain: (MeetingSession) -> Void
-    var onOpenIntegrations: (() -> Void)? = nil
-
-
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var filteredSessions: [MeetingSession] {
-        let query = self.privateState.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = self.sessions.filter { !$0.isLocalContentConcealed }
-        guard !query.isEmpty else { return visible }
-        return visible.filter { session in
-            session.displayTitle.localizedCaseInsensitiveContains(query) ||
-                session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true ||
-                session.readableSpeakers.contains(where: { $0.displayName.localizedCaseInsensitiveContains(query) })
-        }
-    }
-
-    /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
-    private var groupedSessions: [(key: String, sessions: [MeetingSession])] {
-        let calendar = Calendar.current
-        var order: [String] = []
-        var buckets: [String: [MeetingSession]] = [:]
-        for session in self.filteredSessions {
-            let key = Self.dayLabel(for: session.startedAt, calendar: calendar)
-            if buckets[key] == nil {
-                buckets[key] = []
-                order.append(key)
-            }
-            buckets[key]?.append(session)
-        }
-        return order.map { (key: $0, sessions: buckets[$0] ?? []) }
-    }
-
-    private static func dayLabel(for date: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return AppLocalization.text("Today") }
-        if calendar.isDateInYesterday(date) { return AppLocalization.text("Yesterday") }
-        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(AppLocalization.locale))
-    }
-
-    var body: some View {
-        let projection = self.privateState.capture()
-        VStack(spacing: 0) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Text("Meetings")
-                    .font(self.theme.typography.bodySmallStrong)
-                Text("\(self.sessions.count)")
-                    .font(self.theme.typography.badge)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                Spacer()
-                Button(action: self.onRefresh) {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .meetingHoverFeedback()
-                .help("Refresh meeting history")
-                .accessibilityLabel("Refresh meeting history")
-            }
-            .padding(.horizontal, self.theme.metrics.spacing.lg)
-            .padding(.top, self.theme.metrics.spacing.lg)
-            .padding(.bottom, self.theme.metrics.spacing.md)
-
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Image(systemName: "magnifyingglass").foregroundStyle(self.theme.palette.secondaryText)
-                TextField("Search meetings", text: self.$privateState.searchText).textFieldStyle(.plain)
-                if !self.privateState.searchText.isEmpty {
-                    Button { self.privateState.searchText = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(self.theme.palette.secondaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .meetingHoverFeedback()
-                    .accessibilityLabel("Clear meeting search")
-                }
-            }
-            .padding(self.theme.metrics.spacing.md)
-            .fluidDropdownSurface()
-            .padding(.horizontal, self.theme.metrics.spacing.lg)
-            .padding(.bottom, self.theme.metrics.spacing.md)
-
-            Divider()
-
-            if let errorMessage, !self.sessions.isEmpty {
-                Text(AppLocalization.text(errorMessage))
-                    .font(.fluidSystem(.caption))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .padding(self.theme.metrics.spacing.md)
-            }
-
-            if let errorMessage, self.sessions.isEmpty {
-                ContentUnavailableView(
-                    "History unavailable",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(AppLocalization.text(errorMessage))
-                )
-            } else if self.isLoading, self.sessions.isEmpty {
-                ProgressView("Loading meetings…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if self.filteredSessions.isEmpty {
-                ContentUnavailableView(
-                    self.privateState.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
-                    systemImage: self.privateState.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
-                    description: Text(self.privateState.searchText.isEmpty
-                        ? AppLocalization.text("Completed meetings will appear here.")
-                        : AppLocalization.text("Try a different title, app, or speaker."))
-                )
-            } else {
-                // Rows draw their own selection/hover fill (never the saturated system blue),
-                // so a plain ScrollView replaces List here instead of fighting its native highlight.
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(self.groupedSessions, id: \.key) { group in
-                                Section {
-                                    ForEach(group.sessions) { session in
-                                        MeetingHistoryRow(
-                                            session: session,
-                                            isSelected: self.selectedSessionID == session.id,
-                                            isQuiescent: self.isQuiescent,
-                                            onSelect: { self.selectedSessionID = session.id },
-                                            onRetry: { self.onRetry(session.id) },
-                                            onRename: { self.onRename(session, $0) },
-                                            onRecordAgain: { self.onRecordAgain(session) }
-                                        )
-                                        .id(session.id)
-                                        .contextMenu { self.contextMenu(for: session) }
-                                        .overlay(alignment: .topTrailing) {
-                                            Menu { self.contextMenu(for: session) } label: {
-                                                Image(systemName: "ellipsis")
-                                                    .frame(width: 24, height: 24)
-                                                    .contentShape(Rectangle())
-                                            }
-                                            .menuStyle(.borderlessButton)
-                                            .menuIndicator(.hidden)
-                                            .fixedSize()
-                                            .meetingHoverFeedback()
-                                            .accessibilityLabel("Actions for \(session.displayTitle)")
-                                            .padding(self.theme.metrics.spacing.sm)
-                                        }
-                                    }
-                                } header: {
-                                    // Matches the Command sidebar: unpinned, aligned with the row icons.
-                                    Text(group.key)
-                                        .font(self.theme.typography.caption)
-                                        .foregroundStyle(self.theme.palette.secondaryText)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, self.theme.metrics.spacing.md)
-                                        .padding(.top, self.theme.metrics.spacing.lg)
-                                        .padding(.bottom, self.theme.metrics.spacing.xs)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, self.theme.metrics.spacing.sm)
-                        .padding(.bottom, self.theme.metrics.spacing.md)
-                    }
-                    // Dropping List for a custom highlight also drops its arrow-key traversal.
-                    .focusable()
-                    .onMoveCommand { direction in
-                        guard let moved = self.sessionID(movingFrom: self.selectedSessionID, direction: direction)
-                        else { return }
-                        self.selectedSessionID = moved
-                        withAnimation(self.reduceMotion ? nil : .easeOut(duration: 0.12)) { proxy.scrollTo(moved, anchor: .center) }
-                    }
-                }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(self.theme.palette.sidebarBackground)
-        .alert("Rename Meeting", isPresented: Binding(
-            get: { self.privateState.renameSessionID != nil },
-            set: { if !$0 { self.privateState.renameSessionID = nil; self.privateState.renameSource = nil } }
-        )) {
-            TextField("Meeting title", text: self.$privateState.renameDraft)
-            Button("Cancel", role: .cancel) { self.privateState.renameSessionID = nil; self.privateState.renameSource = nil }
-            Button("Rename") {
-                if self.privateState.accepts(projection), self.isQuiescent, let id = self.privateState.renameSessionID,
-                   let source = self.privateState.renameSource, source.id == id,
-                   self.sessions.contains(where: { $0.id == id })
-                {
-                    self.onRename(source, self.privateState.renameDraft)
-                }
-                self.privateState.renameSessionID = nil; self.privateState.renameSource = nil
-            }
-            .disabled(!self.isQuiescent || self.privateState.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    private func sessionID(
-        movingFrom current: MeetingSessionID?,
-        direction: MoveCommandDirection
-    ) -> MeetingSessionID? {
-        MeetingHistoryTraversal.sessionID(
-            movingFrom: current,
-            direction: direction,
-            ordered: self.groupedSessions.flatMap(\.sessions).map(\.id)
-        )
-    }
-
-    @ViewBuilder
-    private func contextMenu(for session: MeetingSession) -> some View {
-        let projection = self.privateState.capture()
-        Button("Rename…", systemImage: "pencil") {
-            guard self.privateState.accepts(projection) else { return }
-            self.privateState.renameDraft = session.displayTitle
-            self.privateState.renameSessionID = session.id
-            self.privateState.renameSource = session
-        }
-        .disabled(!self.isQuiescent)
-        Divider()
-        if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
-            Button("Retry Transcription", systemImage: "arrow.clockwise") {
-                self.onRetry(session.id)
-            }
-            .disabled(!self.isQuiescent)
-        }
-        Button("Reveal Audio", systemImage: "folder") {
-            self.onRevealAudio(session)
-        }
-        Button("Export Audio…", systemImage: "square.and.arrow.up") {
-            self.onExportAudio(session)
-        }
-        .disabled(!session.hasFinalizedAudio)
-        Button("Export Transcript (Text)…", systemImage: "doc.text") {
-            self.onExportTranscript(session, .text)
-        }
-        .disabled(!session.transcriptSegments.contains(where: { !$0.isEcho }))
-        Button("Export Transcript (Markdown)…", systemImage: "doc.richtext") {
-            self.onExportTranscript(session, .markdown)
-        }
-        .disabled(!session.transcriptSegments.contains(where: { !$0.isEcho }))
-        Button("Export Transcript (JSON)…", systemImage: "curlybraces") {
-            self.onExportTranscript(session, .json)
-        }
-        .disabled(session.transcriptSegments.isEmpty)
-        if session.hasFinalizedAudio, session.retention.audioDeletedAt == nil, session.state == .completed {
-            Button("Delete Audio (Keep Transcript)…", systemImage: "waveform.slash") {
-                self.onDeleteAudioRequest(session)
-            }
-            .disabled(!self.isQuiescent)
-        }
-        if let onOpenIntegrations {
-            Divider()
-            Button("Integrations…", systemImage: "link", action: onOpenIntegrations)
-        }
-        Divider()
-        Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
-            self.onDeleteRequest(session)
-        }
-        .disabled(!self.isQuiescent)
-    }
-}
-
-nonisolated enum MeetingHistoryTraversal {
-    static func sessionID(
-        movingFrom current: MeetingSessionID?,
-        direction: MoveCommandDirection,
-        ordered: [MeetingSessionID]
-    ) -> MeetingSessionID? {
-        guard !ordered.isEmpty else { return nil }
-        guard let current, let index = ordered.firstIndex(of: current) else { return ordered.first }
-        switch direction {
-        case .up: return index > 0 ? ordered[index - 1] : nil
-        case .down: return index < ordered.count - 1 ? ordered[index + 1] : nil
-        default: return nil
-        }
-    }
-}
-
-private struct MeetingHistoryRow: View {
-    let session: MeetingSession
-    let isSelected: Bool
-    let isQuiescent: Bool
-    let onSelect: () -> Void
-    let onRetry: () -> Void
-    let onRename: (String) -> Void
-    let onRecordAgain: () -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Button(action: self.onSelect) {
-                HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                    self.tile
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                        Text(self.session.displayTitle)
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .padding(.trailing, self.theme.metrics.spacing.xxl)
-                        self.secondaryLine
-                        if let place = self.session.savedLocationLabel(language: AppLocalization.language) {
-                            Text(verbatim: place)
-                                .accessibilityLabel(place)
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
-                                .lineLimit(2)
-                                .help(place)
-                                .accessibilityIdentifier("meeting.history.location.\(self.session.id)")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, self.theme.metrics.spacing.md)
-                .padding(.vertical, self.theme.metrics.spacing.md)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel([self.session.displayTitle, self.statusText, self.sourceName,
-                self.session.savedLocationLabel(language: AppLocalization.language)].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAddTraits(self.isSelected ? .isSelected : [])
-            .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.isQuiescent, onRename: self.onRename)
-            if let actionLabel {
-                Button(actionLabel, action: self.performAction)
-                    .buttonStyle(.borderless)
-                    .meetingHoverFeedback()
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.actionColor)
-                    .disabled(!self.isQuiescent)
-                    .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
-                    .padding(.leading, 18 + self.theme.metrics.spacing.md * 2)
-                    .padding(.bottom, self.theme.metrics.spacing.sm)
-            }
-        }
-        .background {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.rowBackground)
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.14), value: self.isHovered && self.isEnabled)
-        }
-        .contentShape(Rectangle())
-        .onHover { self.isHovered = $0 && self.isEnabled }
-        .onChange(of: self.isEnabled) { _, enabled in
-            if !enabled { self.isHovered = false }
-        }
-        .onDisappear { self.isHovered = false }
-        .accessibilityElement(children: .contain)
-    }
-
-    private var tile: some View {
-        Image(systemName: self.tileIcon)
-            .font(self.theme.typography.bodySmall)
-            .foregroundStyle(self.tileIconColor)
-            .frame(width: 18, height: 22)
-    }
-
-    @ViewBuilder
-    private var secondaryLine: some View {
-        HStack(spacing: self.theme.metrics.spacing.xs) {
-            ForEach(Array(self.secondaryTextParts.enumerated()), id: \.offset) { index, part in
-                if index > 0 {
-                    Text("·").foregroundStyle(self.theme.palette.tertiaryText)
-                }
-                Text(part)
-            }
-        }
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.secondaryText)
-        .lineLimit(1)
-    }
-
-    private func performAction() {
-        switch self.session.state {
-        case .interrupted: self.onRetry()
-        case .failed: self.onRecordAgain()
-        default: break
-        }
-    }
-
-    private var timeText: String {
-        self.session.startedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.locale))
-    }
-
-    private var secondaryTextParts: [String] {
-        switch self.session.state {
-        case .completed:
-            var parts = [self.timeText, Self.durationText(self.session.duration)]
-            if !self.session.readableSpeakers.isEmpty {
-                parts.append(self.session.readableSpeakers.count == 1 ? AppLocalization.text("1 speaker") : AppLocalization.format("%lld speakers", self.session.readableSpeakers.count))
-            }
-            return parts
-        case .interrupted:
-            return [self.timeText, AppLocalization.text("Interrupted")]
-        case .failed:
-            return [self.timeText, AppLocalization.text("Failed")]
-        case .processing:
-            return [self.timeText, AppLocalization.text("Processing")]
-        case .recording, .recordingDegraded, .preparing, .stopping:
-            return [self.timeText, AppLocalization.text("Recording")]
-        }
-    }
-
-    private var actionLabel: String? {
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
-    }
-
-    /// The row shows "Retry" to fit a narrow sidebar; spoken output keeps the full sentence.
-    private var actionAccessibilityLabel: String? {
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry transcription") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
-    }
-
-    private var actionColor: Color {
-        self.session.state == .interrupted ? self.theme.palette.warning : self.theme.palette.accentText
-    }
-
-    private var rowBackground: Color {
-        if self.isSelected { return self.theme.palette.primaryText.opacity(self.isHovered && self.isEnabled ? 0.14 : 0.08) }
-        if self.isHovered && self.isEnabled { return self.theme.palette.primaryText.opacity(0.06) }
-        return .clear
-    }
-
-    private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
-    }
-
-    private var statusText: String {
-        switch self.session.state {
-        case .completed: AppLocalization.text("Completed")
-        case .failed: AppLocalization.text("Failed")
-        case .interrupted: AppLocalization.text("Interrupted")
-        case .processing: AppLocalization.text("Processing")
-        case .recording, .recordingDegraded, .preparing, .stopping: AppLocalization.text("Recording")
-        }
-    }
-
-    private var tileIcon: String {
-        switch self.session.state {
-        case .interrupted: "exclamationmark.triangle.fill"
-        case .failed: "xmark.circle"
-        default: "doc.text"
-        }
-    }
-
-    private var tileIconColor: Color {
-        switch self.session.state {
-        case .interrupted: self.theme.palette.warning
-        case .failed: Color(nsColor: .systemRed)
-        default: self.theme.palette.secondaryText
-        }
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        let totalMinutes = max(0, Int(duration / 60))
-        if totalMinutes >= 60 {
-            return AppLocalization.format("%lldh %lldm", totalMinutes / 60, totalMinutes % 60)
-        }
-        return AppLocalization.format("%lldm", max(1, totalMinutes))
     }
 }
 
@@ -2781,13 +2584,17 @@ private struct MeetingSetupCanvas: View {
     @ViewBuilder private var permissionAction: some View {
         if !self.readiness.isCheckingSources,
            self.readiness.showScreenRecordingSettingsAction ||
-           (!self.canStart && (self.readiness.showMicrophoneSettingsAction ||
-                   !self.readiness.microphoneReady || self.draft.selectedMicrophoneID == nil))
+           (!self.canStart && (
+               self.readiness.showMicrophoneSettingsAction ||
+                   !self.readiness.microphoneReady || self.draft.selectedMicrophoneID == nil
+           ))
         {
             Button(
                 self.readiness.showMicrophoneSettingsAction ? AppLocalization.text("Allow microphone access") :
-                    (self.readiness.showScreenRecordingSettingsAction ? AppLocalization.text("Allow meeting audio access") :
-                        AppLocalization.text("Set up microphone…")),
+                    (
+                        self.readiness.showScreenRecordingSettingsAction ? AppLocalization.text("Allow meeting audio access") :
+                            AppLocalization.text("Set up microphone…")
+                    ),
                 systemImage: self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction ? "arrow.up.right" : "gearshape",
                 action: self.onRepairSetup
             )

@@ -308,7 +308,8 @@ private struct LibraryLayoutFixture: View {
     @ObservedObject var selection: LibraryLayoutSelection
 
     var body: some View {
-        NavigationSplitView {
+        // ContentView.appBody: a fixed-width sidebar column beside the detail, inside the window sizing viewport.
+        HStack(spacing: 0) {
             ZStack {
                 VStack(spacing: 0) {
                     Text("Search")
@@ -328,11 +329,11 @@ private struct LibraryLayoutFixture: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .fluidViewport()
+            .frame(width: MainSidebarLayout.expandedWidth)
+            .clipped()
             .coordinateSpace(name: "library-layout-sidebar")
             .onGeometryChange(for: CGSize.self) { $0.size } action: { self.selection.sidebarViewport = $0 }
-            .navigationSplitViewColumnWidth(min: 264, ideal: 300, max: 360)
-        } detail: {
+            Rectangle().frame(width: 1)
             ZStack {
                 Color.clear
                 if self.selection.showsLibrary {
@@ -341,9 +342,8 @@ private struct LibraryLayoutFixture: View {
                     Text("Overview").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .fluidViewport()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationSplitViewStyle(.balanced)
         .fluidWindowSizing(.minimum(width: 800, height: 500))
     }
 }

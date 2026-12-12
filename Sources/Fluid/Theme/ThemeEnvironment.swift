@@ -62,7 +62,7 @@ struct AdaptiveAppTheme<Content: View>: View {
             .environment(\.locale, AppLocalization.locale)
             .environment(\.layoutDirection, AppLocalization.language.usesRightToLeftLayout ? .rightToLeft : .leftToRight)
             .tint(activeAccent)
-            #if os(macOS)
+        #if os(macOS)
             // Inherit the application's live appearance when it already matches
             // the palette. Pinning the same scheme here creates a second owner
             // during hot changes: application first, then the old window override.

@@ -18,7 +18,7 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
     @State private var snapshots: [String: ModelFiles] = [:]
     @State private var recommendedModelID: String?
 
-    private struct ModelFiles: Sendable {
+    private struct ModelFiles {
         let installed: Bool
         let removable: Bool
     }
@@ -60,8 +60,6 @@ struct FluidIntelligenceLiveSection<Management: View>: View {
                 self.cardControls(model)
             }
         }
-        .padding(20)
-        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: AppTheme.Metrics.Showcase.cardRadius))
         .task {
             let recommendation = await PrivateAIProviderFeature.shared.recommendedModelID()
             guard !Task.isCancelled else { return }

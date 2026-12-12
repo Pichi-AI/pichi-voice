@@ -1,5 +1,5 @@
-import Foundation
 import CryptoKit
+import Foundation
 
 // Stage E of `MEETING_TRANSCRIPTION_IMPLEMENTATION_PLAN.md`: the local composite backend.
 // Fluid Speech Pro/Parakeet v3 produce word-timed ASR; Nemotron-3 produces per-epoch speaker activity. The
@@ -12,7 +12,7 @@ import CryptoKit
 
 @MainActor
 final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     nonisolated static let descriptor = MeetingBackendDescriptor(
@@ -36,7 +36,9 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
     )
 
     let descriptor: MeetingBackendDescriptor
-    var echoVerdictProvider: (any MeetingUnitEchoVerdictProviding)? { MeetingTextOverlapEchoVerdictProvider() }
+    var echoVerdictProvider: (any MeetingUnitEchoVerdictProviding)? {
+        MeetingTextOverlapEchoVerdictProvider()
+    }
 
     private let runtimeFactory: MeetingParakeetNemotronRuntimeFactory
     private let modelLocator: any MeetingNemotronModelLocating
@@ -159,7 +161,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
     /// Silence placed between a track's epochs when they are diarized as one stream.
     private nonisolated static let epochJoinSilenceSeconds = 0.5
 
-    private nonisolated struct EpochWork: Sendable {
+    private nonisolated struct EpochWork {
         let track: MeetingAnalysisTrackManifest
         let epoch: MeetingAnalysisEpochRecord
         let spans: [MeetingAnalysisSpan]
@@ -168,13 +170,14 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
     /// Completed 20-second ASR cores and diarizer-owned opaque streaming state. No PCM or
     /// owner-voice embeddings are serialized. Raw working text is encrypted by the retained
     /// store and must still pass the normal privacy publication gate after restoration.
-    private nonisolated struct ASRProgress: Codable, Sendable {
+    private nonisolated struct ASRProgress: Codable {
         var nextSample = 0
         var text: [String] = []
         var words: [ASRWordTiming] = []
         var untimedChunks: [MeetingUntimedASRChunk] = []
     }
-    private nonisolated struct ResumeState: Codable, Sendable {
+
+    private nonisolated struct ResumeState: Codable {
         var completedTracks: Set<UUID> = []
         var trackSegments: [UUID: [MeetingNemotronSpeakerSegment]] = [:]
         var streamingStates: [UUID: Data] = [:]
@@ -217,8 +220,10 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                         captureEra: gap.captureEra, admission: gap.admission, detail: gap.detail)
                 }
                 let epochs = try track.epochs.map { epoch in
-                    MeetingAnalysisEpochRecord(id: epoch.id, resetReason: epoch.resetReason,
-                        spanIDs: try epoch.spanIDs.map { id in
+                    try MeetingAnalysisEpochRecord(
+                        id: epoch.id,
+                        resetReason: epoch.resetReason,
+                        spanIDs: epoch.spanIDs.map { id in
                             guard let stableID = ids[id] else { throw MeetingRetainedProcessingCheckpoint.Failure.invalid }
                             return stableID
                         }, analysisInterval: epoch.analysisInterval)
@@ -231,7 +236,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 analysisSampleRate: manifest.analysisSampleRate, residualBoundSeconds: manifest.residualBoundSeconds,
                 tracks: stableTracks)
             let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-            self.inputFingerprint = SHA256.hash(data: try encoder.encode(stable)).map { String(format: "%02x", $0) }.joined()
+            self.inputFingerprint = try SHA256.hash(data: encoder.encode(stable)).map { String(format: "%02x", $0) }.joined()
             self.ownerVoiceIdentity = ownerVoiceIdentity
             self.runtimeFingerprint = runtimeFingerprint
             if let saved = try self.store.read(session: request.session,
@@ -277,9 +282,13 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             try Task.checkCancellation()
             let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
             do {
-                try self.store.write(.init(pin: self.pin, inputFingerprint: self.inputFingerprint,
-                    ownerVoiceIdentity: self.ownerVoiceIdentity, runtimeFingerprint: self.runtimeFingerprint,
-                    payload: try encoder.encode(self.state)), session: self.session)
+                try self.store.write(.init(
+                    pin: self.pin,
+                    inputFingerprint: self.inputFingerprint,
+                    ownerVoiceIdentity: self.ownerVoiceIdentity,
+                    runtimeFingerprint: self.runtimeFingerprint,
+                    payload: encoder.encode(self.state)
+                ), session: self.session)
             } catch let error as CancellationError { throw error }
             catch let error as MeetingRetainedProcessingCheckpoint.Failure { throw error }
             catch { throw MeetingRetainedProcessingCheckpoint.Failure.unavailable }
@@ -566,8 +575,13 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 }
                 try Task.checkCancellation()
                 do {
-                    result.outputs.append(try await Self.transcribeReplay(materialized, epochID: work.epoch.id,
-                        asr: asr, restoring: restored.asr[work.epoch.id], resume: resume))
+                    try result.outputs.append(await Self.transcribeReplay(
+                        materialized,
+                        epochID: work.epoch.id,
+                        asr: asr,
+                        restoring: restored.asr[work.epoch.id],
+                        resume: resume
+                    ))
                 } catch let error as CancellationError {
                     throw error
                 } catch let error as MeetingRetainedProcessingCheckpoint.Failure {
@@ -607,8 +621,12 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         materializer: any MeetingEpochAudioMaterializing, cache: MaterializationCache
     ) async throws -> MeetingEpochAudioReplay {
         if let cached = cache.value(for: work.epoch.id) { return cached }
-        let value = try await materializer.makeReplay(epoch: work.epoch, track: work.track,
-            manifest: manifest, sessionDirectory: request.sessionDirectory)
+        let value = try await materializer.makeReplay(
+            epoch: work.epoch,
+            track: work.track,
+            manifest: manifest,
+            sessionDirectory: request.sessionDirectory
+        )
         try Task.checkCancellation()
         cache.insert(value, epochID: work.epoch.id)
         return value
@@ -630,9 +648,11 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
               saved.words.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0
                   && $0.end > $0.start && $0.end <= Double(count) / audio.sampleRate + 1e-6 }),
               saved.untimedChunks.allSatisfy({ $0.sampleRange.lowerBound >= 0
-                  && $0.sampleRange.upperBound <= saved.nextSample && !$0.sampleRange.isEmpty
-                  && $0.segmentTimings.allSatisfy({ $0.start.isFinite && $0.end.isFinite
-                      && $0.start >= 0 && $0.end > $0.start && $0.end <= Double(count) / audio.sampleRate + 1e-6 }) }) else {
+                      && $0.sampleRange.upperBound <= saved.nextSample && !$0.sampleRange.isEmpty
+                      && $0.segmentTimings.allSatisfy { $0.start.isFinite && $0.end.isFinite
+                          && $0.start >= 0 && $0.end > $0.start && $0.end <= Double(count) / audio.sampleRate + 1e-6
+                      } })
+        else {
             throw MeetingRetainedProcessingCheckpoint.Failure.invalid
         }
         var start = saved.nextSample
@@ -645,7 +665,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             var lower = max(0, start - contextSamples)
             var upper = min(count, end + contextSamples)
             // Pad only inference. Original sample bounds still constrain timing and coverage.
-            var output = try await asr.transcribeWithTimings(Self.asrInput(try await audio.source.readSamples(in: lower..<upper)))
+            var output = try await asr.transcribeWithTimings(Self.asrInput(await audio.source.readSamples(in: lower..<upper)))
             func validWords() -> [ASRWordTiming] {
                 // Providers may already have filtered overlapping internal inference windows.
                 // Preserve their original positions, only adding this outer invocation scope.
@@ -666,7 +686,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 // Word timing can be unavailable or malformed for one core. Its actual text
                 // survives a bounded core-only retry; this says nothing about later cores.
                 lower = start; upper = end
-                output = try await asr.transcribeWithTimings(Self.asrInput(try await audio.source.readSamples(in: lower..<upper)))
+                output = try await asr.transcribeWithTimings(Self.asrInput(await audio.source.readSamples(in: lower..<upper)))
                 physicalWords = validWords()
             }
             let offset = Double(lower) / audio.sampleRate
@@ -804,7 +824,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         try Task.checkCancellation()
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
-        let usable = words.count <= 8_192 && !words.isEmpty && words.allSatisfy {
+        let usable = words.count <= 8192 && !words.isEmpty && words.allSatisfy {
             !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && $0.start.isFinite && $0.end.isFinite && $0.start >= 0
                 && $0.end > $0.start && $0.end <= duration + 1e-6
@@ -868,8 +888,12 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         idSuffix: String = "",
         timeline inheritedTimeline: MaterializedTimeline? = nil
     ) -> [MeetingFinalTextUnit] {
-        let timeline = inheritedTimeline ?? MaterializedTimeline(sampleRate: output.sampleRate,
-            sampleCount: output.sampleCount, spanSamples: output.spanSamples, spans: work.spans)
+        let timeline = inheritedTimeline ?? MaterializedTimeline(
+            sampleRate: output.sampleRate,
+            sampleCount: output.sampleCount,
+            spanSamples: output.spanSamples,
+            spans: work.spans
+        )
         let epochStart = fallbackRange.flatMap {
             timeline.analysisTime(Double($0.lowerBound) / output.sampleRate, boundary: .start)
         } ?? work.epoch.analysisInterval.start
@@ -906,11 +930,23 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             ))
         }
         for (index, chunk) in output.untimedChunks.enumerated() {
-            let bounded = MeetingParakeetEpochOutput(epochID: output.epochID, text: chunk.text, words: [],
-                segmentTimings: chunk.segmentTimings, sampleRate: output.sampleRate,
-                sampleCount: output.sampleCount, spanSamples: output.spanSamples)
-            wordUnits.append(contentsOf: Self.units(for: bounded, work: work,
-                attemptID: attemptID, fallbackRange: chunk.sampleRange, idSuffix: ":chunk-\(index)", timeline: timeline))
+            let bounded = MeetingParakeetEpochOutput(
+                epochID: output.epochID,
+                text: chunk.text,
+                words: [],
+                segmentTimings: chunk.segmentTimings,
+                sampleRate: output.sampleRate,
+                sampleCount: output.sampleCount,
+                spanSamples: output.spanSamples
+            )
+            wordUnits.append(contentsOf: Self.units(
+                for: bounded,
+                work: work,
+                attemptID: attemptID,
+                fallbackRange: chunk.sampleRange,
+                idSuffix: ":chunk-\(index)",
+                timeline: timeline
+            ))
         }
         if !wordUnits.isEmpty {
             return wordUnits.sorted { ($0.analysisStart, $0.analysisEnd, $0.id) < ($1.analysisStart, $1.analysisEnd, $1.id) }

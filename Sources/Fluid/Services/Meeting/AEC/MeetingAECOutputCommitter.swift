@@ -9,7 +9,9 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
     private final class SampleBox: @unchecked Sendable {
         let sampleBuffer: CMSampleBuffer
 
-        init(_ sampleBuffer: CMSampleBuffer) { self.sampleBuffer = sampleBuffer }
+        init(_ sampleBuffer: CMSampleBuffer) {
+            self.sampleBuffer = sampleBuffer
+        }
     }
 
     private enum State: Equatable {
@@ -245,9 +247,12 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
             self.lock.withLock {
                 guard !self.retired,
                       self.expectedGateEpoch == nil || self.expectedGateEpoch == self.transcriptGate.invalidationEpoch else { return }
-                Self.applyEra(to: &track, protection: protection,
+                Self.applyEra(
+                    to: &track,
+                    protection: protection,
                     provenance: protection == .softwareEchoCancelled ? MeetingAECConstants.provenance : nil,
-                    startSeconds: startSeconds)
+                    startSeconds: startSeconds
+                )
             }
         }, failClosed: false) { result in
             defer { self.endPendingCommit() }

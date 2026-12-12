@@ -6,6 +6,12 @@ import Foundation
     func prepareForPrivateProfileTransition() async throws
 }
 
+/// A participant holding edits typed just before a switch, such as meeting notes. The boundary
+/// saves them while the outgoing profile still admits writes, so they land in the profile that owns them.
+@MainActor protocol PrivateProfileTransitionSaving: PrivateProfileTransitionParticipant {
+    func saveBeforePrivateProfileTransition() async
+}
+
 /// N1's single composition-owned local-data participant. This service stores no auth credentials.
 @MainActor final class PrivateProfileService: ObservableObject, AccountSessionLifecycle {
     static let shared = PrivateProfileService()
@@ -88,6 +94,7 @@ import Foundation
                 // hide every private projection and require cleanup retry after capture drains.
                 isTransitioning = true
                 defer { isTransitioning = false }
+                await saveBeforeAdmissionCloses()
                 PrivateProfileStorage.closeAdmission()
                 isPrivateDataVisible = false; projectionRevision = UUID()
                 PrivateProfileStorage.conceal(generation: generation)
@@ -98,6 +105,7 @@ import Foundation
         }
         let next = try PrivateProfileStorage.proposed(context: to, generation: generation)
         isTransitioning = true; isPrivateDataVisible = false; projectionRevision = UUID()
+        await saveBeforeAdmissionCloses()
         PrivateProfileStorage.closeAdmission()
         do {
             PrivateProfileStorage.conceal(generation: generation)
@@ -133,6 +141,15 @@ import Foundation
             isPrivateDataVisible = false; isTransitioning = false
             try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current)
             throw error
+        }
+    }
+
+    /// Edits typed just before the switch belong to the outgoing profile. A cleanup retry after a
+    /// busy logout finds admission already closed, so there is nothing it may still save.
+    private func saveBeforeAdmissionCloses() async {
+        guard PrivateProfileStorage.acceptsNewWork else { return }
+        for participant in participants.compactMap({ $0.value as? any PrivateProfileTransitionSaving }) {
+            await participant.saveBeforePrivateProfileTransition()
         }
     }
 

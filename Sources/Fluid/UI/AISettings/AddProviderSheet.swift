@@ -49,7 +49,7 @@ struct AddProviderSheet<Logo: View>: View {
                 if self.isEditing {
                     self.form
                 } else {
-                    ScrollView {
+                    FluidScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             Text("Choose a provider").font(self.theme.typography.bodyStrong)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
@@ -116,7 +116,7 @@ struct AddProviderSheet<Logo: View>: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     FluidManagementGroup(title: "Connection details") {
                         if self.draft.providerID.isEmpty {
@@ -201,10 +201,12 @@ struct AddProviderSheet<Logo: View>: View {
             if self.showingManualModel {
                 self.field("Model ID") { TextField("Enter a model ID", text: self.$draft.model) }
             }
-            Text(AppLocalization.text(self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "Enter your API key, then load models with the reload button."
-                : "Load models with the reload button, or use + to enter a model ID."))
-                .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(
+                self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Enter your API key, then load models with the reload button."
+                    : "Load models with the reload button, or use + to enter a model ID."
+            ))
+            .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
             if let error = self.modelFetchError {
                 Text(AppLocalization.text(error)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.readableText(.red))
                     .textSelection(.enabled)

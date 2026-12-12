@@ -18,11 +18,17 @@ nonisolated final class PrivateProfileDefaults: UserDefaults, @unchecked Sendabl
     }
 }
 SWIFT
-set -- "$task_test_dir/ProfileDefaultsSupport.swift" Sources/Fluid/Services/ModelTemperatureSupport.swift \
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
+# Every compile below takes these arguments, so the flag travels with the meeting model sources.
+set -- -D PICHI_MEETING_MODELS_STANDALONE \
+    "$task_test_dir/ProfileDefaultsSupport.swift" Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingReadingSpeakerResolver.swift \
@@ -35,9 +41,9 @@ set -- "$task_test_dir/ProfileDefaultsSupport.swift" Sources/Fluid/Services/Mode
     Sources/Fluid/Services/FluidServe/FluidServeSkill.swift \
     Sources/Fluid/Services/FluidServe/FluidServeMeetings.swift \
     Sources/Fluid/Services/FluidServe/FluidServeCommand.swift
-xcrun swiftc -module-cache-path "$task_test_dir/ModuleCache" "$@" Sources/FVServe/main.swift -o "$task_test_dir/fv-serve"
+xcrun swiftc -module-cache-path "$task_test_dir/ModuleCache" "$@" Sources/FluidVoiceCLI/main.swift -o "$task_test_dir/pichivoice"
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" "$@" Tests/FluidServeGroundedSummaryTests.swift -o "$task_test_dir/tests"
-"$task_test_dir/tests" "$task_test_dir/fv-serve"
+"$task_test_dir/tests" "$task_test_dir/pichivoice"
 # Reuse production appearance metadata with the existing isolated store support.
 python3 - "$task_test_dir/BrandPackageMetadata.swift" <<'PYMETA'
 from pathlib import Path
