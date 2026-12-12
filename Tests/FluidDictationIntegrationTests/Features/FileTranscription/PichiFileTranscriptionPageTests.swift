@@ -86,7 +86,9 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         window.close()
     }
 
-    private func settle(_ view: NSView, timeout: TimeInterval = 2, until condition: () -> Bool = { false }) async throws {
+    /// Lays the view out until the condition holds. A wait for a condition returns as soon as it holds, so its
+    /// timeout only matters on a slow or busy machine, where SwiftUI can take seconds to render a change.
+    private func settle(_ view: NSView, timeout: TimeInterval = 10, until condition: () -> Bool = { false }) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             view.layoutSubtreeIfNeeded()
@@ -185,6 +187,36 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         return window.attachedSheet
     }
 
+    /// The number of visible menus once it has held still for half a second: a busy machine lays rows out one by one.
+    private func steadyMenuCount(in host: NSView, timeout: TimeInterval = 5) async throws -> Int {
+        var count = self.visibleMenus(in: host).count
+        var since = Date()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, Date().timeIntervalSince(since) < 0.5 {
+            try await self.settle(host, timeout: 0.05)
+            let now = self.visibleMenus(in: host).count
+            if now != count { count = now; since = Date() }
+        }
+        return count
+    }
+
+    /// A sheet focuses a field when it appears; typing before that lets the focus change land mid-edit.
+    private func awaitInitialFocus(in sheet: NSWindow) async throws {
+        guard let content = sheet.contentView else { return }
+        try await self.settle(content, timeout: 3) { sheet.firstResponder is NSTextView }
+    }
+
+    /// Presses a key on the sheet until it closes. SwiftUI enables the default button only once it has rendered
+    /// the edit, which a busy machine can delay past the first press.
+    private func dismiss(_ sheet: NSWindow, on window: NSWindow, host: NSView, keyCode: UInt16, characters: String) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while window.attachedSheet === sheet, Date() < deadline {
+            if let content = sheet.contentView { try await self.settle(content, timeout: 0.1) }
+            try self.press(keyCode, characters, in: sheet)
+            try await self.settle(host, timeout: 0.5) { window.attachedSheet !== sheet }
+        }
+    }
+
     /// SwiftUI's `.onDrop` target view; a click on the zone itself would open a file panel.
     private func dropZones(in host: NSView) -> [NSView] {
         self.all(NSView.self, in: host).filter { String(describing: type(of: $0)).contains("DraggingDestination") }
@@ -240,8 +272,8 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let (window, host) = self.host(FileTranscriptionView(asrService: asr, transcriptionService: service))
         defer { self.close(window) }
         try await self.settle(host) { self.visibleMenus(in: host).count >= 2 }
-        let total = self.visibleMenus(in: host).count
-        XCTAssertGreaterThanOrEqual(total, 2, "Both transcripts are listed")
+        let total = try await self.steadyMenuCount(in: host)
+        XCTAssertGreaterThanOrEqual(total, 2, "Both transcripts are listed: \(self.menuDump(host))")
 
         // Search narrows the library to the matching transcript.
         let search = try XCTUnwrap(self.all(NSTextField.self, in: host).first(where: \.isEditable), "The library has a search field")
@@ -272,7 +304,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let narrowed = self.frame(of: search, in: host)
         for x in stride(from: narrowed.maxX + 2, through: narrowed.maxX + 40, by: 3) where self.visibleMenus(in: host).count != total {
             try self.click(NSPoint(x: x, y: narrowed.midY), in: window, host: host)
-            try await self.settle(host, timeout: 0.15) { self.visibleMenus(in: host).count == total }
+            try await self.settle(host, timeout: 0.3) { self.visibleMenus(in: host).count == total }
         }
         XCTAssertEqual(self.visibleMenus(in: host).count, total, "Clearing the search lists every transcript")
         XCTAssertEqual(search.stringValue, "", "The clear button empties the search")
@@ -285,7 +317,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         for y in [38.0, 32, 44, 26, 50] where confirmation == nil && y < safeBottom {
             for x in stride(from: host.bounds.width - 30, through: host.bounds.width - 160, by: -10) where confirmation == nil {
                 try self.click(NSPoint(x: x, y: y), in: window, host: host)
-                try await self.settle(host, timeout: 0.15) { window.attachedSheet != nil }
+                try await self.settle(host, timeout: 0.3) { window.attachedSheet != nil }
                 confirmation = window.attachedSheet
             }
         }
@@ -363,33 +395,37 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let header = self.frame(of: try XCTUnwrap(self.visibleMenus(in: host).first), in: host)
 
         // A speaker name opens the editor; saving renames that speaker in every segment.
+        // The transcript can still be laying out when the scan starts on a busy machine, so scan until a sheet opens.
         func openSpeakerEditor() async throws -> NSWindow {
-            for y in stride(from: header.maxY + 12, through: header.maxY + 220, by: 6) where window.attachedSheet == nil {
-                for x in [52.0, 70.0] where window.attachedSheet == nil {
-                    try self.click(NSPoint(x: x, y: y), in: window, host: host)
+            let deadline = Date().addingTimeInterval(20)
+            while window.attachedSheet == nil, Date() < deadline {
+                try await self.settle(host, timeout: 0.2)
+                for y in stride(from: header.maxY + 12, through: header.maxY + 220, by: 6) where window.attachedSheet == nil {
+                    for x in [52.0, 70.0] where window.attachedSheet == nil {
+                        try self.click(NSPoint(x: x, y: y), in: window, host: host)
+                    }
                 }
+                try await self.settle(host, timeout: 2) { window.attachedSheet != nil }
             }
-            let presented = try await self.waitForSheet(on: window, host: host)
-            return try XCTUnwrap(presented, "A speaker name opens the speakers sheet")
+            let presented = try XCTUnwrap(window.attachedSheet, "A speaker name opens the speakers sheet")
+            try await self.awaitInitialFocus(in: presented)
+            return presented
         }
         let sheet = try await openSpeakerEditor()
         let fields = self.editableFields(in: sheet)
         XCTAssertEqual(fields.count, 2, "One name field per speaker")
         let name = "Ada \(self.tag)"
-        try self.enter(name, into: try XCTUnwrap(fields.first), in: sheet)
-        try await self.settle(host, timeout: 0.2)
-        try self.press(36, "\r", in: sheet)
-        _ = try await self.waitForSheet(on: window, host: host, present: false)
-        XCTAssertNil(window.attachedSheet, "Saving closes the sheet")
+        let nameField = try XCTUnwrap(fields.first)
+        try self.enter(name, into: nameField, in: sheet)
+        try await self.dismiss(sheet, on: window, host: host, keyCode: 36, characters: "\r")
+        XCTAssertNil(window.attachedSheet, "Saving closes the sheet (the field holds \(nameField.stringValue.debugDescription))")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 2"), "Speaker 2")
 
         // Cancelling the editor keeps the saved names.
         let again = try await openSpeakerEditor()
         try self.enter("Discarded", into: try XCTUnwrap(self.editableFields(in: again).first), in: again)
-        try await self.settle(host, timeout: 0.2)
-        try self.press(53, "\u{1b}", in: again)
-        _ = try await self.waitForSheet(on: window, host: host, present: false)
+        try await self.dismiss(again, on: window, host: host, keyCode: 53, characters: "\u{1b}")
         XCTAssertNil(window.attachedSheet, "Escape closes the sheet")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
     }
@@ -419,7 +455,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         XCTAssertEqual(export.items.count, FileTranscriptionView.ExportFormat.allCases.count)
         let json = try XCTUnwrap(FileTranscriptionView.ExportFormat.allCases.firstIndex(of: .json))
         export.performActionForItem(at: json)
-        try await self.settle(host, timeout: 0.5) { !exported.isEmpty }
+        try await self.settle(host) { !exported.isEmpty }
         XCTAssertEqual(exported.map(\.0), [entries[0].id], "The row exports itself")
         XCTAssertEqual(exported.map(\.1), [.json], "in the chosen format")
 
