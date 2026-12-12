@@ -1709,7 +1709,7 @@ class ChangedLineGateTests(unittest.TestCase):
                                        {"path": ENGINE, "type": "VoiceProcessingMeetingRuntime", "lines": 23, "ranges": [[4991, 4991], [5290, 5292]],
                                         "rangesOmitted": 4, "reason": "Needs the voice-processing microphone."}],
                 "hardwareBoundNotApplied": [{"path": ENGINE, "type": "InRoomMicrophoneCaptureRuntime",
-                                             "why": "removed from Tests/changed-line-hardware-bound.json in this change"}]}
+                                             "why": "in Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)"}]}
 
     def test_hardware_bound_lines_are_named_in_the_headline_and_each_type_and_refused_entry_in_the_log(self):
         receipt, _ = self.record(self.HARDWARE)
@@ -1721,8 +1721,8 @@ class ChangedLineGateTests(unittest.TestCase):
         self.assertEqual(text[start + 1:start + 4], [
             f"    hardware-bound, not gated: {self.ENGINE} ScreenCaptureMeetingRuntime (8 lines: 1960-1963, 2032-2034, 2346)",
             f"    hardware-bound, not gated: {self.ENGINE} VoiceProcessingMeetingRuntime (23 lines: 4991, 5290-5292 and 4 more ranges)",
-            f"    hardware-bound entry not applied, its lines are gated: {self.ENGINE} InRoomMicrophoneCaptureRuntime: removed from "
-            "Tests/changed-line-hardware-bound.json in this change"])
+            f"    hardware-bound entry not applied, its lines are gated: {self.ENGINE} InRoomMicrophoneCaptureRuntime: in "
+            "Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)"])
         registry_row = {"path": "Tests/changed-line-hardware-bound.json", "type": None, "why": "the copy at HEAD cannot be read, so no entry applies: x"}
         lines = VERIFY.changed_line_lines({**self.BELOW, "hardwareBoundNotApplied": [registry_row]})
         self.assertIn("    hardware-bound entry not applied, its lines are gated: Tests/changed-line-hardware-bound.json: the copy at HEAD cannot be read, "

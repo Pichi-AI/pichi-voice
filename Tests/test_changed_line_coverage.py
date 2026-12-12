@@ -875,8 +875,23 @@ class TypeRangeTests(unittest.TestCase):
     def test_a_declaration_split_over_lines_runs_to_the_first_lone_closing_brace(self):
         self.assertEqual(CLC.type_range(hard_text(), "Hard"), HARD)
         self.assertEqual(CLC.type_range(hard_text(), "Soft"), SOFT)
-        text = "final class T: A,\n    B\n{\n\n    let x = 1\n\tlet y = 2\n{\n}\nfinal class Other {\n}\n"
-        self.assertEqual(CLC.type_range(text, "T"), (1, 8))
+        text = "final class T: A,\n    B\n{\n\n    let x = 1\n\tlet y = 2\n    func f() {\n{\n    }\n    }\n}\nfinal class Other {\n}\n"
+        self.assertEqual(CLC.type_range(text, "T"), (1, 11))
+        # A second lone "{" leaves the braces open on the first lone "}": the range is refused, never widened.
+        unbalanced = "final class T: A,\n    B\n{\n\n    let x = 1\n\tlet y = 2\n{\n}\nfinal class Other {\n}\n"
+        self.assertEqual(CLC.type_range(unbalanced, "T"),
+                         "the braces of T from line 1 do not balance on its lone closing brace on line 8: the range is not well formed")
+
+    def test_an_indented_closing_brace_cannot_widen_the_range_into_an_indented_type_after_it(self):
+        # Both texts are valid Swift: T ends on line 3 (and on line 1), and the indented Next would otherwise be cut.
+        indented = "final class T {\n    let a = 1\n    }\n    final class Next {\n        func logic() -> Int { 1 }\n}\n"
+        self.assertEqual(CLC.type_range(indented, "T"),
+                         "the braces of T close on line 3 before the lone closing brace on line 6: the range is not well formed")
+        one_line = "struct T {}\n    final class Next {\n        func logic() -> Int { 1 }\n}\n"
+        self.assertEqual(CLC.type_range(one_line, "T"),
+                         "the braces of T close on line 1 before the lone closing brace on line 4: the range is not well formed")
+        self.assertEqual(CLC.type_range("final class T: A,\n    B\n    }\n{\n}\n", "T"),
+                         "line 3 closes more braces than the range of T from line 1 opened: the range is not well formed")
 
     def test_attributes_modifiers_and_generics_match_and_a_longer_name_or_a_comment_does_not(self):
         text = "@available(macOS 14, *) private final nonisolated class T<U>: X {\n    let a = 1\n}\n"
@@ -1032,7 +1047,8 @@ class HardwareBoundRepoTests(RepoCase):
         entry = self.evaluate()
         self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["hardwareBoundLines"]), ("measured", 1, 0, 0))
         self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
-            "not in Tests/changed-line-hardware-bound.json at the base main yet; a new entry applies only after the pull request that adds it is merged")}])
+            "in Tests/changed-line-hardware-bound.json at HEAD but not at the base main; a new entry applies only after the pull request that "
+            "adds it is merged")}])
         self.assertTrue(CLC.gate_failed(entry))
 
     def test_an_entry_removed_or_edited_in_the_change_is_not_applied(self):
@@ -1043,14 +1059,47 @@ class HardwareBoundRepoTests(RepoCase):
         self.git("commit", "-qam", "drop the entry")
         entry = self.evaluate()
         self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0))
-        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": "removed from Tests/changed-line-hardware-bound.json in this change"}])
-        self.write(CLC.REGISTRY, registry(entry_for(reason="A new reason.")))
-        self.git("add", "-A")
-        self.git("commit", "-qm", "edit the entry")
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
+            "in Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)")}])
+        edited = ("the entry differs from the one in Tests/changed-line-hardware-bound.json at the base main; an edited entry applies only after it is merged")
+        for change in (dict(reason="A new reason."), dict(approved="2026-12-10")):
+            self.write(CLC.REGISTRY, registry(entry_for(**change)))
+            self.git("add", "-A")
+            self.git("commit", "-qm", "edit the entry")
+            entry = self.evaluate()
+            self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0), change)
+            self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": edited}], change)
+
+    def test_a_list_merged_into_the_base_after_the_branch_forked_is_named_by_state(self):
+        # The branch is behind the base: it never removed the entry, so the reason must not say it did.
+        self.feature(l7="    let own7 = 0")
+        self.list_on_main(registry(entry_for()))
+        self.git("checkout", "-q", "feature")
         entry = self.evaluate()
         self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0))
         self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
-            "the entry differs from the one in Tests/changed-line-hardware-bound.json at the base main; an edited entry applies only after it is merged")}])
+            "in Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)")}])
+
+    def test_the_listed_file_is_read_as_bytes_so_a_lone_carriage_return_does_not_shift_the_range(self):
+        # git and xccov count lines on "\n" only. Text mode would read each lone "\r" as a line break and move Hard to 8-21.
+        returns = "import Foundation // a\rb\rc\rd\re\rf"
+        self.list_on_main(registry(entry_for()))
+        self.write(H, hard_text(l1=returns))
+        self.git("commit", "-qam", "carriage returns on the base")
+        self.feature(l1=returns, l7="    let own7 = 0")
+        self.assertEqual(CLC.parse_diff(CLC.git_changes(str(self.root), "main")[1]), {H: [7]}, "the lone carriage returns stay out of the diff")
+        self.assertIn(b"\r", (self.root / H).read_bytes())
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundNotApplied"]), (0, 1, []))
+        self.assertEqual(entry["hardwareBoundTypes"][0]["ranges"], [[7, 7]])
+
+    def test_a_listed_type_that_ran_but_has_no_changed_line_gives_no_row_and_cuts_nothing(self):
+        self.list_on_main(registry(entry_for()))
+        self.feature(l20="    let own20 = 0")
+        entry = self.evaluate(covered=[12])
+        self.assertEqual((entry["executable"], entry["covered"], entry["hardwareBoundLines"]), (1, 0, 0))
+        self.assertEqual((entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), ([], []))
+        self.assertEqual(entry["files"][0]["uncovered"], [[20, 20]])
 
     def test_the_list_is_read_at_the_base_revision_and_not_at_the_merge_base(self):
         # The branch forked before the list was merged into main, and carries the identical entry itself.
@@ -1210,6 +1259,28 @@ class HardwareBoundOfflineTests(unittest.TestCase):
         entry = self.evaluate({H: [3, 4, 5, 7, 8, 16]})
         self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (0, 0, [], []))
         self.assertEqual(CLC.describe(entry), "no changed executable lines under Sources/")
+
+    def test_the_declaration_and_the_closing_brace_belong_to_the_range_for_the_cut_and_for_the_evidence(self):
+        executable = [3, 16] + EXECUTABLE
+        self.save(executable=executable)
+        entry = self.evaluate({H: [3, 16]})
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (0, 2))
+        self.assertEqual(entry["hardwareBoundTypes"][0]["ranges"], [[3, 3], [16, 16]])
+        for ran in (3, 16):
+            self.save(covered=[ran], executable=executable)
+            entry = self.evaluate({H: [7]})
+            self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0), ran)
+            self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
+                f"1 line of its range 3-16 ran in the XCTest step (first {ran}): the type is reachable from tests, so remove its entry from "
+                "Tests/changed-line-hardware-bound.json")}], ran)
+
+    def test_a_list_nested_too_deeply_to_parse_applies_nothing_and_keeps_the_measurement(self):
+        self.save()
+        with mock.patch.object(CLC, "strict_json", side_effect=RecursionError("maximum recursion depth exceeded")):
+            entry = self.evaluate({H: [7]})
+        self.assertEqual((entry["status"], entry["executable"], entry["hardwareBoundLines"], entry["passed"]), ("measured", 1, 0, False))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": CLC.REGISTRY, "type": None, "why": (
+            "the copy at the repository root cannot be read, so no entry applies: maximum recursion depth exceeded")}])
 
     def test_a_listed_type_without_a_well_formed_range_is_not_applied(self):
         self.save()

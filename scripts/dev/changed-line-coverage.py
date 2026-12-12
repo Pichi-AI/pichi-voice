@@ -21,7 +21,8 @@ that was gated as its own pull request): it is not gated, and it is counted per 
 fails or runs too long makes the measurement incomplete. On a pull_request run in CI HEAD is GitHub's merge ref (the base
 tip and the pull request head as its parents): the commits of the change are then HEAD and the first-parent chain of
 the pull request head, which is read from the GITHUB_EVENT_PATH payload or --pr-head. A file whose changed lines are all merged history gets no
-xccov call. The offline mode has no history and gates every line of the diff.
+xccov call. The offline mode has no history and gates every line of the diff except those of the types listed in the
+hardware-bound list under --repo-root (below).
 
 The second form is the offline mode. --diff-file holds the diff text and --archive-dir a folder of saved xccov output
 (every *.json file is an object keyed by file path whose value is the list of line objects), so tests and offline
@@ -32,9 +33,10 @@ that build their producers inline and run only against real hardware (version 1;
 reason and approved). The order of operations: the diff, then the merged-history split, then, only when gated lines
 are left, the list. In git mode an entry applies only when the identical entry is in the list at the --base revision
 itself (not the merge base) and at HEAD (git ls-tree, then git show; a missing file is an empty list and an uncommitted
-edit is ignored); the offline mode reads the list under --repo-root. The range of a listed type is found in its file at
-HEAD (split on "\n" only): exactly one declaration that starts at column 0, then lines that are blank, indented or a
-lone "{", up to the first line that is exactly "}". Then each changed file is measured with its one xccov call: when a
+edit is ignored); the offline mode reads the list under --repo-root as it is and applies its entries. The range of a
+listed type is found in its file at HEAD (split on "\n" only): exactly one declaration that starts at column 0, then
+lines that are blank, indented or a lone "{", up to the first line that is exactly "}", where the braces counted from
+the declaration must first return to zero. Then each changed file is measured with its one xccov call: when a
 gated changed executable line lies in a range, no line of the whole range may have run, and the gated changed
 executable lines inside it are cut from the totals. An entry that cannot be applied (not on the base yet, removed or
 edited in the change, no or several declarations, a range that is not well formed, a line of the range that ran, a list
@@ -567,8 +569,11 @@ def type_range(text, name):
     The text is split on "\\n" only (a trailing "\\r" is dropped), so the numbers agree with git and xccov. The type
     needs exactly one declaration that starts at column 0; an extension, an indented (nested) type and a commented-out
     line never match. After it every line must be blank, indented or a lone "{" up to the first line that is exactly
-    "}", which ends the range. Any other line at column 0 there means the range is not well formed: the rule fails
-    strictly and never lets a range run into the next type."""
+    "}", which ends the range. Any other line at column 0 there means the range is not well formed. The braces of the
+    range must also balance: counted one by one, they must open and first return to zero on the closing line, so an
+    indented closing brace of the type cannot widen the range into an indented type after it. A brace inside a string
+    or a comment still counts, so a deliberate unbalanced brace in a comment can still move the range: the rule is
+    textual, not a Swift parser, and fails strictly on everything else."""
     lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
     pattern = re.compile(DECLARATION.replace("{name}", re.escape(name)))
     found = [number for number, line in enumerate(lines, 1) if pattern.match(line)]
@@ -582,9 +587,29 @@ def type_range(text, name):
         if not line or line.startswith((" ", "\t")) or line == "{":
             continue
         if line == "}":
-            return first, number
+            return balanced(lines, first, number, name)
         return f"line {number} is at column 0 inside the range of {name} from line {first} and is not a lone closing brace: the range is not well formed"
     return f"the range of {name} from line {first} has no closing brace at column 0"
+
+
+def balanced(lines, first, last, name):
+    """(first, last) when the braces of the lines, counted one by one, open and first close again on the last line, or the
+    reason they do not."""
+    depth, closed = 0, None
+    for number in range(first, last + 1):
+        for character in lines[number - 1]:
+            if character not in "{}":
+                continue
+            depth += 1 if character == "{" else -1
+            if depth < 0:
+                return f"line {number} closes more braces than the range of {name} from line {first} opened: the range is not well formed"
+            if depth == 0 and closed is None:
+                closed = number
+    if closed is not None and closed != last:
+        return f"the braces of {name} close on line {closed} before the lone closing brace on line {last}: the range is not well formed"
+    if depth != 0 or closed is None:
+        return f"the braces of {name} from line {first} do not balance on its lone closing brace on line {last}: the range is not well formed"
+    return first, last
 
 
 def file_text(root, path, offline):
@@ -615,7 +640,7 @@ def hardware_bound(root, base, changes, offline):
                 read.append(registry_entries(file.read_text()) if file.is_file() else [])
             else:
                 read.append(registry_at(root, rev))
-        except (Incomplete, OSError, ValueError) as error:
+        except (Incomplete, OSError, ValueError, RecursionError) as error:
             return {}, [{"path": REGISTRY, "type": None, "why": f"the copy at {label} cannot be read, so no entry applies: {error}"[:500]}]
     at_base, at_head = read[0], read[-1]
     head_keys = {(entry["path"], entry["type"]) for entry in at_head}
@@ -631,10 +656,11 @@ def hardware_bound(root, base, changes, offline):
                          "why": f"the entry differs from the one in {REGISTRY} at the base {base}; an edited entry applies only after it is merged"})
         else:
             rows.append({"path": entry["path"], "type": entry["type"],
-                         "why": f"not in {REGISTRY} at the base {base} yet; a new entry applies only after the pull request that adds it is merged"})
+                         "why": f"in {REGISTRY} at HEAD but not at the base {base}; a new entry applies only after the pull request that adds it is merged"})
     for entry in at_base:
         if entry["path"] in changes and (entry["path"], entry["type"]) not in head_keys:
-            rows.append({"path": entry["path"], "type": entry["type"], "why": f"removed from {REGISTRY} in this change"})
+            rows.append({"path": entry["path"], "type": entry["type"],
+                         "why": f"in {REGISTRY} at the base {base} but not at HEAD (removed in this change, or the branch is behind the base)"})
     ranges_of = {}
     for path in sorted(applying):
         try:
