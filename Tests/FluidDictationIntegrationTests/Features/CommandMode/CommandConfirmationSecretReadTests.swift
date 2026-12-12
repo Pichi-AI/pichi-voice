@@ -316,6 +316,34 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertRuns(["cat Cargo.toml", "cat *.toml", "cat video.m2ts", "cat *.json", "cat package.json", "cat *.swift"])
     }
 
+    /// The Codex app checks projects out under ~/.codex/worktrees, next to the token in ~/.codex/auth.json.
+    /// Ordinary reads in such a project run; the rest of ~/.codex, a path that leaves the worktrees folder
+    /// through '..', a pattern in place of worktrees and every other secret name inside a worktree still ask.
+    func testReadsInsideACodexWorktreeRunAndTheCodexTokenStillAsks() {
+        let worktree = Self.home + "/.codex/worktrees/1a2b/app"
+        self.assertRuns(
+            ["ls -la", "date", "pwd", "cat README.md", "grep -n TODO Sources/App.swift", "head -20 notes.txt", "cat ./README.md", "cat *.md"],
+            in: worktree
+        )
+        self.assertRuns(["cat ~/.codex/worktrees/1a2b/app/README.md", "cat $HOME/.codex/worktrees/1a2b/app/Sources/App.swift"])
+        self.assertRuns(["cat ~/.codex/worktrees/1a2b/app/README.md", "cat .codex/worktrees/1a2b/app/README.md"], in: Self.home)
+        self.assertRuns(["cat README.md"], in: Self.home + "/.codex/worktrees/x")
+
+        self.assertAsks([
+            "cat ~/.codex/auth.json", "cat ~/.codex/worktrees/../auth.json", "cat ~/.codex/work*/x/file", "cat ~/.codex/[w]orktrees/x/file",
+            "cat ~/.codex/worktree?/x/file", "cat ~/.codex/WORKTREES/x/file", "cat ~/.codex/worktrees/x/.codex/auth.json",
+            "cat ~/.codex/worktrees/x/.env", "cat ~/.codex/worktrees/1a2b/app/../../../auth.json", "ls ~/.codex/worktrees",
+            "ls ~/.codex/worktrees/", "ls ~/.codex/worktrees/.", "cat ~/.codex/./worktrees/x/file", "cat ~/.codex//worktrees/x/file",
+            "cat ~/.codex/worktrees/x/a/../../../config.toml", "cat ~/.codex/worktrees/1a2b/app/server.pem",
+        ])
+        self.assertAsks(["cat auth.json", "ls"], in: Self.home + "/.codex")
+        self.assertAsks(["cat ../../auth.json", "cat ../../../.ssh/config", "grep -f../../auth.json x", "cat .codex/auth.json", "cat .env"],
+                        in: Self.home + "/.codex/worktrees/x")
+        self.assertAsks(["cat ../../../auth.json", "cat ~+/../../../auth.json", "cat $PWD/../../../config.toml", "grep -r TODO ."], in: worktree)
+        self.assertAsks(["cat notes.txt"], in: Self.home + "/.codex/worktrees")
+        self.assertAsks(["cat notes.txt"], in: Self.home + "/.codex/worktrees/x/../..")
+    }
+
     /// The component rule lets a name that continues a fragment with letters run, so real key and
     /// credential names of that shape are listed as fragments of their own: Kerberos keytabs,
     /// kubeconfig files, keyrings, key files, key lists, key pairs, Docker registry secrets, direnv

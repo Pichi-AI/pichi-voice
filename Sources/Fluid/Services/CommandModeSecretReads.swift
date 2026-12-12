@@ -18,6 +18,9 @@ import Foundation
 /// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
 /// listed or a key saved with another extension, runs without a prompt. Symbolic and hard links that
 /// already lead into a secret folder under another name stay outside what a text check can see.
+/// Known over-asking: ~/.cargo, ~/.gem and ~/.m2 keep one credential file next to package sources
+/// and caches, and the whole folder asks, so reads in ~/.cargo/registry or ~/.m2/repository ask too.
+/// ~/.codex asks as a whole except for the project checkouts of the Codex app in ~/.codex/worktrees.
 nonisolated enum CommandModeSecretReads {
     /// Parameters whose values are paths or names the check substitutes before it looks for secrets.
     static let harmlessParameters: Set<String> = ["HOME", "PWD", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"]
@@ -69,6 +72,12 @@ nonisolated enum CommandModeSecretReads {
             }
             self.started = true
         }
+
+        init() {}
+
+        init(literal text: String) {
+            self.append(literal: text)
+        }
     }
 
     /// True when the command may read a secret or expand a variable that may hold one.
@@ -86,13 +95,14 @@ nonisolated enum CommandModeSecretReads {
             return true
         }
         let directory = workingDirectory.flatMap { $0.isEmpty ? nil : $0 } ?? homeDirectory
-        if self.containsSecretFragment(directory) { return true }
+        let home = environment["HOME"] ?? homeDirectory
+        if self.containsSecretFragment(Word(literal: directory), home: home) { return true }
         var values = environment.filter { self.harmlessParameters.contains($0.key) }
-        values["HOME"] = environment["HOME"] ?? homeDirectory
+        values["HOME"] = home
         values["PWD"] = directory
         guard let segments = try? self.segments(of: command, values: values) else { return true }
         for segment in segments {
-            if segment.contains(where: self.mayNameSecret) { return true }
+            if segment.contains(where: { self.mayNameSecret($0, in: directory, home: home) }) { return true }
             if let name = segment.first?.text, self.mayRecurse(name, arguments: segment.dropFirst()) { return true }
             if segment.first?.text == "mdfind", !self.isPlainNameSearch(segment.dropFirst()) { return true }
         }
@@ -136,6 +146,23 @@ nonisolated enum CommandModeSecretReads {
                 return false
             }
         }
+    }
+
+    /// The Codex app checks projects out in <home>/.codex/worktrees/<name>, so the .codex fragment, which
+    /// stands for the token in ~/.codex/auth.json, skips the .codex of the home folder in a path that
+    /// continues with the literal component worktrees and at least one more component, and holds no '..'
+    /// (nor a component ending in it, such as -f..). The home folder and the components after worktrees
+    /// still go through every fragment, a later .codex included. Any other path, a pattern in place of
+    /// a literal character of the prefix included, is checked as a whole.
+    static func containsSecretFragment(_ path: Word, home: String) -> Bool {
+        let prefix = Array((home + "/.codex/worktrees/").unicodeScalars)
+        guard path.scalars.starts(with: prefix), !path.isPattern.prefix(prefix.count).contains(true) else {
+            return self.containsSecretFragment(path.text)
+        }
+        let rest = String(String.UnicodeScalarView(path.scalars.dropFirst(prefix.count)))
+        let leaves = [path.text, self.folded(path.text)].contains { $0.split(separator: "/").contains { $0.hasSuffix("..") } }
+        guard !leaves, rest.split(separator: "/").contains(where: { $0 != "." }) else { return self.containsSecretFragment(path.text) }
+        return self.containsSecretFragment(home) || self.containsSecretFragment(rest)
     }
 
     /// Thrown for a form whose result the check does not model.
@@ -275,9 +302,17 @@ nonisolated enum CommandModeSecretReads {
     }
 
     /// True when the word names a secret location or is a glob that may match one. zsh does not let a
-    /// glob match a leading dot unless the pattern starts with one (checked with zsh 5.9).
-    static func mayNameSecret(_ word: Word) -> Bool {
-        if self.containsSecretFragment(word.text) { return true }
+    /// glob match a leading dot unless the pattern starts with one (checked with zsh 5.9). A relative
+    /// word is read below the working directory, so '..' cannot leave a Codex worktree unseen; the
+    /// working directory itself has already been checked, so this adds no other match.
+    static func mayNameSecret(_ word: Word, in directory: String, home: String) -> Bool {
+        var path = word
+        if word.scalars.first != "/" {
+            path = Word(literal: directory + "/")
+            path.scalars += word.scalars
+            path.isPattern += word.isPattern
+        }
+        if self.containsSecretFragment(path, home: home) { return true }
         guard word.isPattern.contains(true) else { return false }
         var components: [(text: String, trailingLiteral: String, isPattern: Bool, matchPattern: String?)] = []
         var current = Word()
