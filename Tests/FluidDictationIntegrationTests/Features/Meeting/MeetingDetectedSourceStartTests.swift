@@ -31,10 +31,14 @@ final class MeetingDetectedSourceStartTests: XCTestCase {
         detected: MeetingAutoDetector.ResolvedTarget?,
         requireDetected: Bool
     ) throws -> MeetingApplicationIdentity {
-        try MeetingRecordingSourceResolver.defaultApplication(
-            defaults: defaults, applications: applications,
-            preferredBundleIdentifier: detected?.bundleIdentifier, preferredWindowID: detected?.windowID,
-            preferredProcessID: detected?.pid, requirePreferredApplication: requireDetected)
+        try MeetingCaptureSourceCatalog.defaultApplication(
+            defaults: defaults,
+            applications: applications,
+            preferredBundleIdentifier: detected?.bundleIdentifier,
+            preferredWindowID: detected?.windowID,
+            preferredProcessID: detected?.pid,
+            requirePreferredApplication: requireDetected
+        )
     }
 
     // MARK: - Source resolution
@@ -89,9 +93,12 @@ final class MeetingDetectedSourceStartTests: XCTestCase {
         XCTAssertNil(hinted.windowID, "A detected Zoom window never attaches to the saved Chrome")
         // Menu bar start, even with a Zoom call detected.
         let menuBar = try AppServices.menuBarMeetingConfiguration(
-            defaults: defaults, target: self.zoomTarget,
+            defaults: defaults,
+            target: self.zoomTarget,
             microphones: MeetingMicrophoneCatalogSnapshot(identities: [self.microphone], defaultCoreAudioUID: "mic"),
-            applications: applications, preferredInputUID: nil)
+            applications: applications,
+            preferredInputUID: nil
+        )
         XCTAssertEqual(menuBar.application?.bundleIdentifier, "com.google.Chrome")
         XCTAssertEqual(menuBar.application?.capturesAllInstances, true)
         // Setup page and source prompt preselection.
@@ -266,10 +273,18 @@ private final class RecordingCapture: MeetingCaptureControlling, @unchecked Send
         liveAudioHandler _: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult {
         self.lock.withLock { self.started.append(configuration.application?.bundleIdentifier ?? "system audio") }
+        let timebase = MeetingTimebaseMetadata(
+            startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil
+        )
         let track = MeetingAudioTrack(
-            id: UUID(), kind: .microphone, sourceIdentifier: "mic", sourceDisplayName: "Microphone", format: nil,
-            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
-            health: .waiting, chunks: []
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "mic",
+            sourceDisplayName: "Microphone",
+            format: nil,
+            timebase: timebase,
+            health: .waiting,
+            chunks: []
         )
         return MeetingCaptureStartResult(tracks: [track], firstPresentationTime: nil)
     }

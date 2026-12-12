@@ -349,6 +349,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         settings: SettingsStore = .shared,
         locationResolver: (any MeetingLocationResolving)? = nil,
         defaultConfigurationResolver: (@MainActor (MeetingCaptureMode, String) async throws -> MeetingCaptureConfiguration)? = nil,
+        // macOS source discovery for `defaultConfiguration`; nil keeps ScreenCaptureKit and Core
+        // Audio. iOS starts through `defaultConfigurationResolver` and ignores both.
         availableApplications: (@Sendable () async throws -> [MeetingApplicationIdentity])? = nil,
         defaultMicrophone: (@Sendable (String?) async throws -> MeetingMicrophoneIdentity)? = nil,
         redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
@@ -518,10 +520,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         var application: MeetingApplicationIdentity?
         if mode == .onlineCall, scope == .selectedApplication {
             let applications = try await self.availableApplications()
-            application = try MeetingRecordingSourceResolver.defaultApplication(
-                defaults: defaults, applications: applications,
-                preferredBundleIdentifier: preferredBundleIdentifier, preferredWindowID: preferredWindowID,
-                preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication)
+            application = try MeetingCaptureSourceCatalog.defaultApplication(
+                defaults: defaults,
+                applications: applications,
+                preferredBundleIdentifier: preferredBundleIdentifier,
+                preferredWindowID: preferredWindowID,
+                preferredProcessID: preferredProcessID,
+                requirePreferredApplication: requirePreferredApplication
+            )
         } else {
             application = nil
         }
