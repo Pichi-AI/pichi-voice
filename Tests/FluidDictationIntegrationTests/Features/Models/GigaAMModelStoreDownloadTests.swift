@@ -298,6 +298,29 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(checks.values.count, 2)
     }
 
+    func testRestoreThatWeighedNoCopyIsNotRemembered() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let real = fixture.directory.appendingPathComponent("Real", isDirectory: true)
+        let linked = fixture.directory.appendingPathComponent("Models", isDirectory: true)
+        try fixture.writeImported(to: real.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: real)
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks, directory: linked).ensureInstalled(); XCTFail("A linked root is never restored into") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 0, "The root is refused before any copy is hashed")
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A restore that weighed no copy proves nothing about it")
+
+        // The real folder moves into place: inodes and times of the copy stay the same.
+        try FileManager.default.removeItem(at: linked)
+        try FileManager.default.moveItem(at: real, to: linked)
+        let installed = try await fixture.backupStore(checks, directory: linked).ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1, "The only copy of an imported model is restored")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -535,8 +558,8 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         }
 
         /// A store that records every full backup check, as a new launch with these preferences would.
-        func backupStore(_ checks: MainThreadChecks) -> PichiGigaAMModelStore {
-            PichiGigaAMModelStore(directory: self.directory, downloadDescriptor: self.descriptor,
+        func backupStore(_ checks: MainThreadChecks, directory: URL? = nil) -> PichiGigaAMModelStore {
+            PichiGigaAMModelStore(directory: directory ?? self.directory, downloadDescriptor: self.descriptor,
                                  importDescriptors: [self.importedDescriptor], preferences: self.preferences, environment: [:],
                                  isCompleteBackup: { descriptor, folder in
                                      checks.record(Thread.isMainThread)

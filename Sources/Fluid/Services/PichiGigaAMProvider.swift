@@ -337,8 +337,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     /// Two complete backups, or one corrupt backup of full size, stay where they are, and
     /// hashing them again would read every copy in full on each preparation. Remember, across
     /// launches, the backups a finished restore could not use; any change to them clears it,
-    /// and nothing is deleted. A cancelled hash, or a single complete copy that did not move,
-    /// is not remembered.
+    /// and nothing is deleted. A cancelled hash, a single complete copy that did not move, or
+    /// a restore that weighed no copy (a refused root, for example) is not remembered.
     private func restoreLegacyBackupUnlessFailedBefore(_ descriptor: GigaAMModelDescriptor, in root: URL,
                                                        isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
         let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
@@ -351,13 +351,14 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         }
         let memory = "\(descriptor.fingerprint)\n\(state)"
         if failed[key] == memory { return nil }
-        var completeCount = 0
+        var checkedCount = 0, completeCount = 0
         let restored = Self.restoreLegacyBackup(descriptor, in: root) { descriptor, folder in
             let complete = isComplete(descriptor, folder)
+            checkedCount += 1
             if complete { completeCount += 1 }
             return complete
         }
-        guard restored == nil, !Task.isCancelled, completeCount != 1 else {
+        guard restored == nil, !Task.isCancelled, checkedCount > 0, completeCount != 1 else {
             if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
             return restored
         }
