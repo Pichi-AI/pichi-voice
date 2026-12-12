@@ -12,8 +12,10 @@ import Foundation
 /// - a glob may match a hidden name, the Keychains folder or a file with a secret extension;
 /// - a tilde or parameter form whose value it cannot know, or an expansion it does not model;
 /// - a recursive search or listing, which can enter a secret folder the command does not name.
-/// Symbolic and hard links that already lead into a secret folder under another name stay outside
-/// what a text check can see.
+/// The lists name common secret locations, key formats and credential files; they can never be
+/// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
+/// listed or a key saved with another extension, runs without a prompt. Symbolic and hard links that
+/// already lead into a secret folder under another name stay outside what a text check can see.
 nonisolated enum CommandModeSecretReads {
     /// Parameters whose values are paths or names the check substitutes before it looks for secrets.
     static let harmlessParameters: Set<String> = ["HOME", "PWD", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"]
@@ -27,12 +29,15 @@ nonisolated enum CommandModeSecretReads {
         // Per-session history of the default macOS Terminal setup and shell startup files, which often export tokens.
         ".zsh_sessions", ".bash_sessions", ".history", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile",
         ".bash_login", ".profile",
+        // Key formats and credential files of common developer tools.
+        ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn", ".codex", ".vault-token", ".terraform.d", ".cargo", ".gem", ".m2",
+        ".boto", ".my.cnf", ".lesshst", ".viminfo", "credentials",
     ]
 
     /// Endings of secret file names that a glob without a leading dot can still match.
     static let secretNameEndings = [
         ".keychain", ".keychain-db", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
-        ".history", "_history",
+        ".history", "_history", ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn",
     ]
 
     /// A word after quote removal and expansion. A scalar counts as a pattern scalar only when zsh

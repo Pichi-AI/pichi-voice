@@ -270,4 +270,18 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
             "cat a.profiles.md",
         ])
     }
+
+    /// Common private key formats and credential files of developer tools ask when named or reached
+    /// by a final glob. The list cannot be complete; these are the ones the review named.
+    func testCommonKeyFormatsAndCredentialFilesAsk() {
+        self.assertAsks([
+            "cat ~/Downloads/AuthKey_ABC123.p8", "cat ~/keys/server.ppk", "cat release.jks", "cat app.keystore", "cat ~/Vault.kdbx",
+            "cat client.ovpn", "cat ~/.codex/auth.json", "cat ~/.vault-token", "cat ~/.terraform.d/credentials.tfrc.json",
+            "cat ~/.cargo/credentials.toml", "cat ~/.gem/credentials", "cat ~/.m2/settings.xml", "cat ~/.boto", "cat ~/.my.cnf",
+            "cat ~/.lesshst", "cat ~/.viminfo", "cat ~/Downloads/*.p8", "cat *.ppk", "cat keys/*.jks", "cat *.keystore", "cat *.kdbx",
+            "cat *.ovpn", "cat ~/proj/credentials", "cat ~/.cargo/c*.toml",
+        ])
+        self.assertAsks(["cat auth.json"], in: "/Users/synthetic/.codex")
+        self.assertRuns(["cat Cargo.toml", "cat *.toml", "cat video.m2ts", "cat *.json", "cat package.json", "cat *.swift"])
+    }
 }
