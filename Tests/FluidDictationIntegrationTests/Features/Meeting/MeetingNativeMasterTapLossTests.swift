@@ -247,6 +247,105 @@ final class MeetingNativeMasterTapLossTests: XCTestCase {
         XCTAssertFalse(gate.takeDeferredTimingLoss(), "Nothing is held for a committed candidate")
     }
 
+    func testDiscardedAVCaptureCandidateLeavesTheDroppedInputCountUnchanged() async throws {
+        // The rebind retry loop discards a candidate whose PCM still waits behind its gate. The
+        // successor records into the same writer, so the discarded candidate's loss must go with it.
+        for abortsByOverflow in [false, true] {
+            let recording = try SkippedInputRecording()
+            let gate = MeetingVoiceProcessingCommitGate(ringCapBytes: abortsByOverflow ? 1 : MeetingVoiceProcessingCommitGate.defaultRingCapBytes)
+            let candidate = AVCaptureCandidateLoss(gate: gate, writer: recording.writer)
+            let fixture = try self.masterTapFixture(onTimingLoss: { candidate.timingLoss() }, forward: { _ = gate.offer($0) })
+            try await self.feedOneLostThenFiveValidPackets(fixture)
+            if abortsByOverflow { XCTAssertNil(gate.beginCommitFlush(), "The overflowed probe cannot commit") }
+            candidate.retire()
+            candidate.timingLoss()
+            XCTAssertFalse(gate.takeDeferredTimingLoss(), "A candidate that never committed hands over nothing")
+            let dropped = await recording.droppedInput()
+            XCTAssertEqual(dropped, 0, "No audio of the discarded candidate entered the recording")
+            await recording.close()
+        }
+    }
+
+    func testCommittedAVCaptureCandidateChargesItsEarlierLossOnceAfterTheFlush() async throws {
+        let recording = try SkippedInputRecording()
+        let gate = MeetingVoiceProcessingCommitGate()
+        let candidate = AVCaptureCandidateLoss(gate: gate, writer: recording.writer)
+        let fixture = try self.masterTapFixture(onTimingLoss: { candidate.timingLoss() }, forward: { _ = gate.offer($0) })
+        try await self.feedOneLostThenFiveValidPackets(fixture)
+        let beforeCommit = await recording.droppedInput()
+        XCTAssertEqual(beforeCommit, 0, "The loss waits with the candidate's buffered PCM")
+        XCTAssertNotNil(gate.beginCommitFlush())
+        candidate.timingLoss()
+        let duringFlush = await recording.droppedInput()
+        XCTAssertEqual(duringFlush, 0, "A loss during the flush waits until the audio is delivered")
+        while gate.continueCommitFlush() != nil {}
+        // The runtime hands the held loss over once its flush delivered the audio.
+        if gate.takeDeferredTimingLoss() { recording.writer.recordSkippedInput() }
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "The held loss is handed over once")
+        let afterCommit = await recording.droppedInput()
+        XCTAssertEqual(afterCommit, 1, "The committed candidate's loss is counted exactly once")
+        await recording.close()
+    }
+
+    func testAVCaptureLossAfterTheCommitCountsAtOnce() async throws {
+        let recording = try SkippedInputRecording()
+        let gate = MeetingVoiceProcessingCommitGate()
+        XCTAssertEqual(try XCTUnwrap(gate.beginCommitFlush()).count, 0)
+        XCTAssertNil(gate.continueCommitFlush())
+        let candidate = AVCaptureCandidateLoss(gate: gate, writer: recording.writer)
+        let fixture = try self.masterTapFixture(onTimingLoss: { candidate.timingLoss() }, forward: { _ = gate.offer($0) })
+        try await self.feedOneLostThenFiveValidPackets(fixture)
+        let counted = await recording.droppedInput()
+        XCTAssertEqual(counted, 1, "A loss of the committed candidate counts at once")
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "Nothing is held to be counted again")
+        candidate.retire()
+        candidate.timingLoss()
+        let afterRetirement = await recording.droppedInput()
+        XCTAssertEqual(afterRetirement, 1, "A retired candidate cannot charge its successor")
+        await recording.close()
+    }
+
+    /// The decision of the call-mode runtime's AVCapture timing-loss handler, with a real writer.
+    private final nonisolated class AVCaptureCandidateLoss: @unchecked Sendable {
+        private let lock = NSLock()
+        private let token = MeetingAVCaptureAttemptToken()
+        private var activeToken: MeetingAVCaptureAttemptToken?
+        private let gate: MeetingVoiceProcessingCommitGate
+        private let writer: MeetingAudioChunkWriter
+        init(gate: MeetingVoiceProcessingCommitGate, writer: MeetingAudioChunkWriter) {
+            self.gate = gate; self.writer = writer; self.activeToken = self.token
+        }
+        func retire() { self.lock.withLock { self.activeToken = nil } }
+        func timingLoss() {
+            let accepted = self.lock.withLock {
+                MeetingAVCaptureFailureAdmission.accepts(currentGeneration: 1, eventGeneration: 1,
+                    activeToken: self.activeToken, eventToken: self.token, stopRequested: false)
+            }
+            guard MeetingAVCaptureFailureAdmission.chargesTimingLossNow(accepted: accepted, gate: self.gate) else { return }
+            self.writer.recordSkippedInput()
+        }
+    }
+
+    private struct SkippedInputRecording {
+        let root: URL
+        let writer: MeetingAudioChunkWriter
+        init() throws {
+            self.root = FileManager.default.temporaryDirectory.appendingPathComponent("FluidVoice-loss-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+            let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
+                sourceDisplayName: "Synthetic", format: nil,
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+                health: .waiting, chunks: [])
+            self.writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: self.root, chunkDuration: 60, eventHandler: { _ in })
+        }
+        func droppedInput() async -> Int { await self.writer.snapshot().health.droppedSampleCount }
+        func close() async {
+            _ = await self.writer.stop()
+            try? FileManager.default.removeItem(at: self.root)
+        }
+    }
+
     private func feedOneLostThenFiveValidPackets(_ fixture: MasterTapFixture) async throws {
         let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
         fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 0, atRate: 48_000))
