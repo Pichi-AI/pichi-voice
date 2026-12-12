@@ -181,6 +181,48 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         #endif
     }
 
+    /// The production recording screen inside the root, which maps a concealed session to a hidden
+    /// transcript: no hold while recording without captions, a hold after the first caption, a
+    /// release when the profile conceals the session and when capture ends.
+    func testMeetingRootHoldsTheDisplayOnlyWhileItShowsCaptions() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let original = PrivateProfileStorage.current
+        addTeardownBlock { @MainActor in PrivateProfileStorage.select(original) }
+        let guest = PrivateProfileSnapshot(id: "guest", context: nil, generation: UUID(),
+            rootDirectory: original.legacyRootDirectory, legacyRootDirectory: original.legacyRootDirectory, isReadable: true)
+        PrivateProfileStorage.select(guest)
+        XCTAssertTrue(PrivateProfileService.shared.isPrivateDataVisible)
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let timer = IdleTimer()
+        // Mounted after Start, as the combined end-to-end probe does, so the root's own start-up
+        // work cannot race this programmatic start.
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let host = try RootWindow(fixture: fixture, registry: timer.registry)
+        defer { host.close() }
+        try await settle()
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        XCTAssertFalse(timer.disabled, "Recording without captions leaves the screen to the system")
+
+        try await fixture.processing.publish("Synthetic live caption")
+        try await waitUntil { timer.disabled }
+
+        // A profile switch conceals the session; the root hides its transcript on its next update.
+        PrivateProfileStorage.conceal(generation: UUID())
+        try await fixture.processing.publish("Synthetic concealed caption")
+        try await waitUntil { !timer.disabled }
+        PrivateProfileStorage.select(guest)
+        try await fixture.processing.publish("Synthetic caption after concealment")
+        try await waitUntil { timer.disabled }
+
+        _ = try await fixture.coordinator.stopAndTranscribe()
+        try await waitUntil { !timer.disabled }
+        XCTAssertEqual(timer.writes, [true, false, true, false])
+        #endif
+    }
+
     /// SwiftUI delivers only a few onChange actions per display frame and never replays a skipped one.
     /// Several changes inside one frame must still leave the hold that matches the final screen.
     func testHoldFollowsTheLatestInputsWhenSeveralChangesShareOneFrame() async throws {
@@ -236,10 +278,12 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         let suite = "MobileRecordingScreenAwakeTests.\(UUID().uuidString)"
         let root: URL
         let defaults: UserDefaults
+        let store: any MeetingSessionStoring
         let processing = CaptionProcessing()
         let capture: CaptionCapture
         let coordinator: MeetingSessionCoordinator
         let configuration: MeetingCaptureConfiguration
+        let settings: SettingsStore
 
         init() throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -253,7 +297,10 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
                                 firstPresentationTime: nil),
                 health: .waiting, chunks: [])
             capture = CaptionCapture(track: track)
-            coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: root),
+            self.settings = settings
+            let store = MeetingSessionStore(rootDirectory: root)
+            self.store = store
+            coordinator = MeetingSessionCoordinator(store: store,
                 capture: capture, processing: processing, audioArbiter: CaptionArbiter(), settings: settings)
             var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic captions",
                 microphone: .init(captureDeviceID: "synthetic-mic", displayName: "Synthetic microphone"))
@@ -353,6 +400,36 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
                 }
             }
             .environment(\.scenePhase, model.scenePhase)
+        }
+    }
+
+    /// The production root in its own window, with the scene phase a hosted window lacks.
+    private final class RootWindow {
+        let window: UIWindow
+        weak var previous: UIWindow?
+
+        init(fixture: Fixture, registry: MobileScreenAwakeRegistry) throws {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive })
+            let services = AppServices.shared
+            previous = scene.windows.first { $0.isKeyWindow }
+            window = UIWindow(windowScene: scene)
+            window.windowLevel = .init(rawValue: UIWindow.Level.normal.rawValue + 1)
+            window.rootViewController = UIHostingController(rootView: AdaptiveAppTheme(accent: fixture.settings.accentColor) {
+                MobileMeetingRoot(coordinator: fixture.coordinator, asr: services.asr, store: fixture.store,
+                    privacy: services.transcriptPrivacy, required: services.requiredResources,
+                    privacyActivation: services.privacyActivation, screenAwake: registry,
+                    microphones: { .init(identities: [], defaultCoreAudioUID: nil) })
+                    .environment(\.scenePhase, .active)
+            })
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+        }
+
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
         }
     }
 
