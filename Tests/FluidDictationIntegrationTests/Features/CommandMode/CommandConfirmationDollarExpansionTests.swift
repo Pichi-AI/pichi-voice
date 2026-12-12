@@ -5,7 +5,8 @@ import XCTest
 /// Parameter expansion in commands that Command Mode may run without asking. A '$' may only start a
 /// plain parameter name, and only a character that ends the expansion may follow that name; everything
 /// else makes Command Mode ask before running. The standalone probe checks the same classifier outside
-/// the app test target and also drives the voice confirmation flow with these rows.
+/// the app test target with most of these rows and drives the voice confirmation flow with three of them;
+/// some twin rows below exist only here.
 final class CommandConfirmationDollarExpansionTests: XCTestCase {
     private func assertOutcome(
         _ command: String,
