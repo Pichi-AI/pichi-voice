@@ -80,6 +80,13 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         ])
     }
 
+    /// A file named credentials, or ending in it, asks when a final glob may match it, as the literal
+    /// name does: a bracket or a star breaks the word, so only the ending of the pattern is left.
+    func testGlobsThatMayMatchAFileNamedCredentialsAsk() {
+        self.assertAsks(["cat [c]redentials", "cat cre*ls", "cat proj/aws-[c]redentials", "head ~/[c]redentials", "cat credential?"])
+        self.assertRuns(["cat [Rr]EADME.md", "cat *.md", "cat Sources/*.swift"])
+    }
+
     /// A value the check cannot know asks: other users' homes, the previous directory, the
     /// directory stack, =command, brace expansion, extended glob operators and comments.
     func testTildeAndExpansionFormsWithUnknownValuesAsk() {
