@@ -7,8 +7,17 @@ private final nonisolated class SyntheticPhraseRedactor: TranscriptTextRedacting
     private let phrases: [(phrase: String, label: String)]
     private let lock = NSLock()
     private var seen: [String] = []
-    init(_ phrases: [(String, String)]) { self.phrases = phrases.map { (phrase: $0.0, label: $0.1) } }
+    private let speechBoundaries: Bool
+    init(_ phrases: [(String, String)], speechBoundaries: Bool = false) {
+        self.phrases = phrases.map { (phrase: $0.0, label: $0.1) }
+        self.speechBoundaries = speechBoundaries
+    }
     var inputs: [String] { self.lock.withLock { self.seen } }
+    var supportsSpeechBoundaryAdmission: Bool { self.speechBoundaries }
+
+    func redactSpeechBoundaryWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
+        try await self.redactWithSpans(text)
+    }
 
     func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
         self.lock.withLock { self.seen.append(text) }
@@ -302,6 +311,140 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
         XCTAssertFalse(stopped.contains(Self.person))
         let expected = try await self.canonical(raw, entries: [self.rule], redactor: redactor)
         XCTAssertEqual(stopped, expected)
+    }
+
+    private func entry(_ trigger: String, _ replacement: String) -> SettingsStore.CustomDictionaryEntry {
+        SettingsStore.CustomDictionaryEntry(triggers: [trigger], replacement: replacement)
+    }
+
+    /// The redactor hides one name across two word segments and the projection clips its span to
+    /// each of them. A rule covering only one of the words must leave both placeholders.
+    func testRuleMatchingPartOfPhraseAcrossSegmentsKeepsBothPlaceholders() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let entries = [self.entry("Иван", "Synthetic"), self.entry("Тестов", "Other")]
+        let ledger = try self.ledger(entries)
+        let raw = self.words(["обсудим", "Иван", "Тестов", "завтра"])
+        let protected = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        XCTAssertEqual(protected.map(\.text), ["обсудим", "[ИМЯ]", "[ИМЯ]", "завтра"])
+        XCTAssertEqual(ledger.count, 0)
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertFalse(stopped.contains("Synthetic"))
+        XCTAssertFalse(stopped.contains("Other"))
+        XCTAssertTrue(stopped.contains(Self.person))
+    }
+
+    /// The same split across the publication window: the first word is published while the
+    /// redactor already saw the second one in the held tail.
+    func testRuleMatchingPartOfPhraseAcrossHeldTailRecordsNothing() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let entries = [self.entry("Иван", "Synthetic")]
+        let ledger = try self.ledger(entries)
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        var texts = (0..<48).map { "слово\($0)" }
+        texts[7] = "Иван"
+        texts[8] = "Тестов"
+        let raw = self.words(texts)
+        let first = try await context.redact(.init(segments: Array(raw[0..<40]), isComplete: true))
+        XCTAssertEqual(first.segments.last?.id, raw[7].id)
+        XCTAssertEqual(ledger.count, 0, "The hidden phrase may continue in the held tail")
+        let second = try await context.redact(.init(segments: Array(raw[40..<48]), isComplete: true))
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 0)
+        let protected = first.segments + second.segments + (tail?.segments ?? [])
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertFalse(stopped.contains("Synthetic"))
+        XCTAssertTrue(stopped.contains(Self.person))
+    }
+
+    /// The edge is stored with the piece, so the phrase stays open after its first word leaves
+    /// the piece map and a later window does not take the second word for a phrase of its own.
+    func testPartialRuleStaysRejectedAfterFirstWordLeavesPieceMap() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let entries = [self.entry("Тестов", "Other")]
+        let ledger = try self.ledger(entries)
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        var texts = Array(repeating: "а", count: 300)
+        texts[7] = "Иван"
+        texts[8] = "Тестов"
+        let raw = self.words(texts)
+        let first = try await context.redact(.init(segments: Array(raw[0..<296]), isComplete: true))
+        XCTAssertEqual(first.segments.count, 264, "Only words before the 32-token tail are published")
+        let retained = await context.retainedRuleHitPieceCount
+        XCTAssertEqual(retained, 256, "The piece map keeps the newest 256 pieces, the second word is the oldest")
+        XCTAssertEqual(ledger.count, 0)
+        let second = try await context.redact(.init(segments: Array(raw[296..<300]), isComplete: true))
+        XCTAssertEqual(second.segments.first?.id, raw[264].id)
+        XCTAssertEqual(ledger.count, 0, "The window now starts with the second word, still inside the phrase")
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 0)
+        let protected = first.segments + second.segments + (tail?.segments ?? [])
+        XCTAssertEqual(protected.count, raw.count)
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertFalse(stopped.contains("Other"))
+    }
+
+    /// A hidden word ending the published text may continue in the held tail. Its hit is
+    /// recorded once the next window shows a visible word after it.
+    func testHiddenWordEndingPublishedTextWaitsForFollowingWord() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person)])
+        let entries = [self.entry("Иван", "Synthetic")]
+        let ledger = try self.ledger(entries)
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        var texts = (0..<48).map { "слово\($0)" }
+        texts[7] = "Иван"
+        texts[8] = "сказал"
+        let raw = self.words(texts)
+        let first = try await context.redact(.init(segments: Array(raw[0..<40]), isComplete: true))
+        XCTAssertEqual(first.segments.last?.text, Self.person)
+        XCTAssertEqual(ledger.count, 0, "The hidden word ends the published text, so it is not decided yet")
+        let second = try await context.redact(.init(segments: Array(raw[40..<48]), isComplete: true))
+        XCTAssertEqual(ledger.recordedHits().map { $0.pieces.map(\.segmentID) }, [[raw[7].id]])
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 1)
+        let protected = first.segments + second.segments + (tail?.segments ?? [])
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertTrue(stopped.contains("Synthetic сказал"))
+        let expected = try await self.canonical(raw, entries: entries, redactor: redactor)
+        XCTAssertEqual(stopped, expected)
+    }
+
+    /// After a speech boundary the raw prefix stays for a continued name, so a hidden word at
+    /// the end waits. Finish with nothing held decides it with a closed end.
+    func testSpeechBoundaryEndIsDecidedWhenFinishHasNothingHeld() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person)], speechBoundaries: true)
+        let entries = [self.entry("Иван", "Synthetic")]
+        let ledger = try self.ledger(entries)
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        let raw = self.words(["встреча", "с", "Иван"])
+        let held = try await context.redact(.init(segments: raw, isComplete: true))
+        XCTAssertTrue(held.segments.isEmpty)
+        let boundary = try await context.admitSpeechBoundary()
+        let published = try XCTUnwrap(boundary).segments
+        XCTAssertEqual(published.map(\.text), ["встреча", "с", Self.person])
+        XCTAssertEqual(ledger.count, 0, "A later segment may still continue the hidden word")
+        let finished = try await context.finish()
+        XCTAssertNil(finished)
+        XCTAssertEqual(ledger.recordedHits().map { $0.pieces.map(\.segmentID) }, [[raw[2].id]])
+        let stopped = try await self.stop(published, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        let expected = try await self.canonical(raw, entries: entries, redactor: redactor)
+        XCTAssertEqual(stopped, expected)
+        XCTAssertTrue(stopped.contains("Synthetic"))
+    }
+
+    /// Another track never continues the previous one, so its first batch decides the hidden
+    /// word left open at the end of the previous track, before anything of its own is published.
+    func testTrackChangeDecidesHiddenWordEndingPreviousTrack() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person)], speechBoundaries: true)
+        let ledger = try self.ledger([self.entry("Иван", "Synthetic")])
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        let raw = self.words(["встреча", "с", "Иван"])
+        _ = try await context.redact(.init(segments: raw, isComplete: true))
+        _ = try await context.admitSpeechBoundary()
+        XCTAssertEqual(ledger.count, 0)
+        _ = try await context.redact(.init(segments: self.words(["привет"], track: UUID(), from: 3), isComplete: true))
+        XCTAssertEqual(ledger.recordedHits().map { $0.pieces.map(\.segmentID) }, [[raw[2].id]])
+        _ = try await context.finish()
+        XCTAssertEqual(ledger.count, 1)
     }
 
     /// A piece longer than the bounded raw prefix is dropped from the piece map. A rule whose

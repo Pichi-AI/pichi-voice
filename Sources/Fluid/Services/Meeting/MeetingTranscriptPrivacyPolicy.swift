@@ -1123,8 +1123,10 @@ actor MeetingTranscriptPrivacyContext {
         // this raw lexical tail. Its stable IDs later use normal store operations.
         safe.segments.removeAll { heldIDs.contains($0.id) }
         let published = combinedOrdered.filter { !heldIDs.contains($0.id) }
+        if !continues { self.closeRuleHits(context: prefix) }
         let pieces = self.recordRuleHits(published: published, protected: safe.segments, spans: projection.spans,
-                                         context: context, retained: continues ? self.ruleHitPieces : [])
+                                         context: context, retained: continues ? self.ruleHitPieces : [],
+                                         textFollows: true)
         prefix = Self.suffix(([context] + published.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         self.ruleHitPieces = Self.aligned(pieces, in: prefix).map(\.piece)
         pending = tail.map { segment in var copy = segment; copy.originalText = nil; return copy }
@@ -1154,7 +1156,7 @@ actor MeetingTranscriptPrivacyContext {
             contextPrefixes: trackID.map { [$0: prefix] } ?? [:], atSpeechBoundary: true)
         try Task.checkCancellation()
         let pieces = self.recordRuleHits(published: source, protected: safe.segments, spans: spans,
-                                         context: prefix, retained: self.ruleHitPieces)
+                                         context: prefix, retained: self.ruleHitPieces, textFollows: true)
         prefix = Self.suffix(([prefix] + source.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         self.ruleHitPieces = Self.aligned(pieces, in: prefix).map(\.piece)
         pending.removeAll(keepingCapacity: false)
@@ -1170,7 +1172,7 @@ actor MeetingTranscriptPrivacyContext {
         lastSafePreviewIdentity = nil
         previousSpeechObservation = nil
         try Task.checkCancellation()
-        guard !pending.isEmpty else { return nil }
+        guard !pending.isEmpty else { self.closeRuleHits(context: prefix); return nil }
         isProcessing = true
         defer { isProcessing = false }
         var batch = MeetingPCMTranscriptBatch(segments: pending, isComplete: pendingIsComplete)
@@ -1179,7 +1181,7 @@ actor MeetingTranscriptPrivacyContext {
             contextPrefixes: trackID.map { [$0: prefix] } ?? [:])
         try Task.checkCancellation()
         _ = self.recordRuleHits(published: pending, protected: safe.segments, spans: spans,
-                                context: prefix, retained: self.ruleHitPieces)
+                                context: prefix, retained: self.ruleHitPieces, textFollows: false)
         self.pending = []; prefix = ""; trackID = nil; lastEnd = nil
         self.ruleHitPieces = []
         return safe
@@ -1188,10 +1190,12 @@ actor MeetingTranscriptPrivacyContext {
     /// Synchronous, so the hits and this call's prefix/pending update commit together. The
     /// window is the retained piece map (raw text re-read from `context`) plus this call's
     /// published segments. Only ids, offsets and labels leave the actor. Returns the pieces
-    /// the caller aligns with the updated prefix.
+    /// the caller aligns with the updated prefix. `textFollows` is false only when no later
+    /// text can reach the redactor after these segments.
     private func recordRuleHits(published: [MeetingTranscriptSegment], protected: [MeetingTranscriptSegment],
                                 spans: [UUID: [TranscriptRedactedSpan]], context: String,
-                                retained: [MeetingPrivacyRuleHitTracker.Piece]) -> [MeetingPrivacyRuleHitTracker.Piece] {
+                                retained: [MeetingPrivacyRuleHitTracker.Piece],
+                                textFollows: Bool) -> [MeetingPrivacyRuleHitTracker.Piece] {
         guard let ruleHits else { return [] }
         let protectedText = Dictionary(protected.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
         var current: [MeetingPrivacyRuleHitTracker.Fragment] = []
@@ -1210,10 +1214,27 @@ actor MeetingTranscriptPrivacyContext {
                                  protectedFingerprint: MeetingPrivacyRuleHit.fingerprint(text)))
         }
         guard !current.isEmpty else { return retained }
-        let window = Self.aligned(retained, in: context).map { $0.piece.fragment(raw: $0.raw) } + current
-        let hits = MeetingPrivacyRuleHitTracker.hits(in: window, rules: ruleHits.snapshot.rules)
+        let earlier = Self.aligned(retained, in: context).map { $0.piece.fragment(raw: $0.raw) }
+        // Without its predecessor, the first segment cannot tell whether a hidden phrase in the
+        // text the redactor saw before it continues into it.
+        if earlier.isEmpty { current[0].openAtStart = !context.isEmpty }
+        let window = MeetingPrivacyRuleHitTracker.linked(earlier + current)
+        let hits = MeetingPrivacyRuleHitTracker.hits(in: window, rules: ruleHits.snapshot.rules,
+                                                     textFollows: textFollows)
         ruleHits.commit(hits, replacingWithin: Set(window.map(\.segmentID)))
         return window.map(\.piece)
+    }
+
+    /// No later text reaches the redactor after the last published segment (Stop, another
+    /// track or a step back in time), so a hidden phrase ending there is complete. Decide the
+    /// retained window again with a closed end; nothing else changes.
+    private func closeRuleHits(context: String) {
+        guard let ruleHits, !self.ruleHitPieces.isEmpty else { return }
+        let window = Self.aligned(self.ruleHitPieces, in: context).map { $0.piece.fragment(raw: $0.raw) }
+        guard !window.isEmpty else { return }
+        let hits = MeetingPrivacyRuleHitTracker.hits(in: MeetingPrivacyRuleHitTracker.linked(window),
+                                                     rules: ruleHits.snapshot.rules, textFollows: false)
+        ruleHits.commit(hits, replacingWithin: Set(window.map(\.segmentID)))
     }
 
     /// The trailing pieces whose raw text still ends `text`, joined by single spaces exactly as

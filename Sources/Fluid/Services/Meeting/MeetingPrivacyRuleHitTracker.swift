@@ -16,10 +16,16 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let spans: [TranscriptRedactedSpan]
         let protectedUTF16: Int
         let protectedFingerprint: Int
+        /// A hidden phrase may already be open where this fragment starts. The projection clips
+        /// one redactor span to every segment it covers, so a span reaching the end of a segment
+        /// and a span at the start of the next one are one phrase. The value travels with the
+        /// piece, so the phrase stays open after its earlier part leaves the window.
+        var openAtStart = false
 
         var piece: Piece {
             Piece(segmentID: segmentID, rawUTF16: raw.utf16.count, spans: spans,
-                  protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint)
+                  protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint,
+                  openAtStart: openAtStart)
         }
     }
 
@@ -30,14 +36,82 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let spans: [TranscriptRedactedSpan]
         let protectedUTF16: Int
         let protectedFingerprint: Int
+        var openAtStart = false
 
         func fragment(raw: String) -> Fragment {
-            Fragment(segmentID: segmentID, raw: raw, spans: spans,
-                     protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint)
+            Fragment(segmentID: segmentID, raw: raw, spans: spans, protectedUTF16: protectedUTF16,
+                     protectedFingerprint: protectedFingerprint, openAtStart: openAtStart)
         }
     }
 
-    static func hits(in fragments: [Fragment], rules: [DictionaryReplacementRule]) -> [MeetingPrivacyRuleHit] {
+    /// One hidden phrase of the window: the spans joined across segment boundaries. An open
+    /// phrase may continue outside the window, so no rule can be placed on it there.
+    private struct Phrase {
+        var members: [(fragment: Int, span: TranscriptRedactedSpan, global: NSRange)] = []
+        var open: Bool
+    }
+
+    /// Recomputes `openAtStart` of every fragment after the first from its predecessor. The
+    /// first one keeps its stored value, decided while its predecessor was still known.
+    static func linked(_ fragments: [Fragment]) -> [Fragment] {
+        var result = fragments
+        for index in result.indices.dropFirst() {
+            result[index].openAtStart = Self.openAtEnd(result[index - 1])
+        }
+        return result
+    }
+
+    /// The last hidden span is followed by nothing but whitespace, or the whole fragment is
+    /// blank inside an open phrase.
+    static func openAtEnd(_ fragment: Fragment) -> Bool {
+        let raw = fragment.raw as NSString
+        guard !Self.isBlank(raw, from: 0, to: raw.length) else { return fragment.openAtStart }
+        guard let last = fragment.spans.max(by: { NSMaxRange($0.range) < NSMaxRange($1.range) }) else { return false }
+        return Self.isBlank(raw, from: NSMaxRange(last.range), to: raw.length)
+    }
+
+    /// An invalid range counts as blank, which joins phrases and so records less.
+    private static func isBlank(_ text: NSString, from start: Int, to end: Int) -> Bool {
+        guard start >= 0, start <= end, end <= text.length else { return true }
+        return text.substring(with: NSRange(location: start, length: end - start))
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func phrases(in fragments: [Fragment], starts: [Int], textFollows: Bool) -> [Phrase] {
+        var phrases: [Phrase] = []
+        var carried: Int?
+        var openBefore = fragments.first?.openAtStart ?? false
+        for (index, fragment) in fragments.enumerated() {
+            let raw = fragment.raw as NSString
+            if Self.isBlank(raw, from: 0, to: raw.length) { continue }
+            var last: Int?
+            var reachesEnd = false
+            for (position, span) in fragment.spans.sorted(by: { $0.range.location < $1.range.location }).enumerated() {
+                let atStart = position == 0 && Self.isBlank(raw, from: 0, to: span.range.location)
+                let target: Int
+                if atStart, let carried {
+                    target = carried
+                } else {
+                    // A phrase entering the window's first segment began in text the window no longer has.
+                    phrases.append(Phrase(open: atStart && openBefore))
+                    target = phrases.count - 1
+                }
+                let global = NSRange(location: starts[index] + span.range.location, length: span.range.length)
+                phrases[target].members.append((index, span, global))
+                last = target
+                reachesEnd = Self.isBlank(raw, from: NSMaxRange(span.range), to: raw.length)
+            }
+            carried = reachesEnd ? last : nil
+            openBefore = false
+        }
+        if textFollows, let carried { phrases[carried].open = true }
+        return phrases
+    }
+
+    /// `textFollows`: the redactor saw, or may still see, text after the last fragment. A hidden
+    /// phrase reaching that end may continue there, so this window does not decide it.
+    static func hits(in fragments: [Fragment], rules: [DictionaryReplacementRule],
+                     textFollows: Bool) -> [MeetingPrivacyRuleHit] {
         guard !rules.isEmpty, fragments.contains(where: { !$0.spans.isEmpty }) else { return [] }
         // Join exactly as the reading paragraph joins canonical raw members.
         var joined = ""
@@ -48,6 +122,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
             starts.append(joined.utf16.count)
             joined += fragment.raw
         }
+        let phrases = Self.phrases(in: fragments, starts: starts, textFollows: textFollows)
         // Canonical normalization runs every rule in compiled order over the turn and a
         // replaced range is no longer the original trigger text. Claim ranges the same way.
         var claimed: [NSRange] = []
@@ -63,7 +138,8 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         }
         var hits: [MeetingPrivacyRuleHit] = []
         for match in matches.sorted(by: { $0.range.location < $1.range.location }) {
-            if let hit = self.hit(for: match.range, entryID: match.entryID, fragments: fragments, starts: starts) {
+            if let hit = self.hit(for: match.range, entryID: match.entryID, fragments: fragments,
+                                  starts: starts, phrases: phrases) {
                 hits.append(hit)
             }
         }
@@ -71,17 +147,16 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
     }
 
     private static func hit(for range: NSRange, entryID: UUID, fragments: [Fragment],
-                            starts: [Int]) -> MeetingPrivacyRuleHit? {
+                            starts: [Int], phrases: [Phrase]) -> MeetingPrivacyRuleHit? {
         let matchEnd = NSMaxRange(range)
         var touched: [(fragment: Int, span: TranscriptRedactedSpan)] = []
-        for (index, fragment) in fragments.enumerated() {
-            for span in fragment.spans {
-                let global = NSRange(location: starts[index] + span.range.location, length: span.range.length)
-                guard NSIntersectionRange(global, range).length > 0 else { continue }
-                // A rule matching only part of a hidden phrase cannot be placed on its placeholder.
-                guard global.location >= range.location, NSMaxRange(global) <= matchEnd else { return nil }
-                touched.append((index, span))
-            }
+        for phrase in phrases where phrase.members.contains(where: { NSIntersectionRange($0.global, range).length > 0 }) {
+            // A rule matching only part of a hidden phrase, also one split across segments or one
+            // that may continue outside this window, cannot be placed on its placeholders.
+            guard !phrase.open, phrase.members.allSatisfy({
+                $0.global.location >= range.location && NSMaxRange($0.global) <= matchEnd
+            }) else { return nil }
+            touched += phrase.members.map { ($0.fragment, $0.span) }
         }
         // Text the user's own sensitive dictionary hid is never rewritten (owner decision).
         guard !touched.isEmpty, touched.count <= Self.maximumPlaceholdersPerHit,
