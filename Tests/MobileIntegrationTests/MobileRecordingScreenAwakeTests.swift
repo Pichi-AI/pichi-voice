@@ -1,0 +1,340 @@
+import CoreMedia
+import Foundation
+import SwiftUI
+import UIKit
+import XCTest
+@testable import PichiVoiceMobile
+
+/// The recording screen keeps the display on only while it shows live captions. The flow tests run
+/// the production coordinator with an invented capture and caption source in a hosted window; the
+/// process idle timer is replaced by a recorder, so the simulator's own setting is never touched.
+@MainActor
+final class MobileRecordingScreenAwakeTests: XCTestCase {
+    /// A hosted screen may release after its test returns, so the registry keeps its own record alive.
+    private final class IdleTimer {
+        private final class Record {
+            var disabled = false
+            var writes: [Bool] = []
+        }
+        private let record = Record()
+        let registry: MobileScreenAwakeRegistry
+        var disabled: Bool { record.disabled }
+        var writes: [Bool] { record.writes }
+
+        init() {
+            let record = record
+            registry = MobileScreenAwakeRegistry(getDisabled: { record.disabled },
+                setDisabled: { record.disabled = $0; record.writes.append($0) })
+        }
+    }
+
+    private static let shown = MobileRecordingScreenAwake.Inputs(isVisible: true, isActive: true, isRecording: true,
+        showsTranscript: true, captions: .available)
+
+    func testOnlyAVisibleActiveRecordingThatShowsCaptionsKeepsTheScreenOn() {
+        XCTAssertTrue(MobileRecordingScreenAwake.keepsScreenOn(Self.shown))
+        var degraded = Self.shown
+        degraded.captions = .degraded(reason: "Captions lag behind")
+        XCTAssertTrue(MobileRecordingScreenAwake.keepsScreenOn(degraded), "Degraded captions still show text")
+
+        var variants: [(String, MobileRecordingScreenAwake.Inputs)] = []
+        var hidden = Self.shown; hidden.isVisible = false; variants.append(("closed screen", hidden))
+        var background = Self.shown; background.isActive = false; variants.append(("inactive scene", background))
+        var stopped = Self.shown; stopped.isRecording = false; variants.append(("not recording", stopped))
+        var concealed = Self.shown; concealed.showsTranscript = false; variants.append(("concealed transcript", concealed))
+        var noCaptions = Self.shown
+        noCaptions.captions = .unavailable(reason: "Live captions support English only.")
+        variants.append(("captions unavailable", noCaptions))
+        for (name, inputs) in variants {
+            XCTAssertFalse(MobileRecordingScreenAwake.keepsScreenOn(inputs), name)
+        }
+    }
+
+    func testOwnerRestoresTheSystemValueOnEveryExitAndKeepsAnotherOwnersHold() {
+        let timer = IdleTimer()
+        let awake = MobileRecordingScreenAwake(registry: timer.registry)
+        var inputs = Self.shown
+        inputs.captions = .unavailable(reason: "Live captions are loading…")
+        awake.update(inputs)
+        XCTAssertFalse(timer.disabled, "A recording without captions leaves the idle timer to the system")
+        XCTAssertEqual(timer.writes, [])
+
+        inputs.captions = .available
+        awake.update(inputs)
+        awake.update(inputs)
+        XCTAssertTrue(awake.isKeepingScreenOn)
+        XCTAssertEqual(timer.writes, [true], "Repeated updates take one hold")
+
+        let exits: [(String, (inout MobileRecordingScreenAwake.Inputs) -> Void)] = [
+            ("captions end", { $0.captions = .unavailable(reason: "Live transcription will be retried later.") }),
+            ("background", { $0.isActive = false }),
+            ("concealment", { $0.showsTranscript = false }),
+            ("stop, failure or interruption", { $0.isRecording = false }),
+            ("screen closes", { $0.isVisible = false }),
+        ]
+        for (name, leave) in exits {
+            var left = Self.shown
+            leave(&left)
+            awake.update(left)
+            XCTAssertFalse(timer.disabled, name)
+            XCTAssertFalse(awake.isKeepingScreenOn, name)
+            awake.update(Self.shown)
+            XCTAssertTrue(timer.disabled, "Returning to visible captions holds again after \(name)")
+        }
+
+        // Restricted mode shares the process idle timer; this owner releases only its own hold.
+        let other = timer.registry.acquire()
+        var stopped = Self.shown; stopped.isRecording = false
+        awake.update(stopped)
+        XCTAssertTrue(timer.disabled)
+        timer.registry.release(other)
+        XCTAssertFalse(timer.disabled)
+        XCTAssertEqual(timer.writes.last, false)
+    }
+
+    func testRecordingScreenHoldsTheDisplayOnlyWhileTheCoordinatorPublishesCaptions() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let timer = IdleTimer()
+        let host = try RecordingWindow(coordinator: fixture.coordinator, registry: timer.registry)
+        defer { host.close() }
+        try await settle()
+        XCTAssertFalse(timer.disabled)
+
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        try await settle()
+        guard case .unavailable = fixture.coordinator.liveTranscript.availability else {
+            return XCTFail("No caption has been published yet")
+        }
+        XCTAssertFalse(timer.disabled, "Recording alone must not keep the screen on")
+
+        try await fixture.processing.publish("Synthetic live caption")
+        XCTAssertEqual(fixture.coordinator.liveTranscript.availability, .available)
+        try await waitUntil { timer.disabled }
+
+        host.model.showsTranscript = false
+        try await waitUntil { !timer.disabled }
+        host.model.showsTranscript = true
+        try await waitUntil { timer.disabled }
+        host.model.scenePhase = .background
+        try await waitUntil { !timer.disabled }
+        host.model.scenePhase = .active
+        try await waitUntil { timer.disabled }
+
+        // The live text ends while audio keeps recording: the screen may sleep again.
+        await fixture.capture.emit(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: "Synthetic"))
+        try await waitUntil {
+            if case .unavailable = fixture.coordinator.liveTranscript.availability { return true }
+            return false
+        }
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        try await waitUntil { !timer.disabled }
+        XCTAssertEqual(timer.writes, [true, false, true, false, true, false])
+
+        _ = try await fixture.coordinator.stopAndTranscribe()
+        try await settle()
+        XCTAssertFalse(timer.disabled)
+        XCTAssertEqual(timer.writes, [true, false, true, false, true, false])
+        #endif
+    }
+
+    func testInterruptedRecordingAndAClosedScreenReturnTheIdleTimerToTheSystem() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let timer = IdleTimer()
+        let host = try RecordingWindow(coordinator: fixture.coordinator, registry: timer.registry)
+        defer { host.close() }
+
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        try await fixture.processing.publish("Synthetic live caption")
+        try await waitUntil { timer.disabled }
+        await fixture.capture.emit(.interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: "Synthetic"))
+        try await waitUntil { !fixture.coordinator.isRecording }
+        XCTAssertEqual(fixture.coordinator.liveTranscript.availability, .available,
+                       "The capture state alone releases the hold")
+        try await waitUntil { !timer.disabled }
+        XCTAssertEqual(timer.writes, [true, false])
+
+        // A screen that leaves while captions still run releases on its way out.
+        let second = try Fixture()
+        addTeardownBlock { await second.cleanup() }
+        let secondHost = try RecordingWindow(coordinator: second.coordinator, registry: timer.registry)
+        defer { secondHost.close() }
+        _ = try await second.coordinator.startRecording(configuration: second.configuration)
+        try await second.processing.publish("Synthetic live caption")
+        try await waitUntil { timer.disabled }
+        secondHost.model.isPresented = false
+        try await waitUntil { !timer.disabled }
+        XCTAssertTrue(second.coordinator.isRecording)
+        XCTAssertEqual(timer.writes, [true, false, true, false])
+        #endif
+    }
+
+    private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool,
+                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("Condition not reached", file: file, line: line) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private nonisolated enum SyntheticFailure: Error { case missingPreview }
+
+    private final class Fixture {
+        let suite = "MobileRecordingScreenAwakeTests.\(UUID().uuidString)"
+        let root: URL
+        let defaults: UserDefaults
+        let processing = CaptionProcessing()
+        let capture: CaptionCapture
+        let coordinator: MeetingSessionCoordinator
+        let configuration: MeetingCaptureConfiguration
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let settings = SettingsStore(defaults: defaults)
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-mic",
+                sourceDisplayName: "Synthetic microphone", format: nil,
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                                firstPresentationTime: nil),
+                health: .waiting, chunks: [])
+            capture = CaptionCapture(track: track)
+            coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: root),
+                capture: capture, processing: processing, audioArbiter: CaptionArbiter(), settings: settings)
+            var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic captions",
+                microphone: .init(captureDeviceID: "synthetic-mic", displayName: "Synthetic microphone"))
+            configuration.languageCode = "en"
+            configuration.audioStorageMode = .memoryOnly
+            configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
+            self.configuration = configuration
+        }
+
+        func cleanup() async {
+            await coordinator.shutdownForTermination()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    /// Publishes live previews through the coordinator's own memory-audio preview path.
+    private final class CaptionProcessing: MeetingProcessingControlling {
+        private var preview: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)?
+
+        func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration,
+                                      backendID: MeetingBackendID) throws -> MeetingBackendDescriptor {
+            try XCTUnwrap(MeetingTranscriptionBackendRegistry.makeDefault().descriptor(for: backendID))
+        }
+
+        func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                                checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+                                preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void) async throws {
+            self.preview = preview
+        }
+
+        func publish(_ text: String) async throws {
+            guard let preview else { throw SyntheticFailure.missingPreview }
+            try await preview(MeetingLivePartial(id: UUID(), text: text, start: 0, end: 1))
+        }
+
+        func cancelMemoryAudio(sessionID: MeetingSessionID) async { preview = nil }
+
+        func process(session: MeetingSession, sessionDirectory: URL,
+                     progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
+            var attempt = try XCTUnwrap(session.processingAttempts.last)
+            attempt.stage = .completed
+            attempt.completedAt = Date()
+            return .init(speakers: session.speakers, segments: session.transcriptSegments, attempt: attempt)
+        }
+    }
+
+    private actor CaptionCapture: MeetingCaptureControlling {
+        let track: MeetingAudioTrack
+        private var eventHandler: (@Sendable (MeetingCaptureEvent) -> Void)?
+
+        init(track: MeetingAudioTrack) { self.track = track }
+
+        func preflightPermissions() async throws {}
+
+        func start(session: MeetingSession, configuration: MeetingCaptureConfiguration, sessionDirectory: URL,
+                   eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
+                   liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?) async throws -> MeetingCaptureStartResult {
+            self.eventHandler = eventHandler
+            return .init(tracks: [track], firstPresentationTime: nil)
+        }
+
+        func emit(_ event: MeetingCaptureEvent) { eventHandler?(event) }
+
+        func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
+            eventHandler = nil
+            return .init(tracks: [track], stoppedAt: Date())
+        }
+
+        func shutdownForTermination() async { eventHandler = nil }
+    }
+
+    private final class CaptionArbiter: MeetingAudioActivityArbitrating {
+        func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { .init(id: UUID()) }
+        func release(_ lease: MeetingAudioActivityLease) async {}
+    }
+
+    private final class HostModel: ObservableObject {
+        @Published var showsTranscript = true
+        @Published var isPresented = true
+        /// A hosted window has no SwiftUI scene of its own; the app's scene supplies this value.
+        @Published var scenePhase: ScenePhase = .active
+    }
+
+    /// Stands in for the recording screen inside the root's capture branch.
+    private struct RecordingHost: View {
+        @ObservedObject var coordinator: MeetingSessionCoordinator
+        @ObservedObject var model: HostModel
+        let registry: MobileScreenAwakeRegistry
+
+        var body: some View {
+            ZStack {
+                if model.isPresented {
+                    Text(verbatim: "Synthetic recording")
+                        .mobileRecordingScreenAwake(coordinator: coordinator, showsTranscript: model.showsTranscript,
+                                                    registry: registry)
+                }
+            }
+            .environment(\.scenePhase, model.scenePhase)
+        }
+    }
+
+    private final class RecordingWindow {
+        let window: UIWindow
+        let model = HostModel()
+        weak var previous: UIWindow?
+
+        init(coordinator: MeetingSessionCoordinator, registry: MobileScreenAwakeRegistry) throws {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive })
+            previous = scene.windows.first { $0.isKeyWindow }
+            window = UIWindow(windowScene: scene)
+            window.windowLevel = .init(rawValue: UIWindow.Level.normal.rawValue + 1)
+            window.rootViewController = UIHostingController(rootView: RecordingHost(coordinator: coordinator,
+                model: model, registry: registry))
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+        }
+
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+    }
+}
