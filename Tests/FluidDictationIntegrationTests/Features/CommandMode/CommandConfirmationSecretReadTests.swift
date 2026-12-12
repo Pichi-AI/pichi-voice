@@ -217,4 +217,17 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertRuns(["cat a.txt\tb.txt", "cat a.txt\nls -la", "cat Documents/*.txt"])
         self.assertRuns(["cat notes.txt"], in: "/Users/synthetic/proj")
     }
+
+    /// The default macOS Terminal setup keeps per-session history in ~/.zsh_sessions and
+    /// ~/.bash_sessions, and shell startup files often export the same tokens that $NAME asks for.
+    func testShellSessionHistoryAndStartupFilesAsk() {
+        self.assertAsks([
+            "cat ~/.zsh_sessions/*.history", "head -n 50 ~/.zsh_sessions/*.history", "cat .zsh_sessions/A1B2.history",
+            "ls ~/.bash_sessions", "cat ~/.bash_sessions/A1B2.historynew", "cat *.history", "cat old.history", "cat ~/.zshrc",
+            "grep -i key ~/.zshrc ~/.zprofile", "cat ~/.zshenv", "cat ~/.zlogin", "cat ~/.bashrc", "cat ~/.bash_profile",
+            "cat ~/.bash_login", "cat ~/.profile", "cat ~/.zshrc.local", "cat *_history",
+        ])
+        self.assertAsks(["ls", "cat A1B2.session"], in: "/Users/synthetic/.zsh_sessions")
+        self.assertRuns(["cat history.md", "cat docs/profile.md", "cat ~/proj/zshrc-notes.txt", "cat *.historical.md"])
+    }
 }

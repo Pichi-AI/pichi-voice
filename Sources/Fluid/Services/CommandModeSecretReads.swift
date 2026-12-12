@@ -24,11 +24,15 @@ nonisolated enum CommandModeSecretReads {
         ".ssh", ".aws", ".gnupg", ".netrc", ".config", "keychain", ".env", ".git-credentials", ".docker", ".kube",
         ".azure", ".pgpass", ".npmrc", ".pypirc", ".password-store", "_history", ".pem", ".key", ".p12", ".pfx",
         "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".vol",
+        // Per-session history of the default macOS Terminal setup and shell startup files, which often export tokens.
+        ".zsh_sessions", ".bash_sessions", ".history", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile",
+        ".bash_login", ".profile",
     ]
 
     /// Endings of secret file names that a glob without a leading dot can still match.
     static let secretNameEndings = [
         ".keychain", ".keychain-db", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+        ".history", "_history",
     ]
 
     /// A word after quote removal and expansion. A scalar counts as a pattern scalar only when zsh
