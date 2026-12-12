@@ -81,28 +81,35 @@ final class PichiDashboardMeetingsTests: XCTestCase {
             window.close()
         }
 
-        // The page's content height once the other sections stopped changing.
+        // The page's content height once it held still for a few layout passes.
         func height(_ list: [MeetingSession]) async throws -> CGFloat {
             sessions.value = list
             await snapshot.refresh()
-            var previous: CGFloat = -1
-            for _ in 0..<40 {
+            var readings: [CGFloat] = []
+            for _ in 0..<60 {
                 try await self.settle(host, timeout: 0.1)
-                let current = self.all(NSScrollView.self, in: host).compactMap { $0.documentView?.frame.height }.max() ?? 0
-                if current > 0, current == previous { return current }
-                previous = current
+                readings.append(self.all(NSScrollView.self, in: host).compactMap { $0.documentView?.frame.height }.max() ?? 0)
+                if readings.count >= 3, readings.suffix(3).allSatisfy({ $0 > 0 && $0 == readings.last }) { break }
             }
-            return previous
+            return readings.last ?? 0
         }
 
-        let one = try await height([self.meeting(1)])
+        // Other dashboard sections load on their own, such as the statistics and the screen access check
+        // that can add a setup card. A pass counts once the first list measures the same before and after.
+        var pass: [CGFloat] = []
+        for _ in 0..<3 {
+            pass = [
+                try await height([self.meeting(1)]),
+                try await height([self.meeting(1), self.meeting(2)]),
+                try await height([self.meeting(1), self.meeting(2, state: .recording)]),
+                try await height((1...4).map { self.meeting($0) }),
+                try await height((1...5).map { self.meeting($0) }),
+                try await height([self.meeting(1)]),
+            ]
+            if abs(pass[5] - pass[0]) <= 0.5 { break }
+        }
         XCTAssertTrue(snapshot.hasLoaded)
-        let two = try await height([self.meeting(1), self.meeting(2)])
-        let recording = try await height([self.meeting(1), self.meeting(2, state: .recording)])
-        let four = try await height((1...4).map { self.meeting($0) })
-        let five = try await height((1...5).map { self.meeting($0) })
-        let oneAgain = try await height([self.meeting(1)])
-
+        let (one, two, recording, four, five, oneAgain) = (pass[0], pass[1], pass[2], pass[3], pass[4], pass[5])
         XCTAssertEqual(oneAgain, one, accuracy: 0.5, "The rest of the dashboard held still while measuring")
         XCTAssertGreaterThan(two - one, 30, "A second completed meeting adds a row")
         XCTAssertEqual(recording, one, accuracy: 0.5, "A meeting still recording is not listed")
