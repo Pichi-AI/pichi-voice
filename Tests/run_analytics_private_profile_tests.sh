@@ -12,6 +12,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library \
     Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Account/PrivateProfileDefaults.swift \
     Sources/Fluid/Analytics/AnalyticsConfig.swift Sources/Fluid/Analytics/AnalyticsEvent.swift \
     Sources/Fluid/Analytics/AnalyticsSystemConfiguration.swift Sources/Fluid/Analytics/AnalyticsDatabase.swift \
-    Sources/Fluid/Analytics/AnalyticsIdentityStore.swift "$task_test_dir/AnalyticsServiceAndTests.swift" \
+    Sources/Fluid/Analytics/AnalyticsIdentityStore.swift Sources/Fluid/Analytics/InstallationAnalytics.swift \
+    "$task_test_dir/AnalyticsServiceAndTests.swift" \
     -o "$task_test_dir/tests"
 "$task_test_dir/tests"

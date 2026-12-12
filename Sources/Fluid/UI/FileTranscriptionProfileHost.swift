@@ -1,0 +1,120 @@
+import Combine
+import SwiftUI
+
+/// The view owns only local projections and UI work. Composition replaces this owner
+/// with the profile-bound history source after activation; a concealed owner never rebinds.
+@MainActor
+final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfileTransitionParticipant {
+    struct RowMetadata {
+        let preview: String
+        let fullDate: String
+    }
+
+    @Published var selectedFileURL: URL?
+    @Published var showingFilePicker = false
+    @Published var showingExportDialog = false
+    @Published var exportDocument: TranscriptionDocument?
+    @Published var showingCopyConfirmation = false
+    @Published var isDropTargeted = false
+    @Published var dropErrorMessage: String?
+    @Published var searchQuery = ""
+    @Published var pendingDeleteEntry: FileTranscriptionEntry?
+    @Published var showingClearConfirmation = false
+    @Published var rowMetadata: [UUID: RowMetadata] = [:]
+    @Published var filteredEntries: [FileTranscriptionEntry] = []
+    // Only an explicit global-search reveal may move the library viewport.
+    @Published var pendingRevealID: UUID?
+    private let profile = PrivateProfileStorage.current
+    private let revision = PrivateProfileService.shared.projectionRevision
+    private let sourceRevision = PrivateProfileService.shared.sourceRevision
+    private let clearReveal: @MainActor () -> Void
+    private var concealed = false
+    private var uiTasks: [UUID: Task<Void, Never>] = [:]
+    private var transcriptionTasks: [UUID: Task<Void, Never>] = [:]
+
+    init(clearReveal: @escaping @MainActor () -> Void) {
+        self.clearReveal = clearReveal
+        PrivateProfileService.shared.register(self)
+    }
+
+    var isCurrent: Bool {
+        !self.concealed && PrivateProfileService.shared.isPrivateDataVisible &&
+            !PrivateProfileService.shared.isTransitioning &&
+            PrivateProfileService.shared.projectionRevision == self.revision &&
+            PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(self.profile)
+    }
+
+    func performUIWork(_ operation: @escaping @MainActor () async -> Void) {
+        guard self.isCurrent else { return }
+        let id = UUID()
+        self.uiTasks[id] = Task { @MainActor in
+            guard !Task.isCancelled, self.isCurrent else { self.uiTasks[id] = nil; return }
+            await operation()
+            self.uiTasks[id] = nil
+        }
+    }
+
+    func performTranscription(_ operation: @escaping @MainActor () async -> Void) {
+        guard self.isCurrent, self.transcriptionTasks.isEmpty else { return }
+        let id = UUID()
+        // This caller-bound operation drives the existing shared service. Concealment
+        // joins it without cancelling provider/capture work owned by that service.
+        self.transcriptionTasks[id] = Task { @MainActor in
+            if self.isCurrent { await operation() }
+            self.transcriptionTasks[id] = nil
+        }
+    }
+
+    func conceal() {
+        let clearsCurrentReveal = !self.concealed && PrivateProfileService.shared.sourceRevision == self.sourceRevision
+        self.concealed = true
+        self.uiTasks.values.forEach { $0.cancel() }
+        self.selectedFileURL = nil
+        self.showingFilePicker = false
+        self.showingExportDialog = false
+        self.exportDocument = nil
+        self.showingCopyConfirmation = false
+        self.isDropTargeted = false
+        self.dropErrorMessage = nil
+        self.searchQuery = ""
+        self.pendingDeleteEntry = nil
+        self.showingClearConfirmation = false
+        self.rowMetadata = [:]
+        self.filteredEntries = []
+        self.pendingRevealID = nil
+        if clearsCurrentReveal { self.clearReveal() }
+    }
+
+    func prepareForPrivateProfileTransition() async throws {
+        self.conceal()
+        let ui = Array(self.uiTasks.values)
+        let transcriptions = Array(self.transcriptionTasks.values)
+        for task in ui { await task.value }
+        for task in transcriptions { await task.value }
+        self.uiTasks = [:]
+        self.transcriptionTasks = [:]
+        self.conceal()
+    }
+}
+
+/// Only profile-bound presentation is replaced on successful activation. The
+/// injected processing services remain alive under their composition owners.
+struct FileTranscriptionProfileHost: View {
+    @ObservedObject var asrService: ASRService
+    @ObservedObject var transcriptionService: FileTranscriptionService
+    @ObservedObject private var profiles = PrivateProfileService.shared
+    @Binding var revealTarget: AppSearchHit.Target?
+
+    init(asrService: ASRService, transcriptionService: FileTranscriptionService,
+         revealTarget: Binding<AppSearchHit.Target?> = .constant(nil)) {
+        self.asrService = asrService
+        self.transcriptionService = transcriptionService
+        self._revealTarget = revealTarget
+    }
+
+    var body: some View {
+        FileTranscriptionView(asrService: self.asrService, transcriptionService: self.transcriptionService,
+                              revealTarget: self.$revealTarget)
+            .id(self.profiles.sourceRevision)
+    }
+}

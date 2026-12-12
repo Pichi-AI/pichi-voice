@@ -3499,16 +3499,7 @@ final class MobileMeetingEndToEndTests: XCTestCase {
         var backgroundParticipantIDs: Set<SessionSpeakerID> = []
         var wasBackground = false
         do {
-            let configuration: MeetingCaptureConfiguration
-            do {
-                configuration = try await coordinator.defaultConfiguration(mode: .inRoom, title: "Synthetic strict speech")
-            } catch let error as MeetingBackendError {
-                // The positive hardware probe cannot exercise a combination that the
-                // registered backend deliberately rejects before capture. Keep that
-                // refusal covered by MobilePCMAdmissionTests instead of bypassing it.
-                guard case .unsupportedPCMConfiguration = error else { throw error }
-                throw XCTSkip("Registered strict PCM admission rejects this exact deployment: \(error.localizedDescription)")
-            }
+            let configuration = try await coordinator.defaultConfiguration(mode: .inRoom, title: "Synthetic strict speech")
             let captureRequested = ProcessInfo.processInfo.systemUptime
             let recording = try await coordinator.startRecording(configuration: configuration)
             let captureAdmissionSeconds = ProcessInfo.processInfo.systemUptime - captureRequested

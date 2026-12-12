@@ -213,7 +213,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         // the one global epoch below; changing the ASR epoch would duplicate word IDs.
         var raw = try await self.runtime.attributePCMSpeech(samples: phase.boundedPCMSamples, output: output,
             epoch: epoch, offset: sourceOffset, attemptID: self.attemptID, configuration: self.configuration,
-            priorProfiles: [], priorSpeakers: self.speakers)
+            priorSpeakers: self.speakers)
         if output.sampleCount < physicalCount {
             raw.isComplete = false
             for index in raw.segments.indices { raw.segments[index].completeness = .incompleteTrack }

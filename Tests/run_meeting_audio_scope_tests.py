@@ -11,7 +11,7 @@ from run_meeting_backup_refresh_tests import declaration
 ROOT = Path(__file__).resolve().parents[1]
 models = (ROOT / "Sources/Fluid/Services/Meeting/MeetingModels.swift").read_text()
 menu = (ROOT / "Sources/Fluid/Services/AppServices+MeetingMenuBar.swift").read_text()
-capture = (ROOT / "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift").read_text()
+capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
 model_declarations = "\n".join(declaration(models, marker) for marker in (
     "nonisolated enum MeetingLanguageCode",
     "nonisolated enum MeetingAudioStorageMode:",
@@ -27,10 +27,8 @@ model_declarations = "\n".join(declaration(models, marker) for marker in (
     "nonisolated struct MeetingPlatformProfile:",
     "nonisolated struct MeetingCaptureConfiguration:",
 ))
-validation = (ROOT / "Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift").read_text()
-configuration_validation = declaration(validation, "nonisolated extension MeetingCaptureConfiguration {")
 recording_source = (ROOT / "Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift").read_text()
-preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift").read_text()
+preferences = (ROOT / "Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift").read_text()
 view = (ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift").read_text()
 # The GUI builders are private. Bind this executable actual-source policy probe to each
 # actual launch path as a source-consistency check, without manufacturing a SwiftUI run.
@@ -75,7 +73,7 @@ final class SettingsStore {
     var selectedSpeechModel = SpeechModel(rawValue: "synthetic-supported")
     init(defaults: UserDefaults) { self.defaults = defaults }
 ''' + preference_operations + "\n}\n"
-swift = "import Foundation\n" + model_declarations + "\n" + configuration_validation + "\n" + recording_source + "\n" + policy_witnesses + r'''
+swift = "import Foundation\n" + model_declarations + "\n" + recording_source + "\n" + policy_witnesses + r'''
 enum VoiceEngineLanguageCatalog { static let parakeetV3LanguageIDs = ["en", "ru"] }
 enum MeetingModelValidationError: Error { case unsupportedLanguage, missingMicrophone, missingOnlineApplication, unexpectedInRoomApplication, unexpectedSystemAudioApplication }
 enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), microphoneUnavailable }

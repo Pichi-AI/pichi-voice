@@ -529,10 +529,6 @@
    "layer": "manual-private-data",
    "reason": "Explicitly opt in to private scalar owner-voice comparison"
   },
-  "PichiVoiceMobileIntegrationTests/MobilePCMAdmissionTests/testPhysicalInstalledExportHasNoObsoleteCombinedLiveWorkloadRestriction()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "Requires the physical deployment; Simulator is separate evidence"
-  },
   "PichiVoiceMobileIntegrationTests/MobilePrivacyPersistenceTests/testNativeColdTranscriptEditAndUndoPreparePrivacyWithoutAudio()": {
    "layer": "L3-real-model",
    "reason": "Explicitly enable actual A1 cold transcript correction inference"

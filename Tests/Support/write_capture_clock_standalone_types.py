@@ -19,8 +19,8 @@ track_id = "" if "--without-track-id" in sys.argv else next(
     line for line in source.splitlines() if line.startswith("typealias MeetingAudioTrackID =")) + "\n"
 text = "import CoreMedia\nimport Foundation\nimport CryptoKit\n" + track_id + source[begin:end]
 if "--with-recording-clocks" in sys.argv:
-    # The recording clock owner, its per-source context and the source clock live beside the live-transcription models.
-    live = Path("Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift").read_text()
+    # The recording clock owner, its per-source context and the source clock live in their own file.
+    live = Path("Sources/Fluid/Services/Meeting/LiveTranscription/MeetingRecordingClock.swift").read_text()
     for marker in ("final nonisolated class MeetingRecordingClock:", "nonisolated struct MeetingRecordingClockContext:",
                    "final nonisolated class MeetingCaptureSourceClock:"):
         assert live.count(marker) == 1, f"Expected one production declaration of {marker}"

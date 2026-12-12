@@ -37,6 +37,9 @@ cohere = source('ExternalCoreMLTranscriptionProvider')
 assert 'SettingsStore.shared.' not in remainder(whisper)
 assert 'SettingsStore.shared.' not in remainder(apple)
 assert 'SettingsStore.shared.' not in remainder(nemotron)
+# Call-path code that lives in a file of its own stays under the same guard.
+assert 'SettingsStore.shared.' not in source('AppleSpeechRecognitionOperation')
+assert 'SettingsStore.shared.' not in source('WhisperDiagnostics')
 assert 'let targetModel = self.selectedModel' in whisper
 assert 'let loadedModelURL = self.modelURL' in whisper
 assert 'self.resolvedLanguageCode(explicit: languageCode, model: active.speechModel)' in whisper

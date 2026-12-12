@@ -47,12 +47,12 @@ enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String;
 }
 class MeetingFloatingCaptionsPanel: NSPanel {}
 '''
-    preferences = (ROOT / 'Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+    preferences = (ROOT / 'Sources/Fluid/Persistence/SettingsStore.swift').read_text()
     preference_declarations = '\n'.join(declaration(preferences, marker) for marker in [
         'var meetingRecentApplication:', 'var meetingRecordingDefaults:', 'func saveMeetingRecordingSource('
     ])
     swift = swift.replace('// PRODUCTION_PREFERENCES', preference_declarations).replace('SPEECH_MODEL_CASES', speech_model_cases())
-    swift += declaration(preferences, 'extension Notification.Name {') + '\n'
+    swift += declaration((ROOT / 'Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift').read_text(), 'extension Notification.Name {') + '\n'
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingCaptureControlling.swift').read_text(), 'nonisolated struct MeetingMicrophoneCatalogSnapshot:') + '\n'
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingInstalledCallApplications.swift').read_text(), 'nonisolated struct MeetingInstalledCallApplication:') + '\n'
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingInstalledCallApplications.swift').read_text(), 'nonisolated struct MeetingApplicationIcon:') + '\n'
@@ -69,8 +69,9 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     swift += source + '\n' + snapshot + '\n@MainActor\n' + controller
     page = (ROOT / 'Sources/Fluid/UI/MeetingTranscriptionView.swift').read_text()
     swift += '\n@MainActor\n' + declaration(page, 'struct MeetingTranscriptionSetupDraft:')
-    swift += '\n@MainActor\n' + declaration(page, 'private final class MeetingViewPrivateProjection:').replace('private final class', 'final class', 1)
-    swift += '\nenum MeetingCaptureSourceCatalog {\n' + declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift').read_text(), 'static func resolveRecordingApplication(') + '\n}\n'
+    projection = (ROOT / 'Sources/Fluid/UI/MeetingViewPrivateProjection.swift').read_text()
+    swift += '\n@MainActor\n' + declaration(projection, 'final class MeetingViewPrivateProjection:')
+    swift += '\nenum MeetingCaptureSourceCatalog {\n' + declaration((ROOT / 'Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift').read_text(), 'static func resolveRecordingApplication(') + '\n}\n'
 
     swift += '\n' + declaration(page, 'nonisolated struct MeetingApplicationOption:')
     swift += '\n@MainActor final class PageHarness {\n'
@@ -95,7 +96,7 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     # are covered elsewhere and are unrelated to the source-write ordering regression.
     save = declaration(page, 'private func saveMeetingSettings()').split('        let previousRetentionPolicy')[0]
     swift += save.replace('private func', 'func', 1) + '}\n}\n'
-    preferences = (ROOT / 'Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+    preferences = (ROOT / 'Sources/Fluid/Persistence/SettingsStore.swift').read_text()
     swift += '\n@MainActor final class ChoicePreferences {\nlet defaults: UserDefaults\ninit(_ defaults: UserDefaults) { self.defaults = defaults }\nenum Keys { static let meetingRecentApplication = "MeetingRecentApplication"; static let meetingRecordingDefaults = "MeetingRecordingDefaults" }\n'
     swift += declaration(preferences, 'var meetingRecentApplication:') + '\n' + declaration(preferences, 'var meetingRecordingDefaults:') + '\n}\n'
     swift += '\n@MainActor final class MenuHarness {\n'

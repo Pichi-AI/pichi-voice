@@ -4284,16 +4284,14 @@ final class MeetingRecoveryTests: XCTestCase {
             .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
-    /// A PCM configuration restriction is a measured limit of live PCM inference. It refuses the strict
-    /// no-file policy before any preparation, but a retained recording keeps capturing with deferred speech.
-    func testPCMConfigurationRestrictionRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
-        let restriction = MeetingPCMAdmissionRestriction(physicalDeviceModel: "fixture-tablet-v1", operatingSystemVersion: "99.4.2",
-            asrArtifactFingerprint: "fixture-asr-export@sha256:exact-identity", speakerLabelsEnabled: true,
-            piiRedactionEnabled: false, modelDisplayName: "Synthetic model", alternativeModelDisplayName: "Synthetic alternative")
+    /// A refused recording input that does not name an unsupported request is a recognition failure, not
+    /// a refusal contract. It refuses the strict no-file policy before any preparation, but a retained
+    /// recording keeps capturing with deferred speech.
+    func testNonExplicitRecordingInputErrorRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
         let backend = MeetingBackendID.whisperTiny
-        let restricted = MeetingBackendError.unsupportedPCMConfiguration(backend: backend, restriction: restriction)
+        let refusal = MeetingBackendError.backendIdentityMismatch(requested: backend, produced: .legacyCompatibility)
         for storage in [MeetingAudioStorageMode.memoryOnly, .retainedFiles] {
-            let settingsName = "RestrictedPCM.\(UUID().uuidString)"
+            let settingsName = "RecordingInputRefusal.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: settingsName))
             defer { defaults.removePersistentDomain(forName: settingsName) }
             let settings = SettingsStore(defaults: defaults)
@@ -4306,16 +4304,16 @@ final class MeetingRecoveryTests: XCTestCase {
             let arbiter = StubArbiter()
             let coordinator = MeetingSessionCoordinator(
                 store: MeetingSessionStore(rootDirectory: dir), capture: capture,
-                processing: RestrictedPCMProcessingController(error: restricted), audioArbiter: arbiter, settings: settings,
+                processing: RecordingInputRefusingProcessingController(error: refusal), audioArbiter: arbiter, settings: settings,
                 validateRecordingModels: { }, prepareRecordingDependencies: { _ in })
             self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
-            var configuration = self.makeConfiguration(title: "Restricted PCM")
+            var configuration = self.makeConfiguration(title: "Refused recording input")
             configuration.audioStorageMode = storage
             configuration.transcriptionBackendID = backend.rawValue
             switch storage {
             case .memoryOnly:
-                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse the restricted configuration") }
-                catch { XCTAssertEqual(error as? MeetingBackendError, restricted) }
+                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse a recording whose input was refused") }
+                catch { XCTAssertEqual(error as? MeetingBackendError, refusal) }
                 XCTAssertEqual(capture.startCount, 0)
                 XCTAssertEqual(capture.preflightCount, 0)
                 XCTAssertEqual(arbiter.acquireCount, 0)
@@ -10968,8 +10966,8 @@ private final class StubProcessingController: MeetingProcessingControlling {
 }
 
 @MainActor
-/// Refuses recording input with a fixed backend error, like a backend with a measured PCM restriction.
-private final class RestrictedPCMProcessingController: MeetingProcessingControlling {
+/// Refuses recording input with a fixed backend error, like a registration that no longer matches the request.
+private final class RecordingInputRefusingProcessingController: MeetingProcessingControlling {
     let error: Error
     init(error: Error) { self.error = error }
     func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor? {

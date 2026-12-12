@@ -254,6 +254,7 @@ OTHER_PROBES = (
     Probe("scripts/dev/test-meeting-microphone-privacy.sh", "bash"),
     Probe("scripts/dev/test-memory-audio-archive.sh", "bash"),
     Probe("scripts/dev/test-nemotron-compile-owner.sh", "bash"),
+    Probe("scripts/dev/test-prepared-streaming-runtime.sh", "bash"),
     Probe("scripts/dev/test-retained-diarization-scope.sh", "bash"),
     Probe("scripts/test_dictation_default_provider.sh", "sh"),
     Probe("scripts/test_dictation_target.sh", "sh"),

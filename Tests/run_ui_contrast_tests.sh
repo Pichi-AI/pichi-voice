@@ -459,12 +459,15 @@ expected_speaker_calls = {
     'Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift': ['tint'],
 }
 live_source = Path('Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift').read_text()
+live_views_source = Path('Sources/Fluid/UI/MeetingLiveTranscriptViews.swift').read_text()
 # A bounded standalone branch can contain only the shared/desktop increment.
 # The integrated mobile/live increment has these exact additional consumers.
 if 'MeetingSpeakerPalette.labelColor(' in live_source:
-    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift'] = ['labelColor', 'tint', 'labelColor']
-    for participant in ('self.paragraph.participant?.participantIndex', 'self.row.participant?.participantIndex'):
-        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in live_source
+    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveCaptionBubbles.swift'] = ['tint', 'labelColor']
+    expected_speaker_calls['Sources/Fluid/UI/MeetingLiveTranscriptViews.swift'] = ['labelColor']
+    for participant, owner in (('self.paragraph.participant?.participantIndex', live_views_source),
+                               ('self.row.participant?.participantIndex', live_source)):
+        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in owner
 mobile_source = Path('Sources/Mobile/MobileMeetingRoot.swift').read_text()
 if 'MeetingSpeakerPalette.labelColor(' in mobile_source:
     expected_speaker_calls['Sources/Mobile/MobileMeetingRoot.swift'] = ['tintIndices', 'labelColor', 'labelColor']
@@ -550,9 +553,9 @@ retranscription = retranscription[:retranscription.index('    /// The language a
 choices_start = retranscription.index('    static var choices: [VoiceEngineLanguage] {')
 choices_end = retranscription.index('    static func displayName(for languageCode')
 retranscription = retranscription[:choices_start] + '    static var choices: [VoiceEngineLanguage] { [] }\n\n' + retranscription[choices_end:]
-metadata = Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+metadata = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 first = metadata.index('    nonisolated struct CustomDictionaryEntry:')
-metadata = metadata[first:metadata.index('\n    var customDictionaryEntries:', first)]
+metadata = metadata[first:metadata.index('\n    }\n', first) + len('\n    }\n')]
 Path(sys.argv[1]).with_name('ProductionNativeInputPresentations.swift').write_text('import AppKit\nimport SwiftUI\n'
     + 'extension SettingsStore {\n' + metadata + '\n}\n'
     + language_struct + '\n' + retranscription + '\n'
@@ -648,7 +651,10 @@ if paired:
     first = page_layout.index('    private func pairedActions(')
     page_method = page_layout[first:page_layout.index('\n    }', first) + len('\n    }')]
     first = page_layout.index('        let pageTheme = self.theme')
-    page_capture = page_layout[first:page_layout.index('\n        #if os(macOS)', first)] + '\n'
+    # The capture ends where the page action toolbar begins; historical revisions still trace first.
+    page_capture_end = ('\n        #if os(macOS)' if 'ToolbarAppearanceTrace.emit(' in page_layout
+                        else '\n        return content.toolbar {')
+    page_capture = page_layout[first:page_layout.index(page_capture_end, first)] + '\n'
     assert '.buttonStyle(FluidOutlinedButtonStyle())' in page_method
     assert '.environment(\\.theme, theme)' in page_method
     assert '.sharedBackgroundVisibility(.hidden)' in page_layout
@@ -820,7 +826,6 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/ProductionParticipantSheet.swift" \
     "$task_test_dir/ProductionNativeInputPresentations.swift" \
     "$task_test_dir/ToolbarPageLayout.swift" \
-    Sources/Fluid/Theme/Components/ToolbarAppearanceTrace.swift \
     Sources/Fluid/Theme/Components/WindowSizingComponents.swift "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift -o "$task_test_dir/tests"
 # Keep the existing full-suite executable and its bundle context unchanged.
 # The focused caption pass uses the same binary with real compiled resources.

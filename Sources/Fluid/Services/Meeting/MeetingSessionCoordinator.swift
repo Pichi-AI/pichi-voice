@@ -552,9 +552,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     /// Optional recognition may be deferred while retained audio keeps recording. A request that
     /// explicitly names a backend the app cannot honor (unknown backend, language, input or mode)
-    /// is a refusal contract, not an inference failure: nothing may start. A PCM configuration
-    /// restriction is a measured limit of live PCM inference, not an inability to record, so it
-    /// refuses only the strict no-file policy and leaves retained recordings to deferred speech.
+    /// is a refusal contract, not an inference failure: nothing may start.
     private nonisolated static func isExplicitUnsupportedRequest(_ error: Error, _ configuration: MeetingCaptureConfiguration) -> Bool {
         guard configuration.transcriptionBackendID != nil else { return false }
         if let error = error as? MeetingBackendError {
@@ -562,8 +560,6 @@ final class MeetingSessionCoordinator: ObservableObject {
             case .unknownBackend, .unsupportedInput, .unsupportedSpeakerProcessingMode,
                  .unsupportedLanguage, .unsupportedTrackTopology:
                 return true
-            case .unsupportedPCMConfiguration:
-                return configuration.audioStorageMode == .memoryOnly
             default:
                 return false
             }
@@ -1340,7 +1336,22 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard self.retryTask == nil else { throw MeetingCoordinatorError.activityInProgress }
         let task = Task { @MainActor [weak self] () throws -> MeetingSession in
             guard let self else { throw MeetingCoordinatorError.noActiveMeeting }
-            return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: restarting)
+            do {
+                return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: restarting)
+            } catch let failure as MeetingRetainedProcessingCheckpoint.Failure where !restarting && failure != .unavailable {
+                // Like the parent's stale checkpoint.json, a saved step that cannot be resumed is
+                // discarded once and processing starts again from the retained audio. With no saved
+                // working state the refusal is not about a checkpoint and stays visible.
+                try Task.checkCancellation()
+                guard self.terminationTask == nil,
+                      let session = try await self.store.load(id: sessionID),
+                      session.audioStorageMode == .retainedFiles, session.retention.audioDeletedAt == nil,
+                      let directory = try await self.store.existingSessionDirectory(for: sessionID),
+                      (try? MeetingRetainedProcessingCheckpoint.hasWorkingState(in: directory)) == true
+                else { throw failure }
+                self.processingLogger("Meeting processing restarted session=\(sessionID) reason=staleCheckpoint failure=\(failure)")
+                return try await self.performRetryProcessing(sessionID: sessionID, languageCode: languageCode, restarting: true)
+            }
         }
         self.retryTask = task
         do {

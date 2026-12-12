@@ -109,10 +109,10 @@ def declaration(text, marker):
     return text[start:end]
 backend_key = next(line for line in settings.splitlines()
     if line.strip().startswith('static let privateAIBackendPreferenceDefaultsKey ='))
-update_keys = declaration(Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text(),
-    '    enum UpdateKeys {')
+update_keys = declaration(settings, '    enum UpdateKeys {')
+keys = declaration(settings, '    enum Keys {')
 (out / 'AdmissionSettingsKeyDependencies.swift').write_text('extension SettingsStore {\n'
-    + backend_key + '\n' + update_keys + '\n}\n')
+    + backend_key + '\n' + update_keys + '\n' + keys + '\n}\n')
 source = Path('Sources/Fluid/Services/Meeting/MeetingSummaryProvider.swift').read_text()
 baseline = os.environ.get('PICHI_SUMMARY_ADMISSION_BASELINE_REF')
 if baseline:
@@ -340,7 +340,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Tests/LocalAPICredentialAdmissionSupport.swift \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Persistence/KeychainService.swift \
-    Sources/Fluid/Persistence/SettingsStoreKeys.swift \
+    Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift \
     Sources/Fluid/Persistence/SettingsStore+CommandMode.swift \
     Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \

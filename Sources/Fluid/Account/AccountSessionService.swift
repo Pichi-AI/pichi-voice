@@ -535,7 +535,7 @@ extension AccountSessionService {
         if authenticationCommand?.id == commandID { authenticationCommand = nil }
     }
 
-    private func freshLegacySnapshot(for expected: AccountContext? = nil) async throws -> AccountSnapshot {
+    private func freshLegacySnapshot(for expected: AccountContext? = nil, publicationWorkspace: String? = nil) async throws -> AccountSnapshot {
         guard let legacyTransport else { throw AccountError.unconfigured }
         let captured = generation
         if let floor = legacyValidationRetryNotBefore, floor.generation == captured, floor.date > Date() {
@@ -547,7 +547,16 @@ extension AccountSessionService {
             if let cookie = try await legacyTransport.sessionCookie(), cookie.expiresAt.timeIntervalSinceNow <= 60 {
                 try await legacyTransport.refreshSession()
             }
-            let snapshot = try await legacyTransport.account()
+            let snapshot: AccountSnapshot
+            if let publicationWorkspace, let organization = expected?.organizationID {
+                // A protected request re-reads only its own workspace permission. Sign-in,
+                // restore, workspace selection and connectivity revalidation still load
+                // every permission.
+                let known = account?.organizations.first { $0.id == organization }?.workspaces.map(\.id) ?? []
+                snapshot = try await legacyTransport.account(validatingWorkspace: publicationWorkspace, editable: Set(known))
+            } else {
+                snapshot = try await legacyTransport.account()
+            }
             if let expected {
                 try check(expected.generation)
                 guard context == expected else { throw AccountError.staleOperation }
@@ -888,12 +897,17 @@ extension AccountSessionService {
             throw AccountError.invalidConfiguration
         }
         do {
-            let snapshot = try await self.freshLegacySnapshot(for: expected)
+            // While the session waits for server validation (offline restore, earlier
+            // connectivity failure) the request re-reads every permission, so ending
+            // that wait always rests on a full account read.
+            let fullRead = isAwaitingLegacyServerValidation
+            let snapshot = try await self.freshLegacySnapshot(for: expected, publicationWorkspace: fullRead ? nil : workspace)
             try snapshot.validateLegacy(origin: configuration.apiBaseURL)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             guard snapshot.stableIdentity == expected.identity, snapshot.activeOrganizationID == organization,
                   snapshot.contains(organizationID: organization, workspaceID: workspace) else { throw AccountError.permissionDenied }
-            account = snapshot; isAwaitingLegacyServerValidation = false
+            account = snapshot
+            if fullRead { isAwaitingLegacyServerValidation = false }
             try await persistLegacySession(snapshot: snapshot, context: expected)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             let response = try await legacyTransport.perform(request)

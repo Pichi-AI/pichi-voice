@@ -1554,19 +1554,12 @@ final class MeetingPCMBackendAdmissionTests: XCTestCase {
                             contract: MeetingBackendResultContract = .canonicalEvidence,
                             sampleRate: Double = 16_000,
                             inputs: Set<MeetingBackendInputKind> = [.recordedChunks, .boundedMicrophonePCM],
-                            restrictions: [MeetingPCMAdmissionRestriction] = [],
                             speakerModes: Set<MeetingSpeakerProcessingMode> = [.afterRecording]) -> MeetingBackendDescriptor {
         MeetingBackendDescriptor(id: id, version: version, execution: .local,
             supportedLanguageCodes: languages, supportedTrackKinds: tracks, supportedFinalPrecisions: [.utterance],
             resultContract: contract, knownLimits: [], analysisSampleRate: sampleRate,
             diarizationDependencies: [.speakerSeparation, .voiceMatching], supportedInputs: inputs,
-            pcmAdmissionRestrictions: restrictions, supportedSpeakerProcessingModes: speakerModes)
-    }
-
-    private func syntheticRestriction() -> MeetingPCMAdmissionRestriction {
-        MeetingPCMAdmissionRestriction(physicalDeviceModel: "fixture-tablet-v1", operatingSystemVersion: "99.4.2",
-            asrArtifactFingerprint: "fixture-asr-export@sha256:exact-identity", speakerLabelsEnabled: true,
-            piiRedactionEnabled: true, modelDisplayName: "Synthetic model", alternativeModelDisplayName: "Synthetic alternative")
+            supportedSpeakerProcessingModes: speakerModes)
     }
 
     func testSpeakerModeAdmissionIsGenericAndRefusesUnsupportedModeOrTopology() throws {
@@ -1984,100 +1977,19 @@ final class MeetingPCMBackendAdmissionTests: XCTestCase {
         XCTAssertEqual(probe.service, 0)
     }
 
-    func testDeclaredPCMRestrictionIsExactAcrossConfigurationMatrix() throws {
-        // Catalog restrictions change when measured execution routes change. Test the generic
-        // restriction contract with fixed synthetic metadata rather than an obsolete device ban.
-        let restriction = self.syntheticRestriction()
-        let descriptor = self.descriptor(restrictions: [restriction])
-        let deviceModels: [String?] = [restriction.physicalDeviceModel, "fixture-tablet-v2", nil]
-        let systemVersions = [restriction.operatingSystemVersion, "99.4.1", "100.0.0"]
-        let artifacts: [String?] = [restriction.asrArtifactFingerprint, "fixture-other-export", nil]
-        var rejected = 0
-        for device in deviceModels {
-            for systemVersion in systemVersions {
-                for artifact in artifacts {
-                    for speakers in [false, true] {
-                        for pii in [false, true] {
-                            let configuration = MeetingFinalProcessingConfiguration(asrModel: "fixture-asr",
-                                asrArtifactFingerprint: artifact, languageCode: "en", speakerLabelsEnabled: speakers)
-                            let context = MeetingPCMAdmissionContext(physicalDeviceModel: device,
-                                operatingSystemVersion: systemVersion, piiRedactionEnabled: pii)
-                            let mustReject = device == restriction.physicalDeviceModel
-                                && systemVersion == restriction.operatingSystemVersion
-                                && artifact == restriction.asrArtifactFingerprint && speakers && pii
-                            do {
-                                try descriptor.validatePCMInput(configuration: configuration, mode: .inRoom, admissionContext: context)
-                                XCTAssertFalse(mustReject, "The exact declared combination must be rejected")
-                            } catch {
-                                rejected += 1
-                                XCTAssertTrue(mustReject, "Neighbor configurations must remain admissible")
-                                XCTAssertEqual(error as? MeetingBackendError,
-                                    .unsupportedPCMConfiguration(backend: descriptor.id, restriction: restriction))
-                                XCTAssertTrue(error.localizedDescription.contains(restriction.modelDisplayName))
-                                XCTAssertTrue(error.localizedDescription.contains(restriction.alternativeModelDisplayName))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        XCTAssertEqual(rejected, 1, "Only one of the 108 synthetic combinations is restricted")
+    func testRetainedFileRequestIsNotReinterpretedAsStrictPCM() throws {
         let configuration = MeetingFinalProcessingConfiguration(asrModel: "fixture-asr",
-            asrArtifactFingerprint: restriction.asrArtifactFingerprint, languageCode: "en", speakerLabelsEnabled: true)
-        let context = MeetingPCMAdmissionContext(physicalDeviceModel: restriction.physicalDeviceModel,
-            operatingSystemVersion: restriction.operatingSystemVersion, piiRedactionEnabled: true)
-        let unrestricted = self.descriptor()
-        XCTAssertNoThrow(try unrestricted.validatePCMInput(configuration: configuration, mode: .inRoom, admissionContext: context))
+            asrArtifactFingerprint: "fixture-asr-export@sha256:exact-identity", languageCode: "en", speakerLabelsEnabled: true)
+        let descriptor = self.descriptor()
         var retained = self.session(backendID: descriptor.id)
         retained.audioStorageMode = .retainedFiles
         retained.piiRedactionEnabled = true
         let wrongInput = MeetingBackendRequest(attemptID: UUID(), session: retained,
             sessionDirectory: URL(fileURLWithPath: "/synthetic"), configuration: configuration)
-        XCTAssertThrowsError(try descriptor.validatePCMInput(wrongInput, admissionContext: context)) { error in
+        XCTAssertThrowsError(try descriptor.validatePCMInput(wrongInput)) { error in
             XCTAssertEqual(error as? MeetingBackendError, .unsupportedTrackTopology(backend: descriptor.id),
-                "A deployment restriction must not reinterpret retained-file input as strict PCM")
+                "Strict PCM admission must not reinterpret retained-file input as strict PCM")
         }
-    }
-
-    func testFrozenArtifactAndPIIRestrictionRejectBeforeResourcePreparation() async {
-        struct UnpreparedRedactor: TranscriptTextRedacting {
-            func prepareForMeeting() async throws {
-                XCTFail("Unsupported input must not prepare the privacy model")
-            }
-            func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
-                XCTFail("Unsupported input must not redact text")
-                return .init(text: text, spans: [])
-            }
-        }
-        let restriction = self.syntheticRestriction()
-        // A synthetic factory at a registered configuration boundary exercises the real frozen
-        // artifact override without depending on restrictions in the current production catalog.
-        let descriptor = self.descriptor(id: .whisperTiny, restrictions: [restriction])
-        let probe = Probe()
-        let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: descriptor.id)
-        registry.register(descriptor.id, descriptor: descriptor) { context in
-            PCMBackend(descriptor: descriptor, context: context, probe: probe)
-        }
-        var privacyLookups = 0
-        let pipeline = MeetingProcessingPipeline(asrServiceProvider: {
-            probe.service += 1; XCTFail("Admission must precede ASR residency"); return ASRService()
-        }, managesModelResidency: false, privacyRedactorProvider: {
-            privacyLookups += 1
-            return UnpreparedRedactor()
-        }, pcmAdmissionContextProvider: { pii in
-            .init(physicalDeviceModel: restriction.physicalDeviceModel,
-                operatingSystemVersion: restriction.operatingSystemVersion, piiRedactionEnabled: pii)
-        }, backendRegistry: registry, meetingRuntimeFactory: { _ in
-            probe.runtime += 1; throw RuntimeReached()
-        }, prepareDiarizationDependencies: { _ in probe.dependencies += 1 })
-        var session = self.session(backendID: descriptor.id)
-        session.piiRedactionEnabled = true
-        session.speakerLabelsEnabled = true
-        session.recordingASRArtifactFingerprint = restriction.asrArtifactFingerprint
-        await self.reject(pipeline, session: session,
-            expected: .unsupportedPCMConfiguration(backend: descriptor.id, restriction: restriction), probe: probe)
-        XCTAssertEqual(privacyLookups, 1, "Freezing an inert capability must not prepare its model")
-        XCTAssertEqual(probe.pcmExecutor, 0)
     }
 
     func testFrozenPublicExportAndA1PrivacyAdmissionPreserveTheRegisteredRoute() async throws {
@@ -2095,7 +2007,6 @@ final class MeetingPCMBackendAdmissionTests: XCTestCase {
         // The new text-privacy resource is independent of ASR/backend identity. This is
         // admission coverage only; the injected adapter never claims native A1 inference.
         XCTAssertEqual(PichiTranscriptPrivacyModelStore.descriptor, PIIModelDescriptor.russianA1)
-        XCTAssertTrue(descriptor.pcmAdmissionRestrictions.isEmpty)
         for privacyAvailable in [false, true] {
             let probe = Probe()
             var frozenRequest: MeetingBackendRequest?
@@ -2105,8 +2016,6 @@ final class MeetingPCMBackendAdmissionTests: XCTestCase {
             }, managesModelResidency: false, privacyRedactorProvider: {
                 privacyLookups += 1
                 return privacyAvailable ? UnusedRedactor() : nil
-            }, pcmAdmissionContextProvider: { pii in
-                .init(physicalDeviceModel: "iPad7,1", operatingSystemVersion: "17.7.10", piiRedactionEnabled: pii)
             }, backendRegistry: .makeDefault(), meetingRuntimeFactory: { request in
                 frozenRequest = request
                 probe.runtime += 1

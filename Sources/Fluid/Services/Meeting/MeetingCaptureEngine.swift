@@ -110,162 +110,13 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var startingRuntime: (any MeetingCaptureRuntime)?
         var startingStreamingTee: MeetingMultiTrackCaptureTee?
         do {
-            try await muteMonitor?.start()
-            for track in tracks {
-                let writer = try MeetingAudioChunkWriter(
-                    track: track,
-                    sessionDirectory: sessionDirectory,
-                    chunkDuration: configuration.chunkDuration,
-                    eventHandler: eventHandler,
-                    diagnosticSampleObserver: comparisonProbe.map { probe in
-                        let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
-                        return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
-                    },
-                    sampleAdmission: track.kind == .microphone ? privacyGate.map { gate in
-                        { sample in gate.permitsReleasedSample(sample) }
-                    } : nil,
-                    clockContext: clockContexts[track.kind]
-                )
-                startingWriters.append(writer)
-            }
-            let writers = startingWriters
-            let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
-
-            let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
-                configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
-                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
-                privacyGate: privacyGate, clockContexts: clockContexts)
-            startingStreamingTee = streamingTee
-            let captureAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
-            if let streamingTee { captureAudioHandler = { kind, sample in streamingTee.offer(kind: kind, sample: sample) } }
-            else { captureAudioHandler = liveAudioHandler }
-            let admittedLiveAudioHandler = captureAudioHandler.map { handler in
-                { @Sendable (kind: MeetingAudioTrackKind, sample: CMSampleBuffer) in
-                    guard kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false else { return }
-                    handler(kind, sample)
-                }
-            }
-            let runtime: any MeetingCaptureRuntime
-            switch configuration.mode {
-            case .onlineCall, .systemAudio:
-                guard let audioSource = configuration.applicationAudioSource,
-                      let applicationWriter = writersByKind[.applicationAudio],
-                      let microphoneWriter = writersByKind[.microphone]
-                else { throw MeetingCaptureError.applicationNotSelected }
-
-                let outputRoute = Self.currentOutputRouteSnapshot()
-                #if DEBUG
-                let forcePairedScreenCaptureKit = MeetingSCKPairedDiagnosticGate.enabled()
-                #else
-                let forcePairedScreenCaptureKit = false
-                #endif
-                // Direct AEC's short render history cannot align a quarantined microphone.
-                // Use the existing VPIO path; a SCK fallback retains honest unfiltered metadata.
-                let preferDirectAEC3 = privacyGate == nil && MeetingDirectAEC3Gate.enabled()
-                let decision = MeetingCapturePathDecider.decide(
-                    mode: configuration.mode,
-                    microphone: configuration.microphone,
-                    outputRoute: outputRoute,
-                    forcePairedScreenCaptureKit: forcePairedScreenCaptureKit,
-                    preferDirectAEC3: preferDirectAEC3
-                )
-                switch decision {
-                case let .screenCaptureKit(reason):
-                    if reason == MeetingCapturePathDecider.directAEC3DefaultReason {
-                        #if DEBUG
-                        DebugLogger.shared.log(
-                            "Direct AEC3 selected for the built-in-speaker pre-production path.",
-                            source: "MeetingCaptureEngine"
-                        )
-                        #endif
-                    } else {
-                        let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
-                            ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
-                            : "Meeting voice-processing capture declined: \(reason)"
-                        DebugLogger.shared.log(
-                            captureDecisionMessage,
-                            source: "MeetingCaptureEngine"
-                        )
-                        eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
-                    }
-                    await microphoneWriter.updateCaptureMetadata { track in
-                        track.captureEras = [MeetingCaptureEra(
-                            method: .screenCaptureKit,
-                            deviceUID: configuration.microphone.coreAudioUID,
-                            deviceName: configuration.microphone.displayName,
-                            roleAtElection: configuration.microphone.role,
-                            echoProtection: .unprotected,
-                            startSeconds: 0
-                        )]
-                    }
-                    runtime = try await ScreenCaptureMeetingRuntime.make(
-                        audioSource: audioSource,
-                        microphone: configuration.microphone,
-                        includeMicrophone: true,
-                        privacyGate: privacyGate,
-                        comparisonProbe: comparisonProbe,
-                        microphoneEchoProtection: .unprotected,
-                        applicationWriter: applicationWriter,
-                        microphoneWriter: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-                case .voiceProcessing:
-                    runtime = try await VoiceProcessingMeetingRuntime.make(
-                        audioSource: audioSource,
-                        microphone: configuration.microphone,
-                        privacyGate: privacyGate,
-                        applicationWriter: applicationWriter,
-                        microphoneWriter: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-                }
-            case .inRoom:
-                guard let microphoneWriter = writersByKind[.microphone] else {
-                    throw MeetingCaptureError.microphoneUnavailable
-                }
-                runtime = try InRoomMicrophoneCaptureRuntime(
-                        microphone: configuration.microphone,
-                        writer: microphoneWriter,
-                        eventHandler: eventHandler,
-                        liveAudioHandler: admittedLiveAudioHandler
-                    )
-            }
-            startingRuntime = runtime
-            try await runtime.start()
-
-            // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
-            if self.terminating {
-                throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
-            }
-            self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
-            self.activeCapture = ActiveCapture(
-                sessionID: session.id,
-                runtime: runtime,
-                writers: writers,
-                streamingTee: streamingTee,
-                continuity: continuity,
-                comparisonProbe: comparisonProbe,
-                privacyGate: privacyGate,
-                muteMonitor: muteMonitor,
-                microphoneControl: microphoneControl
-            )
-            // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
-            let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
-                for writer in writers {
-                    group.addTask { await writer.snapshot() }
-                }
-                var result: [MeetingAudioTrack] = []
-                for await track in group {
-                    result.append(track)
-                }
-                return result.sorted { $0.kind.rawValue < $1.kind.rawValue }
-            }
-            return MeetingCaptureStartResult(
-                tracks: settledTracks,
-                firstPresentationTime: nil,
-                captureScope: runtime.captureScope
+            return try await self.performStart(
+                session: session, configuration: configuration, sessionDirectory: sessionDirectory,
+                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler, continuity: continuity,
+                comparisonProbe: comparisonProbe, tracks: tracks, clockContexts: clockContexts,
+                privacyGate: privacyGate, muteMonitor: muteMonitor, microphoneControl: microphoneControl,
+                startingWriters: &startingWriters, startingRuntime: &startingRuntime,
+                startingStreamingTee: &startingStreamingTee
             )
         } catch {
             microphoneControl?.finish()
@@ -278,6 +129,184 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             if let comparisonProbe { await comparisonProbe.stop() }
             throw error
         }
+    }
+
+    /// The statements of start() that run inside its failure cleanup. Each writer, the tee and the runtime are
+    /// stored through the inout parameters as soon as they exist, so the cleanup in start() stops them on a throw.
+    private func performStart(
+        session: MeetingSession,
+        configuration: MeetingCaptureConfiguration,
+        sessionDirectory: URL,
+        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
+        liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
+        continuity: MeetingCaptureContinuityState,
+        comparisonProbe: MeetingAudioComparisonProbe?,
+        tracks: [MeetingAudioTrack],
+        clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext],
+        privacyGate: MeetingMicrophonePrivacyGate?,
+        muteMonitor: MeetingCallMicrophoneObservation?,
+        microphoneControl: MeetingMicrophoneRecordingControl?,
+        startingWriters: inout [MeetingAudioChunkWriter],
+        startingRuntime: inout (any MeetingCaptureRuntime)?,
+        startingStreamingTee: inout MeetingMultiTrackCaptureTee?
+    ) async throws -> MeetingCaptureStartResult {
+        try await muteMonitor?.start()
+        for track in tracks {
+            let writer = try MeetingAudioChunkWriter(
+                track: track,
+                sessionDirectory: sessionDirectory,
+                chunkDuration: configuration.chunkDuration,
+                eventHandler: eventHandler,
+                diagnosticSampleObserver: comparisonProbe.map { probe in
+                    let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
+                    return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
+                },
+                sampleAdmission: track.kind == .microphone ? privacyGate.map { gate in
+                    { sample in gate.permitsReleasedSample(sample) }
+                } : nil,
+                clockContext: clockContexts[track.kind]
+            )
+            startingWriters.append(writer)
+        }
+        let writers = startingWriters
+        let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
+
+        let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
+            configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
+            eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
+            privacyGate: privacyGate, clockContexts: clockContexts)
+        startingStreamingTee = streamingTee
+        let captureAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
+        if let streamingTee { captureAudioHandler = { kind, sample in streamingTee.offer(kind: kind, sample: sample) } }
+        else { captureAudioHandler = liveAudioHandler }
+        let admittedLiveAudioHandler = captureAudioHandler.map { handler in
+            { @Sendable (kind: MeetingAudioTrackKind, sample: CMSampleBuffer) in
+                guard kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false else { return }
+                handler(kind, sample)
+            }
+        }
+        let runtime: any MeetingCaptureRuntime
+        switch configuration.mode {
+        case .onlineCall, .systemAudio:
+            guard let audioSource = configuration.applicationAudioSource,
+                  let applicationWriter = writersByKind[.applicationAudio],
+                  let microphoneWriter = writersByKind[.microphone]
+            else { throw MeetingCaptureError.applicationNotSelected }
+
+            let outputRoute = Self.currentOutputRouteSnapshot()
+            #if DEBUG
+            let forcePairedScreenCaptureKit = MeetingSCKPairedDiagnosticGate.enabled()
+            #else
+            let forcePairedScreenCaptureKit = false
+            #endif
+            // Direct AEC's short render history cannot align a quarantined microphone.
+            // Use the existing VPIO path; a SCK fallback retains honest unfiltered metadata.
+            let preferDirectAEC3 = privacyGate == nil && MeetingDirectAEC3Gate.enabled()
+            let decision = MeetingCapturePathDecider.decide(
+                mode: configuration.mode,
+                microphone: configuration.microphone,
+                outputRoute: outputRoute,
+                forcePairedScreenCaptureKit: forcePairedScreenCaptureKit,
+                preferDirectAEC3: preferDirectAEC3
+            )
+            switch decision {
+            case let .screenCaptureKit(reason):
+                if reason == MeetingCapturePathDecider.directAEC3DefaultReason {
+                    #if DEBUG
+                    DebugLogger.shared.log(
+                        "Direct AEC3 selected for the built-in-speaker pre-production path.",
+                        source: "MeetingCaptureEngine"
+                    )
+                    #endif
+                } else {
+                    let captureDecisionMessage = reason == MeetingCapturePathDecider.diagnosticForceScreenCaptureKitReason
+                        ? "C2 diagnostic forced paired ScreenCaptureKit; this is not a production fallback."
+                        : "Meeting voice-processing capture declined: \(reason)"
+                    DebugLogger.shared.log(
+                        captureDecisionMessage,
+                        source: "MeetingCaptureEngine"
+                    )
+                    eventHandler(.interrupted(kind: .voiceProcessingDeclined, trackID: nil, detail: reason))
+                }
+                await microphoneWriter.updateCaptureMetadata { track in
+                    track.captureEras = [MeetingCaptureEra(
+                        method: .screenCaptureKit,
+                        deviceUID: configuration.microphone.coreAudioUID,
+                        deviceName: configuration.microphone.displayName,
+                        roleAtElection: configuration.microphone.role,
+                        echoProtection: .unprotected,
+                        startSeconds: 0
+                    )]
+                }
+                runtime = try await ScreenCaptureMeetingRuntime.make(
+                    audioSource: audioSource,
+                    microphone: configuration.microphone,
+                    includeMicrophone: true,
+                    privacyGate: privacyGate,
+                    comparisonProbe: comparisonProbe,
+                    microphoneEchoProtection: .unprotected,
+                    applicationWriter: applicationWriter,
+                    microphoneWriter: microphoneWriter,
+                    eventHandler: eventHandler,
+                    liveAudioHandler: admittedLiveAudioHandler
+                )
+            case .voiceProcessing:
+                runtime = try await VoiceProcessingMeetingRuntime.make(
+                    audioSource: audioSource,
+                    microphone: configuration.microphone,
+                    privacyGate: privacyGate,
+                    applicationWriter: applicationWriter,
+                    microphoneWriter: microphoneWriter,
+                    eventHandler: eventHandler,
+                    liveAudioHandler: admittedLiveAudioHandler
+                )
+            }
+        case .inRoom:
+            guard let microphoneWriter = writersByKind[.microphone] else {
+                throw MeetingCaptureError.microphoneUnavailable
+            }
+            runtime = try InRoomMicrophoneCaptureRuntime(
+                microphone: configuration.microphone,
+                writer: microphoneWriter,
+                eventHandler: eventHandler,
+                liveAudioHandler: admittedLiveAudioHandler
+            )
+        }
+        startingRuntime = runtime
+        try await runtime.start()
+
+        // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
+        if self.terminating {
+            throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
+        }
+        self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
+        self.activeCapture = ActiveCapture(
+            sessionID: session.id,
+            runtime: runtime,
+            writers: writers,
+            streamingTee: streamingTee,
+            continuity: continuity,
+            comparisonProbe: comparisonProbe,
+            privacyGate: privacyGate,
+            muteMonitor: muteMonitor,
+            microphoneControl: microphoneControl
+        )
+        // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
+        let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
+            for writer in writers {
+                group.addTask { await writer.snapshot() }
+            }
+            var result: [MeetingAudioTrack] = []
+            for await track in group {
+                result.append(track)
+            }
+            return result.sorted { $0.kind.rawValue < $1.kind.rawValue }
+        }
+        return MeetingCaptureStartResult(
+            tracks: settledTracks,
+            firstPresentationTime: nil,
+            captureScope: runtime.captureScope
+        )
     }
 
     @MainActor
@@ -412,12 +441,6 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             &assertionID
         )
         return result == kIOReturnSuccess ? assertionID : nil
-    }
-
-    fileprivate nonisolated static func finishConsumers(_ consumers: [any MeetingMemoryAudioConsuming]) async {
-        await withTaskGroup(of: Void.self) { group in
-            for consumer in consumers { group.addTask { try? await consumer.finish() } }
-        }
     }
 
     private nonisolated static func stopWriters(_ writers: [MeetingAudioChunkWriter]) async -> [MeetingAudioTrack] {
@@ -667,22 +690,6 @@ nonisolated enum MeetingCaptureOwnershipGate {
         return .commit
     }
 
-    enum RouteReplacementFailure: Equatable {
-        /// A non-transient error, or a producer that may still run: the recording ends.
-        case terminal
-        /// Stop, or a rebuild that already owns the stopped stream, needs nothing from the handoff.
-        case alreadyOwned
-        /// The handoff claims rebuild ownership of the stopped stream and reports the source lost.
-        case claimRebuild
-    }
-
-    /// A route handoff whose replacement failed after the old producer was stopped and drained.
-    static func routeReplacementFailure(mayRebuild: Bool, stopping: Bool, rebuilding: Bool) -> RouteReplacementFailure {
-        guard mayRebuild else { return .terminal }
-        guard !stopping, !rebuilding else { return .alreadyOwned }
-        return .claimRebuild
-    }
-
     // Direct AEC3 may only be committed onto the exact producer generation it was reserved for,
     // while that producer is running and no rebuild owns it.
     // Keep the existing capture/processing contract explicit during integration.
@@ -702,18 +709,6 @@ nonisolated enum MeetingCaptureOwnershipGate {
         guard dispositionIsSupportedSpeaker else { return false }
         guard activationGeneration == reservationToken else { return false }
         return reserved == current
-    }
-
-    /// A failed AEC restart may resume raw speech only for the exact recovered producer.
-    /// A route revision alone is insufficient when a second recovery replaces that stream.
-    static func mayResumeMicrophone(
-        reserved: MeetingCaptureStreamOwnership,
-        current: MeetingCaptureStreamOwnership,
-        stopping: Bool,
-        rebuilding: Bool,
-        currentStreamStopped: Bool
-    ) -> Bool {
-        !stopping && !rebuilding && !currentStreamStopped && reserved == current
     }
 }
 
@@ -2117,214 +2112,222 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private func runRebuildLoop(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool = false) {
         let rebuildGroup = self.rebuildGroup
         self.stateLock.withLock {
-            let task = Task { [weak self] in
-                defer {
-                    if let self {
-                        self.stateLock.withLock {
-                            if self.rebuildOwner == owner {
-                                _ = self.endRebuildLocked(owner)
-                                self.rebuildTask = nil
-                            }
+            let task = self.makeRebuildTask(stoppedStream: stoppedStream, owner: owner,
+                                            resettleRouteOnCommit: resettleRouteOnCommit, rebuildGroup: rebuildGroup)
+            self.rebuildTask = task
+            if self.stopping || self.rebuildOwner != owner { task.cancel() }
+        }
+    }
+
+    /// The rebuild flight. runRebuildLoop calls this with stateLock held, so the task is created under the lock
+    /// exactly as before and Stop can cancel it as soon as the lock is released.
+    private func makeRebuildTask(stoppedStream: SCStream, owner: UInt64, resettleRouteOnCommit: Bool,
+                                 rebuildGroup: DispatchGroup) -> Task<Void, Never> {
+        Task { [weak self] in
+            defer {
+                if let self {
+                    self.stateLock.withLock {
+                        if self.rebuildOwner == owner {
+                            _ = self.endRebuildLocked(owner)
+                            self.rebuildTask = nil
                         }
                     }
-                    rebuildGroup.leave()
                 }
-                guard let self else { return }
-                var backoff = MeetingCaptureRecoveryBackoff()
-                while true {
-                    let mayContinue = self.stateLock.withLock {
-                        !self.stopping && self.rebuildOwner == owner
-                    }
-                    guard mayContinue else { return }
-                    do { try await backoff.waitForRetry() } catch { return }
-                    guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                rebuildGroup.leave()
+            }
+            guard let self else { return }
+            var backoff = MeetingCaptureRecoveryBackoff()
+            while true {
+                let mayContinue = self.stateLock.withLock {
+                    !self.stopping && self.rebuildOwner == owner
+                }
+                guard mayContinue else { return }
+                do { try await backoff.waitForRetry() } catch { return }
+                guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
 
-                    var candidate: SCStream?
-                    do {
-                        let attempt = self.stateLock.withLock { (microphone: self.activeMicrophone, revision: self.outputRouteRevision) }
-                        let microphone: MeetingMicrophoneIdentity
-                        let inputChanged: Bool
-                        if self.includeMicrophone {
-                            switch await MeetingCaptureDeviceElection.transition(from: attempt.microphone) {
-                            case .unavailable:
-                                // The default input may be between devices after unplugging a headset.
-                                // Keep this owner alive, but never retry the removed device indefinitely.
-                                continue
-                            case let .unchanged(election):
-                                microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
-                                inputChanged = false
-                            case let .changed(election):
-                                microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
-                                inputChanged = true
-                            }
-                        } else {
-                            microphone = attempt.microphone
-                            inputChanged = false
-                        }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        let microphoneBoundary: MeetingMediaTime?
-                        if inputChanged {
-                            // Old producer is stopped and admission is closed. Drain accepted samples
-                            // before sealing its chunks, without writing an era for a mere candidate.
-                            self.performOnCallbackQueueSynchronously {}
-                            _ = await self.applicationWriter.beginSplice()
-                            microphoneBoundary = await self.microphoneWriter.beginSplice()
-                        } else {
-                            microphoneBoundary = nil
-                        }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        let built = try await Self.buildStream(
-                            audioSource: self.audioSource, microphone: microphone, includeMicrophone: self.includeMicrophone,
-                            allowApplicationRelaunch: true
-                        )
-                        guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
-                        guard self.isCurrentRouteRevision(attempt.revision) else { continue }
-                        built.delegateProxy.owner = self
-                        try self.attachOutputs(to: built.stream)
-                        let candidateRegistered = self.stateLock.withLock { () -> Bool in
-                            guard !self.stopping,
-                                  self.rebuildOwner == owner,
-                                  self.stream === stoppedStream
-                            else { return false }
-                            self.pendingStream = built.stream
-                            self.pendingStreamFailed = false
-                            self.pendingStreamFailure = nil
-                            return true
-                        }
-                        guard candidateRegistered else { return }
-                        candidate = built.stream
-                        try await built.stream.startCapture()
-
-                        var publication = MeetingCaptureStreamPublication.superseded
-                        self.performOnCallbackQueueSynchronously {
-                            publication = self.stateLock.withLock { () -> MeetingCaptureStreamPublication in
-                                let decision = MeetingCaptureOwnershipGate.mayPublishReplacement(
-                                    authorizedRevision: attempt.revision,
-                                    currentRevision: self.outputRouteRevision,
-                                    stopping: self.stopping,
-                                    candidateFailed: self.pendingStreamFailed,
-                                    ownsExpectedOldStream: self.stream === stoppedStream && self.rebuildOwner == owner,
-                                    ownsPendingCandidate: self.pendingStream === built.stream
-                                )
-                                guard decision == .commit else {
-                                    return decision
-                                }
-                                self.stream = built.stream
-                                self.currentStreamStopped = false
-                                self.streamGeneration &+= 1
-                                self.activeMicrophone = microphone
-                                self.scope = built.scope
-                                self.delegateProxy = built.delegateProxy
-                                self.pendingStream = nil
-                                _ = self.endRebuildLocked(owner)
-                                return .commit
-                            }
-                            // A failed route handoff already wrote its candidate's era at the splice
-                            // and no PCM followed it, so the committed input replaces that identity.
-                            if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
-                                _ = self.microphoneTranscriptGate.invalidate()
-                                // Publication and this sequenced command share the callback queue.
-                                // Only the committed input gets an era, before any of its PCM writes.
-                                self.microphoneWriter.enqueueMetadata(
-                                    failClosed: true,
-                                    mutate: { track in
-                                        MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(
-                                            to: &track, microphone: microphone,
-                                            startSeconds: microphoneBoundary?.seconds
-                                        )
-                                    }
-                                ) { [weak self] result in
-                                    if case .failure = result { self?.handleAECTerminalFailure(.metadataPersistence) }
-                                }
-                            }
-                        }
-                        guard publication == .commit else {
-                            let candidateFailure = self.stateLock.withLock { self.pendingStreamFailure }
-                            if let retirementFailure = await self.retireRecoveryCandidate(built.stream) {
-                                self.reportRebuildFailure(retirementFailure, owner: owner)
-                                return
-                            }
-                            if publication == .superseded {
-                                guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
-                                continue // Route/input changed during start; elect again under the same owner.
-                            }
-                            if let failure = candidateFailure,
-                               !MeetingScreenCaptureRecoveryPolicy.shouldRetry(failure) {
-                                self.reportRebuildFailure(failure, owner: owner)
-                                return
-                            }
+                var candidate: SCStream?
+                do {
+                    let attempt = self.stateLock.withLock { (microphone: self.activeMicrophone, revision: self.outputRouteRevision) }
+                    let microphone: MeetingMicrophoneIdentity
+                    let inputChanged: Bool
+                    if self.includeMicrophone {
+                        switch await MeetingCaptureDeviceElection.transition(from: attempt.microphone) {
+                        case .unavailable:
+                            // The default input may be between devices after unplugging a headset.
+                            // Keep this owner alive, but never retry the removed device indefinitely.
                             continue
+                        case let .unchanged(election):
+                            microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
+                            inputChanged = false
+                        case let .changed(election):
+                            microphone = try MeetingAVCaptureMicrophoneResolver.resolve(election.identity)
+                            inputChanged = true
                         }
-                        if inputChanged || resettleRouteOnCommit {
-                            // Reuse normal settled route protection to reopen the new microphone
-                            // only after its unprotected era was queued and the output is rechecked.
-                            // A failed route handoff never applied its settled route either.
-                            self.invalidateRawMicrophoneAdmissionAfterRouteChange()
+                    } else {
+                        microphone = attempt.microphone
+                        inputChanged = false
+                    }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    let microphoneBoundary: MeetingMediaTime?
+                    if inputChanged {
+                        // Old producer is stopped and admission is closed. Drain accepted samples
+                        // before sealing its chunks, without writing an era for a mere candidate.
+                        self.performOnCallbackQueueSynchronously {}
+                        _ = await self.applicationWriter.beginSplice()
+                        microphoneBoundary = await self.microphoneWriter.beginSplice()
+                    } else {
+                        microphoneBoundary = nil
+                    }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    let built = try await Self.buildStream(
+                        audioSource: self.audioSource, microphone: microphone, includeMicrophone: self.includeMicrophone,
+                        allowApplicationRelaunch: true
+                    )
+                    guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                    guard self.isCurrentRouteRevision(attempt.revision) else { continue }
+                    built.delegateProxy.owner = self
+                    try self.attachOutputs(to: built.stream)
+                    let candidateRegistered = self.stateLock.withLock { () -> Bool in
+                        guard !self.stopping,
+                              self.rebuildOwner == owner,
+                              self.stream === stoppedStream
+                        else { return false }
+                        self.pendingStream = built.stream
+                        self.pendingStreamFailed = false
+                        self.pendingStreamFailure = nil
+                        return true
+                    }
+                    guard candidateRegistered else { return }
+                    candidate = built.stream
+                    try await built.stream.startCapture()
+
+                    var publication = MeetingCaptureStreamPublication.superseded
+                    self.performOnCallbackQueueSynchronously {
+                        publication = self.stateLock.withLock { () -> MeetingCaptureStreamPublication in
+                            let decision = MeetingCaptureOwnershipGate.mayPublishReplacement(
+                                authorizedRevision: attempt.revision,
+                                currentRevision: self.outputRouteRevision,
+                                stopping: self.stopping,
+                                candidateFailed: self.pendingStreamFailed,
+                                ownsExpectedOldStream: self.stream === stoppedStream && self.rebuildOwner == owner,
+                                ownsPendingCandidate: self.pendingStream === built.stream
+                            )
+                            guard decision == .commit else {
+                                return decision
+                            }
+                            self.stream = built.stream
+                            self.currentStreamStopped = false
+                            self.streamGeneration &+= 1
+                            self.activeMicrophone = microphone
+                            self.scope = built.scope
+                            self.delegateProxy = built.delegateProxy
+                            self.pendingStream = nil
+                            _ = self.endRebuildLocked(owner)
+                            return .commit
                         }
-                        let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
-                        let shouldRearmAEC = self.stateLock.withLock {
-                            self.routeDisposition == .supportedSpeaker
-                                && !self.stopping
-                                && !self.rebuilding
-                                && !self.currentStreamStopped
-                                && self.currentStreamOwnershipLocked() == committedOwnership
-                        }
-                        if shouldRearmAEC {
-                            let rearmGateEpoch = self.microphoneTranscriptGate.invalidationEpoch
-                            do {
-                                try await self.installAECForSupportedSpeaker(revision: committedOwnership.routeRevision)
-                            } catch {
-                                // Recovery compensation must finish before a newer route can reopen
-                                // admission. Do not await this chain from the rebuild flight: an
-                                // older route task may be waiting for rebuildGroup to finish. Stop
-                                // drains the chain before completing the capture shutdown.
-                                self.routeProtectionTasks.enqueue { [weak self] in
-                                    guard let self else { return }
-                                    do {
-                                        if try await self.resumeDirectMicrophone(
-                                            .unfiltered,
-                                            revision: committedOwnership.routeRevision,
-                                            expectedOwnership: committedOwnership,
-                                            expectedGateEpoch: rearmGateEpoch
-                                        ) {
-                                            self.eventHandler(.interrupted(
-                                                kind: .microphoneChanged,
-                                                trackID: self.microphoneWriter.trackID,
-                                                detail: "Speaker-route AEC could not restart after stream recovery; microphone speech continues without echo filtering."
-                                            ))
-                                        }
-                                    } catch {
-                                        self.handleAECTerminalFailure(.metadataPersistence)
-                                    }
+                        // A failed route handoff already wrote its candidate's era at the splice
+                        // and no PCM followed it, so the committed input replaces that identity.
+                        if publication == .commit, inputChanged || (resettleRouteOnCommit && self.includeMicrophone) {
+                            _ = self.microphoneTranscriptGate.invalidate()
+                            // Publication and this sequenced command share the callback queue.
+                            // Only the committed input gets an era, before any of its PCM writes.
+                            self.microphoneWriter.enqueueMetadata(
+                                failClosed: true,
+                                mutate: { track in
+                                    MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(
+                                        to: &track, microphone: microphone,
+                                        startSeconds: microphoneBoundary?.seconds
+                                    )
                                 }
+                            ) { [weak self] result in
+                                if case .failure = result { self?.handleAECTerminalFailure(.metadataPersistence) }
                             }
                         }
-                        let stillRecovered = self.stateLock.withLock {
-                            !self.stopping
-                                && !self.rebuilding
-                                && !self.currentStreamStopped
-                                && self.currentStreamOwnershipLocked() == committedOwnership
-                        }
-                        if stillRecovered {
-                            self.eventHandler(.interrupted(kind: .sourceRecovered, trackID: nil, detail: nil))
-                        }
-                        return
-                    } catch {
-                        // A start failure may still have allocated a producer. Retire it before
-                        // another attempt, retaining pending ownership until stop completes.
-                        if let candidate, let retirementFailure = await self.retireRecoveryCandidate(candidate) {
+                    }
+                    guard publication == .commit else {
+                        let candidateFailure = self.stateLock.withLock { self.pendingStreamFailure }
+                        if let retirementFailure = await self.retireRecoveryCandidate(built.stream) {
                             self.reportRebuildFailure(retirementFailure, owner: owner)
                             return
                         }
-                        guard MeetingScreenCaptureRecoveryPolicy.shouldRetry(error) else {
-                            self.reportRebuildFailure(error, owner: owner)
+                        if publication == .superseded {
+                            guard self.stateLock.withLock({ !self.stopping && self.rebuildOwner == owner }) else { return }
+                            continue // Route/input changed during start; elect again under the same owner.
+                        }
+                        if let failure = candidateFailure,
+                           !MeetingScreenCaptureRecoveryPolicy.shouldRetry(failure) {
+                            self.reportRebuildFailure(failure, owner: owner)
                             return
                         }
+                        continue
+                    }
+                    if inputChanged || resettleRouteOnCommit {
+                        // Reuse normal settled route protection to reopen the new microphone
+                        // only after its unprotected era was queued and the output is rechecked.
+                        // A failed route handoff never applied its settled route either.
+                        self.invalidateRawMicrophoneAdmissionAfterRouteChange()
+                    }
+                    let committedOwnership = self.stateLock.withLock { self.currentStreamOwnershipLocked() }
+                    let shouldRearmAEC = self.stateLock.withLock {
+                        self.routeDisposition == .supportedSpeaker
+                            && !self.stopping
+                            && !self.rebuilding
+                            && !self.currentStreamStopped
+                            && self.currentStreamOwnershipLocked() == committedOwnership
+                    }
+                    if shouldRearmAEC {
+                        let rearmGateEpoch = self.microphoneTranscriptGate.invalidationEpoch
+                        do {
+                            try await self.installAECForSupportedSpeaker(revision: committedOwnership.routeRevision)
+                        } catch {
+                            // Recovery compensation must finish before a newer route can reopen
+                            // admission. Do not await this chain from the rebuild flight: an
+                            // older route task may be waiting for rebuildGroup to finish. Stop
+                            // drains the chain before completing the capture shutdown.
+                            self.routeProtectionTasks.enqueue { [weak self] in
+                                guard let self else { return }
+                                do {
+                                    if try await self.resumeDirectMicrophone(
+                                        .unfiltered,
+                                        revision: committedOwnership.routeRevision,
+                                        expectedOwnership: committedOwnership,
+                                        expectedGateEpoch: rearmGateEpoch
+                                    ) {
+                                        self.eventHandler(.interrupted(
+                                            kind: .microphoneChanged,
+                                            trackID: self.microphoneWriter.trackID,
+                                            detail: "Speaker-route AEC could not restart after stream recovery; microphone speech continues without echo filtering."
+                                        ))
+                                    }
+                                } catch {
+                                    self.handleAECTerminalFailure(.metadataPersistence)
+                                }
+                            }
+                        }
+                    }
+                    let stillRecovered = self.stateLock.withLock {
+                        !self.stopping
+                            && !self.rebuilding
+                            && !self.currentStreamStopped
+                            && self.currentStreamOwnershipLocked() == committedOwnership
+                    }
+                    if stillRecovered {
+                        self.eventHandler(.interrupted(kind: .sourceRecovered, trackID: nil, detail: nil))
+                    }
+                    return
+                } catch {
+                    // A start failure may still have allocated a producer. Retire it before
+                    // another attempt, retaining pending ownership until stop completes.
+                    if let candidate, let retirementFailure = await self.retireRecoveryCandidate(candidate) {
+                        self.reportRebuildFailure(retirementFailure, owner: owner)
+                        return
+                    }
+                    guard MeetingScreenCaptureRecoveryPolicy.shouldRetry(error) else {
+                        self.reportRebuildFailure(error, owner: owner)
+                        return
                     }
                 }
             }
-            self.rebuildTask = task
-            if self.stopping || self.rebuildOwner != owner { task.cancel() }
         }
     }
 
@@ -3045,13 +3048,6 @@ nonisolated enum MeetingAVCaptureFailureAdmission {
             && currentGeneration == eventGeneration
             && activeToken === eventToken
     }
-
-    /// A timing loss of the current candidate is charged at once only after its gate committed.
-    /// Before that its PCM still waits behind the gate, which holds the loss for the flush
-    /// (`takeDeferredTimingLoss()`), so a discarded candidate takes its loss along.
-    static func chargesTimingLossNow(accepted: Bool, gate: MeetingVoiceProcessingCommitGate) -> Bool {
-        accepted && gate.admitTimingLoss()
-    }
 }
 
 /// Bounds wall-clock time even when `operation` ignores cancellation; a late operation finishes detached, result discarded.
@@ -3153,36 +3149,6 @@ nonisolated enum MeetingCaptureSourceCatalog {
         "com.google.Chrome",
         "com.microsoft.teams2",
     ]
-
-    /// Recording admission preserves the selected process, including the detected window.
-    /// Only an explicit in-room choice may omit application audio.
-    static func resolveRecordingApplication(
-        mode: MeetingCaptureMode,
-        usesAutomaticApplication: Bool,
-        selectedApplication: MeetingApplicationIdentity?,
-        automaticTarget: MeetingAutoDetector.ResolvedTarget?,
-        applications: [MeetingApplicationIdentity]
-    ) throws -> MeetingApplicationIdentity? {
-        guard mode == .onlineCall else { return nil }
-        if usesAutomaticApplication {
-            guard let automaticTarget else { throw MeetingCaptureError.applicationNotSelected }
-            guard var match = applications.first(where: {
-                $0.bundleIdentifier == automaticTarget.bundleIdentifier && $0.processID == automaticTarget.pid
-            }) else {
-                throw MeetingCaptureError.applicationUnavailable(automaticTarget.bundleIdentifier)
-            }
-            match.windowID = automaticTarget.windowID
-            return match
-        }
-        guard let selectedApplication else { throw MeetingCaptureError.applicationNotSelected }
-        guard var match = applications.first(where: {
-            $0.bundleIdentifier == selectedApplication.bundleIdentifier && $0.processID == selectedApplication.processID
-        }) else {
-            throw MeetingCaptureError.applicationUnavailable(selectedApplication.displayName)
-        }
-        match.windowID = selectedApplication.windowID
-        return match
-    }
 
     /// Manual setup keeps Zoom/Chrome/Teams fallback. Auto-detect must capture the
     /// detected app or fail — never a different meeting.
@@ -3609,39 +3575,6 @@ nonisolated enum MeetingRawMicrophoneProtection {
         }
         return .unfiltered
     }
-
-    /// A route observation is independent of PCM delivery. In particular, mute quarantine can
-    /// leave the last observed sample at the previous splice for the entire one-shot rebind.
-    /// Keep the unknown interval, then persist a new boundary even if no new PCM has arrived.
-    static func persistResume(
-        _ protection: MeetingMicrophoneEchoProtection,
-        observedAtSeconds: Double,
-        writer: MeetingAudioChunkWriter,
-        gate: MeetingMicrophoneTranscriptGate,
-        epoch: UInt64
-    ) async throws -> Bool {
-        guard protection.admitsTranscript, observedAtSeconds.isFinite, observedAtSeconds >= 0 else { return false }
-        var recorded = false
-        // Opening admission needs the durable receipt (docs/development/recording-reliability.md:
-        // metadata receipts control live transcription admission). The track keeps its
-        // conservative era until the journal succeeds; a failure propagates and the gate stays
-        // closed. Capture never waits for this: PCM keeps flowing on its own queue.
-        try await writer.updateTrackMetadata { track in
-            guard gate.invalidationEpoch == epoch,
-                  var eras = track.captureEras, !eras.isEmpty,
-                  observedAtSeconds > (eras.last?.startSeconds ?? -.infinity)
-            else { return }
-            var resumed = eras[eras.index(before: eras.endIndex)]
-            resumed.echoProtection = protection
-            resumed.startSeconds = observedAtSeconds
-            resumed.settledConfig = nil
-            resumed.clockDrift = nil
-            eras.append(resumed)
-            track.captureEras = eras
-            recorded = true
-        }
-        return recorded
-    }
 }
 
 final nonisolated class MeetingMicrophoneTranscriptGate: @unchecked Sendable {
@@ -3809,52 +3742,6 @@ nonisolated enum MeetingCapturePathDecider {
 }
 
 nonisolated enum MeetingScreenCaptureAudioSettings {
-    /// Selected-application audio follows the resolved process across its window transitions.
-    /// A display hosts the filter; it does not authorize audio from other applications.
-    static func contentFilter(
-        for source: MeetingApplicationAudioSource,
-        applications: [SCRunningApplication],
-        displays: [SCDisplay],
-        allowApplicationRelaunch: Bool = false
-    ) throws -> (filter: SCContentFilter, scope: MeetingCaptureScope) {
-        switch source {
-        case .systemAudio:
-            guard let display = displays.first else { throw MeetingCaptureError.noCaptureDisplay }
-            return (SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []), .systemAudio)
-        case let .application(application):
-            if application.capturesAllInstances == true {
-                let matching = applications.filter { $0.bundleIdentifier == application.bundleIdentifier && $0.processID > 0 }
-                guard !matching.isEmpty else { throw MeetingCaptureError.applicationUnavailable(application.displayName) }
-                guard let display = displays.first else { throw MeetingCaptureError.noCaptureDisplay }
-                return (SCContentFilter(display: display, including: matching, exceptingWindows: []), .display)
-            }
-            let candidates = applications.map {
-                MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.processID,
-                                           displayName: $0.applicationName)
-            }
-            var requested = application
-            // Only recovery may rebind a selected bundle after its original process exits.
-            // Multiple running copies still require the user to choose the process.
-            if allowApplicationRelaunch, !candidates.contains(where: {
-                $0.processID == application.processID && $0.bundleIdentifier == application.bundleIdentifier
-            }) {
-                requested.processID = nil
-            }
-            let resolved = try MeetingRecordingSourceResolver.resolve(
-                mode: .onlineCall, source: MeetingRecordingSource(application: requested),
-                target: nil, applications: candidates
-            )
-            guard let runningApplication = applications.first(where: { $0.processID == resolved?.processID }) else {
-                throw MeetingCaptureError.applicationUnavailable(application.displayName)
-            }
-            let display = application.displayID.flatMap { displayID in
-                displays.first(where: { $0.displayID == displayID })
-            } ?? displays.first
-            guard let display else { throw MeetingCaptureError.noCaptureDisplay }
-            return (SCContentFilter(display: display, including: [runningApplication], exceptingWindows: []), .display)
-        }
-    }
-
     static func apply(
         to configuration: SCStreamConfiguration,
         microphone: MeetingMicrophoneIdentity,
@@ -7080,283 +6967,5 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             }
             return result
         }
-    }
-}
-
-/// A platform capture adapter over the existing post-writer, echo-admitted PCM boundary.
-/// Each source keeps its converter and physical clock; inference remains in the shared pipeline.
-/// No task is allocated per packet. Stop joins this bounded queue before concurrently closing
-/// both consumers, whose shared prepared model owner cannot retire until both tracks finish.
-/// A source whose intake or consumer is saturated sheds a counted interval of live audio and
-/// continues: the writer already owns that audio, the other source is unaffected, and the
-/// next admitted packet is a measured source boundary like the first packet after a mute.
-final nonisolated class MeetingMultiTrackCaptureTee: @unchecked Sendable {
-    /// One composition boundary for both microphone-only and online streaming capture. The
-    /// returned owner handles converter epochs and finishes every prepared consumer together.
-    @MainActor
-    static func prepare(session: MeetingSession, configuration: MeetingCaptureConfiguration,
-                        tracks: [MeetingAudioTrack], consumerFactory: MeetingCaptureEngine.MemoryConsumerFactory?,
-                        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
-                        liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
-                        privacyGate: MeetingMicrophonePrivacyGate?,
-                        clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext]) async throws -> MeetingMultiTrackCaptureTee? {
-        guard configuration.effectiveSpeakerProcessingMode == .streaming else { return nil }
-        guard let consumerFactory else {
-            if session.audioStorageMode == .memoryOnly { throw MeetingCapturePCMError.transcriptionStopped }
-            eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
-            return nil
-        }
-        let required: Set<MeetingAudioTrackKind> = configuration.mode.capturesComputerAudio
-            ? [.microphone, .applicationAudio] : [.microphone]
-        guard tracks.count == required.count, Set(tracks.map(\.kind)) == required else {
-            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("In-memory transcription is not available for this attempt."))
-        }
-        var consumers: [MeetingAudioTrackKind: any MeetingMemoryAudioConsuming] = [:]
-        do {
-            for track in tracks {
-                try Task.checkCancellation()
-                consumers[track.kind] = try await consumerFactory(session, configuration, track, eventHandler)
-            }
-            try Task.checkCancellation()
-            return try Self(consumers: consumers, originHostTime: session.timebase.startedHostTime,
-                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
-                sampleAdmission: { kind, sample in kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false },
-                clockContexts: clockContexts)
-        } catch {
-            await MeetingCaptureEngine.finishConsumers(Array(consumers.values))
-            if Task.isCancelled || session.audioStorageMode == .memoryOnly { throw error }
-            eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-                detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
-            return nil
-        }
-    }
-
-    private final nonisolated class Track: @unchecked Sendable {
-        let kind: MeetingAudioTrackKind
-        let consumer: any MeetingMemoryAudioConsuming
-        let gate = MeetingPCMIntakeGate(closeOnRejection: false)
-        /// Guarded by the tee lock. Counts packets this intake gate could not admit.
-        var shed: MeetingLiveAudioShedMeter
-        var converter: MeetingCapturePCMConverter
-        var expectedNativeEnd: CMTime?
-        let clockContext: MeetingRecordingClockContext?
-        var expectedClockEnd: MeetingMediaTime?
-        var clockProducerEpoch: UInt64?
-        init(kind: MeetingAudioTrackKind, consumer: any MeetingMemoryAudioConsuming,
-             clockContext: MeetingRecordingClockContext?, maximumShedSeconds: Double) throws {
-            self.kind = kind
-            self.consumer = consumer
-            self.clockContext = clockContext
-            self.shed = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: maximumShedSeconds)
-            self.converter = try MeetingCapturePCMConverter()
-        }
-    }
-    private let tracks: [MeetingAudioTrackKind: Track]
-    private let origin: CMTime
-    private let queue = DispatchQueue(label: "com.fluidvoice.meeting.streaming.capture", qos: .userInitiated)
-    private let lock = NSLock()
-    private let eventHandler: @Sendable (MeetingCaptureEvent) -> Void
-    private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
-    private let sampleAdmission: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Bool)?
-    private var accepting = true
-    private var terminalError: Error?
-    private var finishTask: Task<Void, Error>?
-
-    init(consumers: [MeetingAudioTrackKind: any MeetingMemoryAudioConsuming], originHostTime: UInt64,
-         eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
-         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
-         sampleAdmission: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Bool)? = nil,
-         clockContexts: [MeetingAudioTrackKind: MeetingRecordingClockContext] = [:],
-         maximumShedSeconds: Double = MeetingLiveAudioShedMeter.defaultMaximumEpisodeSeconds) throws {
-        self.tracks = try Dictionary(uniqueKeysWithValues: consumers.map { kind, consumer in
-            (kind, try Track(kind: kind, consumer: consumer, clockContext: clockContexts[kind],
-                             maximumShedSeconds: maximumShedSeconds))
-        })
-        self.origin = CMTime(seconds: AVAudioTime.seconds(forHostTime: originHostTime), preferredTimescale: 1_000_000_000)
-        self.eventHandler = eventHandler
-        self.liveAudioHandler = liveAudioHandler
-        self.sampleAdmission = sampleAdmission
-    }
-
-    /// Called only after the original audio writer and microphone transcript gate admitted PCM.
-    func offer(kind: MeetingAudioTrackKind, sample: CMSampleBuffer) {
-        guard self.sampleAdmission?(kind, sample) != false else { return }
-        var failure: Error?
-        var overloadNote: String?
-        var announcesCoverageLoss = false
-        self.lock.withLock {
-            guard self.accepting, self.terminalError == nil, let track = self.tracks[kind] else { return }
-            let frames = CMSampleBufferGetNumSamples(sample)
-            guard let description = CMSampleBufferGetFormatDescription(sample),
-                  let format = try? MeetingPCMFormatContract(formatDescription: description),
-                  MeetingPCMIntakeGate.admits(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate) else {
-                failure = MeetingCapturePCMError.invalidBuffer
-                return
-            }
-            // A saturated conversion queue sheds this packet before any copy. Admission
-            // resumes at the gate's low-water mark; the capture callback never waits.
-            let reservation = track.shed.isShedding && !track.gate.isAtLowWater ? nil
-                : track.gate.reserve(frames: frames, channels: format.channelCount, sampleRate: format.sampleRate)
-            guard let reservation else {
-                switch track.shed.shed(frames: frames, sampleRate: format.sampleRate) {
-                case .started:
-                    announcesCoverageLoss = track.shed.episodes == 1
-                    overloadNote = "capture_intake overload state=shedding track=\(track.kind) episode=\(track.shed.episodes)"
-                case .continued: break
-                case .exhausted: failure = MeetingMemoryAudioError.overload
-                }
-                return
-            }
-            if let recovered = track.shed.resume() {
-                overloadNote = "capture_intake overload state=recovered track=\(track.kind) episode=\(track.shed.episodes) \(recovered.logFields)"
-            }
-            guard let owned = MeetingLiveSampleCopy.copy(sample) else {
-                track.gate.release(reservation)
-                failure = MeetingCapturePCMError.invalidBuffer
-                return
-            }
-            self.queue.async {
-                defer { track.gate.release(reservation) }
-                guard self.lock.withLock({ self.terminalError == nil }) else { return }
-                do {
-                    try self.deliver(owned.buffer, pts: owned.pts, clockPacket: owned.clockPacket, track: track)
-                } catch { self.fail(error) }
-            }
-        }
-        if let overloadNote { DebugLogger.shared.info(overloadNote, source: "MeetingMemoryAudio") }
-        if announcesCoverageLoss { self.announceLiveCoverageLoss() }
-        if let failure { self.fail(failure) }
-    }
-
-    /// The session keeps recording and transcribing, and its transcript is not labelled
-    /// complete. This tee only serves recordings with saved audio, so Stop can process it.
-    private func announceLiveCoverageLoss() {
-        self.eventHandler(.liveAudioShed(trackID: nil,
-            detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
-    }
-
-    private func deliver(_ buffer: AVAudioPCMBuffer, pts: CMTime,
-                         clockPacket: MeetingCaptureClockMetadata.Packet?, track: Track) throws {
-        let start = CMTimeGetSeconds(pts - self.origin)
-        guard start.isFinite, start >= -0.02, start <= Double(Int.max / 16_000) else {
-            throw MeetingCapturePCMError.invalidPresentationTime
-        }
-        if let context = track.clockContext {
-            // Memory packing may change without a signal-format or producer boundary.
-            // Canonical mono input preserves one resampler state across those changes.
-            let buffer = try MeetingCapturePCMConverter.ownedMonoCopy(of: buffer)
-            guard let packet = clockPacket, context.accepts(packet),
-                  let first = packet.mapping.spans.first, let last = packet.mapping.spans.last else {
-                throw MeetingRecordingClock.Failure.invalidPacket
-            }
-            if let priorEpoch = track.clockProducerEpoch, packet.producerEpoch < priorEpoch {
-                throw MeetingRecordingClock.Failure.retiredProducer
-            }
-            var mapping = packet.mapping
-            let excludedInterval = track.expectedClockEnd.map { first.hostStart.seconds > $0.seconds + 1e-9 } ?? false
-            let boundary = first.discontinuityBefore || excludedInterval
-                || track.clockProducerEpoch.map({ $0 != packet.producerEpoch }) == true
-            if boundary, track.clockProducerEpoch != nil {
-                if let tail = try track.converter.finish() { try self.enqueue(tail, track: track) }
-                track.converter = try MeetingCapturePCMConverter()
-            }
-            if excludedInterval { mapping.spans[0].discontinuityBefore = true }
-            let mapped = MeetingCaptureClockMetadata.Packet(mapping: mapping, clockID: packet.clockID,
-                sourceID: packet.sourceID, producerEpoch: packet.producerEpoch)
-            track.clockProducerEpoch = packet.producerEpoch
-            track.expectedClockEnd = last.hostEnd
-            if let converted = try track.converter.convert(buffer, presentationTime: pts, clockPacket: mapped) {
-                try self.enqueue(converted, track: track)
-            }
-            return
-        }
-        if let end = track.expectedNativeEnd {
-            let gap = CMTimeGetSeconds(pts - end)
-            guard gap >= -0.02 else { throw MeetingCapturePCMError.timelineDiscontinuity }
-            if gap > 1.0 / 16_000 {
-                if let tail = try track.converter.finish() { try self.enqueue(tail, track: track) }
-                track.converter = try MeetingCapturePCMConverter()
-            }
-        }
-        track.expectedNativeEnd = pts + CMTime(seconds: Double(buffer.frameLength) / buffer.format.sampleRate,
-                                               preferredTimescale: 1_000_000_000)
-        if let converted = try track.converter.convert(buffer, presentationTime: pts) { try self.enqueue(converted, track: track) }
-    }
-
-    private func enqueue(_ sample: CMSampleBuffer, track: Track) throws {
-        // An earlier mute boundary may revoke PCM while the conversion queue is busy.
-        // Recheck the measured output before either ASR or source VAD can consume it.
-        guard self.sampleAdmission?(track.kind, sample) != false else { return }
-        switch track.consumer.admit(sample) {
-        case .accepted: break
-        // The consumer withheld this packet from recognition and reports the episode itself.
-        // Source VAD must not see it either, or pending speech could never be resolved.
-        case .shed: return
-        case .rejected:
-            throw track.consumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected) ?? .transcriptionStopped
-        }
-        // Preserve the converter's measured source PTS for both timeline mapping and VAD.
-        // Source absence never creates PCM, model work or non-speech evidence.
-        self.liveAudioHandler?(track.kind, sample)
-    }
-
-    /// Joins already accepted capture work without closing the source. Useful to the capture
-    /// owner at bounded checkpoints and deterministic integration boundaries.
-    func drainEnqueuedPackets() async {
-        await withCheckedContinuation { continuation in
-            self.queue.async { continuation.resume() }
-        }
-    }
-
-    private func fail(_ error: Error) {
-        let emit = self.lock.withLock { () -> Bool in
-            guard self.terminalError == nil else { return false }
-            self.terminalError = error
-            self.accepting = false
-            return true
-        }
-        guard emit else { return }
-        self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
-            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
-        // Join both attempt-scoped consumers even if the user records for hours afterwards.
-        // finish() is idempotent and closes no physical capture resource.
-        Task { _ = try? await self.finish() }
-    }
-
-    /// The platform runtime must be joined before calling finish. Repeated callers join one tail.
-    func finish() async throws {
-        let task = self.lock.withLock { () -> Task<Void, Error> in
-            if let finishTask { return finishTask }
-            self.accepting = false
-            // Stop can arrive while an intake gate is still above its low-water mark.
-            let openSheds = self.tracks.values.compactMap { track in
-                track.shed.resume().map { "capture_intake overload state=ended track=\(track.kind) episode=\(track.shed.episodes) \($0.logFields)" }
-            }
-            let task = Task.detached { [self] in
-                for note in openSheds { DebugLogger.shared.info(note, source: "MeetingMemoryAudio") }
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    self.queue.async {
-                        if self.lock.withLock({ self.terminalError == nil }) {
-                            do {
-                                for track in self.tracks.values {
-                                    if let tail = try track.converter.finish() { try self.enqueue(tail, track: track) }
-                                }
-                            } catch { self.fail(error) }
-                        }
-                        continuation.resume()
-                    }
-                }
-                await withTaskGroup(of: Void.self) { group in
-                    for track in self.tracks.values {
-                        group.addTask { do { try await track.consumer.finish() } catch { self.fail(error) } }
-                    }
-                }
-                if let error = self.lock.withLock({ self.terminalError }) { throw error }
-            }
-            self.finishTask = task
-            return task
-        }
-        try await task.value
     }
 }

@@ -371,10 +371,6 @@ final class MobilePCMAdmissionTests: XCTestCase {
         try XCTUnwrap(PichiMeetingProviderFactory.registeredBackendDescriptor(for: SettingsStore.SpeechModel.gigaam.rawValue))
     }
 
-    private func context(pii: Bool = true) -> MeetingPCMAdmissionContext {
-        .init(physicalDeviceModel: "iPad7,1", operatingSystemVersion: "17.7.10", piiRedactionEnabled: pii)
-    }
-
     private func captureConfiguration() -> MeetingCaptureConfiguration {
         .init(mode: .inRoom, title: "Synthetic admission", languageCode: "ru",
               microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic microphone"),
@@ -397,9 +393,9 @@ final class MobilePCMAdmissionTests: XCTestCase {
                     sessionDirectory: FileManager.default.temporaryDirectory,
                     configuration: configuration)
                 if storage == .retainedFiles && mode == .afterRecording {
-                    XCTAssertThrowsError(try descriptor.validatePCMInput(request, admissionContext: self.context()))
+                    XCTAssertThrowsError(try descriptor.validatePCMInput(request))
                 } else {
-                    XCTAssertNoThrow(try descriptor.validatePCMInput(request, admissionContext: self.context()))
+                    XCTAssertNoThrow(try descriptor.validatePCMInput(request))
                 }
             }
         }
@@ -408,13 +404,10 @@ final class MobilePCMAdmissionTests: XCTestCase {
     func testDeferredSpeakerAnalysisDoesNotInheritTheLiveCombinedWorkloadBan() throws {
         for model: SettingsStore.SpeechModel in [.gigaam, .whisperTiny, .parakeetTDT] {
             let descriptor = try XCTUnwrap(PichiMeetingProviderFactory.registeredBackendDescriptor(for: model.rawValue))
-            XCTAssertTrue(descriptor.pcmAdmissionRestrictions.isEmpty)
             for speakers in [false, true] {
-                for pii in [false, true] {
-                    XCTAssertNoThrow(try descriptor.validatePCMInput(configuration: .init(asrModel: model.rawValue,
-                        languageCode: model == .gigaam ? "ru" : "auto", speakerLabelsEnabled: speakers),
-                        mode: .inRoom, admissionContext: self.context(pii: pii)))
-                }
+                XCTAssertNoThrow(try descriptor.validatePCMInput(configuration: .init(asrModel: model.rawValue,
+                    languageCode: model == .gigaam ? "ru" : "auto", speakerLabelsEnabled: speakers),
+                    mode: .inRoom))
             }
         }
     }
@@ -424,7 +417,7 @@ final class MobilePCMAdmissionTests: XCTestCase {
         let probe = Probe()
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: {
             probe.asr += 1; XCTFail("The injected runtime refuses before ASR preparation"); return ASRService()
-        }, managesModelResidency: false, pcmAdmissionContextProvider: { pii in self.context(pii: pii) },
+        }, managesModelResidency: false,
            backendRegistry: .makeDefault(), meetingRuntimeFactory: { _ in
             probe.runtime += 1; throw RuntimeReached()
         }, prepareDiarizationDependencies: { _ in probe.dependencies += 1 })
@@ -444,19 +437,6 @@ final class MobilePCMAdmissionTests: XCTestCase {
         XCTAssertEqual(probe.runtime, 1)
         XCTAssertTrue(pipeline.memoryAttempts.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
-    }
-
-    func testPhysicalInstalledExportHasNoObsoleteCombinedLiveWorkloadRestriction() async throws {
-        let context = MeetingPCMAdmissionContext.current(piiRedactionEnabled: true)
-        guard context.physicalDeviceModel == "iPad7,1", context.operatingSystemVersion == "17.7.10" else {
-            throw XCTSkip("Requires the physical deployment; Simulator is separate evidence")
-        }
-        let descriptor = try self.descriptor()
-        let installed = try PichiGigaAMModelStore.shared.installedModel()
-        XCTAssertTrue(descriptor.pcmAdmissionRestrictions.isEmpty)
-        XCTAssertNoThrow(try descriptor.validatePCMInput(configuration: .init(asrModel: SettingsStore.SpeechModel.gigaam.rawValue,
-            asrArtifactFingerprint: installed.descriptor.fingerprint, languageCode: "ru", speakerLabelsEnabled: true),
-            mode: .inRoom, admissionContext: context))
     }
 
     func testCancelledStartNeverReachesPreparationOrPermissions() async throws {

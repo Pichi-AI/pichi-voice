@@ -30,7 +30,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path.cwd()))
 from Tests.Standalone.ProbeContractDependencies import declaration
-entry = declaration(Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text(), '    nonisolated struct CustomDictionaryEntry:')
+entry = declaration(Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text(), '    nonisolated struct CustomDictionaryEntry:')
 Path(sys.argv[1]).with_name('DictionaryEntry.swift').write_text('import Foundation\nextension SettingsStore {\n' + entry + '\n}\n')
 source = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift').read_text()
 versions = [line.strip() for line in source.splitlines() if line.strip().startswith('nonisolated static let pipelineVersion =')]
@@ -57,13 +57,15 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
+    Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \
     Sources/Fluid/Services/Meeting/MeetingAutomaticNaming.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleLanguage.swift \
     Sources/Fluid/Services/Meeting/MeetingUniversalTitleEngine.swift \
     Sources/Fluid/Services/Meeting/MeetingSummaryInput.swift \
     Sources/Fluid/Services/Meeting/MeetingSavedSummary.swift \
-    Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift Sources/Fluid/Services/Meeting/MeetingSessionStore.swift \
+    Sources/Fluid/Services/Meeting/MeetingSessionStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioChunkLedger.swift Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift \
+    Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingVoiceMask.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingAudioChunkSink.swift Sources/Fluid/Services/Meeting/Backend/MeetingAudioFilePCMChunkSink.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPCMFormatContract.swift \

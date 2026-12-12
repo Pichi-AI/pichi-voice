@@ -393,7 +393,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 if attempt < config.maxRetries {
                     // Exponential backoff
                     let delayNs = UInt64(config.retryDelayMs * 1_000_000 * attempt)
-                    try? await Task.sleep(nanoseconds: delayNs)
+                    try await Task.sleep(nanoseconds: delayNs)
                     continue
                 }
             } catch let error as URLError {
@@ -978,6 +978,11 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 for call in calls { config.onToolCallStart?(call.name) }
                 nativeToolCalls += calls
             } else {
+                // An error frame after HTTP 200 (rate limit, overload) is a failure, not an empty reply.
+                if let failure = json["error"], !(failure is NSNull) {
+                    let code = ((failure as? [String: Any])?["code"] as? Int).flatMap { (400...599).contains($0) ? $0 : nil } ?? 502
+                    throw LLMError.httpError(code, self.safeHTTPErrorBody(Data(jsonData.prefix(Self.maximumHTTPErrorBytes)), request: request))
+                }
                 guard let choices = json["choices"] as? [[String: Any]],
                       let value = choices.first?["delta"] as? [String: Any] else { continue }
                 delta = value

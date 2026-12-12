@@ -225,6 +225,68 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
     }
 
+    @MainActor
+    func testCloudSummaryLeavesDictationAndLocalModelsAvailableWhileLocalSummaryStaysExclusive() async throws {
+        let remote = PichiMeetingSummaryConfiguration(providerID: "remote-fixture", modelID: "remote-model",
+            baseURL: "https://summary.example.invalid/v1", apiKey: "synthetic-key", language: "ru")
+        let cloud = try await self.admissionDuringInference(configuration: remote)
+        XCTAssertNil(cloud.activity, "A cloud summary must not take the meeting audio lease")
+        XCTAssertFalse(cloud.exclusiveResidency, "A cloud summary must not evict local models")
+        XCTAssertTrue(cloud.dictationAdmitted, "Dictation must stay available while a cloud provider responds")
+        XCTAssertTrue(cloud.otherSummaryBusy, "Two summaries must still not overlap")
+        let local = try await self.admissionDuringInference(configuration: self.configuration())
+        XCTAssertEqual(local.activity, .meeting, "A loopback summary keeps the exclusive meeting lease")
+        XCTAssertTrue(local.exclusiveResidency, "A loopback summary keeps exclusive model residency")
+        XCTAssertFalse(local.dictationAdmitted)
+        XCTAssertTrue(local.otherSummaryBusy)
+    }
+
+    private struct AdmissionObservation {
+        var activity: ASRExclusiveActivity?
+        var exclusiveResidency = false
+        var dictationAdmitted = false
+        var otherSummaryBusy = false
+    }
+
+    /// Observes what one summary attempt holds while its inference is suspended,
+    /// then cancels it and waits until every admission is released again.
+    @MainActor
+    private func admissionDuringInference(configuration: PichiMeetingSummaryConfiguration) async throws -> AdmissionObservation {
+        let session = self.session()
+        let owner = MeetingModelResidencyCoordinator()
+        let asr = ASRService(meetingModelResidency: owner)
+        asr.meetingModelParticipantsForTesting = []
+        let entered = expectation(description: "Inference entered")
+        let settled = expectation(description: "Attempt drained")
+        let drain = InferenceDrain()
+        let controller = PichiMeetingSummaryController(sessionID: session.id, generator: .init { _ in
+            entered.fulfill()
+            await drain.wait()
+            throw CancellationError()
+        })
+        controller.generationStateChanged = { if !$0.generating { settled.fulfill() } }
+        controller.summarize(session: session, configuration: configuration, asr: asr)
+        await fulfillment(of: [entered], timeout: 5)
+        var observation = AdmissionObservation(activity: asr.activeExclusiveActivity, exclusiveResidency: owner.isExclusive)
+        if let dictation = try? asr.acquireExclusiveActivity(.dictation) {
+            observation.dictationAdmitted = true
+            asr.releaseExclusiveActivity(dictation)
+        }
+        do {
+            try await MeetingSummaryActivityCoordinator.shared.withRemoteSummary { XCTFail("A second summary entered") }
+        } catch MeetingModelResidencyError.busy {
+            observation.otherSummaryBusy = true
+        }
+        controller.cancel()
+        drain.release()
+        await fulfillment(of: [settled], timeout: 5)
+        XCTAssertNil(asr.activeExclusiveActivity)
+        XCTAssertFalse(owner.isExclusive)
+        XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
+        XCTAssertNil(controller.error)
+        return observation
+    }
+
     private func configuration(model: String = "fixture-model") -> PichiMeetingSummaryConfiguration {
         .init(providerID: "fixture", modelID: model, baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru")
     }

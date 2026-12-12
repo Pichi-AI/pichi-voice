@@ -936,23 +936,6 @@
         }
       }
     },
-    "%@ with speaker identification and sensitive data redaction can be stopped by the system in the background on this iPad. For recording without saving audio, select %@ in Voice Engine settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ with speaker identification and sensitive data redaction can be stopped by the system in the background on this iPad. For recording without saving audio, select %@ in Voice Engine settings."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сочетание %@ с определением участников и удалением чувствительных данных может быть остановлено системой в фоне на этом iPad. Для записи без сохранения аудио выберите %@ в настройках распознавания речи."
-          }
-        }
-      }
-    },
     "%@ words": {
       "extractionState": "manual",
       "localizations": {

@@ -43,18 +43,28 @@ nonisolated enum AnalyticsUploadTransport {
     }()
 
     static func request(items: [AnalyticsOutboxItem], config: AnalyticsConfig) throws -> URLRequest {
+        try self.batchRequest(items: items, config: config).request
+    }
+
+    /// The request together with the number of rows it carries, so `send` can skip an
+    /// empty batch without parsing the body it just built.
+    private static func batchRequest(items: [AnalyticsOutboxItem],
+                                     config: AnalyticsConfig) throws -> (request: URLRequest, deliverable: Int) {
         guard let url = config.batchURL else { throw URLError(.badURL) }
-        let batch = try items.map { item -> Any in
-            let stored = try JSONSerialization.jsonObject(with: item.payload) as? [String: Any] ?? [:]
-            guard let name = stored["event"] as? String, let eventType = AnalyticsEvent(rawValue: name),
+        // A malformed row or an event that is no longer approved can never be delivered.
+        // It is left out rather than failing the batch, so it cannot hold back valid rows;
+        // acknowledging the batch then removes it from the outbox.
+        let batch = items.compactMap { item -> Any? in
+            guard let stored = (try? JSONSerialization.jsonObject(with: item.payload)) as? [String: Any],
+                  let name = stored["event"] as? String, let eventType = AnalyticsEvent(rawValue: name),
                   let storedProperties = stored["properties"] as? [String: Any]
-            else { throw URLError(.cannotParseResponse) }
+            else { return nil }
             var properties: [String: Any]
             if eventType.isInstallationEvent {
                 guard let id = storedProperties["distinct_id"] as? String, UUID(uuidString: id) != nil,
                       let guest = storedProperties["is_guest"] as? NSNumber,
                       CFGetTypeID(guest) == CFBooleanGetTypeID()
-                else { throw URLError(.cannotParseResponse) }
+                else { return nil }
                 properties = storedProperties.filter {
                     ["distinct_id", "is_guest", "platform", "$os", "app_version", "schema_version"].contains($0.key)
                 }
@@ -82,11 +92,14 @@ nonisolated enum AnalyticsUploadTransport {
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["api_key": config.postHogApiKey, "batch": batch])
-        return request
+        return (request, batch.count)
     }
 
     static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
-        let request = try self.request(items: items, config: config)
+        let (request, deliverable) = try self.batchRequest(items: items, config: config)
+        // Nothing deliverable: report the batch handled without a request, so the outbox
+        // drops those rows instead of retrying them forever.
+        guard deliverable > 0 else { return 204 }
         let (_, response) = try await self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return http.statusCode

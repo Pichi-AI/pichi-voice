@@ -287,20 +287,17 @@ extension MeetingProcessingPipeline {
         let processingConfiguration = PichiMeetingProviderFactory.validationConfiguration(backendID: backendID,
             languageCode: configuration.languageCode, diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
             speakerProcessingMode: configuration.effectiveSpeakerProcessingMode)
-        let admissionContext = self.pcmAdmissionContextProvider(configuration.piiRedactionEnabled == true)
-        return try self.resolveMemoryInputBackend(backendID: backendID, configuration: processingConfiguration,
-            mode: configuration.mode, admissionContext: admissionContext).descriptor
+        return try self.resolveMemoryInputBackend(backendID: backendID, configuration: processingConfiguration, mode: configuration.mode).descriptor
     }
 
     private func resolveMemoryInputBackend(backendID: MeetingBackendID, configuration: MeetingFinalProcessingConfiguration,
-                                          mode: MeetingCaptureMode,
-                                          admissionContext: MeetingPCMAdmissionContext) throws -> any MeetingTranscriptionBackend {
+                                          mode: MeetingCaptureMode) throws -> any MeetingTranscriptionBackend {
         let backend = try self.backendRegistry.makeBackend(id: backendID,
             context: MeetingBackendHostContext(legacyExecutor: { _, _ in
                 throw MeetingBackendError.unsupportedInput(backend: backendID, input: .boundedMicrophonePCM)
             }))
-        try backend.descriptor.validatePCMInput(configuration: configuration, mode: mode, admissionContext: admissionContext)
-        try backend.validatePCMInput(configuration: configuration, mode: mode, admissionContext: admissionContext)
+        try backend.descriptor.validatePCMInput(configuration: configuration, mode: mode)
+        try backend.validatePCMInput(configuration: configuration, mode: mode)
         return backend
     }
 
@@ -327,7 +324,6 @@ extension MeetingProcessingPipeline {
         if session.piiRedactionEnabled == true, redactor == nil { throw MeetingPrivacyPublicationError.redactorUnavailable }
         let backendID = session.recordingBackendID.map(MeetingBackendID.init(rawValue:)) ?? .productionDefault
         let attemptID = UUID()
-        let admissionContext = self.pcmAdmissionContextProvider(session.piiRedactionEnabled == true)
         func requestSnapshot() -> MeetingBackendRequest {
             var configuration = PichiMeetingProviderFactory.configuration(
                     backendID: backendID, languageCode: session.languageCode,
@@ -349,9 +345,9 @@ extension MeetingProcessingPipeline {
         let preflightRequest = MeetingBackendRequest(attemptID: attemptID, session: session,
             sessionDirectory: sessionDirectory, configuration: preflightConfiguration)
         let preflightBackend = try self.resolveMemoryInputBackend(backendID: backendID,
-            configuration: preflightRequest.configuration, mode: session.mode, admissionContext: admissionContext)
+            configuration: preflightRequest.configuration, mode: session.mode)
         let descriptor = preflightBackend.descriptor
-        try descriptor.validatePCMInput(preflightRequest, admissionContext: admissionContext)
+        try descriptor.validatePCMInput(preflightRequest)
         try await self.prepareSpeakerDependencies(for: descriptor, session: session)
         try Task.checkCancellation()
 
@@ -372,8 +368,8 @@ extension MeetingProcessingPipeline {
         guard backend.descriptor == descriptor else {
             throw MeetingBackendError.backendDescriptorMismatch(backend: backendID)
         }
-        try descriptor.validatePCMInput(request, admissionContext: admissionContext)
-        try backend.validatePCMInput(configuration: request.configuration, mode: session.mode, admissionContext: admissionContext)
+        try descriptor.validatePCMInput(request)
+        try backend.validatePCMInput(configuration: request.configuration, mode: session.mode)
         let runtime = try backend.makePCMRuntime(request)
         let configuration = request.configuration
         if configuration.effectiveSpeakerProcessingMode == .streaming,

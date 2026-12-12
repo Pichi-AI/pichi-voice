@@ -53,7 +53,7 @@ consent = settings_source[consent_begin:consent_end]
 bound_begin = settings_source.index("    func boundToCurrentPrivateProfile()")
 bound_end = settings_source.index("\n    }", bound_begin) + len("\n    }")
 bound = settings_source[bound_begin:bound_end]
-keys_source = (repo / "Sources/Fluid/Persistence/SettingsStoreKeys.swift").read_text()
+keys_source = settings_source + (repo / "Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift").read_text()
 consent_keys = "\n".join(line for line in keys_source.splitlines()
                          if "static let editModeReadsScreen =" in line or "static let editModeScreenContextRevision =" in line)
 row_source = (repo / "Sources/Fluid/UI/AISettings/EditModeModelSection.swift").read_text()
