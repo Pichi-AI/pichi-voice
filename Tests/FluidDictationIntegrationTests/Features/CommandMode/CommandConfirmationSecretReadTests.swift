@@ -356,6 +356,21 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertAsks(["cat notes.txt"], in: Self.home + "/.codex/worktrees/x/../..")
     }
 
+    /// The worktree exemption needs the home prefix spelled literally. When the home path holds a glob
+    /// character, an unquoted copy of it is a pattern that may match another folder, so the whole path
+    /// goes through every fragment and the .codex in it asks; a tilde or quotes keep the prefix literal.
+    func testACodexWorktreePathWhoseHomePrefixIsAPatternAsks() {
+        let home = "/Users/a[b]c"
+        func asks(_ command: String) -> Bool {
+            CommandModeSecretReads.mayReveal(command, workingDirectory: nil, environment: ["HOME": home], homeDirectory: home)
+        }
+        XCTAssertTrue(asks("cat /Users/a[b]c/.codex/worktrees/x/file"))
+        XCTAssertTrue(asks("cat /Users/a[b]c/.codex/worktrees/1a2b/app/README.md"))
+        XCTAssertFalse(asks("cat ~/.codex/worktrees/x/file"))
+        XCTAssertFalse(asks("cat '/Users/a[b]c/.codex/worktrees/x/file'"))
+        XCTAssertFalse(asks("cat \"$HOME\"/.codex/worktrees/x/file"))
+    }
+
     /// The component rule lets a name that continues a fragment with letters run, so real key and
     /// credential names of that shape are listed as fragments of their own: Kerberos keytabs,
     /// kubeconfig files, keyrings, key files, key lists, key pairs, Docker registry secrets, direnv
