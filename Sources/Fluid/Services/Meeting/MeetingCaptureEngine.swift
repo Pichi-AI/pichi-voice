@@ -3048,6 +3048,13 @@ nonisolated enum MeetingAVCaptureFailureAdmission {
             && currentGeneration == eventGeneration
             && activeToken === eventToken
     }
+
+    /// A timing loss of the current candidate is charged at once only after its gate committed.
+    /// Before that its PCM still waits behind the gate, which holds the loss for the flush
+    /// (`takeDeferredTimingLoss()`), so a discarded candidate takes its loss along.
+    static func chargesTimingLossNow(accepted: Bool, gate: MeetingVoiceProcessingCommitGate) -> Bool {
+        accepted && gate.admitTimingLoss()
+    }
 }
 
 /// Bounds wall-clock time even when `operation` ignores cancellation; a late operation finishes detached, result discarded.
@@ -5229,8 +5236,13 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
         if gate.admitTimingLoss() { self.reportMicrophoneTimingLoss() }
     }
 
-    /// A retired candidate cannot mark the transcript of its successor incomplete.
-    private func handleAVCaptureTimingLoss(generation: UInt64, token: MeetingAVCaptureAttemptToken) {
+    /// A retired candidate cannot mark the transcript of its successor incomplete, and a candidate
+    /// that is discarded before its gate committed is never charged.
+    private func handleAVCaptureTimingLoss(
+        generation: UInt64,
+        token: MeetingAVCaptureAttemptToken,
+        gate: MeetingVoiceProcessingCommitGate
+    ) {
         let current = self.stateLock.withLock {
             MeetingAVCaptureFailureAdmission.accepts(
                 currentGeneration: self.transitionGeneration,
@@ -5240,7 +5252,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 stopRequested: self.stopRequested
             )
         }
-        guard current else { return }
+        guard MeetingAVCaptureFailureAdmission.chargesTimingLossNow(accepted: current, gate: gate) else { return }
         self.reportMicrophoneTimingLoss()
     }
 
@@ -5406,7 +5418,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                     )
                 },
                 onTimingLoss: { [weak self] in
-                    self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken, gate: newGate)
                 }
             )
         } catch {
@@ -5551,6 +5563,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             guard let next = newGate.continueCommitFlush() else { break }
             pendingBatch = next
         }
+        if newGate.takeDeferredTimingLoss() { self.reportMicrophoneTimingLoss() }
 
         let terminalFailure = self.stateLock.withLock { () -> String? in
             guard self.phase == .committing, self.transitionGeneration == generation else { return nil }
@@ -5756,7 +5769,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                         )
                     },
                     onTimingLoss: { [weak self] in
-                        self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken)
+                        self?.handleAVCaptureTimingLoss(generation: generation, token: failureToken, gate: candidateGate)
                     }
                 )
             } catch {
@@ -5927,6 +5940,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             guard let next = newGate.continueCommitFlush() else { break }
             pendingBatch = next
         }
+        if newGate.takeDeferredTimingLoss() { self.reportMicrophoneTimingLoss() }
 
         let terminalFailure = self.stateLock.withLock { () -> String? in
             guard self.phase == .committing, self.transitionGeneration == generation else { return nil }
@@ -6618,7 +6632,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                     )
                 },
                 onTimingLoss: { [weak self] in
-                    self?.handleAVCaptureTimingLoss(generation: generation, token: token)
+                    self?.handleAVCaptureTimingLoss(generation: generation, token: token, gate: gate)
                 }
             )
         } catch {
@@ -6755,6 +6769,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             guard let next = gate.continueCommitFlush() else { break }
             pendingBatch = next
         }
+        if gate.takeDeferredTimingLoss() { self.reportMicrophoneTimingLoss() }
 
         let commitDecision = self.stateLock.withLock { () -> DowngradeCommitDecision in
             guard self.phase == .committing,
