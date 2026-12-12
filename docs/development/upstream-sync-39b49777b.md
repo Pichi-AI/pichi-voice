@@ -16,7 +16,7 @@ Parent commits 1 to 40 after v1.6.13 (up to `39b49777b`) are merged into the Pic
 | Outside this report | v1.6.14 (`abbf49907`) and four later commits: steps 2 and 3, they need the owner's go-ahead |
 | Branch | `claude/nice-antonelli-26ca95` locally, published as `codex/upstream-sync-39b49777b-20261211`: draft PR 254 with base `codex/alignment-refactor-c0ae715d35` (PR 246, merged in at its head `290d6835f`) |
 
-Commits on the branch, first parent order (from `git log --first-parent 974037d57..c234bc81a`):
+Commits on the branch, first parent order (from `git log --first-parent 974037d57..HEAD`; commits that change only this report or `docs/development/upstream.md` are left out):
 
 | Merge | Content | Parent range or head |
 | --- | --- | --- |
@@ -31,8 +31,17 @@ Commits on the branch, first parent order (from `git log --first-parent 974037d5
 | `1111e05ef` | Pichi commit: tests and probes the gate found failing (section 8) | not a merge |
 | `6054a5a3d` | Pichi commit: fixes for the review findings (section 9) | not a merge |
 | `c234bc81a` | Pichi commit: Command Mode image retry checks in the `command_cancellation` probe | not a merge |
+| `302fa7e10` | `main` (PR 247 and PR 250) | `ac1649a68` |
+| `4ae846091`, `765d32475`, `2a8fe51d6` | Pichi commits: two adapted parent tests reduced to the smallest change, and a Pichi test of a failed metadata save at recording start (section 7) | not merges |
+| `67765ef46` | PR 246 head | `290d6835f` |
+| `7a8489995` | Command Mode capture folder and image consent (section 11) | `58a7abf8c` |
+| `c891ca1d4` | restore of the Pichi lines the SwiftFormat merge only reformatted (section 8) | `b62a14339` |
+| `b9cbb2a72` | Pichi commit: the explicit element type of the read-only command list | not a merge |
+| `a51bd78c8`, `79011a753`, `dc19d0721` | tests for the new code: services, app pages, meeting interface (section 7) | `96eb35757`, `6db02cbf6`, `9a6efa16f` |
+| `4a55f26af` | Pichi commit: a meeting shows its running job's summary type without replacing the saved type | not a merge |
+| `419217139` | Pichi commit: the file page tests wait for the page instead of fixed pauses | not a merge |
 
-The branch was first fast-forwarded to `c6eea7f40` (PR 246 at that time). The sync PR, if it is ever opened, must stack on the refactor PRs 245 and 246, which are not merged.
+The branch was first fast-forwarded to `c6eea7f40` (PR 246 at that time). The sync PR 254 stacks on the refactor PRs 245 and 246, which are not merged.
 
 ## 3. Owner decisions (2026-12-11)
 
@@ -295,7 +304,7 @@ The second pull request also adds PR 256's secret-read check to the Deliberate P
 - Window: palette `sidebarBackground` as window background, palette stroke on the content panel, accent selected row in the sidebar.
 - Dictionary: the drawer's per-word features restored as a row hook (`DictionaryHomeList+Pichi.swift`): recordings, auto-replace and recognized-as lines, test word, record pronunciation, saved recordings, privacy note.
 - Meeting rows: display title, saved location line, readable speakers, localized text, profile-scoped title editor id. Helium added to the registry browsers.
-- Localization: Russian entries for every new string (136 new catalog keys, 4175 to 4311, five of them from the review fixes, plus `NSCalendarsFullAccessUsageDescription`). Terms used: speaker = участник, segment = реплика, transcript = расшифровка, summary = итоги. "Experimental" now reads «Эксперименты» (the longer text did not fit the sidebar row).
+- Localization: Russian entries for every new string (148 new catalog keys, 4175 to 4323: five from the review fixes and twelve from the Command Mode capture folder and consent, `1a06f592d` and `edc727fca`; plus `NSCalendarsFullAccessUsageDescription`). Terms used: speaker = участник, segment = реплика, transcript = расшифровка, summary = итоги. "Experimental" now reads «Эксперименты» (the longer text did not fit the sidebar row).
 - Cached pages follow accent hex and brand revision (`AppPageInputs`).
 - Docs: `upstream.md` partial-port rows (#1382, #1407, #1406, #1420) and the Hummingbird rows settled. `recording-reliability.md` row for the meeting app quitting. `analytics.md` updated. README and README.ru.md CLI section.
 
@@ -408,6 +417,18 @@ Three read-only reviewers read the remerge diffs of the chunks (A1 and A2, C1, C
 
 The reviewers found these correct: product names elsewhere, Russian for the other new strings, private-profile concealment and admission on the new surfaces, recording and capture recovery, the Local API profile gate and response headers, summaries as the parent does them, calendar settings per profile, Command Mode profile isolation and its retry loop guard, the CLI consent fix (#1490), the `live_meeting_count` analytics field, and that every adapted parent test has its row.
 
+### Review of the later Pichi work
+
+One read-only reviewer that did not write the code read the Command Mode capture folder and consent (`1a06f592d`, `edc727fca`, `58a7abf8c`), the image retry checks (`c234bc81a`) and the summary type fix (`4a55f26af`) at `7b18e85a0`. It found no important issue. An image reaches a provider only when the profile's answer is yes at the moment the request is built. `imagePath` containment holds against `..`, links and a file swapped after the check. Every capture is deleted after its command. The summary fix cannot leave the preference in the non-saving state. Removing either consent check fails a named test (checked by reading). Its notes:
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| The folder limit stops a bare `imagePath` to another file, but a command that runs can copy any file into the folder first; the consent and the command review are the protection | Nit | The `upstream.md` row says so |
+| An image attached while consent was on is sent without the image, and without a notice, when consent is turned off before sending; no test covers it | Nit | Follow-up (section 12) |
+| One capture folder serves every chat, and a second instance of the same build can sweep the first one's capture at launch | Nit | Follow-up (section 12), low impact |
+| "Run without images" keeps the answer for the profile, so later screenshot requests do not ask again | Nit | Intended: one answer per profile, reversible in the approval menu or an attach alert |
+| The link case in `CommandImageCaptures.take` is reached only after a swap | Nit | Kept as a guard |
+
 ## 10. Not verified
 
 - Native UI and visual review in light and dark, and in Russian: sidebar, file transcription menus, dictionary home, calendar chip, pill, window chrome, toolbar background (which of the parent's and Pichi's toolbar settings wins), settings scroller, and the Command Mode image consent card, attachment alert and menu toggle.
@@ -450,6 +471,7 @@ On 2026-12-12 the owner delegated these decisions: «сделай в соотв�
 - The parent's first-run model download keeps a pending flag that is retried for ever, from 30 s growing to 5 minutes (`ASRService.swift`, `AppDelegate.swift`, `OnboardingAISetupController.swift`). Worth reporting to the parent.
 - The restore of formatting-only lines keeps the old layout in 93 files. A SwiftFormat run over them (for example the optional pre-commit hook) would bring the merge's layout back. Nine lines of `TypingService.swift` keep the merge's layout because `Tests/run_private_capture_feedback_tests.py` looks for that layout; a layout-neutral check would free them.
 - `CommandImageSharingConsentTests` leaves two empty preference files of named suites per run, like other tests that use named suites.
+- Command Mode images (review of the later Pichi work, section 9): an image attached while consent was on is sent without the image and without a notice when consent is turned off before sending, and no test covers that case. Lower impact: one capture folder serves every chat, so a command in one chat can read or delete another chat's capture, and a second instance of the same build can remove the first one's capture with its launch sweep.
 - Stale `meetingSummaryToResume` after a profile switch until the history load clears it (accepted, recorded).
 - Pre-existing harness failures (section 8) and the marker fixes made in this sync for harnesses broken since earlier chunks (private profile stores, admitted history writes, admitted pronunciation read, file operation isolation).
 - `MeetingCallLink.swift:67` key path to a main-actor function warns (an error in a later Swift mode).
