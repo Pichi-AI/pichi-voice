@@ -2,7 +2,7 @@
 
 ## 1. Status
 
-Parent commits 1 to 40 after v1.6.13 (up to `39b49777b`) are merged into the Pichi branch `claude/nice-antonelli-26ca95`; the last merge is `181717d7a`. Every chunk was committed on its own, with no conflict markers left and no unmerged paths. The branch conflicts with `39b49777b` in 0 files. Two commits after the merges fix what the L2 gate and the independent review found: `1111e05ef` (tests and probes) and `6054a5a3d` (review findings). `c234bc81a` adds service-level checks of Command Mode's retry without an image. The L2 gate passed at `6054a5a3d`, and L1 with coverage passed at `c234bc81a`; every check with its revision is in section 8. Native UI, signed builds, devices and real inference are not verified (section 10). Nothing is pushed and no pull request exists. Steps 2 and 3 (v1.6.14 and the newer parent head) are not started.
+Parent commits 1 to 40 after v1.6.13 (up to `39b49777b`) are merged into the Pichi branch `claude/nice-antonelli-26ca95`; the last merge is `181717d7a`. Every chunk was committed on its own, with no conflict markers left and no unmerged paths. The branch conflicts with `39b49777b` in 0 files. Two commits after the merges fix what the L2 gate and the independent review found: `1111e05ef` (tests and probes) and `6054a5a3d` (review findings). `c234bc81a` adds service-level checks of Command Mode's retry without an image. The L2 gate passed at `6054a5a3d`, and L1 with coverage passed at `c234bc81a`; every check with its revision is in section 8. Native UI, signed builds, devices and real inference are not verified (section 10). The branch is published as a draft pull request stacked on PR 246; it leaves draft after the section 11 work. Steps 2 and 3 (v1.6.14 and the newer parent head) are not started.
 
 ## 2. Immutable inputs
 
@@ -14,7 +14,7 @@ Parent commits 1 to 40 after v1.6.13 (up to `39b49777b`) are merged into the Pic
 | Upstream target | `39b49777b` (parent commit 40 after the last sync) |
 | Fetched `upstream/main` at the time | `c5470d03b` |
 | Outside this report | v1.6.14 (`abbf49907`) and four later commits: steps 2 and 3, they need the owner's go-ahead |
-| Branch | `claude/nice-antonelli-26ca95`, not pushed |
+| Branch | `claude/nice-antonelli-26ca95`, draft pull request with base `codex/alignment-refactor-c0ae715d35` (PR 246) |
 
 Commits on the branch, first parent order (from `git log --first-parent 974037d57..c234bc81a`):
 
@@ -345,6 +345,7 @@ Each result is bound to its revision. Lane harness runs during resolution used w
 | `6054a5a3d` (clean) | L2, test worktree outside Documents | **Passed** in 2098 s: check, lint, XCTest (1126 s), probes, real-model XCTest, iOS (611 s), the six vendored packages and the skip policy. One probe, `meeting_privacy_context`, failed beside other work and passed alone on the gate's retry, so the gate names it flaky (cause below). Receipt `.build/verify/20261212T051846Z-6054a5a3-7946` in the test worktree, copied to `.build/upstream-sync-20261210/evidence/L2-6054a5a3/` |
 | `c234bc81a` (clean) | L1 with coverage, base `origin/main` | **Passed** in 1127 s: check, lint, XCTest (4544 tests, 86 skipped, 0 failures; L1 leaves the two soak tests to L2, and they passed at `6054a5a3d`), all probes with no flaky one, real-model XCTest, iOS, `PichiGigaAM` and the skip policy. `c234bc81a` changes only a probe and the exception table, so the rest of the `6054a5a3d` result stands. Receipt `.build/verify/20261212T055431Z-c234bc81-43510`, copied to `.build/upstream-sync-20261210/evidence/L1-coverage-c234bc81/` |
 | `c234bc81a` | Changed-line coverage (information, no threshold) | Since `origin/main` (merge base `03a62b9a1`, includes the refactor PRs 245 and 246): 2801 of 4850 changed executable lines run, 57.8 percent, and 19473 merged-history lines are not gated. Since the refactor head `c5d8f8c92` (this sync alone, `changed-line-coverage.py --base c5d8f8c92` on the same XCTest result): 2751 of 4793, 57.4 percent, and 10594 merged-history lines are not gated. Both outputs are in the evidence folder |
+| `a77d20db2` | Where the lines the coverage gate counts come from (`gated_by_commit.py` in the evidence folder: non-blank, non-comment lines in `Sources/`, `git blame c5d8f8c92..HEAD`, the gate's own rule for gated lines) | 5364 lines. 4179 (77.9 percent) come from merge B: Pichi code in the parent's files reformatted by SwiftFormat 0.61.1, as in the parent's #1385, formatting only. 1102 (20.5 percent) come from the conflict resolutions in A1 (101), A2 (355), C1 (453) and C2 (193). 83 (1.5 percent) come from the review fixes in `6054a5a3d`. The gate counts only executable lines (4793), so the shares are approximate |
 
 The flaky probe is an old Pichi test bug, not this sync. `Tests/MeetingPrivacyContextTests.swift:1766` checks that the JSON of the held segments has no `1111` or `4111`, but that JSON also holds random segment and track UUIDs, whose hex digits contain those strings in about 1 run in 100. Its text check on the line before passed. The file is unchanged since 2026-10-21.
 
@@ -392,6 +393,8 @@ The reviewers found these correct: product names elsewhere, Russian for the othe
 - Hummingbird against a real client over the network, and the licence text bundled in swift-nio-ssl.
 
 ## 11. Open owner decisions
+
+On 2026-12-12 the owner delegated these decisions: «сделай в соответствии с твоими лучшими рекомендациями, посоветуйся с родительской сессией» in this session, and «сделай всё в соответствии с твоими лучшими рекомендациями» in the lead session. The lead session's recommendations are applied in this branch before the pull request leaves draft. A row stays open where a fact only the owner has is needed, or where evidence speaks against the recommendation.
 
 | Decision | Detail |
 | --- | --- |
