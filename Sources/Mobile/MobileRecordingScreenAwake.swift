@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The recording screen keeps the display on only while it shows live captions. Background
@@ -22,6 +23,8 @@ final class MobileRecordingScreenAwake: ObservableObject {
 
     private let registry: MobileScreenAwakeRegistry
     private var token: UUID?
+    /// The screen's own lifetime, so an update that arrives after it left cannot hold again.
+    var isVisible = false
 
     var isKeepingScreenOn: Bool { token != nil }
 
@@ -55,16 +58,19 @@ struct MobileRecordingScreenAwakeModifier: ViewModifier {
         _awake = StateObject(wrappedValue: MobileRecordingScreenAwake(registry: registry))
     }
 
-    private func inputs(isVisible: Bool) -> MobileRecordingScreenAwake.Inputs {
-        .init(isVisible: isVisible, isActive: scenePhase == .active, isRecording: coordinator.isRecording,
+    private var inputs: MobileRecordingScreenAwake.Inputs {
+        .init(isVisible: awake.isVisible, isActive: scenePhase == .active, isRecording: coordinator.isRecording,
               showsTranscript: showsTranscript, captions: coordinator.liveTranscript.availability)
     }
 
     func body(content: Content) -> some View {
         content
-            .onAppear { awake.update(inputs(isVisible: true)) }
-            .onChange(of: inputs(isVisible: true)) { _, inputs in awake.update(inputs) }
-            .onDisappear { awake.update(inputs(isVisible: false)) }
+            .onAppear { awake.isVisible = true; awake.update(inputs) }
+            .onChange(of: MobileRecordingScreenAwake.keepsScreenOn(inputs)) { awake.update(inputs) }
+            // SwiftUI drops onChange actions beyond a few per frame and never replays them. Every
+            // coordinator publication therefore applies the latest inputs again on the next main turn.
+            .onReceive(coordinator.objectWillChange.receive(on: DispatchQueue.main)) { _ in awake.update(inputs) }
+            .onDisappear { awake.isVisible = false; awake.update(inputs) }
     }
 }
 

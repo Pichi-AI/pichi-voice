@@ -177,6 +177,44 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         #endif
     }
 
+    /// SwiftUI delivers only a few onChange actions per display frame and never replays a skipped one.
+    /// Several changes inside one frame must still leave the hold that matches the final screen.
+    func testHoldFollowsTheLatestInputsWhenSeveralChangesShareOneFrame() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let timer = IdleTimer()
+        let host = try RecordingWindow(coordinator: fixture.coordinator, registry: timer.registry)
+        defer { host.close() }
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        try await fixture.processing.publish("Synthetic live caption")
+        try await waitUntil { timer.disabled }
+
+        for round in 1...6 {
+            let shown = round.isMultiple(of: 2)
+            await changeWithinAFrame([shown, !shown, shown, !shown, shown]) { host.model.showsTranscript = $0 }
+            try await settle()
+            // The next caption leaves the decision as it is; the hold must still match the screen.
+            try await fixture.processing.publish("Synthetic live caption \(round)")
+            try await waitUntil { timer.disabled == shown }
+        }
+        #endif
+    }
+
+    /// Each value lands on its own main-loop turn, two milliseconds apart, so most land in one frame.
+    private func changeWithinAFrame(_ values: [Bool], _ apply: @escaping @MainActor (Bool) -> Void) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            for (index, value) in values.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2 * index)) {
+                    MainActor.assumeIsolated { apply(value) }
+                    if index == values.count - 1 { done.resume() }
+                }
+            }
+        }
+    }
+
     private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
 
     private func waitUntil(_ condition: @MainActor () -> Bool,
