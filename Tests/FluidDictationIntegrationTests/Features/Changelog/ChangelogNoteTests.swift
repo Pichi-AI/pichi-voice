@@ -180,7 +180,12 @@ final class ChangelogNoteTests: XCTestCase {
 
         setenv("PICHI_INTERFACE_LANGUAGE", PichiInterfaceLanguage.russian.rawValue, 1)
         let russian = PichiInterfaceLanguage.russian.locale
-        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: named, locale: russian), "Версия v1.2.3, выпущена 11 декабря 2026 г.")
-        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: versioned, locale: russian), "Выпущена 11 декабря 2026 г.")
+        // The platform's Russian long date puts a narrow no-break space (U+202F) before "г.".
+        // Which space it uses is CLDR data, not the language or format checked here.
+        func plainSpaces(_ text: String?) -> String? {
+            text?.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
+        }
+        XCTAssertEqual(plainSpaces(ChangelogReleaseCard.metadataText(for: named, locale: russian)), "Версия v1.2.3, выпущена 11 декабря 2026 г.")
+        XCTAssertEqual(plainSpaces(ChangelogReleaseCard.metadataText(for: versioned, locale: russian)), "Выпущена 11 декабря 2026 г.")
     }
 }

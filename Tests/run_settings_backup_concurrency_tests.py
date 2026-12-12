@@ -189,6 +189,8 @@ final class SettingsStore {
 }
 typealias TranscriptionHistoryEntry = String
 typealias PronunciationDictionaryProfile = String
+// The parent's backups carry saved file transcripts (#1325); like the history above, an inert value here.
+typealias FileTranscriptionEntry = String
 DOCUMENT
 @MainActor final class BackupService {
 MEMBERS
@@ -207,6 +209,7 @@ MEMBERS
         && redacted.settings.visualizerNoiseThreshold == original.settings.visualizerNoiseThreshold, "unrelated settings preserved")
     expect(redacted.promptProfiles == original.promptProfiles && redacted.appPromptBindings == original.appPromptBindings, "prompt profiles and bindings preserved")
     expect(redacted.transcriptionHistory == original.transcriptionHistory && redacted.pronunciationProfiles == original.pronunciationProfiles, "history and pronunciation payload preserved")
+    expect(redacted.fileTranscriptionHistory == original.fileTranscriptionHistory, "file transcript payload preserved")
     expect(redacted.settings.savedProviders.count == original.settings.savedProviders.count, "provider order and count preserved")
     for (before, after) in zip(original.settings.savedProviders, redacted.settings.savedProviders) {
         expect(after.apiKey.isEmpty, "every saved-provider key redacted")
@@ -224,7 +227,8 @@ MEMBERS
         let original = AppBackupDocument(schemaVersion: .init(major: 1, minor: 7), appVersion: "fixture-1.2.3",
             exportedAt: Date(timeIntervalSince1970: 1_700_000_000), settings: .init(savedProviders: providers),
             promptProfiles: ["Keep user prompt: ёж"], appPromptBindings: ["fixture.app"],
-            transcriptionHistory: ["User transcript: Do not translate 42"], pronunciationProfiles: ["synthetic voice metadata"])
+            transcriptionHistory: ["User transcript: Do not translate 42"], pronunciationProfiles: ["synthetic voice metadata"],
+            fileTranscriptionHistory: ["File transcript: ёж 42"])
         let originalProfile = PrivateProfileStorage.current
         let syntheticRoot = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("SyntheticBackup-" + UUID().uuidString)
         let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: syntheticRoot)

@@ -1476,8 +1476,9 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         self.withRestoredDictionary([.init(triggers: ["POST HOC"], replacement: "Custom Choice", caseSensitive: true)]) {
             XCTAssertEqual(ASRService.applyCustomDictionary("POST HOC, post hoc, Post Hoc"), "Custom Choice, PostHog, PostHog")
         }
-        self.withRestoredDictionary([.init(triggers: ["CUSTOM"], replacement: "FLUID VOICE", caseSensitive: true)]) {
-            XCTAssertEqual(ASRService.applyCustomDictionary("CUSTOM, fluid voice"), "FLUID VOICE, FluidVoice")
+        // Pichi: the built-in product correction comes from AppBrand, so the product spelling does too.
+        self.withRestoredDictionary([.init(triggers: ["CUSTOM"], replacement: AppBrand.appName.uppercased(), caseSensitive: true)]) {
+            XCTAssertEqual(ASRService.applyCustomDictionary("CUSTOM, \(AppBrand.appName.lowercased())"), "\(AppBrand.appName.uppercased()), \(AppBrand.appName)")
         }
     }
 

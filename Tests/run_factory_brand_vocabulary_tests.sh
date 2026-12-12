@@ -7,7 +7,8 @@ python3 -S - "$brand_vocab_dir/CaptureEvidenceFile.swift" <<'PYTHON'
 from pathlib import Path
 import sys
 source = Path("Sources/Fluid/Services/DictionaryNegativeExamples.swift").read_text()
-start = source.index("nonisolated final class DictionaryCaptureEvidenceFile")
+# SwiftFormat (parent #1385) orders the modifiers as "final nonisolated".
+start = source.index("final nonisolated class DictionaryCaptureEvidenceFile")
 end = source.index("\nnonisolated struct DictionaryNegativeCorrection", start)
 Path(sys.argv[1]).write_text("import Foundation\nimport Darwin\n" + source[start:end])
 PYTHON
