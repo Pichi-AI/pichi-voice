@@ -50,6 +50,141 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(interval.end, source.transcriptSegments[3].end)
     }
 
+    func testTranscriptPageChangesRespectBoundsAndKeepAnActiveEditMounted() {
+        typealias Navigation = MeetingResultTranscriptProjection.Document.Navigation
+        let editing = Navigation(requested: 1, pageCount: 3, isEditing: true)
+        XCTAssertEqual(editing.index, 1)
+        XCTAssertNil(editing.previous)
+        XCTAssertNil(editing.next)
+        let ready = Navigation(requested: 1, pageCount: 3, isEditing: false)
+        XCTAssertEqual(ready.previous, 0)
+        XCTAssertEqual(ready.next, 2)
+        let shorter = Navigation(requested: 2, pageCount: 1, isEditing: false)
+        XCTAssertEqual(shorter.index, 0)
+        XCTAssertNil(shorter.previous)
+        XCTAssertNil(shorter.next)
+    }
+
+    func testPagerLocksOnlyWhileTheDraftIsOnTheShownPage() async throws {
+        typealias Document = MeetingResultTranscriptProjection.Document
+        let source = self.session()
+        let projection = try await self.projection(source)
+        let original = try XCTUnwrap(projection.rows(matching: .init(source), includeEchoes: false).first)
+        let rows = (0...Document.maximumRowsPerPage).map { index in
+            var member = original.paragraph.firstSegment
+            member.id = UUID()
+            member.text = "Реплика \(index)"
+            return MeetingResultTranscriptProjection.Row(paragraph: .init(segments: [member]),
+                                                         presentation: original.presentation)
+        }
+        let document = Document(rows)
+        XCTAssertEqual(document.pages.count, 2)
+        let lastTurn = try XCTUnwrap(rows.last?.paragraph.firstSegment.id)
+
+        // The draft's turn moved to page 2 after a refresh: page 1 shows no editor and stays navigable.
+        let elsewhere = Document.Navigation(requested: 0, document: document, editing: lastTurn)
+        XCTAssertFalse(elsewhere.isEditing)
+        XCTAssertEqual(elsewhere.next, 1)
+        // On the page that renders the draft, paging would destroy it.
+        let mounted = Document.Navigation(requested: 1, document: document, editing: lastTurn)
+        XCTAssertTrue(mounted.isEditing)
+        XCTAssertNil(mounted.previous)
+        // A draft whose turn no longer exists cannot lock the reader.
+        let removed = Document.Navigation(requested: 1, document: document, editing: UUID())
+        XCTAssertFalse(removed.isEditing)
+        XCTAssertEqual(removed.previous, 0)
+        // An out-of-range request is clamped before the page is checked.
+        XCTAssertTrue(Document.Navigation(requested: 9, document: document, editing: lastTurn).isEditing)
+        XCTAssertFalse(document.page(5, renders: lastTurn))
+    }
+
+    func testPagesBoundControlsAndSelectableTextWithoutLosingGraphemes() async throws {
+        typealias Document = MeetingResultTranscriptProjection.Document
+        let source = self.session()
+        let projection = try await self.projection(source)
+        let original = try XCTUnwrap(projection.rows(matching: .init(source), includeEchoes: false).first)
+        let texts = Array(repeating: "Короткая реплика", count: Document.maximumRowsPerPage + 1)
+            + [String(repeating: "👩🏽‍💻", count: Document.maximumCharactersPerPage + 2),
+               String(repeating: "слово  ", count: Document.maximumCharactersPerPage / 3)]
+        let rows = texts.map { text in
+            var member = original.paragraph.firstSegment
+            member.id = UUID()
+            member.text = text
+            return MeetingResultTranscriptProjection.Row(paragraph: .init(segments: [member]),
+                                                         presentation: original.presentation)
+        }
+        let document = Document(rows)
+        XCTAssertEqual(document.pages.first?.count, Document.maximumRowsPerPage)
+        for page in document.pages {
+            XCTAssertFalse(page.isEmpty)
+            XCTAssertLessThanOrEqual(page.count, Document.maximumRowsPerPage)
+            XCTAssertLessThanOrEqual(page.reduce(0) { $0 + $1.text.count }, Document.maximumCharactersPerPage)
+            XCTAssertEqual(Set(page.map(\.id)).count, page.count)
+        }
+        let entries = document.pages.flatMap { $0 }
+        XCTAssertEqual(entries.map(\.rowIndex), entries.map(\.rowIndex).sorted())
+        for (index, row) in rows.enumerated() {
+            let pieces = entries.filter { $0.rowIndex == index }
+            XCTAssertTrue(pieces.allSatisfy { $0.id == row.id })
+            XCTAssertEqual(pieces.map(\.text).joined(), row.paragraph.text)
+        }
+    }
+
+    @MainActor
+    func testFallbackSharesOneTextBudgetAcrossPhraseSizedSegments() throws {
+        var source = self.session()
+        let limit = MeetingResultTranscriptProjection.Document.maximumCharactersPerPage
+        for index in source.transcriptSegments.indices {
+            source.transcriptSegments[index].text = String(repeating: "ё", count: limit - 1)
+        }
+        let preview = try XCTUnwrap(MeetingStoredTranscriptRows(session: source))
+        XCTAssertTrue(preview.hasMore)
+        XCTAssertEqual(preview.segments.map { $0.text.count }, [limit - 1, 1])
+        XCTAssertEqual(preview.segments.map(\.id), source.transcriptSegments.prefix(2).map(\.id))
+        XCTAssertEqual(source.transcriptSegments[1].text.count, limit - 1)
+    }
+
+    @MainActor
+    func testLongHistoryPageContinuesOriginalCorrectionAndPlaybackTurn() async throws {
+        var source = self.session()
+        let prototype = source.transcriptSegments[0]
+        source.transcriptSegments = (0..<1800).map { index in
+            var word = prototype
+            word.id = UUID()
+            word.text = "слово\(index)"
+            word.start = .init(value: Int64(index), timescale: 10)
+            word.end = .init(value: Int64(index + 1), timescale: 10)
+            word.nativeUnitID = "fixture-\(index)"
+            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
+            return word
+        }
+        let members = source.transcriptSegments
+        source.transcriptSegments.reverse()
+        guard case let .result(saved) = MeetingTranscriptionCanvasState.history(source) else {
+            return XCTFail("The completed long fixture should open its history result")
+        }
+        let loading = try XCTUnwrap(MeetingStoredTranscriptRows(session: saved))
+        XCTAssertTrue(loading.hasMore)
+        XCTAssertEqual(loading.segments.map(\.id),
+                       members.prefix(MeetingResultTranscriptProjection.Document.maximumRowsPerPage).map(\.id))
+
+        let projection = try await self.projection(saved)
+        let document = try XCTUnwrap(projection.document(matching: .init(saved), includeEchoes: false))
+        XCTAssertEqual(document.rows.count, 1)
+        XCTAssertGreaterThan(document.pages.count, 1)
+        let lastPage = try XCTUnwrap(document.pages.last?.last)
+        let turn = document.rows[lastPage.rowIndex]
+        XCTAssertEqual(document.pages.flatMap { $0 }.map(\.text).joined(), turn.paragraph.text)
+        XCTAssertEqual(turn.memberIDs, members.map(\.id))
+        let selection = MeetingTranscriptMemberSelection(paragraph: turn.paragraph, purpose: .editText)
+        let last = try XCTUnwrap(members.last)
+        XCTAssertEqual(selection.member(id: last.id)?.revision, last.revision)
+        let audio = try MeetingSegmentPlaybackPlan.segmentRange(in: saved, segmentIDs: turn.memberIDs)
+        XCTAssertEqual(audio.start, members.first?.start)
+        XCTAssertEqual(audio.end, last.end)
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: saved).contains(turn.paragraph.text))
+    }
+
     func testRetiredSessionOrEditedSourceCannotRenderCachedRows() async throws {
         let source = self.session(), projection = try await self.projection(source)
         var changed = source
@@ -295,6 +430,83 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             }
             window.contentView = nil
             window.close()
+        }
+    }
+
+    /// Integration: the hosted result screen lays out one bounded page of a long turn, with an exact
+    /// document height, instead of the whole transcript in a lazily estimated stack. Pressing Back and
+    /// Next is covered by the navigation unit tests: SwiftUI exposes no native control for them here.
+    @MainActor
+    func testHostedResultLaysOutOneBoundedPageOfLongTranscript() async throws {
+        var source = self.session()
+        let prototype = source.transcriptSegments[0]
+        source.transcriptSegments = (0..<1800).map { index in
+            var word = prototype
+            word.id = UUID()
+            word.text = "слово\(index)"
+            word.start = .init(value: Int64(index), timescale: 10)
+            word.end = .init(value: Int64(index + 1), timescale: 10)
+            word.nativeUnitID = "fixture-\(index)"
+            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
+            return word
+        }
+        let projection = try await self.projection(source)
+        let document = try XCTUnwrap(projection.document(matching: .init(source), includeEchoes: false))
+        XCTAssertGreaterThan(document.pages.count, 2)
+
+        let host = NSHostingView(rootView: AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
+            MeetingResultCanvas(
+                session: source,
+                isQuiescent: true,
+                canUndo: false,
+                onCopyTranscript: { _, _ in },
+                onExportTranscript: { _, _, _ in },
+                onReassignSegments: { _, _ in },
+                onEditTranscriptSegment: { _, _, _ in nil },
+                onNameUnknownSegment: { _, _ in },
+                onUndo: { false },
+                onRenameSession: { _ in },
+                onAssignSpeakers: { _ in nil },
+                onClose: nil
+            )
+        })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+
+        func descendants() -> [NSView] {
+            var views = [host as NSView], found = [NSView]()
+            while let view = views.popLast() { found.append(view); views.append(contentsOf: view.subviews) }
+            return found
+        }
+        func renderedText() -> [String] { descendants().compactMap { ($0 as? NSTextField)?.stringValue } }
+        func documentHeight() -> CGFloat {
+            descendants().compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.max() ?? 0
+        }
+        let firstPage = document.pages[0].map(\.text)
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        repeat {
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+        } while renderedText() != firstPage && ProcessInfo.processInfo.systemUptime < deadline
+
+        XCTAssertEqual(renderedText(), firstPage, "Only the first page of the transcript is laid out")
+        XCTAssertLessThanOrEqual(renderedText().reduce(0) { $0 + $1.count },
+                                 MeetingResultTranscriptProjection.Document.maximumCharactersPerPage)
+        XCTAssertFalse(renderedText().joined().contains(document.pages[1][0].text))
+        let height = documentHeight()
+        XCTAssertGreaterThan(height, 0)
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(documentHeight(), height, "A laid-out page has an exact height, not a lazy estimate")
         }
     }
 }
