@@ -399,7 +399,7 @@ The reviewers found these correct: product names elsewhere, Russian for the othe
 
 ## 10. Not verified
 
-- Native UI and visual review in light and dark, and in Russian: sidebar, file transcription menus, dictionary home, calendar chip, pill, window chrome, toolbar background (which of the parent's and Pichi's toolbar settings wins), settings scroller.
+- Native UI and visual review in light and dark, and in Russian: sidebar, file transcription menus, dictionary home, calendar chip, pill, window chrome, toolbar background (which of the parent's and Pichi's toolbar settings wins), settings scroller, and the Command Mode image consent card, attachment alert and menu toggle.
 - The signed build and a signed install.
 - Physical iPhone and iPad. The mobile project check passes, but no mobile build, simulator run or device run is recorded for this sync.
 - Real calendar access (the Apple Calendar permission prompt and event matching).
@@ -451,6 +451,9 @@ On 2026-12-12 the owner delegated these decisions: «сделай в соотв�
 - The calendar retry task in `MeetingSessionCoordinator` is not stored, cancelled or awaited. After Stop or a profile switch it can still read the calendar for up to 180 s, though it writes nothing (the parent's behaviour plus Pichi's ownership checks).
 - The Dashboard's recent-meeting rows cannot be observed in the test host; only their text helpers are tested.
 - `MeetingPrivacyContextTests` (probe `meeting_privacy_context`) fails about 1 run in 100: its JSON check matches digits in random UUIDs. Check only the text fields, or use fixed UUIDs.
+- Tests that start a meeting recording (`PichiMeetingPageUITests`, and the older `MeetingCalendarOwnershipPichiTests`) download the live-caption models from Hugging Face into the test home on every run. A substitute model source for tests would keep them offline.
+- `TranscriptionFeedbackReporter.presentReport` opens the issue page through `NSWorkspace` with no seam, so a test that clicks Report issue opens the default browser. An early version of a History page test did; the page carries no data and nothing was sent. A URL-opening seam would let tests check the call instead.
+- Every worktree's `macos.sh regression` run shares one preferences domain, which keeps what an interrupted run left, such as a file transcript of the page tests. Tests of shared stores must not assume they start empty; the file page tests do not.
 
 ## 13. Divergence before and after
 
