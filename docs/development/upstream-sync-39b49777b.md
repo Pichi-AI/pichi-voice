@@ -227,6 +227,17 @@ Follow-up commit `8cf86aefe` registers the parent's shortcut routing harness in 
 | `Sources/Fluid/AppDelegate.swift` | 1 | Pichi's `refreshProviderAPIKeys()` and the parent's #1420 deadline comparison |
 | `Info.plist` | 1 | Pichi accessibility text plus the parent's calendar usage description, rewritten with `$(PICHI_PRODUCT_NAME)` and a statement of where a calendar name can go |
 
+### With PR 256 (the third alignment part)
+
+A trial merge of PR 256's head `6cefc77c6` with this branch conflicts in two files. The other files both change merge cleanly: `Fluid.xcodeproj/project.pbxproj`, `SettingsStore.swift`, `SettingsStore+PichiKeys.swift`, `MeetingMicrophoneCapture.swift`, `Sources/Mobile/shared-sources.txt` and `docs/development/upstream.md`. Whichever pull request merges second resolves the conflicts like this:
+
+| File | Resolution |
+| --- | --- |
+| `Sources/Fluid/Services/CommandModeService.swift` | The tool loop keeps both checks: `if (SettingsStore.shared.commandModeConfirmBeforeExecute && Self.requiresConfirmation(tc.command, workingDirectory: tc.workingDirectory)) \|\| self.awaitsImageConsent(for: tc.imagePath) {` |
+| `Tests/run_command_cancellation_tests.sh` | The probe's source list keeps PR 256's `CommandModeSecretReads.swift` and every file this branch added |
+
+The second pull request also adds PR 256's secret-read check to the Deliberate Pichi extensions table in `docs/development/upstream.md`. This branch does not touch `SECURITY.md`, where PR 256 describes that check under Known limits.
+
 ## 5. Parent changes and Pichi behaviour
 
 ### Accepted, and they change Pichi behaviour
