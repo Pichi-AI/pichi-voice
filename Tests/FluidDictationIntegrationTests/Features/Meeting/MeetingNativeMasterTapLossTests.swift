@@ -186,6 +186,79 @@ final class MeetingNativeMasterTapLossTests: XCTestCase {
         XCTAssertEqual(loss.count, 0, "No packet was dropped")
     }
 
+    func testCommittedStartupCandidateCarriesItsTimingLoss() async throws {
+        // A voice-processing candidate loses a packet while its audio still waits in the commit
+        // gate. When the candidate commits, that audio enters the recording without the lost
+        // packet, so the loss must be charged then, or the transcript would be labelled complete.
+        let gate = MeetingVoiceProcessingCommitGate()
+        let failure = MasterClockFailureCounter(), reportedNow = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onFailure: failure.record,
+            onTimingLoss: { if gate.admitTimingLoss() { reportedNow.record() } },
+            forward: { _ = gate.offer($0) })
+        try await self.feedOneLostThenFiveValidPackets(fixture)
+        XCTAssertEqual(failure.count, 0)
+        XCTAssertEqual(reportedNow.count, 0, "A buffering candidate cannot charge the recording yet")
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "Nothing is handed over before the audio is committed")
+        var flushed = try XCTUnwrap(gate.beginCommitFlush()).reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
+        while let next = gate.continueCommitFlush() { flushed += next.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) } }
+        XCTAssertEqual(flushed, 24_000, "The valid audio after the gap is committed")
+        XCTAssertTrue(gate.isCommitted)
+        XCTAssertTrue(gate.takeDeferredTimingLoss(), "The committed candidate hands over its loss")
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "The loss is charged once")
+    }
+
+    func testAbortedStartupCandidateIsNotCharged() async throws {
+        // A probe whose audio never enters the recording cannot mark the transcript incomplete.
+        for abortsByOverflow in [false, true] {
+            let gate = MeetingVoiceProcessingCommitGate(ringCapBytes: abortsByOverflow ? 1 : MeetingVoiceProcessingCommitGate.defaultRingCapBytes)
+            let reportedNow = MasterClockFailureCounter()
+            let fixture = try self.masterTapFixture(onTimingLoss: { if gate.admitTimingLoss() { reportedNow.record() } },
+                                                    forward: { _ = gate.offer($0) })
+            try await self.feedOneLostThenFiveValidPackets(fixture)
+            if !abortsByOverflow { XCTAssertTrue(gate.offerTerminalEventPreCommit()) }
+            XCTAssertNil(gate.beginCommitFlush())
+            XCTAssertFalse(gate.admitTimingLoss(), "A later loss of the aborted probe is not charged either")
+            XCTAssertFalse(gate.takeDeferredTimingLoss())
+            XCTAssertEqual(reportedNow.count, 0)
+        }
+    }
+
+    func testCandidateLossDuringTheCommitFlushIsChargedAfterTheFlush() throws {
+        // A recovery candidate can still be abandoned between the start of its flush and the
+        // writes; its loss waits until the flush has delivered the audio to the recording.
+        let gate = MeetingVoiceProcessingCommitGate()
+        XCTAssertEqual(try XCTUnwrap(gate.beginCommitFlush()).count, 0)
+        XCTAssertFalse(gate.admitTimingLoss(), "A loss during the flush is held")
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "The flush has not delivered the audio yet")
+        XCTAssertNil(gate.continueCommitFlush())
+        XCTAssertTrue(gate.takeDeferredTimingLoss())
+        XCTAssertFalse(gate.takeDeferredTimingLoss())
+    }
+
+    func testLossAfterTheCandidateCommittedIsReportedImmediately() async throws {
+        let gate = MeetingVoiceProcessingCommitGate()
+        XCTAssertEqual(try XCTUnwrap(gate.beginCommitFlush()).count, 0)
+        XCTAssertNil(gate.continueCommitFlush())
+        let reportedNow = MasterClockFailureCounter()
+        let fixture = try self.masterTapFixture(onTimingLoss: { if gate.admitTimingLoss() { reportedNow.record() } },
+                                                forward: { _ = gate.offer($0) })
+        try await self.feedOneLostThenFiveValidPackets(fixture)
+        XCTAssertEqual(reportedNow.count, 1, "A committed candidate reports its loss at once")
+        XCTAssertFalse(gate.takeDeferredTimingLoss(), "Nothing is held for a committed candidate")
+    }
+
+    private func feedOneLostThenFiveValidPackets(_ fixture: MasterTapFixture) async throws {
+        let raw = try self.masterRawPCM(rate: 48_000, frames: 4_800, channels: 1)
+        fixture.tap.handle(buffer: raw, time: AVAudioTime(sampleTime: 0, atRate: 48_000))
+        for index in 0..<5 {
+            fixture.tap.handle(buffer: raw, time: AVAudioTime(hostTime: Self.privacyHostTime(1_000 + Double(index) * 0.1),
+                sampleTime: Int64(index) * 4_800, atRate: 48_000))
+        }
+        await fixture.tap.drainClockHandoff()
+        await fixture.tap.finishClockInput()
+        await fixture.tap.stopPrivacyDelivery()
+    }
+
     private final nonisolated class MasterSinkHold: @unchecked Sendable {
         private let lock = NSLock()
         private var held = false
@@ -215,7 +288,8 @@ final class MeetingNativeMasterTapLossTests: XCTestCase {
     }
     private func masterTapFixture(onFailure: @escaping @Sendable () -> Void = {},
                                   onTimingLoss: @escaping @Sendable () -> Void = {},
-                                  beforeSample: @escaping @Sendable () -> Void = {}) throws -> MasterTapFixture {
+                                  beforeSample: @escaping @Sendable () -> Void = {},
+                                  forward: @escaping @Sendable (CMSampleBuffer) -> Void = { _ in }) throws -> MasterTapFixture {
         var timebase = mach_timebase_info_data_t(); mach_timebase_info(&timebase)
         let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: Self.privacyHostTime(999),
             machTimebaseNumerator: timebase.numer, machTimebaseDenominator: timebase.denom, firstPresentationTime: nil))
@@ -223,7 +297,7 @@ final class MeetingNativeMasterTapLossTests: XCTestCase {
         let sink = MasterTapSink(), stats = MeetingMicrophoneCaptureStats()
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false))
         let tap = MeetingMicrophoneTapState(statsBox: stats, canonicalFormat: format, clockContext: context,
-            onClockFailure: onFailure, onTimingLoss: onTimingLoss, onSample: { beforeSample(); sink.receive($0) })
+            onClockFailure: onFailure, onTimingLoss: onTimingLoss, onSample: { beforeSample(); sink.receive($0); forward($0) })
         return MasterTapFixture(tap: tap, stats: stats, sink: sink)
     }
     private func masterRawPCM(rate: Double, frames: AVAudioFrameCount, channels: AVAudioChannelCount,

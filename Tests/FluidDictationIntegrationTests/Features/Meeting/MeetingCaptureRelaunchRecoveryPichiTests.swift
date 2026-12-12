@@ -8,9 +8,14 @@ final class MeetingCaptureRelaunchRecoveryPichiTests: XCTestCase {
     func testAnAmbiguousRelaunchIsRetryable() {
         let ambiguous = MeetingCaptureError.applicationAmbiguous("Zoom")
         XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.shouldRetry(ambiguous))
-        XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(ambiguous, retiredStreamStopped: true))
-        XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(ambiguous, retiredStreamStopped: false),
+        XCTAssertTrue(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+            ambiguous, retiredStreamStopped: true, candidateRetired: true))
+        XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+            ambiguous, retiredStreamStopped: false, candidateRetired: true),
                        "A producer that may still run is never replaced")
+        XCTAssertFalse(MeetingScreenCaptureRecoveryPolicy.routeReplacementMayRebuild(
+            ambiguous, retiredStreamStopped: true, candidateRetired: false),
+                       "A replacement candidate that was not retired is never replaced")
     }
 
     func testAGoneAppIsStillRetriedAndAPermissionFailureIsNot() {
