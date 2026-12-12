@@ -264,6 +264,12 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
             "cat ~/.zhistory", "head -50 $HOME/.zhistory", "cat .zhistory", "cat ~/.histfile", "head -50 $HOME/.histfile",
             "cat ~/.zsh-history", "tail ~/.ZHISTORY", "cat backup/old.zhistory", "cat *.zhistory", "cat ~/.hist*", "cat ~/.zsh-*",
         ])
+        // A copied history file need not be hidden, and a final glob that leaves out the dot before the
+        // ending still matches it, as for .history and _history.
+        self.assertAsks([
+            "cat backup/*zhistory", "cat backup/old?zhistory", "cat backup/old[.]zhistory", "cat backup/*histfile",
+            "cat backup/old[.]histfile", "cat backup/*zsh-history", "cat backup/old[.]zsh-history",
+        ])
         self.assertAsks(["ls", "cat A1B2.session"], in: "/Users/synthetic/.zsh_sessions")
         self.assertRuns(["cat history.md", "cat docs/profile.md", "cat ~/proj/zshrc-notes.txt", "cat *.historical.md"])
     }

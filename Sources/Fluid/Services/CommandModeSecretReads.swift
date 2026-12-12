@@ -48,7 +48,8 @@ nonisolated enum CommandModeSecretReads {
     static let secretNameEndings = [
         ".keychain", ".keychain-db", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
         ".history", "_history", ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn", ".keytab", ".keyring", ".keyfile",
-        ".keypair", ".keys", "kubeconfig", ".dockerconfigjson", ".envrc", ".sshkey", "credentials",
+        ".keypair", ".keys", "kubeconfig", ".dockerconfigjson", ".envrc", ".sshkey", "credentials", ".zhistory", ".histfile",
+        ".zsh-history",
     ]
 
     /// A word after quote removal and expansion. A scalar counts as a pattern scalar only when zsh
