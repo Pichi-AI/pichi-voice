@@ -420,12 +420,22 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
             let index: Int
             let previous: Int?
             let next: Int?
+            let isEditing: Bool
 
             init(requested: Int, pageCount: Int, isEditing: Bool) {
                 self.index = max(0, min(requested, pageCount - 1))
+                self.isEditing = isEditing
                 // Replacing the page destroys its editor. Keep the draft mounted until Save or Cancel.
                 self.previous = !isEditing && self.index > 0 ? self.index - 1 : nil
                 self.next = !isEditing && self.index + 1 < pageCount ? self.index + 1 : nil
+            }
+
+            /// A draft is mounted only on the page that renders its turn. A refresh can move the
+            /// turn to another page or remove it; the pager must not stay locked for a hidden draft.
+            init(requested: Int, document: Document, editing segmentID: MeetingTranscriptSegmentID?) {
+                let index = max(0, min(requested, document.pages.count - 1))
+                let isEditing = segmentID.map { document.page(index, renders: $0) } ?? false
+                self.init(requested: requested, pageCount: document.pages.count, isEditing: isEditing)
             }
         }
 
@@ -476,6 +486,14 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
             }
             finishPage()
             self.pages = pages
+        }
+
+        /// Whether the page at `index` shows a turn that contains `segmentID`.
+        func page(_ index: Int, renders segmentID: MeetingTranscriptSegmentID) -> Bool {
+            guard self.pages.indices.contains(index) else { return false }
+            return self.pages[index].contains { entry in
+                self.rows[entry.rowIndex].paragraph.segments.contains { $0.id == segmentID }
+            }
         }
     }
 
@@ -680,15 +698,19 @@ struct MeetingResultCanvas: View {
         let readingInput = MeetingTranscriptExporter.ReadingInput(self.session)
         let reading = self.readingProjection?.document(matching: readingInput, includeEchoes: self.showsProbableEchoes)
         let pageCount = reading?.pages.count ?? 0
-        let navigation = MeetingResultTranscriptProjection.Document.Navigation(
-            requested: self.transcriptPage, pageCount: pageCount, isEditing: self.pendingEditedSegment != nil)
+        let navigation = reading.map {
+            MeetingResultTranscriptProjection.Document.Navigation(
+                requested: self.transcriptPage, document: $0, editing: self.pendingEditedSegment?.id)
+        } ?? .init(requested: 0, pageCount: 0, isEditing: false)
+        // While the reader is rebuilt nothing says where the draft will land, so keep it safe.
+        let protectsDraft = self.pendingEditedSegment != nil && (reading == nil || navigation.isEditing)
         let pageIndex = navigation.index
         let readableSpeakers = reading == nil ? [] : self.readingProjection?.readableSpeakers ?? []
         let activeSpeakers = readableSpeakers.filter { reading?.participantIDs.contains($0.id) == true }
         let scroller = ScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                    self.documentHeader(hasText: pageCount > 0)
+                    self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                     MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }), isEnabled: self.summaryActivity.selectionLock == nil)
                 }
 
@@ -944,7 +966,7 @@ struct MeetingResultCanvas: View {
     }
 
     /// Actions sit beside the title so the header has no empty corner above the tabs.
-    private func documentHeader(hasText: Bool) -> some View {
+    private func documentHeader(hasText: Bool, protectsDraft: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                 MeetingDocumentTitle(title: self.session.displayTitle)
@@ -961,7 +983,7 @@ struct MeetingResultCanvas: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
-                    self.transcriptActions(hasText: hasText)
+                    self.transcriptActions(hasText: hasText, protectsDraft: protectsDraft)
                 }
             }
             .fixedSize()
@@ -1039,7 +1061,7 @@ struct MeetingResultCanvas: View {
         }
     }
 
-    @ViewBuilder private func transcriptActions(hasText: Bool) -> some View {
+    @ViewBuilder private func transcriptActions(hasText: Bool, protectsDraft: Bool) -> some View {
         Button {
             self.onCopyTranscript(self.session, self.showsProbableEchoes)
             self.copied = true
@@ -1070,7 +1092,7 @@ struct MeetingResultCanvas: View {
             if self.hasEchoSegments {
                 Divider()
                 Toggle("Show probable echo", isOn: self.$showsProbableEchoes)
-                    .disabled(self.pendingEditedSegment != nil)
+                    .disabled(protectsDraft)
             }
             if let onOpenIntegrations {
                 Divider()

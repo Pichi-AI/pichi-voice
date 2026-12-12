@@ -65,6 +65,39 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertNil(shorter.next)
     }
 
+    func testPagerLocksOnlyWhileTheDraftIsOnTheShownPage() async throws {
+        typealias Document = MeetingResultTranscriptProjection.Document
+        let source = self.session()
+        let projection = try await self.projection(source)
+        let original = try XCTUnwrap(projection.rows(matching: .init(source), includeEchoes: false).first)
+        let rows = (0...Document.maximumRowsPerPage).map { index in
+            var member = original.paragraph.firstSegment
+            member.id = UUID()
+            member.text = "Реплика \(index)"
+            return MeetingResultTranscriptProjection.Row(paragraph: .init(segments: [member]),
+                                                         presentation: original.presentation)
+        }
+        let document = Document(rows)
+        XCTAssertEqual(document.pages.count, 2)
+        let lastTurn = try XCTUnwrap(rows.last?.paragraph.firstSegment.id)
+
+        // The draft's turn moved to page 2 after a refresh: page 1 shows no editor and stays navigable.
+        let elsewhere = Document.Navigation(requested: 0, document: document, editing: lastTurn)
+        XCTAssertFalse(elsewhere.isEditing)
+        XCTAssertEqual(elsewhere.next, 1)
+        // On the page that renders the draft, paging would destroy it.
+        let mounted = Document.Navigation(requested: 1, document: document, editing: lastTurn)
+        XCTAssertTrue(mounted.isEditing)
+        XCTAssertNil(mounted.previous)
+        // A draft whose turn no longer exists cannot lock the reader.
+        let removed = Document.Navigation(requested: 1, document: document, editing: UUID())
+        XCTAssertFalse(removed.isEditing)
+        XCTAssertEqual(removed.previous, 0)
+        // An out-of-range request is clamped before the page is checked.
+        XCTAssertTrue(Document.Navigation(requested: 9, document: document, editing: lastTurn).isEditing)
+        XCTAssertFalse(document.page(5, renders: lastTurn))
+    }
+
     func testPagesBoundControlsAndSelectableTextWithoutLosingGraphemes() async throws {
         typealias Document = MeetingResultTranscriptProjection.Document
         let source = self.session()
