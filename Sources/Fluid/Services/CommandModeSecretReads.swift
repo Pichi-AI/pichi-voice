@@ -6,18 +6,20 @@ import Foundation
 /// variable outside a short list of harmless names. A notice after the run would come too late.
 ///
 /// The check reads the command as zsh would after quote removal, tilde and parameter expansion,
-/// without touching the disk, and asks whenever it cannot prove that no secret is read:
+/// without touching the disk. It is a list of names and forms, not a sandbox, and it asks for these:
 /// - a word, the working directory or an expanded value names a secret location in any letter
 ///   case or Unicode form that the file system treats as the same name;
-/// - a glob may match a hidden name, the Keychains folder or a file with a secret extension;
+/// - a glob may match a hidden name, the Keychains folder or a name that ends like a listed secret one;
 /// - a tilde or parameter form whose value it cannot know, or an expansion it does not model;
 /// - a recursive search or listing, which can enter a secret folder the command does not name, and a
 ///   glob that zsh may expand to an option of grep or ls, recursion included;
-/// - any mdfind query other than a name search for one plain word (isPlainNameSearch).
+/// - any mdfind query other than a name search for one plain word (isPlainNameSearch);
+/// - a control character other than tab and newline in the command or the working directory.
 /// The lists name common secret locations, key formats and credential files; they can never be
 /// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
-/// listed or a key saved with another extension, runs without a prompt. Symbolic and hard links that
-/// already lead into a secret folder under another name stay outside what a text check can see.
+/// listed or a key saved with another extension, or reached by a pattern whose literal parts are
+/// harmless, such as cred*.json, runs without a prompt. Symbolic and hard links that already lead
+/// into a secret folder under another name stay outside what a text check can see.
 /// Known over-asking: ~/.cargo, ~/.gem and ~/.m2 keep one credential file next to package sources
 /// and caches, and the whole folder asks, so reads in ~/.cargo/registry or ~/.m2/repository ask too.
 /// ~/.codex asks as a whole except for the project checkouts of the Codex app in ~/.codex/worktrees.
