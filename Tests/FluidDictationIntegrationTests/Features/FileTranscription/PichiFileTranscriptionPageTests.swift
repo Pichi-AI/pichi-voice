@@ -63,7 +63,10 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
     }
 
     private var eventNumber = 0
-    private let store = FileTranscriptionHistoryStore.shared
+    /// Resolved on each use, as the page resolves it when it is built. XCTest creates every test case before
+    /// the run, and a profile transition in an earlier class empties the per-profile object cache, so a store
+    /// kept from that moment can be another instance than the one the page shows.
+    private var store: FileTranscriptionHistoryStore { FileTranscriptionHistoryStore.shared }
     private let tag = String(UUID().uuidString.prefix(8)).lowercased()
 
     // MARK: - Hosting
