@@ -51,6 +51,37 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
         XCTAssertFalse(PichiPublicationExplicitRetryGate.open.admits(now: Date(timeIntervalSince1970: .nan)))
     }
 
+    func testDesktopTakesEveryStatusActionFromTheSharedTable() {
+        for status in Self.everyStatus(now: self.now) {
+            XCTAssertEqual(DesktopCloudPublicationPolicy.action(for: status, now: self.now),
+                           PichiCloudPublicationActionPolicy.action(for: status, now: self.now), "\(status)")
+        }
+    }
+
+    /// One status of every case, every pause and withholding reason and every kind of gate.
+    /// The switch has no default, so a new status case fails to compile here until it is listed.
+    static func everyStatus(now: Date) -> [PichiCloudPublicationStatus] {
+        let gates: [PichiPublicationExplicitRetryGate] = [.open, .never, .init(opensAt: now.addingTimeInterval(60))]
+        var statuses: [PichiCloudPublicationStatus] = [.localOnly, .waitingForSource, .queued, .sending, .conflict]
+        statuses += PichiPublicationWithholdingReason.allCases.map { .withheld($0) }
+        for gate in gates {
+            statuses += [.retryScheduled(now.addingTimeInterval(-1), retry: gate), .retryScheduled(now.addingTimeInterval(60), retry: gate)]
+            statuses += PichiPublicationPauseReason.allCases.map { .paused($0, retry: gate) }
+        }
+        for analysis in PichiPublicationAnalysisState.allCases {
+            let receipt = PichiPublicationReceipt(schemaVersion: 1, importID: "synthetic-import",
+                recordingID: "synthetic-recording", uploadState: .accepted, analysisState: analysis)
+            statuses += [.accepted(receipt), .acceptedNeedsReview(receipt, .receiptReview)]
+        }
+        for status in statuses {
+            switch status {
+            case .localOnly, .waitingForSource, .withheld, .queued, .sending, .retryScheduled, .paused,
+                 .accepted, .acceptedNeedsReview, .conflict: break
+            }
+        }
+        return statuses
+    }
+
     func testDesktopUsesTheSharedTableAndKeepsThePauseCopy() {
         let statuses: [PichiCloudPublicationStatus] = [.queued, .paused(.transportUnavailable),
                                                        .paused(.retryAfterBeyondBudget, retry: .never),

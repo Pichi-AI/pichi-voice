@@ -331,7 +331,7 @@ nonisolated enum DesktopCloudPublicationPolicy {
     }
 
     /// The shared table of both platforms.
-    static func action(for status: PichiCloudPublicationStatus) -> RecordingAction? {
-        PichiCloudPublicationActionPolicy.action(for: status)
+    static func action(for status: PichiCloudPublicationStatus, now: Date = Date()) -> RecordingAction? {
+        PichiCloudPublicationActionPolicy.action(for: status, now: now)
     }
 }

@@ -23,6 +23,53 @@ final class MobileCloudActionPolicyTests: XCTestCase {
                                                               now: self.now.addingTimeInterval(-1)))
     }
 
+    /// iOS takes the action of every status from the shared table and adds only presentation.
+    func testMobileTakesEveryStatusActionFromTheSharedTable() {
+        for status in Self.everyStatus(now: self.now) {
+            for legacySend in [false, true] {
+                let control = MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: self.now)
+                XCTAssertEqual(control?.action, PichiCloudPublicationActionPolicy.action(for: status, now: self.now), "\(status)")
+                switch control {
+                case let .send(legacySheet): XCTAssertEqual(legacySheet, legacySend)
+                case let .retry(waitsUntil):
+                    if case let .retryScheduled(date, _) = status, date > self.now { XCTAssertEqual(waitsUntil, date) }
+                    else { XCTAssertNil(waitsUntil, "\(status)") }
+                case let .refresh(assessment):
+                    let state = assessment?.analysisState
+                    XCTAssertTrue(state == nil || state == .needsParticipant || state == .needsCriteria, "\(status)")
+                    if case let .accepted(receipt) = status, [.needsParticipant, .needsCriteria].contains(receipt.analysisState) {
+                        XCTAssertEqual(assessment, receipt)
+                    }
+                case nil: break
+                }
+            }
+        }
+    }
+
+    /// One status of every case, every pause and withholding reason and every kind of gate.
+    /// The switch has no default, so a new status case fails to compile here until it is listed.
+    static func everyStatus(now: Date) -> [PichiCloudPublicationStatus] {
+        let gates: [PichiPublicationExplicitRetryGate] = [.open, .never, .init(opensAt: now.addingTimeInterval(60))]
+        var statuses: [PichiCloudPublicationStatus] = [.localOnly, .waitingForSource, .queued, .sending, .conflict]
+        statuses += PichiPublicationWithholdingReason.allCases.map { .withheld($0) }
+        for gate in gates {
+            statuses += [.retryScheduled(now.addingTimeInterval(-1), retry: gate), .retryScheduled(now.addingTimeInterval(60), retry: gate)]
+            statuses += PichiPublicationPauseReason.allCases.map { .paused($0, retry: gate) }
+        }
+        for analysis in PichiPublicationAnalysisState.allCases {
+            let receipt = PichiPublicationReceipt(schemaVersion: 1, importID: "synthetic-import",
+                recordingID: "synthetic-recording", uploadState: .accepted, analysisState: analysis)
+            statuses += [.accepted(receipt), .acceptedNeedsReview(receipt, .receiptReview)]
+        }
+        for status in statuses {
+            switch status {
+            case .localOnly, .waitingForSource, .withheld, .queued, .sending, .retryScheduled, .paused,
+                 .accepted, .acceptedNeedsReview, .conflict: break
+            }
+        }
+        return statuses
+    }
+
     func testServerDelayKeepsItsPauseCopy() {
         XCTAssertEqual(MobileCloudCopy.lines(.paused(.retryAfterBeyondBudget, retry: .init(opensAt: self.now))),
                        [MobileCloudCopy.pause(.retryAfterBeyondBudget)])

@@ -721,6 +721,42 @@ nonisolated enum MobileCloudCopy {
     }
 }
 
+/// How iOS presents the shared recording action table. The table chooses the action; this
+/// adds only mobile details: the legacy sheet for Send, a scheduled Retry shown disabled until
+/// its time, and the assessment button beside Refresh.
+nonisolated enum MobileCloudRecordingControl: Equatable {
+    case send(legacySheet: Bool)
+    case retry(waitsUntil: Date?)
+    case refresh(assessment: PichiPublicationReceipt?)
+
+    var action: PichiCloudPublicationRecordingAction {
+        switch self {
+        case .send: .send
+        case .retry: .retry
+        case .refresh: .reconcile
+        }
+    }
+
+    static func control(for status: PichiCloudPublicationStatus, legacySend: Bool, now: Date = Date()) -> Self? {
+        switch PichiCloudPublicationActionPolicy.action(for: status, now: now) {
+        case .send: return .send(legacySheet: legacySend)
+        case .retry:
+            if case let .retryScheduled(date, _) = status, date > now { return .retry(waitsUntil: date) }
+            return .retry(waitsUntil: nil)
+        case .reconcile:
+            switch status {
+            case let .accepted(receipt), let .acceptedNeedsReview(receipt, _): return .refresh(assessment: Self.assessment(receipt))
+            default: return .refresh(assessment: nil)
+            }
+        case nil: return nil
+        }
+    }
+
+    private static func assessment(_ receipt: PichiPublicationReceipt) -> PichiPublicationReceipt? {
+        receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria ? receipt : nil
+    }
+}
+
 struct MobileCloudSyncSettings: View {
     @ObservedObject var service: PichiCloudPublicationService
     @ObservedObject var session: AccountSessionService
@@ -1084,36 +1120,29 @@ struct MobileCloudRecordingStatus: View {
     }
     @ViewBuilder private func actions(_ status: PichiCloudPublicationStatus) -> some View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
-            switch status {
-            case .queued:
-                if service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID) {
-                    Button(MobileCloudCopy.text("action.send")) {
-                        guard interaction.publications.admit() != nil else { return }
-                        projection.legacyTarget = .init(recordingID: recordingID)
-                    }.disabled(interaction.action != nil)
-                        .accessibilityIdentifier("cloud.legacy.open.\(recordingID)")
-                } else {
-                    cloudButton("action.send", action: .send(recordingID)) { try await service.send(recordingID) }
-                }
-            case .retryScheduled(let date, _):
-                if PichiCloudPublicationActionPolicy.action(for: status) == .retry {
-                    cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                        .disabled(date > Date())
-                }
-            case .paused:
-                if PichiCloudPublicationActionPolicy.action(for: status) == .retry {
-                    cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                }
-            case .accepted(let receipt), .acceptedNeedsReview(let receipt, _):
+            let legacySend = service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
+            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend) {
+            case .send(legacySheet: true):
+                Button(MobileCloudCopy.text("action.send")) {
+                    guard interaction.publications.admit() != nil else { return }
+                    projection.legacyTarget = .init(recordingID: recordingID)
+                }.disabled(interaction.action != nil)
+                    .accessibilityIdentifier("cloud.legacy.open.\(recordingID)")
+            case .send:
+                cloudButton("action.send", action: .send(recordingID)) { try await service.send(recordingID) }
+            case .retry(let waitsUntil):
+                cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
+                    .disabled(waitsUntil != nil)
+            case .refresh(let assessment):
                 cloudButton("action.refresh", action: .reconcile(recordingID)) { try await service.reconcile(recordingID) }
-                if receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria {
+                if let assessment {
                     Button(MobileCloudCopy.text("assessment.title")) {
                         guard interaction.publications.admit() != nil else { return }
-                        projection.assessmentTarget = .init(recordingID: recordingID, receipt: receipt)
+                        projection.assessmentTarget = .init(recordingID: recordingID, receipt: assessment)
                     }.disabled(interaction.action != nil)
                         .accessibilityIdentifier("cloud.assessment.open.\(recordingID)")
                 }
-            default: EmptyView()
+            case nil: EmptyView()
             }
         }
     }
