@@ -69,11 +69,17 @@ final class PrivateAISettingsController: ObservableObject {
 
     private final class WeakOwner {
         weak var value: PrivateAISettingsController?
-        init(_ value: PrivateAISettingsController) { self.value = value }
+        init(_ value: PrivateAISettingsController) {
+            self.value = value
+        }
     }
+
     private static var profileOwners: [WeakOwner] = []
     /// A read-only lifetime diagnostic: live owners plus registrations not yet pruned.
-    static var profileOwnerRegistrationCount: Int { self.profileOwners.count }
+    static var profileOwnerRegistrationCount: Int {
+        self.profileOwners.count
+    }
+
     private var privateTasks: [UUID: Task<Void, Never>] = [:]
     private var profileObserver: NSObjectProtocol?
 
@@ -81,8 +87,12 @@ final class PrivateAISettingsController: ObservableObject {
         let owners = self.profileOwners.compactMap(\.value)
         self.profileOwners.removeAll { $0.value == nil }
         let tasks = owners.flatMap { Array($0.privateTasks.values) }
-        for task in tasks { task.cancel() }
-        for task in tasks { await task.value }
+        for task in tasks {
+            task.cancel()
+        }
+        for task in tasks {
+            await task.value
+        }
     }
 
     private func startProfileTask(_ operation: @escaping @MainActor () async -> Void) {
@@ -96,13 +106,24 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateTasks[id] = task
     }
 
-    private var settings: SettingsStore { self.viewModel.settings }
+    private var settings: SettingsStore {
+        self.viewModel.settings
+    }
 
     @Published private var session: PrivateAISettingsSession
 
-    var privateAISelectedModelID: String { self.session.selectedModelID }
-    var previewModelID: String { self.session.previewModelID }
-    var isBusy: Bool { self.session.isBusy || self.viewModel.isTestingConnection }
+    var privateAISelectedModelID: String {
+        self.session.selectedModelID
+    }
+
+    var previewModelID: String {
+        self.session.previewModelID
+    }
+
+    var isBusy: Bool {
+        self.session.isBusy || self.viewModel.isTestingConnection
+    }
+
     @Published var privateAILoadState: PrivateAIModelLoadState = .idle
     private var runtimeObserver: NSObjectProtocol?
     @Published var privateAIModelUpdateStatusByID: [String: PrivateAIModelUpdateStatus] = [:]
@@ -161,7 +182,9 @@ final class PrivateAISettingsController: ObservableObject {
 
     /// Drives the Deactivate affordance: stays true after the idle unloader frees the runtime,
     /// because dictation would still reload Fluid Intelligence on the next run.
-    var routesDictationThroughPrivateAI: Bool { self.viewModel.routesDictationThroughPrivateAI }
+    var routesDictationThroughPrivateAI: Bool {
+        self.viewModel.routesDictationThroughPrivateAI
+    }
 
     /// Inverse of `usePreviewModel`: stops routing dictation through Fluid Intelligence
     /// and frees the loaded runtime. The model stays installed and selected.
@@ -362,8 +385,10 @@ final class PrivateAISettingsController: ObservableObject {
                     ? "Model verification failed."
                     : self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
                 self.recordFailure(modelID: model.id, message: message)
-                onCompletion?(self.privateAILoadState.needsDownload(model.id)
-                    ? "Model files are missing. Download again to repair." : message)
+                onCompletion?(
+                    self.privateAILoadState.needsDownload(model.id)
+                        ? "Model files are missing. Download again to repair." : message
+                )
             }
             self.viewModel.refreshProviderItems()
         }
@@ -483,7 +508,9 @@ final class PrivateAISettingsController: ObservableObject {
 
     private struct MaintenanceError: LocalizedError {
         let message: String
-        var errorDescription: String? { self.message }
+        var errorDescription: String? {
+            self.message
+        }
     }
 
     /// Inspect or update a downloaded model without publishing it as the active provider.

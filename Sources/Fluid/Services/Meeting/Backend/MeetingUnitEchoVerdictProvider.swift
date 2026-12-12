@@ -60,8 +60,10 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
             return $0.quarantineReason(in: index) == nil
         }
         let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
-        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(units: admitted,
-            activityByEpoch: activityByEpoch)
+        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(
+            units: admitted,
+            activityByEpoch: activityByEpoch
+        )
 
         for unit in admitted {
             try Task.checkCancellation()
@@ -76,8 +78,12 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
                 end: lastSpan.presentationMapping.presentationTime(forAnalysisTime: unit.analysisEnd)
             )
             guard presentation.isValid else { continue }
-            let positioned = MeetingPositionedEchoUnit(id: unit.id, trackID: unit.trackID,
-                text: unit.text, presentation: presentation)
+            let positioned = MeetingPositionedEchoUnit(
+                id: unit.id,
+                trackID: unit.trackID,
+                text: unit.text,
+                presentation: presentation
+            )
             switch kind {
             case .applicationAudio:
                 // An application unit outside its own speaker activity can never become a visible
@@ -94,14 +100,16 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
             }
         }
 
-        return try MeetingPositionedEchoScoring.verdicts(microphoneUnits: microphoneUnits,
-            applicationUnits: applicationUnits)
+        return try MeetingPositionedEchoScoring.verdicts(
+            microphoneUnits: microphoneUnits,
+            applicationUnits: applicationUnits
+        )
     }
 }
 
 /// Positioned raw text is shared by the recorded-manifest and live-PCM admissions. Source
 /// clocks are projected by their owning input adapter before invoking the same echo policy.
-nonisolated struct MeetingPositionedEchoUnit: Sendable {
+nonisolated struct MeetingPositionedEchoUnit {
     let id: String
     let trackID: MeetingAudioTrackID
     let text: String
@@ -114,8 +122,10 @@ nonisolated enum MeetingPositionedEchoScoring {
     static let wordContextSeconds: TimeInterval = 2
     private static let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
 
-    static func verdicts(microphoneUnits: [MeetingPositionedEchoUnit],
-                         applicationUnits: [MeetingPositionedEchoUnit]) throws -> [String: MeetingUnitEchoVerdict] {
+    static func verdicts(
+        microphoneUnits: [MeetingPositionedEchoUnit],
+        applicationUnits: [MeetingPositionedEchoUnit]
+    ) throws -> [String: MeetingUnitEchoVerdict] {
         let applicationUnits = applicationUnits.sorted {
             ($0.presentation.start, $0.presentation.end, $0.id)
                 < ($1.presentation.start, $1.presentation.end, $1.id)

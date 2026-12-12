@@ -37,7 +37,7 @@ nonisolated enum MeetingSummaryOnDevice {
 
 @MainActor
 final class MeetingSummaryPreferences: ObservableObject {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private let defaults: UserDefaults
@@ -48,6 +48,7 @@ final class MeetingSummaryPreferences: ObservableObject {
     @Published var kind: MeetingSummaryKind {
         didSet { self.defaults.set(self.kind.rawValue, forKey: Self.kindKey) }
     }
+
     @Published var selection: MeetingSummarySelection {
         didSet {
             if let data = try? JSONEncoder().encode(self.selection) {
@@ -103,11 +104,15 @@ nonisolated struct MeetingSummaryRoute {
     }
 
     var configurationHash: String {
-        let values: [String: Any] = ["provider": self.providerID, "model": self.modelID, "endpoint": self.baseURL,
-                                   "reasoningParameter": self.reasoning?.parameterName ?? "",
-                                   "reasoningValue": self.reasoning?.parameterValue ?? "",
-                                   "reasoningEnabled": self.reasoning?.isEnabled ?? false,
-                                   "connection": self.connectionOptions]
+        let values: [String: Any] = [
+            "provider": self.providerID,
+            "model": self.modelID,
+            "endpoint": self.baseURL,
+            "reasoningParameter": self.reasoning?.parameterName ?? "",
+            "reasoningValue": self.reasoning?.parameterValue ?? "",
+            "reasoningEnabled": self.reasoning?.isEnabled ?? false,
+            "connection": self.connectionOptions,
+        ]
         let data = (try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys])) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }

@@ -20,7 +20,7 @@ enum AutomaticDictionarySuggestionOutcome {
 
 @MainActor
 final class AutomaticDictionarySuggestionPolicy {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     static var shared: AutomaticDictionarySuggestionPolicy {
@@ -49,13 +49,16 @@ final class AutomaticDictionarySuggestionPolicy {
     private let configuration: DictionarySuggestionPolicyConfig
     private let profile: PrivateProfileSnapshot?
     private var retired = false
-    private var canAccess: Bool { !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
+    private var canAccess: Bool {
+        !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
+    }
 
     func prepareForProfileTransition() {
         self.retired = true
         self.state = PersistedState()
         self.sessionIgnoreCount = 0
     }
+
     private var state: PersistedState
     private var sessionIgnoreCount = 0
 
@@ -202,7 +205,9 @@ final class AutomaticDictionaryCorrectionTracker {
         let text: String
         var isValid = true
         var saved: DictionaryAudioLearningService.SavedCorrection?
-        init(id: UUID = UUID(), range: NSRange, text: String) { self.id = id; self.range = range; self.text = text }
+        init(id: UUID = UUID(), range: NSRange, text: String) {
+            self.id = id; self.range = range; self.text = text
+        }
     }
 
     private struct PendingRepeat {
@@ -269,8 +274,13 @@ final class AutomaticDictionaryCorrectionTracker {
 
     private init() {}
 
-    nonisolated static func shouldObserve(automaticLearningEnabled: Bool, acousticFeedbackEnabled: Bool,
-                                         textFeedbackEnabled: Bool, hasHistory: Bool, hasDictionarySubstitutions: Bool) -> Bool {
+    nonisolated static func shouldObserve(
+        automaticLearningEnabled: Bool,
+        acousticFeedbackEnabled: Bool,
+        textFeedbackEnabled: Bool,
+        hasHistory: Bool,
+        hasDictionarySubstitutions: Bool
+    ) -> Bool {
         automaticLearningEnabled || acousticFeedbackEnabled || hasHistory || (textFeedbackEnabled && hasDictionarySubstitutions)
     }
 
@@ -280,13 +290,16 @@ final class AutomaticDictionaryCorrectionTracker {
         dictionaryReplacements: [DictionaryHistoryReplacement] = [],
         correctionRecording: DictionaryCorrectionRecording? = nil
     ) {
-        guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
+        guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else { return }
         self.cancel()
-        guard Self.shouldObserve(automaticLearningEnabled: SettingsStore.shared.automaticDictionaryLearningEnabled,
-                  acousticFeedbackEnabled: DictionaryMatcherExperiment.collectNegatives,
-                  textFeedbackEnabled: DictionaryMatcherExperiment.collectTextNegatives,
-                  hasHistory: historyCorrection != nil, hasDictionarySubstitutions: !dictionaryReplacements.isEmpty),
-              !insertedText.isEmpty
+        guard Self.shouldObserve(
+            automaticLearningEnabled: SettingsStore.shared.automaticDictionaryLearningEnabled,
+            acousticFeedbackEnabled: DictionaryMatcherExperiment.collectNegatives,
+            textFeedbackEnabled: DictionaryMatcherExperiment.collectTextNegatives,
+            hasHistory: historyCorrection != nil,
+            hasDictionarySubstitutions: !dictionaryReplacements.isEmpty
+        ),
+            !insertedText.isEmpty
         else {
             return
         }
@@ -332,8 +345,10 @@ final class AutomaticDictionaryCorrectionTracker {
     func prepareForPrivateProfileTransition() async {
         let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask] +
             (Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)).map(Optional.some)
-        cancel()
-        for task in tasks { await task?.value }
+        self.cancel()
+        for task in tasks {
+            await task?.value
+        }
     }
 
     func handleObservedValueChange() {
@@ -353,7 +368,8 @@ final class AutomaticDictionaryCorrectionTracker {
                 if currentValue == session.lastValue {
                     if let selected = Self.selectedRange(of: session.element),
                        selected == pending.selectionBefore || selected == NSRange(location: NSMaxRange(session.insertedRange), length: 0) ||
-                       selected == NSRange(location: session.lastValue.utf16.count, length: 0) {
+                       selected == NSRange(location: session.lastValue.utf16.count, length: 0)
+                    {
                         _ = Self.setSelectedRange(pending.selectionAfter, of: session.element)
                     }
                     self.propagateAcceptedCorrections()
@@ -377,7 +393,8 @@ final class AutomaticDictionaryCorrectionTracker {
         // remains valid even when the next keystroke has already reached the editor.
         if let pending = session.pendingCorrection,
            let range = pending.correctedRange,
-           !AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(change, after: currentValue, candidateRange: range) {
+           !AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(change, after: currentValue, candidateRange: range)
+        {
             self.evaluate(pending)
             guard let active = self.session else { return }
             session = active
@@ -406,8 +423,13 @@ final class AutomaticDictionaryCorrectionTracker {
                 self.cancel(); return
             }
             for approval in session.approvals where approval.isValid {
-                if let moved = DictionaryCorrectionReplacementPlan.confirmedRange(approval.range, text: approval.text,
-                    replacing: local, withLength: change.newRange.length, in: session.textMap.text) {
+                if let moved = DictionaryCorrectionReplacementPlan.confirmedRange(
+                    approval.range,
+                    text: approval.text,
+                    replacing: local,
+                    withLength: change.newRange.length,
+                    in: session.textMap.text
+                ) {
                     approval.range = moved
                 } else { self.revoke(approval) }
             }
@@ -671,11 +693,18 @@ final class AutomaticDictionaryCorrectionTracker {
             allowsInsertionAtEnd: true,
             knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []
         )
-        let repeated = AutomaticDictionaryCorrectionDetector.candidate(before: pending.beforeValue, after: pending.afterValue,
-            insertedRange: pending.insertedRange, allowsInsertionAtEnd: true)
+        let repeated = AutomaticDictionaryCorrectionDetector.candidate(
+            before: pending.beforeValue,
+            after: pending.afterValue,
+            insertedRange: pending.insertedRange,
+            allowsInsertionAtEnd: true
+        )
         let repetitionPlan = repeated.flatMap { value in
-            value.sourceUTF16Range.flatMap { DictionaryCorrectionReplacementPlan(sourceText: pending.sourceMap.text,
-                range: $0, replacement: value.correctedText) }
+            value.sourceUTF16Range.flatMap { DictionaryCorrectionReplacementPlan(
+                sourceText: pending.sourceMap.text,
+                range: $0,
+                replacement: value.correctedText
+            ) }
         }
         var candidate = repetitionPlan.flatMap {
             AutomaticDictionaryCorrectionDetector.confirmedCandidate(detected, in: $0) ??
@@ -714,13 +743,20 @@ final class AutomaticDictionaryCorrectionTracker {
         // the incorrect text back into history.
         var dictionaryRejection: DictionaryHistoryReplacement?
         if let historyCandidate = candidate ?? repeated, let range = historyCandidate.sourceUTF16Range,
-           let originalRange = pending.sourceMap.originalRange(for: range) {
+           let originalRange = pending.sourceMap.originalRange(for: range)
+        {
             let history = self.session?.historyCorrection
-            dictionaryRejection = DictionaryReplacementTrace.rejection(in: self.session?.dictionaryReplacements ?? [],
-                originalRange: originalRange, replacement: historyCandidate.correctedText) ??
+            dictionaryRejection = DictionaryReplacementTrace.rejection(
+                in: self.session?.dictionaryReplacements ?? [],
+                originalRange: originalRange,
+                replacement: historyCandidate.correctedText
+            ) ??
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
-            let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
-                replacesAllOccurrences: dictionaryRejection == nil) == true
+            let applied = history?.apply(
+                originalDeliveredRange: originalRange,
+                replacement: historyCandidate.correctedText,
+                replacesAllOccurrences: dictionaryRejection == nil
+            ) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
                 self.session?.approvals.removeAll { !$0.isValid }
@@ -732,7 +768,8 @@ final class AutomaticDictionaryCorrectionTracker {
         }
 
         if let repeated, let range = repeated.sourceUTF16Range,
-           let originalRange = pending.sourceMap.originalRange(for: range) {
+           let originalRange = pending.sourceMap.originalRange(for: range)
+        {
             // The same spoken span has one current correction. In particular,
             // restoring the original spelling must not reapply an earlier typo.
             self.session?.acceptedCorrections.removeAll { NSIntersectionRange($0.sourceRange, originalRange).length > 0 }
@@ -750,12 +787,18 @@ final class AutomaticDictionaryCorrectionTracker {
             let after = pending.afterValue as NSString
             let newLength = pending.insertedRange.length + after.length - (pending.beforeValue as NSString).length
             if pending.insertedRange.location >= 0, pending.insertedRange.location <= after.length,
-               newLength > 0, newLength <= after.length - pending.insertedRange.location {
+               newLength > 0, newLength <= after.length - pending.insertedRange.location
+            {
                 let insertion = after.substring(with: NSRange(location: pending.insertedRange.location, length: newLength))
-                candidate?.trainingExample = DictionaryCorrectionExample.make(id: detected.id, recording: recording,
-                    before: pending.sourceMap.originalText, after: insertion,
+                candidate?.trainingExample = DictionaryCorrectionExample.make(
+                    id: detected.id,
+                    recording: recording,
+                    before: pending.sourceMap.originalText,
+                    after: insertion,
                     insertedRange: NSRange(location: 0, length: pending.sourceMap.originalText.utf16.count),
-                    heardWord: detected.heardText, correctedWord: detected.correctedText)
+                    heardWord: detected.heardText,
+                    correctedWord: detected.correctedText
+                )
             }
         }
 
@@ -774,9 +817,13 @@ final class AutomaticDictionaryCorrectionTracker {
         // The edited occurrence is explicit approval, just like inline history Save.
         // Persist original audio before publishing a new acoustic dictionary term.
         if let candidate, let context, SettingsStore.shared.automaticDictionaryLearningEnabled,
-           !SettingsStore.shared.shouldShowOnboarding, let sourceRange = candidate.sourceUTF16Range {
-            let admitted = self.enqueueCorrection(candidate, context: context,
-                range: NSRange(location: sourceRange.location, length: candidate.correctedText.utf16.count))
+           !SettingsStore.shared.shouldShowOnboarding, let sourceRange = candidate.sourceUTF16Range
+        {
+            let admitted = self.enqueueCorrection(
+                candidate,
+                context: context,
+                range: NSRange(location: sourceRange.location, length: candidate.correctedText.utf16.count)
+            )
             if admitted { return }
         }
 
@@ -790,9 +837,11 @@ final class AutomaticDictionaryCorrectionTracker {
         let generation = self.suggestionGeneration
         let preparationID = candidate.id
         guard self.evidencePreparationTasks.count < 32 else { return }
-        let approval = CorrectionApproval(id: candidate.id,
+        let approval = CorrectionApproval(
+            id: candidate.id,
             range: NSRange(location: candidate.sourceUTF16Range?.location ?? 0, length: candidate.correctedText.utf16.count),
-            text: candidate.correctedText)
+            text: candidate.correctedText
+        )
         self.session?.approvals.removeAll { !$0.isValid }
         self.session?.approvals.append(approval)
         let archiveWasRequested = candidate.trainingExample?.recording.archiveAdmission != nil
@@ -802,18 +851,27 @@ final class AutomaticDictionaryCorrectionTracker {
         let revocations = Array(self.correctionRevocations.values)
         self.evidencePreparationTasks[preparationID] = Task { @MainActor [weak self, approval] in
             defer { self?.evidencePreparationTasks.removeValue(forKey: preparationID) }
-            for task in revocations { await task.value }
+            for task in revocations {
+                await task.value
+            }
             guard !Task.isCancelled, approval.isValid, let self, self.suggestionGeneration == generation else { return }
             self.saveWordWithoutAudio(wordCandidate, approval: approval, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested)
         }
     }
 
-    private func saveWordWithoutAudio(_ candidate: AutomaticDictionaryCorrectionCandidate, approval: CorrectionApproval,
-        pendingArchive: DictionaryCorrectionArchiveSaveCoordinator.PendingExample? = nil, archiveWasRequested: Bool = false) {
+    private func saveWordWithoutAudio(
+        _ candidate: AutomaticDictionaryCorrectionCandidate,
+        approval: CorrectionApproval,
+        pendingArchive: DictionaryCorrectionArchiveSaveCoordinator.PendingExample? = nil,
+        archiveWasRequested: Bool = false
+    ) {
         guard approval.isValid, approval.saved == nil, SettingsStore.shared.automaticDictionaryLearningEnabled,
               PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else { return }
-        if let receipt = DictionaryAudioLearningService.shared.saveCorrectionWithoutAudio(candidate: candidate,
-            evidenceID: approval.id, isValid: { approval.isValid }) {
+        if let receipt = DictionaryAudioLearningService.shared.saveCorrectionWithoutAudio(
+            candidate: candidate,
+            evidenceID: approval.id,
+            isValid: { approval.isValid }
+        ) {
             approval.saved = receipt
             DictionaryCorrectionOverlayController.shared.showSavedCorrection(receipt)
             Self.archiveCommittedCorrection(candidate, receipt: receipt, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested) { warning in
@@ -827,22 +885,35 @@ final class AutomaticDictionaryCorrectionTracker {
         }
     }
 
-    private func enqueueCorrection(_ candidate: AutomaticDictionaryCorrectionCandidate,
-                                   context: DictionaryLearningCorrectionContext, range: NSRange) -> Bool {
+    private func enqueueCorrection(
+        _ candidate: AutomaticDictionaryCorrectionCandidate,
+        context: DictionaryLearningCorrectionContext,
+        range: NSRange
+    ) -> Bool {
         guard let originalRange = Range(context.selectedUTF16Range, in: context.deliveredTextBeforeEdit),
               let heard = DictionaryCorrectionEditPolicy.acousticSpelling(String(context.deliveredTextBeforeEdit[originalRange])) else { return false }
         // Returning to the original spelling retracts the intermediate learning;
         // it does not authorize a fresh dictionary entry for already-correct ASR.
         guard heard != candidate.correctedText else { return true }
         guard
-              let resolved = try? DictionaryLearningAlignmentResolver.resolve(recording: context.recording,
+            let resolved = try? DictionaryLearningAlignmentResolver.resolve(
+                recording: context.recording,
                 deliveredTextBeforeEdit: context.deliveredTextBeforeEdit,
-                selectedUTF16Range: context.selectedUTF16Range, observedText: heard) else { return false }
+                selectedUTF16Range: context.selectedUTF16Range,
+                observedText: heard
+            ) else { return false }
         let rawText = context.recording.alignment.words[resolved.sourceWordRange].map(\.text).joined(separator: " ")
         guard let observed = DictionaryCorrectionEditPolicy.acousticSpelling(rawText) else { return false }
-        let evidence = DictionaryLearningAudioEvidence(recordingID: resolved.recordingID, modelKey: resolved.modelKey,
-            observedText: observed, sourceWordRange: resolved.sourceWordRange, sourceSampleRange: resolved.sourceSampleRange,
-            focalSampleRange: resolved.focalSampleRange, samples: resolved.samples, featureFrames: resolved.featureFrames)
+        let evidence = DictionaryLearningAudioEvidence(
+            recordingID: resolved.recordingID,
+            modelKey: resolved.modelKey,
+            observedText: observed,
+            sourceWordRange: resolved.sourceWordRange,
+            sourceSampleRange: resolved.sourceSampleRange,
+            focalSampleRange: resolved.focalSampleRange,
+            samples: resolved.samples,
+            featureFrames: resolved.featureFrames
+        )
         let approval = CorrectionApproval(id: candidate.id, range: range, text: candidate.correctedText)
         self.session?.approvals.removeAll { !$0.isValid }
         self.session?.approvals.append(approval)
@@ -866,20 +937,24 @@ final class AutomaticDictionaryCorrectionTracker {
         }, didFail: { [weak self] in
             self?.saveWordWithoutAudio(wordCandidate, approval: approval, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested)
         }, beforePreparation: {
-            for task in revocations { await task.value }
+            for task in revocations {
+                await task.value
+            }
         })
         if !admitted { self.saveWordWithoutAudio(wordCandidate, approval: approval, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested) }
         return true
     }
 
     /// Called only from successful automatic commit receipts, after the rejection branch has exited.
-    @discardableResult static func archiveCommittedCorrection(_ candidate: AutomaticDictionaryCorrectionCandidate,
+    @discardableResult static func archiveCommittedCorrection(
+        _ candidate: AutomaticDictionaryCorrectionCandidate,
         receipt: DictionaryAudioLearningService.SavedCorrection,
         coordinator: DictionaryCorrectionArchiveSaveCoordinator? = nil,
         pendingArchive: DictionaryCorrectionArchiveSaveCoordinator.PendingExample? = nil,
         archiveWasRequested: Bool = false,
         archive: (@Sendable (DictionaryCorrectionExample) async throws -> Void)? = nil,
-        completion: @escaping @MainActor (String?) -> Void = { _ in }) -> Bool {
+        completion: @escaping @MainActor (String?) -> Void = { _ in }
+    ) -> Bool {
         guard candidate.negativeCorrection == nil, receipt.isCurrent,
               receipt.correctedText == candidate.correctedText else { return false }
         let owner = coordinator ?? .shared
@@ -934,11 +1009,17 @@ final class AutomaticDictionaryCorrectionTracker {
         for correction in session.acceptedCorrections {
             guard correction.heard != correction.corrected,
                   let first = DictionaryCorrectionReplacementPlan.exactTermRanges(
-                    of: correction.heard, in: session.lastValue, scope: session.insertedRange).first(where: { candidate in
-                        protected.allSatisfy { NSIntersectionRange($0, candidate).length == 0 }
-                    }),
-                  let plan = DictionaryCorrectionReplacementPlan(sourceText: session.lastValue, range: first,
-                    replacement: correction.corrected, scope: session.insertedRange, protectedRanges: protected),
+                      of: correction.heard, in: session.lastValue, scope: session.insertedRange
+                  ).first(where: { candidate in
+                      protected.allSatisfy { NSIntersectionRange($0, candidate).length == 0 }
+                  }),
+                  let plan = DictionaryCorrectionReplacementPlan(
+                      sourceText: session.lastValue,
+                      range: first,
+                      replacement: correction.corrected,
+                      scope: session.insertedRange,
+                      protectedRanges: protected
+                  ),
                   let restoredSelection = plan.mappedRange(selection) else { continue }
             let delta = plan.text.utf16.count - session.lastValue.utf16.count
             let updatedInsertion = NSRange(location: session.insertedRange.location, length: session.insertedRange.length + delta)
@@ -965,8 +1046,11 @@ final class AutomaticDictionaryCorrectionTracker {
             let valueWrite: (() -> Bool)? = canWriteValue ? {
                 AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, plan.text as CFString) == .success
             } : nil
-            let dispatched = DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: isCurrent,
-                writeSelectedText: selectedWrite, writeValue: valueWrite)
+            let dispatched = DictionaryCorrectionReplacementPlan.dispatchReplacement(
+                isCurrent: isCurrent,
+                writeSelectedText: selectedWrite,
+                writeValue: valueWrite
+            )
             guard dispatched else {
                 session.pendingRepeat = nil
                 self.session = session
@@ -987,8 +1071,13 @@ final class AutomaticDictionaryCorrectionTracker {
             let local = NSRange(location: edit.location - session.insertedRange.location, length: edit.length)
             guard session.textMap.replace(range: local, replacement: plan.replacement) else { return false }
             for approval in session.approvals where approval.isValid {
-                if let moved = DictionaryCorrectionReplacementPlan.confirmedRange(approval.range, text: approval.text,
-                    replacing: local, withLength: plan.replacement.utf16.count, in: session.textMap.text) {
+                if let moved = DictionaryCorrectionReplacementPlan.confirmedRange(
+                    approval.range,
+                    text: approval.text,
+                    replacing: local,
+                    withLength: plan.replacement.utf16.count,
+                    in: session.textMap.text
+                ) {
                     approval.range = moved
                 } else { self.revoke(approval) }
             }
@@ -1012,7 +1101,8 @@ final class AutomaticDictionaryCorrectionTracker {
             // unchanged editor selection when the write did not take effect.
             if Self.stringValue(of: session.element) == session.lastValue,
                Self.selectedRange(of: session.element) == session.insertedRange,
-               let focus = Self.focusedElementAndPID(), focus.pid == session.pid, CFEqual(focus.element, session.element) {
+               let focus = Self.focusedElementAndPID(), focus.pid == session.pid, CFEqual(focus.element, session.element)
+            {
                 _ = Self.setSelectedRange(pending.selectionBefore, of: session.element)
             }
             self.repeatVerificationTask = nil

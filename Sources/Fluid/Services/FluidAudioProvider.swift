@@ -141,7 +141,7 @@ nonisolated enum MeetingProviderOptionsError: LocalizedError, Equatable {
 /// Immutable provider options for the meeting post-processing path. The compiled provider
 /// registrations and Parakeet descriptors own supported languages, without coercing providers.
 /// Unsupported model/language combinations and enhancement features are rejected.
-nonisolated struct MeetingProviderOptions: Equatable, Sendable {
+nonisolated struct MeetingProviderOptions: Equatable {
     static let supportedModels: Set<SettingsStore.SpeechModel> = [
         .parakeetTDTv2, .parakeetTDT, .fluidParakeetPro,
     ]
@@ -175,14 +175,16 @@ nonisolated struct MeetingProviderOptions: Equatable, Sendable {
     ) throws -> MeetingProviderOptions {
         guard let model = SettingsStore.SpeechModel(rawValue: configuration.asrModel),
               self.supportedModels.contains(model)
-                || PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel) != nil
+              || PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel) != nil
         else {
             throw MeetingProviderOptionsError.unsupportedASRModel(configuration.asrModel)
         }
         let languageSupported = PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel)
             .map { $0.contains(configuration.languageCode) }
-            ?? (ParakeetSpeechModelCatalog.descriptor(forModelID: model.rawValue)?
-                .supportedLanguageCodes.contains(configuration.languageCode) == true)
+            ?? (
+                ParakeetSpeechModelCatalog.descriptor(forModelID: model.rawValue)?
+                    .supportedLanguageCodes.contains(configuration.languageCode) == true
+            )
         guard languageSupported
         else {
             throw MeetingProviderOptionsError.unsupportedLanguageCode(configuration.languageCode)
@@ -218,8 +220,8 @@ nonisolated struct FluidAudioProviderEnhancementOptions {
 }
 
 #if arch(arm64)
-import FluidAudio
 import CoreML
+import FluidAudio
 
 /// TranscriptionProvider implementation using FluidAudio (optimized for Apple Silicon)
 /// This wraps the existing FluidAudio-based ASR for use on Apple Silicon Macs.
@@ -236,7 +238,7 @@ final class FluidAudioProvider: TranscriptionProvider {
         #endif
     }
 
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private static let incrementalChunkingThresholdSamples = 240_000
@@ -250,10 +252,18 @@ final class FluidAudioProvider: TranscriptionProvider {
         private(set) var byteCount = 0
         let byteLimit: Int
 
-        init(byteLimit: Int = 32 * 1024 * 1024) { self.byteLimit = byteLimit }
+        init(byteLimit: Int = 32 * 1024 * 1024) {
+            self.byteLimit = byteLimit
+        }
+
         // swiftlint:disable:next discouraged_optional_collection
-        subscript(key: String) -> [DictionaryMatchFrames]? { self.entries[key] }
-        func canFit(_ bytes: Int) -> Bool { bytes >= 0 && bytes <= self.byteLimit - self.byteCount }
+        subscript(key: String) -> [DictionaryMatchFrames]? {
+            self.entries[key]
+        }
+
+        func canFit(_ bytes: Int) -> Bool {
+            bytes >= 0 && bytes <= self.byteLimit - self.byteCount
+        }
 
         @discardableResult mutating func insert(_ frames: [DictionaryMatchFrames], for key: String) -> Bool {
             if self.entries[key] != nil { return true }
@@ -272,7 +282,9 @@ final class FluidAudioProvider: TranscriptionProvider {
             }
         }
 
-        mutating func removeAll() { self.entries.removeAll(); self.byteCount = 0 }
+        mutating func removeAll() {
+            self.entries.removeAll(); self.byteCount = 0
+        }
     }
 
     struct PronunciationTextReplacement {
@@ -304,7 +316,9 @@ final class FluidAudioProvider: TranscriptionProvider {
 
     /// Boosting rescores tokens without moving their timings. Checked up front so a chunk that
     /// cannot be aligned is never transcribed twice.
-    var supportsWordTimings: Bool { !self.isWordBoostingActive }
+    var supportsWordTimings: Bool {
+        !self.isWordBoostingActive
+    }
 
     private var streamingAsrManager: AsrManager?
     private var finalAsrManager: AsrManager?
@@ -331,9 +345,12 @@ final class FluidAudioProvider: TranscriptionProvider {
     var pronunciationProfileModelKey: String? {
         self.isReady && !self.pronunciationModelKey.isEmpty ? self.pronunciationModelKey : nil
     }
+
     #if DEBUG
     var modelCacheRootForTesting: URL?
-    var pronunciationModelKeyForTesting: String { self.pronunciationModelKey }
+    var pronunciationModelKeyForTesting: String {
+        self.pronunciationModelKey
+    }
     #endif
     private var edgeReferenceCache: [UUID: PronunciationEmbedding] = [:]
     private var incrementalSharedFeatures = false
@@ -345,8 +362,9 @@ final class FluidAudioProvider: TranscriptionProvider {
     private final class TemporalReferenceCaches {
         var values: [String: TemporalReferenceCache] = [:]
     }
-    // Reuse prepared frames across provider replacement only within this immutable profile.
-    // The existing profile cache removes its reference after joined profile retirement.
+
+    /// Reuse prepared frames across provider replacement only within this immutable profile.
+    /// The existing profile cache removes its reference after joined profile retirement.
     private let sharedTemporalReferenceCaches: TemporalReferenceCaches = PrivateProfileObjectCache.value(
         key: "FluidAudioProvider.TemporalReferenceCaches", create: { TemporalReferenceCaches() }
     )
@@ -391,6 +409,7 @@ final class FluidAudioProvider: TranscriptionProvider {
         let pronunciation: PronunciationDictionaryStore.CaptureRead?
         let negatives: DictionaryNegativeExampleStore.CaptureRead?
     }
+
     private var dictationCaptureOptions: DictationCaptureOptions?
 
     func beginAdmittedTranscription(leaseID: UUID) throws {
@@ -462,21 +481,27 @@ final class FluidAudioProvider: TranscriptionProvider {
     private var sharedFeaturesEnabled: Bool {
         self.dictationCaptureOptions?.sharedFeatures ?? DictionaryMatcherExperiment.sharedFeaturesEnabled
     }
+
     private var pronunciationGeneration: String {
         self.dictationCaptureOptions?.pronunciationGeneration ?? DictionaryMatcherExperiment.generation
     }
+
     private var automaticLearningEnabled: Bool {
         self.dictationCaptureOptions?.automaticLearning ?? SettingsStore.shared.automaticDictionaryLearningEnabled
     }
+
     private var collectNegativeExamples: Bool {
         self.dictationCaptureOptions?.collectNegatives ?? DictionaryMatcherExperiment.collectNegatives
     }
+
     private var compareNegativeExamples: Bool {
         self.dictationCaptureOptions?.compareNegatives ?? DictionaryMatcherExperiment.compareNegatives
     }
+
     private var captureInspectionEnabled: Bool {
         self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.captureEnabled
     }
+
     private func storedPronunciationProfiles(hiddenSize: Int? = nil) async -> [PronunciationDictionaryProfile] {
         if let capture = self.dictationCaptureOptions {
             return PronunciationDictionaryStore.selectSharedProfiles(
@@ -485,6 +510,7 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return await self.pronunciationStore.sharedProfiles(modelKey: self.pronunciationModelKey, hiddenSize: hiddenSize)
     }
+
     private func pronunciationInspection(for id: UUID) async throws -> DictionaryAudioInspection {
         if let capture = self.dictationCaptureOptions {
             guard let snapshot = capture.pronunciation else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -492,6 +518,7 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return try await self.pronunciationStore.inspection(for: id)
     }
+
     private func pronunciationOriginalAudio(for capture: PronunciationEnrollmentCapture, entryID: UUID) async throws -> [Float] {
         if let options = self.dictationCaptureOptions {
             guard let snapshot = options.pronunciation else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -499,10 +526,12 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return try await self.pronunciationStore.originalAudioSamples(for: capture, entryID: entryID)
     }
+
     private func negativeRevision() async -> UUID {
         if let capture = self.dictationCaptureOptions { return capture.negatives?.revision ?? capture.leaseID }
         return await DictionaryNegativeExampleStore.shared.revision()
     }
+
     private func negativeFrames(entryID: UUID, profileKey: String, modelKey: String) async -> [DictionaryMatchFrames] {
         if let capture = self.dictationCaptureOptions {
             return capture.negatives?.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey) ?? []
@@ -566,13 +595,17 @@ final class FluidAudioProvider: TranscriptionProvider {
 
     private var automaticPronunciationMatchingEnabled: Bool {
         self.meetingOptions == nil && self.enhancementOptions == nil
-            && (self.automaticLearningEnabled
-                || self.automaticPronunciationProfiles.contains { $0.automaticMatchingEnabled == true })
+            && (
+                self.automaticLearningEnabled
+                    || self.automaticPronunciationProfiles.contains { $0.automaticMatchingEnabled == true }
+            )
     }
 
     private var effectivePronunciationMatchingEnabled: Bool {
-        self.sharedFeaturesEnabled && ((self.explicitPronunciationMatchingEnabled && self.hasEligibleExplicitPronunciationProfiles)
-            || (self.automaticPronunciationMatchingEnabled && !self.automaticPronunciationProfiles.isEmpty))
+        self.sharedFeaturesEnabled && (
+            (self.explicitPronunciationMatchingEnabled && self.hasEligibleExplicitPronunciationProfiles)
+                || (self.automaticPronunciationMatchingEnabled && !self.automaticPronunciationProfiles.isEmpty)
+        )
     }
 
     /// Read the actor-owned store once after capture begins, never on the microphone startup path.
@@ -681,7 +714,8 @@ final class FluidAudioProvider: TranscriptionProvider {
         let modelCacheDirectory = self.meetingConfiguration?.asrArtifactDirectory
             ?? descriptor.cacheDirectory(in: cacheDirectory)
         if let pinnedDirectory = self.meetingConfiguration?.asrArtifactDirectory,
-           !descriptor.artifactsAreComplete(at: pinnedDirectory) {
+           !descriptor.artifactsAreComplete(at: pinnedDirectory)
+        {
             // A frozen external attempt is read-only. Setup owns installation/repair.
             throw NSError(domain: "FluidAudioProvider", code: -4, userInfo: [
                 NSLocalizedDescriptionKey: "The pinned meeting model artifacts are unavailable. Restore them or start a new processing run.",
@@ -1788,7 +1822,10 @@ final class FluidAudioProvider: TranscriptionProvider {
 
     #if DEBUG
     /// Test synchronization observes actual preparation; it never starts inference itself.
-    var pronunciationReferencePreparationTask: Task<Void, Never>? { self.temporalWarmTask }
+    var pronunciationReferencePreparationTask: Task<Void, Never>? {
+        self.temporalWarmTask
+    }
+
     var pronunciationReferencesReady: Bool {
         !self.pronunciationProfilesToWarm.isEmpty
             && self.pronunciationProfilesToWarm.allSatisfy {
@@ -2227,16 +2264,24 @@ final class FluidAudioProvider: TranscriptionProvider {
 #else
 /// Check-shim for Intel Macs where FluidAudio is not available
 final class FluidAudioProvider: TranscriptionProvider {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     let name = "FluidAudio (Apple Silicon ONLY)"
-    var isAvailable: Bool { false }
-    var isReady: Bool { false }
+    var isAvailable: Bool {
+        false
+    }
+
+    var isReady: Bool {
+        false
+    }
+
     private(set) var isWordBoostingActive: Bool = false
     private(set) var boostedVocabularyTermsCount: Int = 0
 
-    var preservesInstalledCompactWeights: Bool { false }
+    var preservesInstalledCompactWeights: Bool {
+        false
+    }
 
     init(
         modelOverride: SettingsStore.SpeechModel? = nil,

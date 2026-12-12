@@ -11,15 +11,28 @@ struct FeedbackView: View {
         self._model = StateObject(wrappedValue: model ?? FeedbackFormModel())
     }
 
-    private var delivery: FeedbackDelivery { self.model.delivery }
+    private var delivery: FeedbackDelivery {
+        self.model.delivery
+    }
 
     private static let starURL: URL? = AppBrand.repositoryURL
     private static let sponsorURL: URL? = nil
 
-    private var messageCount: Int { self.model.message.utf16.count }
-    private var nearLimit: Bool { self.messageCount > FeedbackSubmission.messageLimit * 8 / 10 }
-    private var overLimit: Bool { self.messageCount > FeedbackSubmission.messageLimit }
-    private var emailLooksWrong: Bool { !self.model.email.isEmpty && !FeedbackSubmission.isValidEmail(self.model.email) }
+    private var messageCount: Int {
+        self.model.message.utf16.count
+    }
+
+    private var nearLimit: Bool {
+        self.messageCount > FeedbackSubmission.messageLimit * 8 / 10
+    }
+
+    private var overLimit: Bool {
+        self.messageCount > FeedbackSubmission.messageLimit
+    }
+
+    private var emailLooksWrong: Bool {
+        !self.model.email.isEmpty && !FeedbackSubmission.isValidEmail(self.model.email)
+    }
 
     var body: some View {
         ScrollView {
@@ -319,5 +332,7 @@ struct FeedbackView: View {
 
     // MARK: - Submit
 
-    @MainActor private func submit() async { await self.model.submit() }
+    @MainActor private func submit() async {
+        await self.model.submit()
+    }
 }

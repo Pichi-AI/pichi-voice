@@ -3,7 +3,7 @@ import Foundation
 import ZeppelinEmbed
 
 /// The sections a search result can belong to, in the order groups are shown.
-nonisolated enum AppSearchKind: CaseIterable, Sendable {
+nonisolated enum AppSearchKind: CaseIterable {
     case history, transcripts, chats, dictionary, prompts, vocabulary, punctuation, settings
 
     var title: String {
@@ -20,9 +20,9 @@ nonisolated enum AppSearchKind: CaseIterable, Sendable {
     }
 }
 
-nonisolated struct AppSearchHit: Identifiable, Equatable, Sendable {
+nonisolated struct AppSearchHit: Identifiable, Equatable {
     /// What to open when the row is chosen.
-    enum Target: Hashable, Sendable {
+    enum Target: Hashable {
         case history(UUID)
         case transcript(UUID)
         case chat(String)
@@ -44,7 +44,7 @@ nonisolated struct AppSearchHit: Identifiable, Equatable, Sendable {
     }
 }
 
-nonisolated struct AppSearchGroup: Identifiable, Equatable, Sendable {
+nonisolated struct AppSearchGroup: Identifiable, Equatable {
     let kind: AppSearchKind
     let hits: [AppSearchHit]
 
@@ -185,9 +185,15 @@ final class AppSearchService: ObservableObject {
         self.stop()
         let tasks = Array(self.activeTasks.values)
         let cancellations = Array(self.cancellationTasks.values)
-        for task in tasks { task.cancel() }
-        for cancellation in cancellations { await cancellation.value }
-        for task in tasks { await task.value }
+        for task in tasks {
+            task.cancel()
+        }
+        for cancellation in cancellations {
+            await cancellation.value
+        }
+        for task in tasks {
+            await task.value
+        }
         if self.activeSearches > 0 {
             await withCheckedContinuation { self.searchJoinWaiters.append($0) }
         }
@@ -247,7 +253,9 @@ final class AppSearchService: ObservableObject {
             if self.activeSearches == 0 {
                 let waiters = self.searchJoinWaiters
                 self.searchJoinWaiters.removeAll()
-                for waiter in waiters { waiter.resume() }
+                for waiter in waiters {
+                    waiter.resume()
+                }
             }
         }
         do {

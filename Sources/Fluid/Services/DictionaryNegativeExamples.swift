@@ -1,10 +1,10 @@
 import CryptoKit
-import Foundation
 import Darwin
+import Foundation
 
 /// A capture retains read authority to one already selected regular file, never its path.
 /// The lock joins a bounded read/decode with close, including cancellation cleanup.
-nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
+final nonisolated class DictionaryCaptureEvidenceFile: @unchecked Sendable {
     private let lock = NSLock()
     private var handle: FileHandle?
     private let maximumBytes: Int
@@ -14,7 +14,8 @@ nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
         var attributes = stat()
         guard fstat(descriptor, &attributes) == 0,
               attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              attributes.st_size >= 0, attributes.st_size <= maximumBytes else {
+              attributes.st_size >= 0, attributes.st_size <= maximumBytes
+        else {
             Darwin.close(descriptor)
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
         }
@@ -32,7 +33,8 @@ nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
         let rootComponents = expectedRoot.standardizedFileURL.pathComponents
         let fileComponents = url.standardizedFileURL.pathComponents
         guard expectedRoot.standardizedFileURL == profile.rootDirectory.standardizedFileURL,
-              fileComponents.starts(with: rootComponents), fileComponents.count > rootComponents.count else {
+              fileComponents.starts(with: rootComponents), fileComponents.count > rootComponents.count
+        else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         let relative = Array(fileComponents.dropFirst(rootComponents.count))
@@ -79,7 +81,7 @@ nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
     deinit { self.close() }
 }
 
-nonisolated struct DictionaryNegativeCorrection: Sendable {
+nonisolated struct DictionaryNegativeCorrection {
     let evidence: DictionaryAcousticEvidence
     let correctedText: String
     let expiresAt: Date
@@ -99,7 +101,8 @@ nonisolated enum DictionaryNegativeEvidenceResolver {
         if afterWords.count > beforeWords.count, !beforeWords.isEmpty,
            (0...(afterWords.count - beforeWords.count)).contains(where: {
                afterWords[$0..<($0 + beforeWords.count)].elementsEqual(beforeWords)
-           }) {
+           })
+        {
             // Adding a modifier keeps the recognized term; it is not evidence
             // that this term's acoustic match was wrong.
             return nil
@@ -142,11 +145,14 @@ actor DictionaryNegativeExampleStore {
     static var shared: DictionaryNegativeExampleStore {
         scoped(to: PrivateProfileStorage.current)
     }
+
     static func scoped(to selected: PrivateProfileSnapshot) -> DictionaryNegativeExampleStore {
-        cache.value(for: selected) { profile in DictionaryNegativeExampleStore(
-            url: profile.rootDirectory.appendingPathComponent("dictionary-negative-examples-v1.plist"), profile: profile) }
+        self.cache.value(for: selected) { profile in DictionaryNegativeExampleStore(
+            url: profile.rootDirectory.appendingPathComponent("dictionary-negative-examples-v1.plist"), profile: profile
+        ) }
     }
-    struct Example: Codable, Sendable {
+
+    struct Example: Codable {
         let id: UUID
         let entryID: UUID
         let profileKey: String
@@ -156,13 +162,19 @@ actor DictionaryNegativeExampleStore {
 
     private let profile: PrivateProfileSnapshot?
     private var retired = false
-    private var canAccess: Bool { !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
+    private var canAccess: Bool {
+        !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
+    }
+
     private let url: URL
-    private var evidenceURL: URL { self.url.deletingPathExtension().appendingPathExtension("evidence.plist") }
+    private var evidenceURL: URL {
+        self.url.deletingPathExtension().appendingPathExtension("evidence.plist")
+    }
+
     private var generation = UUID()
     private let collectionEnabled: @Sendable () -> Bool
 
-    nonisolated final class CaptureRead: @unchecked Sendable {
+    final nonisolated class CaptureRead: @unchecked Sendable {
         let profile: PrivateProfileSnapshot
         /// Admission identity is distinct from the immutable evidence content.
         let revision = UUID()
@@ -206,7 +218,7 @@ actor DictionaryNegativeExampleStore {
             self.lock.lock(); defer { self.lock.unlock() }
             guard !self.closed,
                   ParakeetSpeechModelCatalog.descriptor(forInstalledPronunciationModelKey: modelKey) != nil
-                    || !ParakeetSpeechModelCatalog.isOutdatedCompactPronunciationModelKey(modelKey) else { return [] }
+                  || !ParakeetSpeechModelCatalog.isOutdatedCompactPronunciationModelKey(modelKey) else { return [] }
             return self.examples.filter {
                 $0.entryID == entryID && $0.profileKey == profileKey && $0.modelKey == modelKey
             }.map(\.frames)
@@ -222,8 +234,13 @@ actor DictionaryNegativeExampleStore {
 
     /// Called synchronously by the admitted provider before its first suspension. The
     /// value is independent of later store selection and has no write authority.
-    nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
-                                     fallbackEntryIDs: Set<UUID> = []) throws -> CaptureRead {
+    nonisolated func admitCaptureRead(
+        leaseID: UUID,
+        modelKey: String,
+        entryIDs: Set<UUID>,
+        fallbackModelKey: String? = nil,
+        fallbackEntryIDs: Set<UUID> = []
+    ) throws -> CaptureRead {
         try Task.checkCancellation()
         guard let profile = self.profile, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.acceptsNewWork else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -236,8 +253,10 @@ actor DictionaryNegativeExampleStore {
                     throw PronunciationDictionaryStoreError.inconsistentEnrollment
                 }
                 return all.filter {
-                    entryIDs.contains($0.entryID) && ($0.modelKey == modelKey ||
-                        ($0.modelKey == fallbackModelKey && fallbackEntryIDs.contains($0.entryID)))
+                    entryIDs.contains($0.entryID) && (
+                        $0.modelKey == modelKey ||
+                            ($0.modelKey == fallbackModelKey && fallbackEntryIDs.contains($0.entryID))
+                    )
                 }
             }
         }
@@ -259,7 +278,9 @@ actor DictionaryNegativeExampleStore {
         self.collectionEnabled = collectionEnabled
     }
 
-    func revision() -> UUID { self.generation }
+    func revision() -> UUID {
+        self.generation
+    }
 
     func prepareForProfileTransition() {
         self.retired = true

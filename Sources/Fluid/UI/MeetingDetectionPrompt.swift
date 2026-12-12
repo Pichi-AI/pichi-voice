@@ -715,7 +715,9 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
     private var presentationProfile: PrivateProfileSnapshot?
     private let now: () -> TimeInterval
 
-    var presentationID: UUID? { self.countdown.ticket?.generation }
+    var presentationID: UUID? {
+        self.countdown.ticket?.generation
+    }
 
     init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now
@@ -740,7 +742,9 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
 
     func prepareForPrivateProfileTransition() async throws {
         self.concealPrivatePresentation()
-        for task in Array(self.countdownTasks.values) { await task.value }
+        for task in Array(self.countdownTasks.values) {
+            await task.value
+        }
         self.concealPrivatePresentation()
     }
 

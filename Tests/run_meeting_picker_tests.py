@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from Standalone.ProbeContractDependencies import declaration, meeting_metadata, parakeet_metadata, speech_model_cases, communication_metadata
 
+from swift_source import declaration
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

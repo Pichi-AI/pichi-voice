@@ -4,7 +4,7 @@ import CoreGraphics
 import SwiftUI
 
 /// A single snapshot keeps the app shown in the confirmation identical to the app recorded.
-nonisolated struct MeetingRecordingSourceSnapshot: Sendable {
+nonisolated struct MeetingRecordingSourceSnapshot {
     var defaults: MeetingRecordingDefaults
     var applications: [MeetingApplicationIdentity]
     var microphones: MeetingMicrophoneCatalogSnapshot
@@ -161,14 +161,18 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
 
     func prepareForPrivateProfileTransition() async throws {
         self.concealPrivatePresentation()
-        for task in Array(self.ownedTasks.values) { await task.value }
+        for task in Array(self.ownedTasks.values) {
+            await task.value
+        }
         self.concealPrivatePresentation()
     }
 
     var canConfirm: Bool {
         guard self.canPresentCurrentProfile, let snapshot, !self.isLoading, !self.isStarting else { return false }
-        let sourceReady = snapshot.defaults.mode == .inRoom || (snapshot.hasMeetingAudioAccess &&
-            (snapshot.defaults.effectiveApplicationAudioScope == .systemAudio || snapshot.selectedApplication != nil))
+        let sourceReady = snapshot.defaults.mode == .inRoom || (
+            snapshot.hasMeetingAudioAccess &&
+                (snapshot.defaults.effectiveApplicationAudioScope == .systemAudio || snapshot.selectedApplication != nil)
+        )
         return snapshot.selectedMicrophoneID != nil && sourceReady
     }
 

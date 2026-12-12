@@ -23,8 +23,10 @@ struct AutomaticDictionaryTextChange: Equatable {
 }
 
 enum AutomaticDictionaryCorrectionDetector {
-    static func confirmedCandidate(_ candidate: AutomaticDictionaryCorrectionCandidate?,
-                                   in plan: DictionaryCorrectionReplacementPlan) -> AutomaticDictionaryCorrectionCandidate? {
+    static func confirmedCandidate(
+        _ candidate: AutomaticDictionaryCorrectionCandidate?,
+        in plan: DictionaryCorrectionReplacementPlan
+    ) -> AutomaticDictionaryCorrectionCandidate? {
         guard let candidate, let range = candidate.sourceUTF16Range, let mapped = plan.mappedRange(range),
               DictionaryCorrectionReplacementPlan.isValid(mapped, in: plan.text),
               (plan.text as NSString).substring(with: mapped) == candidate.correctedText else { return nil }
@@ -86,8 +88,10 @@ enum AutomaticDictionaryCorrectionDetector {
 
         if change.oldRange.length == 0 {
             return change.oldRange.location >= insertedRange.location &&
-                (change.oldRange.location < insertedEnd ||
-                    (allowsInsertionAtEnd && change.oldRange.location == insertedEnd))
+                (
+                    change.oldRange.location < insertedEnd ||
+                        (allowsInsertionAtEnd && change.oldRange.location == insertedEnd)
+                )
         }
 
         return change.oldRange.location >= insertedRange.location &&
@@ -191,8 +195,8 @@ enum AutomaticDictionaryCorrectionDetector {
                 guard range.location != NSNotFound else { break }
                 let end = NSMaxRange(range)
                 if range.location <= change.newRange.location, end >= NSMaxRange(change.newRange),
-                   (range.location == 0 || !self.isTermCharacter(text.character(at: range.location - 1))),
-                   (end == text.length || !self.isTermCharacter(text.character(at: end))),
+                   range.location == 0 || !self.isTermCharacter(text.character(at: range.location - 1)),
+                   end == text.length || !self.isTermCharacter(text.character(at: end)),
                    !ranges.contains(range)
                 {
                     ranges.append(range)

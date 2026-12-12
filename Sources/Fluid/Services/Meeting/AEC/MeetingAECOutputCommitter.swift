@@ -9,7 +9,9 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
     private final class SampleBox: @unchecked Sendable {
         let sampleBuffer: CMSampleBuffer
 
-        init(_ sampleBuffer: CMSampleBuffer) { self.sampleBuffer = sampleBuffer }
+        init(_ sampleBuffer: CMSampleBuffer) {
+            self.sampleBuffer = sampleBuffer
+        }
     }
 
     private enum State: Equatable {
@@ -45,6 +47,7 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
         let bytes: Int
         var consumed = false
     }
+
     private var pendingLive: [PendingLive] = []
     private var pendingLiveBytes = 0
     private var readyLiveTokens = Set<UInt64>()
@@ -229,8 +232,15 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
         let bytes = frames * Int(channels) * MemoryLayout<Float>.stride
         let retained = self.lock.withLock { () -> Bool in
             guard self.pendingLive.count < 512, bytes >= 0, bytes <= 2 * 1024 * 1024 - self.pendingLiveBytes else { return false }
-            self.pendingLive.append(.init(id: id, sample: sampleBox, token: action.token, epoch: action.epoch,
-                protection: protection, reportsProtection: reportsProtectionChange, bytes: bytes))
+            self.pendingLive.append(.init(
+                id: id,
+                sample: sampleBox,
+                token: action.token,
+                epoch: action.epoch,
+                protection: protection,
+                reportsProtection: reportsProtectionChange,
+                bytes: bytes
+            ))
             self.pendingLiveBytes += bytes
             return true
         }
@@ -245,9 +255,12 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
             self.lock.withLock {
                 guard !self.retired,
                       self.expectedGateEpoch == nil || self.expectedGateEpoch == self.transcriptGate.invalidationEpoch else { return }
-                Self.applyEra(to: &track, protection: protection,
+                Self.applyEra(
+                    to: &track,
+                    protection: protection,
                     provenance: protection == .softwareEchoCancelled ? MeetingAECConstants.provenance : nil,
-                    startSeconds: startSeconds)
+                    startSeconds: startSeconds
+                )
             }
         }, failClosed: false) { result in
             defer { self.endPendingCommit() }

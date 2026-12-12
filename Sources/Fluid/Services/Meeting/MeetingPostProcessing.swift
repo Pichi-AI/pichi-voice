@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-nonisolated struct MeetingPostProcessingRequest: Sendable {
+nonisolated struct MeetingPostProcessingRequest {
     let sessionID: UUID
     let attemptID: UUID
     let transcriptHash: String
@@ -33,7 +33,9 @@ final class MeetingPostProcessingRegistry {
     static let shared = MeetingPostProcessingRegistry()
     private let residency: MeetingModelResidencyCoordinator
 
-    init(residency: MeetingModelResidencyCoordinator = .shared) { self.residency = residency }
+    init(residency: MeetingModelResidencyCoordinator = .shared) {
+        self.residency = residency
+    }
 
     private(set) var provider: (any MeetingPostProcessingProviding)?
 

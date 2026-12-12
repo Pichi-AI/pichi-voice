@@ -13,7 +13,9 @@ enum FluidOnboardingLayout {
     static let footerButtonHeight: CGFloat = 52
     static let footerButtonFontSize: CGFloat = 17
     static let progressTopInset: CGFloat = 28
-    static var progressReservedHeight: CGFloat { FluidOnboardingCompactProgress.height + progressTopInset }
+    static var progressReservedHeight: CGFloat {
+        FluidOnboardingCompactProgress.height + progressTopInset
+    }
 }
 
 struct OnboardingModelInfoTooltip: View {
@@ -138,7 +140,7 @@ enum FluidOnboardingMotion {
     /// Starts the breath, or settles the light at rest. Callers key the breathing view on `isStill`,
     /// so a new identity drops a running repeat-forever animation and appears again.
     static func breathe(_ isBreathing: Binding<Bool>, isStill: Bool) {
-        withAnimation(isStill ? nil : Self.breath) { isBreathing.wrappedValue = !isStill }
+        withAnimation(isStill ? nil : self.breath) { isBreathing.wrappedValue = !isStill }
     }
 
     /// Content enters with a short rise; the previous step fades out quickly so the two never
@@ -159,8 +161,10 @@ private struct FluidOnboardingReveal: ViewModifier {
         content
             .opacity(self.isRevealed ? 1 : 0)
             .offset(y: self.isRevealed || self.reduceMotion ? 0 : 12)
-            .animation(self.reduceMotion ? nil : FluidOnboardingMotion.reveal.delay(Double(self.order) * FluidOnboardingMotion.stagger),
-                       value: self.isRevealed)
+            .animation(
+                self.reduceMotion ? nil : FluidOnboardingMotion.reveal.delay(Double(self.order) * FluidOnboardingMotion.stagger),
+                value: self.isRevealed
+            )
     }
 }
 
@@ -188,8 +192,12 @@ struct FluidOnboardingLandingBackdrop: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(
-                        RadialGradient(colors: [self.theme.palette.accentText.opacity(0.45), self.theme.palette.cardBorder],
-                                       center: self.glowCenter, startRadius: 0, endRadius: 620),
+                        RadialGradient(
+                            colors: [self.theme.palette.accentText.opacity(0.45), self.theme.palette.cardBorder],
+                            center: self.glowCenter,
+                            startRadius: 0,
+                            endRadius: 620
+                        ),
                         lineWidth: 1
                     )
             }
@@ -213,11 +221,19 @@ struct FluidOnboardingLight: View {
         let isStill = self.reduceMotion || !self.breathes
         ZStack {
             self.theme.palette.windowBackground
-            RadialGradient(colors: [accent.opacity(isDark ? 0.22 : 0.13), accent.opacity(isDark ? 0.07 : 0.04), .clear],
-                           center: self.glowCenter, startRadius: 0, endRadius: 640)
-                .opacity(self.isBreathing ? 1 : 0.8)
-            RadialGradient(colors: [self.theme.palette.primaryText.opacity(isDark ? 0.035 : 0.02), .clear],
-                           center: .center, startRadius: 0, endRadius: 520)
+            RadialGradient(
+                colors: [accent.opacity(isDark ? 0.22 : 0.13), accent.opacity(isDark ? 0.07 : 0.04), .clear],
+                center: self.glowCenter,
+                startRadius: 0,
+                endRadius: 640
+            )
+            .opacity(self.isBreathing ? 1 : 0.8)
+            RadialGradient(
+                colors: [self.theme.palette.primaryText.opacity(isDark ? 0.035 : 0.02), .clear],
+                center: .center,
+                startRadius: 0,
+                endRadius: 520
+            )
         }
         .onAppear { FluidOnboardingMotion.breathe(self.$isBreathing, isStill: isStill) }
         .id(isStill)
@@ -382,7 +398,9 @@ struct FluidOnboardingLandingHoverTracker: NSViewRepresentable {
         weak var coordinator: Coordinator?
         private var trackingArea: NSTrackingArea?
 
-        override var isFlipped: Bool { true }
+        override var isFlipped: Bool {
+            true
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             nil
@@ -478,9 +496,18 @@ struct FluidOnboardingLandingPrimaryButton: NSViewRepresentable {
 }
 
 private final class LandingPrimaryNSButton: NSButton {
-    private static var normalColor: NSColor { NSColor(FluidOnboardingLandingColors.blue) }
-    private static var highlightedColor: NSColor { self.normalColor.blended(withFraction: 0.12, of: .black) ?? self.normalColor }
-    private static var hoverColor: NSColor { self.normalColor.blended(withFraction: 0.10, of: .white) ?? self.normalColor }
+    private static var normalColor: NSColor {
+        NSColor(FluidOnboardingLandingColors.blue)
+    }
+
+    private static var highlightedColor: NSColor {
+        self.normalColor.blended(withFraction: 0.12, of: .black) ?? self.normalColor
+    }
+
+    private static var hoverColor: NSColor {
+        self.normalColor.blended(withFraction: 0.10, of: .white) ?? self.normalColor
+    }
+
     private var trackingArea: NSTrackingArea?
     private var isHovering = false
 
@@ -636,10 +663,16 @@ enum FluidOnboardingLandingColors {
 
     #if os(macOS)
     private static var dark: Bool {
-        SettingsStore.shared.themePreference == .dark || (SettingsStore.shared.themePreference == .system
-            && NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        SettingsStore.shared.themePreference == .dark || (
+            SettingsStore.shared.themePreference == .system
+                && NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        )
     }
-    static var blue: Color { Color(hex: self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? FluidBrandColors.blue }
+
+    static var blue: Color {
+        Color(hex: self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? FluidBrandColors.blue
+    }
+
     static var foreground: Color {
         let accent = self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight
         return BrandPalette.luminance(accent) > 0.179 ? .black : .white
@@ -704,7 +737,6 @@ private struct OnboardingProminentButtonModifier: ViewModifier {
     @Environment(\.theme) private var theme
     let controlSize: ControlSize?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         if let controlSize {
             content
@@ -722,7 +754,6 @@ private struct OnboardingProminentButtonModifier: ViewModifier {
 private struct OnboardingSecondaryButtonModifier: ViewModifier {
     let controlSize: ControlSize?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         if let controlSize {
             content

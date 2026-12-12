@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 nonisolated enum MeetingModelResidencyError: LocalizedError {
     case busy
@@ -17,7 +17,7 @@ nonisolated enum MeetingModelResidencyError: LocalizedError {
     }
 }
 
-nonisolated struct MeetingResidentModel: Equatable, Sendable {
+nonisolated struct MeetingResidentModel: Equatable {
     let id: String
     let configuration: String
 }
@@ -31,7 +31,7 @@ struct MeetingModelParticipant {
     var finish: () async -> Void = {}
 }
 
-nonisolated struct MeetingModelGrant: Sendable {
+nonisolated struct MeetingModelGrant {
     let attempt: UUID
     let generation: UUID
     let owner: String
@@ -47,7 +47,7 @@ nonisolated enum MeetingModelContext {
 final class MeetingModelResidencyCoordinator {
     static let shared = MeetingModelResidencyCoordinator()
 
-    enum Phase: String, Sendable {
+    enum Phase: String {
         case normal, suspending, transcription, summary, cleaning, restoring, terminating
     }
 
@@ -64,17 +64,24 @@ final class MeetingModelResidencyCoordinator {
         let adopt: () -> MeetingIdlePreparedResourceClaim?
         let retire: () async -> Void
     }
+
     private var idlePreparation: IdlePreparation?
     private var idleDrain: Task<Void, Never>?
     private var priorityAdmissions = 0
     /// Native resource operations use executable admission. Foreground readiness observes
     /// their completion to retry once, without a timer or feedback from idle loads themselves.
     let ordinaryOperationEvents = PassthroughSubject<Void, Never>()
-    var hasOrdinaryOperations: Bool { !operations.isEmpty || priorityAdmissions > 0 }
+    var hasOrdinaryOperations: Bool {
+        !self.operations.isEmpty || self.priorityAdmissions > 0
+    }
 
-    var isExclusive: Bool { self.attempt != nil || self.terminating }
+    var isExclusive: Bool {
+        self.attempt != nil || self.terminating
+    }
 
-    var warmupGeneration: UUID? { self.isExclusive ? nil : self.generation }
+    var warmupGeneration: UUID? {
+        self.isExclusive ? nil : self.generation
+    }
 
     func canRunWarmup(_ generation: UUID?) -> Bool {
         generation != nil && generation == self.warmupGeneration
@@ -94,30 +101,33 @@ final class MeetingModelResidencyCoordinator {
         }
         let token = UUID()
         self.operations.insert(token)
-        ordinaryOperationEvents.send()
+        self.ordinaryOperationEvents.send()
         return token
     }
 
     func endOperation(_ token: UUID) {
-        if self.operations.remove(token) != nil { ordinaryOperationEvents.send() }
+        if self.operations.remove(token) != nil { self.ordinaryOperationEvents.send() }
     }
 
-    func beginIdlePreparation(token: MeetingIdlePreparationToken, identity: String,
-                              adopt: @escaping () -> MeetingIdlePreparedResourceClaim?,
-                              retire: @escaping () async -> Void) throws {
-        guard !terminating, attempt == nil, operations.isEmpty, priorityAdmissions == 0, MeetingModelContext.grant == nil,
-              idlePreparation == nil, idleDrain == nil else { throw MeetingModelResidencyError.busy }
-        idlePreparation = .init(token: token, identity: identity, adopt: adopt, retire: retire)
+    func beginIdlePreparation(
+        token: MeetingIdlePreparationToken,
+        identity: String,
+        adopt: @escaping () -> MeetingIdlePreparedResourceClaim?,
+        retire: @escaping () async -> Void
+    ) throws {
+        guard !self.terminating, self.attempt == nil, self.operations.isEmpty, self.priorityAdmissions == 0, MeetingModelContext.grant == nil,
+              self.idlePreparation == nil, self.idleDrain == nil else { throw MeetingModelResidencyError.busy }
+        self.idlePreparation = .init(token: token, identity: identity, adopt: adopt, retire: retire)
     }
 
     func endIdlePreparation(_ token: MeetingIdlePreparationToken) {
-        if idlePreparation?.token == token { idlePreparation = nil }
+        if self.idlePreparation?.token == token { self.idlePreparation = nil }
     }
 
     func retireIdlePreparation() async {
         if let idleDrain { await idleDrain.value; return }
         guard let selected = idlePreparation else { return }
-        idlePreparation = nil
+        self.idlePreparation = nil
         let task = Task { @MainActor in await selected.retire() }
         idleDrain = task
         await task.value
@@ -127,18 +137,18 @@ final class MeetingModelResidencyCoordinator {
     /// Real service entry points use this admission. Native idle calls are joined before
     /// the unchanged ordinary busy/grant checks run; no user retry is required for warmup.
     func beginOperationRetiringIdle(owner: String, modelID: String) async throws -> UUID {
-        priorityAdmissions += 1
+        self.priorityAdmissions += 1
         defer { priorityAdmissions -= 1; ordinaryOperationEvents.send() }
-        await retireIdlePreparation()
+        await self.retireIdlePreparation()
         try Task.checkCancellation()
-        return try beginOperation(owner: owner, modelID: modelID)
+        return try self.beginOperation(owner: owner, modelID: modelID)
     }
 
     func vetoOrBeginOperationRetiringIdle(owner: String, modelID: String, vetoDuringMeeting: Bool) async throws -> UUID? {
-        priorityAdmissions += 1
+        self.priorityAdmissions += 1
         defer { priorityAdmissions -= 1; ordinaryOperationEvents.send() }
-        await retireIdlePreparation()
-        return try vetoOrBeginOperation(owner: owner, modelID: modelID, vetoDuringMeeting: vetoDuringMeeting)
+        await self.retireIdlePreparation()
+        return try self.vetoOrBeginOperation(owner: owner, modelID: modelID, vetoDuringMeeting: vetoDuringMeeting)
     }
 
     /// Decide whether an unload belongs to the meeting or ordinary work in one actor turn.
@@ -164,7 +174,9 @@ final class MeetingModelResidencyCoordinator {
     }
 
     /// Explicit unload/disable may remove restoration eligibility, never add a new model.
-    func vetoRestoration(owner: String) { if self.attempt != nil { self.vetoedOwners.insert(owner) } }
+    func vetoRestoration(owner: String) {
+        if self.attempt != nil { self.vetoedOwners.insert(owner) }
+    }
 
     func beginTermination() {
         self.terminating = true
@@ -202,8 +214,12 @@ final class MeetingModelResidencyCoordinator {
         attemptID: UUID, participants: [MeetingModelParticipant],
         acceptsCompletedCancellation: (T) -> Bool = { _ in false }, work: () async throws -> T
     ) async throws -> T {
-        try await withExclusive(attemptID: attemptID, participants: participants,
-            idleResourceIdentity: nil, acceptsCompletedCancellation: acceptsCompletedCancellation) { _ in try await work() }
+        try await self.withExclusive(
+            attemptID: attemptID,
+            participants: participants,
+            idleResourceIdentity: nil,
+            acceptsCompletedCancellation: acceptsCompletedCancellation
+        ) { _ in try await work() }
     }
 
     func withExclusive<T>(
@@ -214,23 +230,24 @@ final class MeetingModelResidencyCoordinator {
         try Task.checkCancellation()
         guard !self.terminating else { throw MeetingModelResidencyError.terminating }
         guard Set(participants.map(\.owner)).count == participants.count else { throw MeetingModelResidencyError.busy }
-        priorityAdmissions += 1
+        self.priorityAdmissions += 1
         defer { priorityAdmissions -= 1 }
         var prepared: MeetingIdlePreparedResourceClaim?
         if let identity = idleResourceIdentity, let idle = idlePreparation, idle.identity == identity,
-           attempt == nil, operations.isEmpty, idleDrain == nil {
+           attempt == nil, operations.isEmpty, idleDrain == nil
+        {
             // Transfer and close ordinary admission in this same actor turn. There is no
             // suspended gap in which Settings/dictation can retire an adopted resource.
             if let claim = idle.adopt() {
                 prepared = claim
-                idlePreparation = nil
+                self.idlePreparation = nil
             } else {
                 // Foreground retirement may already have removed the owner's slot while
                 // its native cleanup is still running. A missing claim is not readiness.
-                await retireIdlePreparation()
+                await self.retireIdlePreparation()
             }
         } else {
-            await retireIdlePreparation()
+            await self.retireIdlePreparation()
         }
         do {
             try Task.checkCancellation()

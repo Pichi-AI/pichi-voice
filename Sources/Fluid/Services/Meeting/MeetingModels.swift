@@ -1,5 +1,5 @@
-import Foundation
 import CryptoKit
+import Foundation
 
 typealias MeetingSessionID = UUID
 typealias MeetingAudioTrackID = UUID
@@ -13,38 +13,40 @@ nonisolated enum MeetingLanguageCode {
     }
 }
 
-nonisolated enum MeetingCaptureMode: String, Codable, CaseIterable, Sendable {
+nonisolated enum MeetingCaptureMode: String, Codable, CaseIterable {
     case onlineCall
     case systemAudio
     /// Pichi retains active microphone-only recording as well as older sessions.
     case inRoom
 
-    var capturesComputerAudio: Bool { self != .inRoom }
+    var capturesComputerAudio: Bool {
+        self != .inRoom
+    }
 }
 
 /// Capture intent is independent of the process that triggered meeting detection.
-nonisolated enum MeetingApplicationAudioScope: String, Codable, Sendable {
+nonisolated enum MeetingApplicationAudioScope: String, Codable {
     case selectedApplication
     case systemAudio
 }
 
-nonisolated enum MeetingApplicationAudioSource: Sendable {
+nonisolated enum MeetingApplicationAudioSource {
     case application(MeetingApplicationIdentity)
     case systemAudio
 }
 
-nonisolated enum MeetingAudioStorageMode: String, Codable, Sendable {
+nonisolated enum MeetingAudioStorageMode: String, Codable {
     case retainedFiles
     case memoryOnly
 }
 
 /// Timing of speaker analysis is separate from audio retention and the selected ASR model.
-nonisolated enum MeetingSpeakerProcessingMode: String, Codable, CaseIterable, Hashable, Sendable {
+nonisolated enum MeetingSpeakerProcessingMode: String, Codable, CaseIterable, Hashable {
     case afterRecording
     case streaming
 }
 
-nonisolated enum MeetingSessionState: String, Codable, Sendable {
+nonisolated enum MeetingSessionState: String, Codable {
     case preparing
     case recording
     case recordingDegraded
@@ -55,12 +57,12 @@ nonisolated enum MeetingSessionState: String, Codable, Sendable {
     case failed
 }
 
-nonisolated enum MeetingAudioTrackKind: String, Codable, CaseIterable, Sendable {
+nonisolated enum MeetingAudioTrackKind: String, Codable, CaseIterable {
     case applicationAudio
     case microphone
 }
 
-nonisolated enum MeetingTrackHealthStatus: String, Codable, Sendable {
+nonisolated enum MeetingTrackHealthStatus: String, Codable {
     case waiting
     case healthy
     case degraded
@@ -68,7 +70,7 @@ nonisolated enum MeetingTrackHealthStatus: String, Codable, Sendable {
     case stopped
 }
 
-nonisolated enum MeetingInterruptionKind: String, Codable, Sendable {
+nonisolated enum MeetingInterruptionKind: String, Codable {
     case sourceLost
     case sourceRecovered
     case applicationExited
@@ -96,13 +98,13 @@ nonisolated enum MeetingInterruptionKind: String, Codable, Sendable {
     case echoFilteringRestored
 }
 
-nonisolated enum MeetingFailureDomain: String, Codable, Sendable {
+nonisolated enum MeetingFailureDomain: String, Codable {
     case capture
     case processing
     case persistence
 }
 
-nonisolated enum MeetingProcessingStage: String, Codable, Sendable {
+nonisolated enum MeetingProcessingStage: String, Codable {
     case pending
     case saving
     case identifyingSpeakers
@@ -111,19 +113,19 @@ nonisolated enum MeetingProcessingStage: String, Codable, Sendable {
     case completed
 }
 
-nonisolated enum MeetingTranscriptStatus: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptStatus: String, Codable {
     case provisional
     case final
 }
 
-nonisolated enum MeetingTranscriptCompleteness: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptCompleteness: String, Codable {
     case complete
     case incompleteTrack
     case noSpeech
     case processingFailed
 }
 
-nonisolated enum MeetingTranscriptOverlap: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptOverlap: String, Codable {
     case none
     case overlapsOtherTrack
     case ambiguous
@@ -131,7 +133,7 @@ nonisolated enum MeetingTranscriptOverlap: String, Codable, Sendable {
 
 /// Why a segment does or does not carry a resolved speaker. Additive alongside `speakerID` and
 /// `overlap`; optional so pre-fix manifests still decode.
-nonisolated enum MeetingTranscriptAttributionState: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptAttributionState: String, Codable {
     /// A single speaker was confidently resolved.
     case assigned
     /// Two or more speakers overlapped and could not be separated.
@@ -142,7 +144,7 @@ nonisolated enum MeetingTranscriptAttributionState: String, Codable, Sendable {
     case timingUncertain
 }
 
-nonisolated enum MeetingTranscriptCoverageGapReason: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptCoverageGapReason: String, Codable {
     case unprotectedMicrophone
     // Canonical-assembly reasons (C2b2). Additive: old sessions keep decoding, and legacy output
     // still only ever reports `unprotectedMicrophone`.
@@ -157,20 +159,20 @@ nonisolated enum MeetingTranscriptCoverageGapReason: String, Codable, Sendable {
     case inadmissibleCaptureEra
 }
 
-nonisolated struct MeetingTranscriptCoverageGap: Codable, Equatable, Sendable {
+nonisolated struct MeetingTranscriptCoverageGap: Codable, Equatable {
     var trackID: MeetingAudioTrackID
     var start: TimeInterval
     var end: TimeInterval
     var reason: MeetingTranscriptCoverageGapReason
 }
 
-nonisolated enum MeetingMicrophoneRole: String, Codable, CaseIterable, Sendable {
+nonisolated enum MeetingMicrophoneRole: String, Codable, CaseIterable {
     case personal
     case shared
     case unknown
 }
 
-nonisolated struct MeetingRecordingDefaults: Codable, Equatable, Sendable {
+nonisolated struct MeetingRecordingDefaults: Codable, Equatable {
     var isConfigured: Bool
     var mode: MeetingCaptureMode
     var applicationBundleIdentifier: String?
@@ -218,7 +220,7 @@ nonisolated struct MeetingRecordingDefaults: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingApplicationIdentity: Codable, Equatable, Sendable {
+nonisolated struct MeetingApplicationIdentity: Codable, Equatable {
     var bundleIdentifier: String
     var processID: Int32?
     var displayName: String
@@ -246,7 +248,7 @@ nonisolated struct MeetingApplicationIdentity: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingMicrophoneIdentity: Codable, Equatable, Sendable {
+nonisolated struct MeetingMicrophoneIdentity: Codable, Equatable {
     /// Stable product-selection identifier. New identities use the Core Audio UID;
     /// manifests written before identity schema 2 may contain an AVCaptureDevice uniqueID.
     var captureDeviceID: String
@@ -303,7 +305,7 @@ nonisolated enum MeetingMicrophonePreselection {
     }
 }
 
-nonisolated struct MeetingPlatformProfile: Codable, Equatable, Sendable {
+nonisolated struct MeetingPlatformProfile: Codable, Equatable {
     var identifier: String
     var displayName: String
     var version: Int
@@ -317,12 +319,12 @@ nonisolated struct MeetingPlatformProfile: Codable, Equatable, Sendable {
 
 /// The existing storage preflight freezes local encryption separately from publication privacy.
 /// This contains no inference or transport selection.
-nonisolated struct MeetingCapturePersistencePolicy: Equatable, Sendable {
+nonisolated struct MeetingCapturePersistencePolicy: Equatable {
     var requiresEncryptedPersistence = false
     var requiresPIIRedaction = false
 }
 
-nonisolated struct MeetingCaptureConfiguration: Codable, Equatable, Sendable {
+nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     static let defaultChunkDuration: TimeInterval = 60
 
     var mode: MeetingCaptureMode
@@ -430,7 +432,7 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingMediaTime: Codable, Equatable, Comparable, Sendable {
+nonisolated struct MeetingMediaTime: Codable, Equatable, Comparable {
     var value: Int64
     var timescale: Int32
 
@@ -445,7 +447,7 @@ nonisolated struct MeetingMediaTime: Codable, Equatable, Comparable, Sendable {
 }
 
 /// Frozen capture-clock semantics. Absence retains the original sample-clock recording contract.
-nonisolated enum MeetingRecordingTimePolicy: String, Codable, Sendable {
+nonisolated enum MeetingRecordingTimePolicy: String, Codable {
     case hostMonotonicV1
 }
 
@@ -458,15 +460,20 @@ nonisolated enum MeetingRecordingTimePolicyError: LocalizedError, Equatable {
 
 /// One measured affine interval from chunk-local PCM frames to absolute monotonic host time.
 /// Fractional frame boundaries survive conversion to another native or analysis sample rate.
-nonisolated struct MeetingAudioClockSpan: Codable, Equatable, Sendable {
+nonisolated struct MeetingAudioClockSpan: Codable, Equatable {
     var frameStart: Double
     var frameEnd: Double
     var hostStart: MeetingMediaTime
     var hostEnd: MeetingMediaTime
     var discontinuityBefore: Bool = false
 
-    init(frameStart: Double, frameEnd: Double, hostStart: MeetingMediaTime,
-         hostEnd: MeetingMediaTime, discontinuityBefore: Bool = false) {
+    init(
+        frameStart: Double,
+        frameEnd: Double,
+        hostStart: MeetingMediaTime,
+        hostEnd: MeetingMediaTime,
+        discontinuityBefore: Bool = false
+    ) {
         self.frameStart = frameStart; self.frameEnd = frameEnd
         self.hostStart = hostStart; self.hostEnd = hostEnd
         self.discontinuityBefore = discontinuityBefore
@@ -475,6 +482,7 @@ nonisolated struct MeetingAudioClockSpan: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case frameStart, frameEnd, hostStart, hostEnd, discontinuityBefore
     }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.frameStart = try c.decode(Double.self, forKey: .frameStart)
@@ -485,7 +493,7 @@ nonisolated struct MeetingAudioClockSpan: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingAudioClockMapping: Codable, Equatable, Sendable {
+nonisolated struct MeetingAudioClockMapping: Codable, Equatable {
     var version: Int = 1
     var frameCount: Int64
     var spans: [MeetingAudioClockSpan]
@@ -499,6 +507,7 @@ nonisolated struct MeetingAudioClockMapping: Codable, Equatable, Sendable {
     init(version: Int = 1, frameCount: Int64, spans: [MeetingAudioClockSpan]) {
         self.version = version; self.frameCount = frameCount; self.spans = spans
     }
+
     private enum CodingKeys: String, CodingKey { case version, frameCount, spans }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -508,7 +517,7 @@ nonisolated struct MeetingAudioClockMapping: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingTimebaseMetadata: Codable, Equatable, Sendable {
+nonisolated struct MeetingTimebaseMetadata: Codable, Equatable {
     var startedHostTime: UInt64
     var machTimebaseNumerator: UInt32
     var machTimebaseDenominator: UInt32
@@ -517,27 +526,27 @@ nonisolated struct MeetingTimebaseMetadata: Codable, Equatable, Sendable {
     var endedHostTime: UInt64? = nil
 }
 
-nonisolated struct MeetingAudioFormat: Codable, Equatable, Sendable {
+nonisolated struct MeetingAudioFormat: Codable, Equatable {
     var codec: String
     var sampleRate: Double
     var channelCount: Int
     var bitRate: Int?
 }
 
-nonisolated struct MeetingAudioDiscontinuity: Codable, Equatable, Sendable {
+nonisolated struct MeetingAudioDiscontinuity: Codable, Equatable {
     var kind: MeetingInterruptionKind
     var presentationTime: MeetingMediaTime?
     var gapSeconds: TimeInterval?
     var detail: String?
 }
 
-nonisolated enum MeetingAudioChunkFinalizationState: String, Codable, Sendable {
+nonisolated enum MeetingAudioChunkFinalizationState: String, Codable {
     case writing
     case finalized
     case failed
 }
 
-nonisolated struct MeetingAudioChunk: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingAudioChunk: Codable, Identifiable, Equatable {
     var id: MeetingAudioChunkID
     var sequence: Int
     /// Relative to the session directory so sessions can be moved or exported safely.
@@ -636,7 +645,7 @@ nonisolated struct MeetingAudioChunk: Codable, Identifiable, Equatable, Sendable
     }
 }
 
-nonisolated struct MeetingTrackHealth: Codable, Equatable, Sendable {
+nonisolated struct MeetingTrackHealth: Codable, Equatable {
     var status: MeetingTrackHealthStatus
     var lastPresentationTime: MeetingMediaTime?
     var lastSampleAt: Date?
@@ -657,7 +666,7 @@ nonisolated struct MeetingTrackHealth: Codable, Equatable, Sendable {
     )
 }
 
-nonisolated enum MeetingAudioTrackCaptureMethod: String, Codable, Sendable {
+nonisolated enum MeetingAudioTrackCaptureMethod: String, Codable {
     case screenCaptureKit
     case avCaptureSession
     case audioEngine
@@ -666,7 +675,7 @@ nonisolated enum MeetingAudioTrackCaptureMethod: String, Codable, Sendable {
 
 /// Whether microphone audio from a capture era is safe to use as speech evidence.
 /// This is deliberately independent of speaker identity or microphone ownership.
-nonisolated enum MeetingMicrophoneEchoProtection: String, Codable, Sendable {
+nonisolated enum MeetingMicrophoneEchoProtection: String, Codable {
     case voiceProcessed
     case acousticallyClosed
     /// Microphone PCM processed by the pinned WebRTC AEC3 bridge after clock attestation and
@@ -689,21 +698,21 @@ nonisolated enum MeetingMicrophoneEchoProtection: String, Codable, Sendable {
     }
 }
 
-nonisolated struct MeetingAECProvenance: Codable, Equatable, Sendable {
+nonisolated struct MeetingAECProvenance: Codable, Equatable {
     var upstreamRevision: String
     var bridgeConfigurationID: String
     var sampleRateHz: Int
     var frameDurationMilliseconds: Int
 }
 
-nonisolated struct MeetingClockDriftRecord: Codable, Equatable, Sendable {
+nonisolated struct MeetingClockDriftRecord: Codable, Equatable {
     var cumulativeAbsorbedSeconds: Double
     var elapsedValidHostSeconds: Double
     var eligible: Bool
 }
 
 /// Provenance for one contiguous span of a track's capture. Absence of `captureEras` means single-era legacy.
-nonisolated struct MeetingCaptureEra: Codable, Equatable, Sendable {
+nonisolated struct MeetingCaptureEra: Codable, Equatable {
     var method: MeetingAudioTrackCaptureMethod
     var deviceUID: String?
     var deviceName: String?
@@ -801,7 +810,7 @@ nonisolated enum MeetingMicrophoneDeDrift {
     }
 }
 
-nonisolated struct MeetingAudioTrack: Identifiable, Equatable, Sendable {
+nonisolated struct MeetingAudioTrack: Identifiable, Equatable {
     var id: MeetingAudioTrackID
     var kind: MeetingAudioTrackKind
     var sourceIdentifier: String
@@ -926,7 +935,7 @@ extension MeetingAudioTrack: Codable {
     }
 }
 
-nonisolated struct MeetingSessionEvent: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingSessionEvent: Codable, Identifiable, Equatable {
     var id: UUID
     var occurredAt: Date
     var kind: MeetingInterruptionKind
@@ -934,7 +943,7 @@ nonisolated struct MeetingSessionEvent: Codable, Identifiable, Equatable, Sendab
     var detail: String?
 }
 
-nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable {
     var id: UUID
     var occurredAt: Date
     var domain: MeetingFailureDomain
@@ -943,7 +952,7 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
     var recoverable: Bool
 }
 
-nonisolated struct MeetingIdentityCandidate: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingIdentityCandidate: Codable, Identifiable, Equatable {
     var id: UUID
     var displayName: String
     var source: String
@@ -951,9 +960,9 @@ nonisolated struct MeetingIdentityCandidate: Codable, Identifiable, Equatable, S
     var confirmedAt: Date?
 }
 
-nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable {
     /// Product identities are lightweight metadata, independent of bounded voice embeddings.
-    static let maximumParticipants = 4_096
+    static let maximumParticipants = 4096
     var id: SessionSpeakerID
     var displayName: String
     var diarizationClusterID: String?
@@ -987,7 +996,9 @@ nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable, Send
         var reserved = Set(speakers.compactMap(\.generatedParticipantNumber).filter { $0 > 0 })
         var nextNumber = 1
         func reserveNextNumber() -> Int {
-            while reserved.contains(nextNumber) { nextNumber += 1 }
+            while reserved.contains(nextNumber) {
+                nextNumber += 1
+            }
             let number = nextNumber
             reserved.insert(number)
             return number
@@ -996,7 +1007,7 @@ nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable, Send
         // without inspecting their text or replacing a known positive number.
         var ordinal = 0
         for speaker in speakers {
-            if speaker.isLocalUser && speaker.generatedParticipantNumber == 0 { continue }
+            if speaker.isLocalUser, speaker.generatedParticipantNumber == 0 { continue }
             ordinal += 1
             if speaker.generatedParticipantNumber == nil {
                 if !reserved.contains(ordinal) { reserved.insert(ordinal) }
@@ -1023,8 +1034,8 @@ nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable, Send
 
 /// Legacy archive metadata, retained for decoding and qualified display only. New attempts
 /// use MeetingTranscriptSpeakerAttribution and never execute the retired continuity pass.
-nonisolated struct MeetingSpeakerAttributionInference: Codable, Equatable, Sendable {
-    enum Rule: String, Codable, Sendable {
+nonisolated struct MeetingSpeakerAttributionInference: Codable, Equatable {
+    enum Rule: String, Codable {
         case surroundingSpeaker
         case incomingSpeaker
     }
@@ -1037,14 +1048,14 @@ nonisolated struct MeetingSpeakerAttributionInference: Codable, Equatable, Senda
 }
 
 /// Product references resolve identity separately from immutable backend-local tokens.
-nonisolated struct MeetingTranscriptSpeakerReference: Codable, Equatable, Sendable {
+nonisolated struct MeetingTranscriptSpeakerReference: Codable, Equatable {
     let token: MeetingBackendSpeakerToken
     let speakerID: SessionSpeakerID?
 }
 
 /// A reading decision, never replacement acoustic evidence or separated ASR text.
 /// Detailed supports and the complete frozen policy live once in the result sidecar.
-nonisolated struct MeetingTranscriptSpeakerAttribution: Codable, Equatable, Sendable {
+nonisolated struct MeetingTranscriptSpeakerAttribution: Codable, Equatable {
     let unitID: String
     let rawAssignment: MeetingBackendSpeakerAssignment
     let selectedToken: MeetingBackendSpeakerToken?
@@ -1088,12 +1099,12 @@ nonisolated struct MeetingTranscriptSpeakerAttribution: Codable, Equatable, Send
 
 /// Exact native boundaries mapped into meeting presentation seconds. UI media times can
 /// round to milliseconds; subsequent attribution must use the unchanged native envelope.
-nonisolated struct MeetingTranscriptNativeTiming: Codable, Equatable, Sendable {
+nonisolated struct MeetingTranscriptNativeTiming: Codable, Equatable {
     let start: TimeInterval
     let end: TimeInterval
 }
 
-nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var id: MeetingTranscriptSegmentID
     var start: MeetingMediaTime
     var end: MeetingMediaTime
@@ -1146,7 +1157,9 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable, S
         }
     }
 
-    var hasLexicalContent: Bool { Self.textContainsLexicalContent(self.text) }
+    var hasLexicalContent: Bool {
+        Self.textContainsLexicalContent(self.text)
+    }
 
     var hasReadableContent: Bool {
         self.hasLexicalContent || (self.containsPrivacyReplacement == true && !self.text.isEmpty)
@@ -1160,11 +1173,11 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable, S
 /// Persisted product transcript timestamps are elapsed seconds from the meeting's presentation
 /// origin. Optional on `MeetingSession` so legacy sessions and canonical sessions written before
 /// the contract was explicit remain decodable and can be handled separately.
-nonisolated enum MeetingTranscriptTimeDomain: String, Codable, Sendable {
+nonisolated enum MeetingTranscriptTimeDomain: String, Codable {
     case meetingRelative
 }
 
-nonisolated struct MeetingProcessingAttempt: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingProcessingAttempt: Codable, Identifiable, Equatable {
     var id: UUID
     var startedAt: Date
     var completedAt: Date?
@@ -1185,7 +1198,7 @@ nonisolated struct MeetingProcessingAttempt: Codable, Identifiable, Equatable, S
     var backendVersion: String? = nil
 }
 
-nonisolated struct MeetingRetentionState: Codable, Equatable, Sendable {
+nonisolated struct MeetingRetentionState: Codable, Equatable {
     var audioDeletedAt: Date?
     var meetingDeletedAt: Date?
     var retainAudioUntil: Date?
@@ -1193,7 +1206,7 @@ nonisolated struct MeetingRetentionState: Codable, Equatable, Sendable {
 
 /// Applied retroactively from the CURRENT global setting — deliberate: there is no per-session
 /// retention snapshot, so changing the setting re-evaluates every session's deadline immediately.
-nonisolated enum MeetingAudioRetentionPolicy: String, Codable, CaseIterable, Sendable {
+nonisolated enum MeetingAudioRetentionPolicy: String, Codable, CaseIterable {
     case afterTranscription
     case days7
     case days30
@@ -1232,7 +1245,7 @@ nonisolated enum MeetingAudioRetentionPolicy: String, Codable, CaseIterable, Sen
 
 /// Captured once at the meeting's start. Addresses come from the system geocoder,
 /// keyed by interface language; they are never passed through the UI string catalog.
-nonisolated struct MeetingLocation: Codable, Equatable, Sendable {
+nonisolated struct MeetingLocation: Codable, Equatable {
     var latitude: Double
     var longitude: Double
     var horizontalAccuracy: Double
@@ -1251,7 +1264,7 @@ protocol MeetingLocationResolving: AnyObject {
 }
 
 /// A speaker editor draft. Nothing is persisted until names and merges are saved together.
-nonisolated struct MeetingSpeakerEdits: Equatable, Sendable {
+nonisolated struct MeetingSpeakerEdits: Equatable {
     var names: [SessionSpeakerID: String]
     var merges: [SessionSpeakerID: SessionSpeakerID] = [:]
 
@@ -1281,7 +1294,7 @@ nonisolated struct MeetingSpeakerEdits: Equatable, Sendable {
 
 /// Durable local ownership schema. This is persisted source metadata, not an account manager.
 /// Optional identity fields distinguish legacy guest data from a verified account admission.
-nonisolated struct MeetingProfileOwnership: Codable, Equatable, Sendable {
+nonisolated struct MeetingProfileOwnership: Codable, Equatable {
     let profileID: String
     var legacyOrigin: String? = nil
     let issuer: String?
@@ -1290,8 +1303,14 @@ nonisolated struct MeetingProfileOwnership: Codable, Equatable, Sendable {
     let organizationID: String?
     let workspaceID: String?
 
-    static let guest = Self(profileID: "guest", issuer: nil, subject: nil,
-        internalUserID: nil, organizationID: nil, workspaceID: nil)
+    static let guest = Self(
+        profileID: "guest",
+        issuer: nil,
+        subject: nil,
+        internalUserID: nil,
+        organizationID: nil,
+        workspaceID: nil
+    )
 
     /// Schema-1 ownerless records are legacy guest data, never an account admission.
     func matchesPersistedOwner(_ owner: Self?) -> Bool {
@@ -1301,7 +1320,7 @@ nonisolated struct MeetingProfileOwnership: Codable, Equatable, Sendable {
 
 /// An automatic title is presentation metadata, never transcript or participant evidence.
 /// The old title is retained in the same manifest and under the same encryption policy.
-nonisolated struct MeetingAutomaticTitle: Codable, Equatable, Sendable {
+nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
     /// This persisted presentation version is independent of the session schema.
     static let supportedAlgorithmVersion = "universal-strict-safety-v1"
     let algorithmVersion: String
@@ -1314,8 +1333,14 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable, Sendable {
     /// Nil is the backward-compatible representation of an earlier title artifact.
     let languageCode: String?
 
-    init(algorithmVersion: String, candidateID: String, localizationKey: String,
-         previousTitle: String, previousDefaultTitleBase: String?, languageCode: String? = nil) {
+    init(
+        algorithmVersion: String,
+        candidateID: String,
+        localizationKey: String,
+        previousTitle: String,
+        previousDefaultTitleBase: String?,
+        languageCode: String? = nil
+    ) {
         self.algorithmVersion = algorithmVersion
         self.candidateID = candidateID
         self.localizationKey = localizationKey
@@ -1325,7 +1350,7 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable, Sendable {
     }
 }
 
-nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
     var schemaVersion: Int
@@ -1382,8 +1407,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     /// Device guest meetings are shared local history, including encrypted-at-rest recordings.
     /// Account-protected captures retain their existing local display/export restrictions.
     var isLocalContentConcealed: Bool {
-        requiresEncryptedPersistence == true && profileOwnership != MeetingProfileOwnership.guest
+        self.requiresEncryptedPersistence == true && self.profileOwnership != MeetingProfileOwnership.guest
     }
+
     /// Explicit for canonical sessions published after the timeline-domain fix. A nil value on a
     /// canonical session with a result sidecar identifies the one-time absolute-host-time migration.
     var transcriptTimeDomain: MeetingTranscriptTimeDomain? = nil
@@ -1423,9 +1449,10 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
         self.selectedMicrophone = configuration.microphone
         self.startedAt = startedAt
         self.timebase = timebase
-        if (timebase.recordingTimePolicy == .hostMonotonicV1
-            || (configuration.mode.capturesComputerAudio && configuration.effectiveSpeakerProcessingMode == .streaming)),
-           timebase.machTimebaseDenominator > 0 {
+        if timebase.recordingTimePolicy == .hostMonotonicV1
+            || (configuration.mode.capturesComputerAudio && configuration.effectiveSpeakerProcessingMode == .streaming),
+            timebase.machTimebaseDenominator > 0
+        {
             let seconds = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
                 / Double(timebase.machTimebaseDenominator) / 1_000_000_000
             let scale: Int32 = timebase.recordingTimePolicy == .hostMonotonicV1 ? 1_000_000_000 : 1_000_000
@@ -1455,13 +1482,16 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
         self.mode == .systemAudio ? .systemAudio : (self.applicationAudioScope ?? .selectedApplication)
     }
 
-    var displayTitle: String { self.displayTitle(language: AppLocalization.language) }
+    var displayTitle: String {
+        self.displayTitle(language: AppLocalization.language)
+    }
 
     func displayTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         if let automaticTitle = self.automaticTitle {
             guard automaticTitle.algorithmVersion == MeetingAutomaticTitle.supportedAlgorithmVersion else { return self.title }
             guard let rawLanguage = automaticTitle.languageCode,
-                  let titleLanguage = PichiInterfaceLanguage(rawValue: rawLanguage) else {
+                  let titleLanguage = PichiInterfaceLanguage(rawValue: rawLanguage)
+            else {
                 // Earlier generated snapshots already retain their original output language.
                 // Remove only the separator our prior automatic renderer appended. The
                 // admitted store read backfills a real dominant language from this recording.
@@ -1496,7 +1526,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     var duration: TimeInterval {
         if self.timebase.recordingTimePolicy == .hostMonotonicV1,
            let end = self.timebase.endedHostTime, end >= self.timebase.startedHostTime,
-           self.timebase.machTimebaseDenominator > 0 {
+           self.timebase.machTimebaseDenominator > 0
+        {
             return Double(end - self.timebase.startedHostTime) * Double(self.timebase.machTimebaseNumerator)
                 / Double(self.timebase.machTimebaseDenominator) / 1_000_000_000
         }
@@ -1538,13 +1569,17 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
         for segment in self.transcriptSegments where !segment.isEcho && segment.hasReadableContent {
             guard var id = segment.speakerID else { continue }
             var visited = Set<SessionSpeakerID>()
-            while let target = aliases[id], visited.insert(id).inserted { id = target }
+            while let target = aliases[id], visited.insert(id).inserted {
+                id = target
+            }
             referenced.insert(id)
         }
         return self.speakers.filter {
-            $0.mergedIntoSpeakerID == nil && (referenced.contains($0.id)
-                || $0.usesCustomDisplayName == true
-                || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil))
+            $0.mergedIntoSpeakerID == nil && (
+                referenced.contains($0.id)
+                    || $0.usesCustomDisplayName == true
+                    || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil)
+            )
         }
     }
 
@@ -1601,8 +1636,10 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
             }
         }
         guard changed else { return }
-        self.speakers = MeetingSessionSpeaker.numberingGeneratedParticipants(self.speakers,
-            speakerNameFormat: speakerNameFormat)
+        self.speakers = MeetingSessionSpeaker.numberingGeneratedParticipants(
+            self.speakers,
+            speakerNameFormat: speakerNameFormat
+        )
         self.updatedAt = Date()
     }
 
@@ -1622,8 +1659,11 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
         else {
             throw MeetingDomainError.speakerNotFound
         }
-        self.reassignValidatedSegment(at: segmentIndex, to: speakerID,
-            replacingReadingSpeakerID: replacingReadingSpeakerID)
+        self.reassignValidatedSegment(
+            at: segmentIndex,
+            to: speakerID,
+            replacingReadingSpeakerID: replacingReadingSpeakerID
+        )
     }
 
     /// Single and grouped corrections share the same assignment semantics. The caller
@@ -1641,8 +1681,10 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
             || self.transcriptSegments[index].speakerAttributionInference != nil
             || self.transcriptSegments[index].attributionState.map({ $0 != .assigned }) == true
             || self.transcriptSegments[index].overlap != .none
-            || (self.transcriptSegments[index].speakerIdentityIsProvisional == true
-                && self.transcriptSegments[index].isUserSpeakerAssigned != true)
+            || (
+                self.transcriptSegments[index].speakerIdentityIsProvisional == true
+                    && self.transcriptSegments[index].isUserSpeakerAssigned != true
+            )
             || replacingReadingSpeakerID.map({ $0 != speakerID }) == true else { return false }
         self.transcriptSegments[index].speakerID = speakerID
         self.transcriptSegments[index].isUserSpeakerAssigned = true
@@ -1846,7 +1888,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension MeetingSession {
-    nonisolated var savesAudio: Bool { self.audioStorageMode != .memoryOnly }
+    nonisolated var savesAudio: Bool {
+        self.audioStorageMode != .memoryOnly
+    }
 
     nonisolated var hasFinalizedAudio: Bool {
         self.audioTracks.contains { track in
@@ -1985,19 +2029,19 @@ final nonisolated class MeetingCaptureMethodChangeAck: @unchecked Sendable {
 
 /// The scope ScreenCaptureKit was filtering to for this capture. `nil` when the runtime has no
 /// ScreenCaptureKit stream at all (in-room microphone-only capture).
-nonisolated enum MeetingCaptureScope: Sendable {
+nonisolated enum MeetingCaptureScope {
     case systemAudio
     case display
     case window
 }
 
-nonisolated struct MeetingCaptureStartResult: Sendable {
+nonisolated struct MeetingCaptureStartResult {
     var tracks: [MeetingAudioTrack]
     var firstPresentationTime: MeetingMediaTime?
     var captureScope: MeetingCaptureScope? = nil
 }
 
-nonisolated struct MeetingCaptureStopResult: Sendable {
+nonisolated struct MeetingCaptureStopResult {
     var tracks: [MeetingAudioTrack]
     var stoppedAt: Date
     var stoppedHostTime: UInt64? = nil
@@ -2007,7 +2051,7 @@ nonisolated struct MeetingCaptureStopResult: Sendable {
     var liveAudioShed: Bool = false
 }
 
-nonisolated struct MeetingProcessingResult: Codable, Sendable {
+nonisolated struct MeetingProcessingResult: Codable {
     var postProcessing: MeetingPostProcessingArtifact? = nil
     var speakers: [MeetingSessionSpeaker]
     var segments: [MeetingTranscriptSegment]
@@ -2027,25 +2071,25 @@ nonisolated struct MeetingProcessingResult: Codable, Sendable {
 /// embeddings already stored on `MeetingSessionSpeaker` instead of rebuilding that index.
 /// No pipelineVersion bump for batch de-drift: this checkpoint snapshots only the application-audio
 /// pass; the mic pass re-derives its correction deterministically from `clockDrift` every run.
-nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable, Sendable {
+nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable {
     static let currentVersion = 2
 
     /// Immutable identity of the diarization implementation used to produce persisted speaker
     /// state. A dependency or configuration change must update this value so stale checkpoints
     /// cannot be resumed with different clustering behavior.
-    // Legacy compatibility uses the offline diarizer. Registered backends freeze
-    // their own artifact identity in MeetingFinalProcessingConfiguration.
+    /// Legacy compatibility uses the offline diarizer. Registered backends freeze
+    /// their own artifact identity in MeetingFinalProcessingConfiguration.
     static let currentDiarizationFingerprint =
         "FluidAudio-offline-v1@3fd63887eef1dc25edea8263ce4b44aa854d898b;config=community-default-v1"
 
-    nonisolated struct ChunkFingerprint: Codable, Equatable, Sendable {
+    nonisolated struct ChunkFingerprint: Codable, Equatable {
         var id: MeetingAudioChunkID
         var byteCount: Int64
         var sha256: String
         var clockMappingDigest: String? = nil
     }
 
-    nonisolated struct SpeechInterval: Codable, Equatable, Sendable {
+    nonisolated struct SpeechInterval: Codable, Equatable {
         var start: TimeInterval
         var end: TimeInterval
     }
@@ -2072,8 +2116,12 @@ nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable, Sendable {
                 track.id,
                 track.chunks
                     .filter { $0.finalizationState == .finalized && $0.byteCount > 0 }
-                    .map { ChunkFingerprint(id: $0.id, byteCount: $0.byteCount, sha256: $0.sha256,
-                        clockMappingDigest: $0.clockMapping?.identityFingerprint) }
+                    .map { ChunkFingerprint(
+                        id: $0.id,
+                        byteCount: $0.byteCount,
+                        sha256: $0.sha256,
+                        clockMappingDigest: $0.clockMapping?.identityFingerprint
+                    ) }
             )
         })
     }
@@ -2135,7 +2183,8 @@ nonisolated extension MeetingSession {
             if let timing = segment.nativeTiming {
                 guard timing.start.isFinite, timing.end.isFinite, timing.start >= 0, timing.end > timing.start,
                       abs(timing.start - segment.start.seconds) <= 0.001,
-                      abs(timing.end - segment.end.seconds) <= 0.001 else {
+                      abs(timing.end - segment.end.seconds) <= 0.001
+                else {
                     throw MeetingModelValidationError.invalidTimeRange
                 }
             }
@@ -2146,9 +2195,10 @@ nonisolated extension MeetingSession {
                 if case .ambiguous = native { validCardinality = tokens.count >= 2 } else { validCardinality = true }
                 guard validCardinality, Set(tokens).count == tokens.count,
                       tokens.allSatisfy({ $0.analysisEpochID == epoch
-                          && $0.analysisEpochID.trackID == segment.sourceTrackID
-                          && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0
-                          && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                              && $0.analysisEpochID.trackID == segment.sourceTrackID
+                              && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0
+                              && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                else {
                     throw MeetingModelValidationError.invalidSpeakerAttribution
                 }
             }
@@ -2161,19 +2211,21 @@ nonisolated extension MeetingSession {
                       (segment.nativeUnitID.map { $0 == attribution.unitID } ?? true),
                       (segment.nativeSpeakerAssignment.map { $0 == attribution.rawAssignment } ?? true),
                       !attribution.policyFingerprint.isEmpty,
-                      (attribution.selectedSpeakerID == segment.speakerID
-                        || (segment.speakerIdentityIsProvisional == true
-                            && segment.isUserSpeakerAssigned != true
-                            && segment.speakerID.map { id in self.speakers.contains {
-                                $0.id == id && $0.identityIsProvisional != nil
-                            } } == true)),
+                      attribution.selectedSpeakerID == segment.speakerID
+                      || (
+                          segment.speakerIdentityIsProvisional == true
+                              && segment.isUserSpeakerAssigned != true
+                              && segment.speakerID.map { id in self.speakers.contains {
+                                  $0.id == id && $0.identityIsProvisional != nil
+                              } } == true
+                      ),
                       attribution.selectedSpeakerID == nil || attribution.selectedToken != nil
-                        || attribution.rule == .readingParticipantContext,
+                      || attribution.rule == .readingParticipantContext,
                       attribution.selectedSpeakerID.map({ speakerIDs.contains($0) }) ?? true,
                       Set(attribution.candidates.map(\.token)).count == attribution.candidates.count,
                       tokens.allSatisfy({ $0.analysisEpochID == epoch
-                          && $0.analysisEpochID.trackID == segment.sourceTrackID
-                          && !$0.label.isEmpty && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0 }),
+                              && $0.analysisEpochID.trackID == segment.sourceTrackID
+                              && !$0.label.isEmpty && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0 }),
                       references.allSatisfy({ $0.speakerID.map { speakerIDs.contains($0) } ?? true })
                 else { throw MeetingModelValidationError.invalidSpeakerAttribution }
             }

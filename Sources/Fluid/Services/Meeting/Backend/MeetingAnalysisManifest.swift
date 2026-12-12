@@ -157,14 +157,22 @@ nonisolated struct MeetingHostClockMapping {
               abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
               abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
               abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
-                - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
-                - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
+              abs(
+                  span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
+                      - span.recordedInterval.start
+              ) <= tolerance,
+              abs(
+                  span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
+                      - span.recordedInterval.end
+              ) <= tolerance else { throw Failure.invalid }
     }
 
-    static func piece(in interval: MeetingAnalysisInterval, chunk: MeetingAudioChunk,
-                      origin: Double, decoded: MeetingChunkDecodedFacts? = nil) throws -> Piece? {
+    static func piece(
+        in interval: MeetingAnalysisInterval,
+        chunk: MeetingAudioChunk,
+        origin: Double,
+        decoded: MeetingChunkDecodedFacts? = nil
+    ) throws -> Piece? {
         let clock = try Self(chunk: chunk)
         if let decoded { try clock.validateDecoded(decoded) }
         return clock.piece(in: interval, origin: origin)
@@ -204,8 +212,8 @@ nonisolated struct MeetingHostClockMapping {
     }
 }
 
-// Keep the synthesized legacy shape (`{"unknown":"..."}` / `{"measuredFrames":N}`)
-// readable while adding the explicit PCM representation. New writes use the same keyed shape.
+/// Keep the synthesized legacy shape (`{"unknown":"..."}` / `{"measuredFrames":N}`)
+/// readable while adding the explicit PCM representation. New writes use the same keyed shape.
 nonisolated extension MeetingCodecPriming {
     private enum CodingKeys: String, CodingKey { case measuredFrames, unknown, notApplicable }
     private enum AssociatedValueKeys: String, CodingKey { case _0 }
@@ -649,9 +657,12 @@ nonisolated struct MeetingSpanDiscontinuityFacts: Codable, Equatable {
                     detail: discontinuity.detail
                 )
             } + (chunk.clockMapping?.spans.filter(\.discontinuityBefore).map {
-                MeetingSpanDiscontinuityBoundary(kind: .sourceLost,
-                    presentationSeconds: $0.hostStart.seconds - origin, gapSeconds: nil,
-                    detail: "Measured source clock discontinuity.")
+                MeetingSpanDiscontinuityBoundary(
+                    kind: .sourceLost,
+                    presentationSeconds: $0.hostStart.seconds - origin,
+                    gapSeconds: nil,
+                    detail: "Measured source clock discontinuity."
+                )
             } ?? []),
             precededByChunkTimeGap: (precedingGap ?? 0)
                 > MeetingAnalysisManifestSchema.chunkContiguityToleranceSeconds,
@@ -1000,7 +1011,8 @@ nonisolated struct MeetingAnalysisManifest: Equatable {
             return explicit.seconds
         }
         if session.timebase.recordingTimePolicy == .hostMonotonicV1,
-           session.timebase.machTimebaseDenominator > 0 {
+           session.timebase.machTimebaseDenominator > 0
+        {
             return Double(session.timebase.startedHostTime) * Double(session.timebase.machTimebaseNumerator)
                 / Double(session.timebase.machTimebaseDenominator) / 1_000_000_000
         }
@@ -1620,7 +1632,8 @@ nonisolated extension MeetingAnalysisManifest {
             guard let piece = hostPiece,
                   abs(span.sourceLocalInterval.start - piece.source.start) <= tolerance,
                   abs(span.sourceLocalInterval.end - piece.source.end) <= tolerance,
-                  abs(span.analysisInterval.duration - piece.source.duration) <= tolerance else {
+                  abs(span.analysisInterval.duration - piece.source.duration) <= tolerance
+            else {
                 throw MeetingAnalysisManifestError.sourceLocalIntervalDisagreesWithRecordedPiece(spanID: span.id)
             }
             return
@@ -1719,7 +1732,8 @@ nonisolated extension MeetingAnalysisManifest {
             guard let piece = hostPiece,
                   abs(transform.rateRatio - piece.rate) <= tolerance,
                   abs(span.presentationInterval.start - span.recordedInterval.start) <= affineTolerance,
-                  abs(span.presentationInterval.end - span.recordedInterval.end) <= affineTolerance else {
+                  abs(span.presentationInterval.end - span.recordedInterval.end) <= affineTolerance
+            else {
                 throw MeetingAnalysisManifestError.presentationMappingDisagreesWithPlan(spanID: span.id)
             }
             return
@@ -1755,8 +1769,12 @@ nonisolated extension MeetingAnalysisManifest {
                   span.timing.deDrift == .notApplicable,
                   abs(span.presentationMapping.rateRatio - piece.rate) <= tolerance,
                   let residual = span.timing.fitResidualSeconds, residual.isFinite, abs(residual) <= tolerance,
-                  span.timing.certainty == MeetingSpanTimingMetadata.certainty(fitResidualSeconds: residual,
-                    residualBoundSeconds: self.residualBoundSeconds, codecPriming: span.observed.decoded.codecPriming) else {
+                  span.timing.certainty == MeetingSpanTimingMetadata.certainty(
+                      fitResidualSeconds: residual,
+                      residualBoundSeconds: self.residualBoundSeconds,
+                      codecPriming: span.observed.decoded.codecPriming
+                  )
+            else {
                 throw MeetingAnalysisManifestError.deDriftDisagreesWithPlan(spanID: span.id)
             }
             return
@@ -1818,7 +1836,8 @@ nonisolated extension MeetingAnalysisManifest {
                           min(interval.end + projection.origin, $0.hostEnd.seconds)
                               - max(interval.start + projection.origin, $0.hostStart.seconds)
                               > MeetingAnalysisManifestSchema.mappingToleranceSeconds
-                      }) else {
+                      })
+                else {
                     throw MeetingAnalysisManifestError.gapReasonInconsistent(gapID: gap.id)
                 }
             }

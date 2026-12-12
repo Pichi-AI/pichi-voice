@@ -5,18 +5,18 @@ import Foundation
 /// Internal live-only source tags: `.you` is the microphone track and `.them` is application audio.
 /// Protected streaming results can additionally supply participant presentation without
 /// changing source routing or partial recognition contracts.
-nonisolated enum MeetingLiveSpeaker: Sendable, Equatable {
+nonisolated enum MeetingLiveSpeaker: Equatable {
     case you
     case them
 }
 
-nonisolated enum MeetingLiveAvailability: Sendable, Equatable {
+nonisolated enum MeetingLiveAvailability: Equatable {
     case unavailable(reason: String)
     case degraded(reason: String)
     case available
 }
 
-nonisolated struct MeetingLiveUtterance: Identifiable, Sendable, Equatable {
+nonisolated struct MeetingLiveUtterance: Identifiable, Equatable {
     var id: UUID
     var speaker: MeetingLiveSpeaker
     var text: String
@@ -33,7 +33,7 @@ nonisolated struct MeetingLiveUtterance: Identifiable, Sendable, Equatable {
 
 /// `id` is minted at the turn's first partial and reused as the `MeetingLiveUtterance.id` at EOU,
 /// so SwiftUI keeps one continuous row identity as the bubble "solidifies".
-nonisolated struct MeetingLivePartial: Sendable, Equatable, Identifiable {
+nonisolated struct MeetingLivePartial: Equatable, Identifiable {
     var id: UUID
     var text: String
     var start: TimeInterval
@@ -67,7 +67,7 @@ nonisolated enum MeetingSpeechHypothesisStability {
 /// In-memory only. Never written into `MeetingSession.transcriptSegments`, so it can never reach
 /// the manifest, Copy Transcript, or Export — those all read a `MeetingSession` value, a type this
 /// struct cannot become.
-nonisolated struct MeetingLiveTranscriptSnapshot: Sendable, Equatable {
+nonisolated struct MeetingLiveTranscriptSnapshot: Equatable {
     private static let finalizedTurnIDCap = 64
 
     /// Assigned under the coordinator's state lock, independently of callback delivery order.
@@ -103,7 +103,8 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Sendable, Equatable {
             guard !copy.finalizedTurnIDs.contains(partial.id) else { return copy }
             if partial.stableUTF16Count == nil, let previous = copy.partials[speaker], previous.id == partial.id {
                 partial.stableUTF16Count = MeetingSpeechHypothesisStability.stableUTF16Count(
-                    previous: previous.text, current: partial.text)
+                    previous: previous.text, current: partial.text
+                )
             }
             copy.partials[speaker] = partial
         } else {
@@ -122,9 +123,11 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Sendable, Equatable {
 
     /// A checkpoint commits one source. An unrelated source's preview cannot restore
     /// the committing source's older hypothesis while the reading projection awaits.
-    func preservingConcurrentPartials(from current: Self,
-                                      since previous: [MeetingLiveSpeaker: MeetingLivePartial],
-                                      committing source: MeetingLiveSpeaker?) -> Self {
+    func preservingConcurrentPartials(
+        from current: Self,
+        since previous: [MeetingLiveSpeaker: MeetingLivePartial],
+        committing source: MeetingLiveSpeaker?
+    ) -> Self {
         var result = self
         for key in [MeetingLiveSpeaker.you, .them] {
             if key != source || current.partials[key] != previous[key] {
@@ -151,8 +154,10 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Sendable, Equatable {
         if self.utterances.count == earlier.utterances.count {
             if zip(self.utterances, earlier.utterances).contains(where: { $0.id != $1.id || $0.text != $1.text }) { return true }
         } else {
-            let earlierText = Dictionary(earlier.utterances.map { ($0.id, $0.text) },
-                                         uniquingKeysWith: { _, latest in latest })
+            let earlierText = Dictionary(
+                earlier.utterances.map { ($0.id, $0.text) },
+                uniquingKeysWith: { _, latest in latest }
+            )
             if self.utterances.contains(where: { earlierText[$0.id] != $0.text }) { return true }
         }
         return self.partials.contains { speaker, partial in earlier.partials[speaker]?.text != partial.text }
@@ -168,7 +173,7 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Sendable, Equatable {
 /// Pure row composition for the live captions card: finalized turns in transcript order, then
 /// active partials bottom-pinned by turn start, so a solidifying bubble keeps its row identity.
 nonisolated enum MeetingLiveBubbleComposer {
-    nonisolated struct Row: Identifiable, Equatable, Sendable {
+    nonisolated struct Row: Identifiable, Equatable {
         var id: UUID
         var speaker: MeetingLiveSpeaker
         var text: String
@@ -181,11 +186,11 @@ nonisolated enum MeetingLiveBubbleComposer {
         var readingTurnStart: TimeInterval = 0
 
         var hasReadableParticipant: Bool {
-            participant?.hasReadableParticipant == true
+            self.participant?.hasReadableParticipant == true
         }
 
         func hasSameSpeaker(as other: Self) -> Bool {
-            speaker == other.speaker && participant?.identity == other.participant?.identity
+            self.speaker == other.speaker && self.participant?.identity == other.participant?.identity
         }
     }
 
@@ -205,16 +210,29 @@ nonisolated enum MeetingLiveBubbleComposer {
 
     static func rows(for snapshot: MeetingLiveTranscriptSnapshot) -> [Row] {
         var rows = snapshot.utterances.map {
-            Row(id: $0.id, speaker: $0.speaker, text: $0.text, isPartial: false,
-                showsLabel: false, participant: $0.participant, start: $0.start)
+            Row(
+                id: $0.id,
+                speaker: $0.speaker,
+                text: $0.text,
+                isPartial: false,
+                showsLabel: false,
+                participant: $0.participant,
+                start: $0.start
+            )
         }
         let activePartials = [MeetingLiveSpeaker.you, .them]
             .compactMap { speaker in snapshot.partials[speaker].map { (speaker, $0) } }
             .filter { pair in !snapshot.utterances.contains { $0.id == pair.1.id } }
             .sorted { $0.1.start < $1.1.start }
         for (speaker, partial) in activePartials {
-            rows.append(Row(id: partial.id, speaker: speaker, text: partial.text, isPartial: true,
-                            showsLabel: false, start: partial.start))
+            rows.append(Row(
+                id: partial.id,
+                speaker: speaker,
+                text: partial.text,
+                isPartial: true,
+                showsLabel: false,
+                start: partial.start
+            ))
         }
 
         // A capture source can contain several voices. Only explicit participant evidence
@@ -370,8 +388,12 @@ nonisolated enum MeetingLiveSampleCopy {
         } else if !duration.isValid || !duration.isNumeric || duration <= .zero {
             duration = CMTime(value: CMTimeValue(frameCount), timescale: CMTimeScale(copiedBuffer.format.sampleRate.rounded()))
         }
-        return Sample(buffer: copiedBuffer, pts: pts, duration: duration,
-                      clockPacket: clockPacket)
+        return Sample(
+            buffer: copiedBuffer,
+            pts: pts,
+            duration: duration,
+            clockPacket: clockPacket
+        )
     }
 
     private static func downmixLayoutlessMultichannel(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {

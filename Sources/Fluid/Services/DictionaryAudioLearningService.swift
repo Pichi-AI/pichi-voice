@@ -1,8 +1,8 @@
 #if arch(arm64)
 import FluidAudio
 #endif
-import Foundation
 import CryptoKit
+import Foundation
 
 /// Existing correction UI owns approval. This service owns only the optional background evidence.
 @MainActor
@@ -10,6 +10,7 @@ final class DictionaryAudioLearningService {
     static var shared: DictionaryAudioLearningService {
         PrivateProfileObjectCache.value(key: "DictionaryAudioLearningService") { DictionaryAudioLearningService() }
     }
+
     enum TargetPublication { case rejected, unchanged, created }
     typealias Extractor = @Sendable (DictionaryLearningAudioEvidence) async throws -> PronunciationEnrollmentCapture
 
@@ -77,7 +78,9 @@ final class DictionaryAudioLearningService {
     private var wordOnlyCorrections: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
     private var undoTasks: [UUID: Task<Bool, Error>] = [:]
     private let profile = PrivateProfileStorage.current
-    var pendingCount: Int { self.queue.count }
+    var pendingCount: Int {
+        self.queue.count
+    }
 
     init(
         store: PronunciationDictionaryStore = .shared,
@@ -106,8 +109,13 @@ final class DictionaryAudioLearningService {
     }
 
     /// Cancel encoder work immediately when audio activity starts. Retry the same bounded request when it ends.
-    func cancelForRecording() { self.task?.cancel() }
-    func activityDidEnd() { self.drain() }
+    func cancelForRecording() {
+        self.task?.cancel()
+    }
+
+    func activityDidEnd() {
+        self.drain()
+    }
 
     /// A user removing one saved example must not have that same event retried.
     func discardPendingEvidence(_ evidenceID: UUID) {
@@ -118,7 +126,9 @@ final class DictionaryAudioLearningService {
     }
 
     /// Deleting a sample from the dictionary explicitly keeps its word.
-    func preserveDictionaryEntry(_ id: UUID) { self.createdEntries.removeValue(forKey: id) }
+    func preserveDictionaryEntry(_ id: UUID) {
+        self.createdEntries.removeValue(forKey: id)
+    }
 
     /// Join background learning before changing the user's chosen references.
     /// A failed/cancelled delete leaves queued work and Undo ownership intact.
@@ -138,8 +148,13 @@ final class DictionaryAudioLearningService {
         // of its occurrence without discarding another pending good pronunciation.
         if let evidenceID = capture.originalAudioID { self.queue.removeAll { $0.evidenceID == evidenceID } }
         if let recordingID = capture.sourceRecordingID, let range = capture.sourceFocalRange {
-            self.removedOccurrences.append(RemovedOccurrence(entryID: dictionaryEntryID, modelKey: capture.modelKey,
-                recordingID: recordingID, focalRange: range, throughAdmission: self.admission))
+            self.removedOccurrences.append(RemovedOccurrence(
+                entryID: dictionaryEntryID,
+                modelKey: capture.modelKey,
+                recordingID: recordingID,
+                focalRange: range,
+                throughAdmission: self.admission
+            ))
         }
         self.pruneRemovedOccurrences()
         // Bounded even if the user removes many historical occurrences while a
@@ -159,20 +174,31 @@ final class DictionaryAudioLearningService {
 
     /// A completed editor correction still approves its word when trustworthy source
     /// audio cannot be obtained. Do not invent a clip or a permanent text trigger.
-    func saveCorrectionWithoutAudio(candidate: AutomaticDictionaryCorrectionCandidate, evidenceID: UUID,
-                                    isValid: @MainActor () -> Bool) -> SavedCorrection? {
+    func saveCorrectionWithoutAudio(
+        candidate: AutomaticDictionaryCorrectionCandidate,
+        evidenceID: UUID,
+        isValid: @MainActor () -> Bool
+    ) -> SavedCorrection? {
         guard !self.retired, SettingsStore.shared.automaticDictionaryLearningEnabled, isValid(),
               PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
-              let entry = Self.correctionTarget(label: candidate.correctedText.trimmingCharacters(in: .whitespacesAndNewlines),
-                                               entries: SettingsStore.shared.customDictionaryEntries) else { return nil }
+              let entry = Self.correctionTarget(
+                  label: candidate.correctedText.trimmingCharacters(in: .whitespacesAndNewlines),
+                  entries: SettingsStore.shared.customDictionaryEntries
+              ) else { return nil }
         let ownershipDate = self.ownershipNow()
         self.wordOnlyCorrections = self.wordOnlyCorrections.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
         self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
         if let previous = self.wordOnlyCorrections[evidenceID] {
             guard previous.entry == entry, SettingsStore.shared.customDictionaryEntries.contains(entry) else { return nil }
-            return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
-                correctedText: candidate.correctedText, profile: self.profile,
-                createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false)
+            return SavedCorrection(
+                id: evidenceID,
+                entry: entry,
+                heardText: candidate.heardText,
+                correctedText: candidate.correctedText,
+                profile: self.profile,
+                createdEntry: self.createdEntries[entry.id]?.entry == entry,
+                audioWasSaved: false
+            )
         }
         guard self.wordOnlyCorrections.count < 128 else { return nil }
         let created = !SettingsStore.shared.customDictionaryEntries.contains(entry)
@@ -189,9 +215,15 @@ final class DictionaryAudioLearningService {
             ASRService.invalidateDictionaryCache()
             DictionaryEntriesChangeNotice.post()
         }
-        return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
-            correctedText: candidate.correctedText, profile: self.profile,
-            createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false)
+        return SavedCorrection(
+            id: evidenceID,
+            entry: entry,
+            heardText: candidate.heardText,
+            correctedText: candidate.correctedText,
+            profile: self.profile,
+            createdEntry: self.createdEntries[entry.id]?.entry == entry,
+            audioWasSaved: false
+        )
     }
 
     /// Revert only this event. Existing words, other examples and later edits survive.
@@ -232,7 +264,8 @@ final class DictionaryAudioLearningService {
            !remaining.contains(where: { $0.dictionaryEntryID == receipt.entry.id }),
            !self.queue.contains(where: { $0.entry.id == receipt.entry.id }),
            !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == receipt.entry.id }),
-           SettingsStore.shared.customDictionaryEntries.contains(receipt.entry) {
+           SettingsStore.shared.customDictionaryEntries.contains(receipt.entry)
+        {
             SettingsStore.shared.customDictionaryEntries.removeAll { $0 == receipt.entry }
             self.createdEntries.removeValue(forKey: receipt.entry.id)
         }
@@ -256,20 +289,24 @@ final class DictionaryAudioLearningService {
     }
 
     func prepareForPrivateProfileTransition() async {
-        retired = true
-        queue.removeAll()
-        removedOccurrences.removeAll()
-        recentCorrections.removeAll()
-        createdEntries.removeAll()
-        wordOnlyCorrections.removeAll()
-        let work = task, expiry = expiryTask
+        self.retired = true
+        self.queue.removeAll()
+        self.removedOccurrences.removeAll()
+        self.recentCorrections.removeAll()
+        self.createdEntries.removeAll()
+        self.wordOnlyCorrections.removeAll()
+        let work = self.task, expiry = self.expiryTask
         let undos = Array(self.undoTasks.values)
         work?.cancel(); expiry?.cancel()
-        for undo in undos { undo.cancel() }
+        for undo in undos {
+            undo.cancel()
+        }
         await work?.value; await expiry?.value
-        for undo in undos { _ = try? await undo.value }
+        for undo in undos {
+            _ = try? await undo.value
+        }
         self.undoTasks.removeAll()
-        task = nil; expiryTask = nil
+        self.task = nil; self.expiryTask = nil
     }
 
     func learn(
@@ -278,8 +315,14 @@ final class DictionaryAudioLearningService {
         evidence: DictionaryLearningAudioEvidence
     ) {
         guard !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
-        self.enqueue(entry: entry, evidenceID: evidenceID, explicitHistory: false,
-            retainedEvidenceBytes: Self.retainedBytes(evidence), isValid: { true }, prepare: { evidence })
+        self.enqueue(
+            entry: entry,
+            evidenceID: evidenceID,
+            explicitHistory: false,
+            retainedEvidenceBytes: Self.retainedBytes(evidence),
+            isValid: { true },
+            prepare: { evidence }
+        )
     }
 
     /// A completed correction already approves the spelling. Keep original-audio
@@ -306,20 +349,30 @@ final class DictionaryAudioLearningService {
             }
             return current.isEmpty ? wasNew : current.count == 1 && current[0] == entry
         }
-        return self.enqueue(entry: entry, evidenceID: evidenceID, explicitHistory: false,
-            retainedEvidenceBytes: Self.retainedBytes(evidence), isValid: eligible,
-            isCurrentBeforePreparation: eligible, publishTarget: {
+        return self.enqueue(
+            entry: entry,
+            evidenceID: evidenceID,
+            explicitHistory: false,
+            retainedEvidenceBytes: Self.retainedBytes(evidence),
+            isValid: eligible,
+            isCurrentBeforePreparation: eligible,
+            publishTarget: {
                 guard eligible() else { return .rejected }
                 if SettingsStore.shared.customDictionaryEntries.contains(entry) { return .unchanged }
                 SettingsStore.shared.customDictionaryEntries.append(entry)
                 return .created
-            }, didPublishTarget: {
+            },
+            didPublishTarget: {
                 ASRService.invalidateDictionaryCache()
                 DictionaryEntriesChangeNotice.post()
-            }, didPersist: didSave, didFail: didFail, prepare: {
+            },
+            didPersist: didSave,
+            didFail: didFail,
+            prepare: {
                 await beforePreparation?()
                 return eligible() ? evidence : nil
-            })
+            }
+        )
     }
 
     static func retainedBytes(_ evidence: DictionaryLearningAudioEvidence) -> Int {
@@ -335,8 +388,24 @@ final class DictionaryAudioLearningService {
         var bytes = Array(SHA256.hash(data: Data(("history-acoustic-entry:" + label.lowercased()).utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x80
         bytes[8] = (bytes[8] & 0x3f) | 0x80
-        let identifier = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                                     bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        let identifier = UUID(uuid: (
+            bytes[0],
+            bytes[1],
+            bytes[2],
+            bytes[3],
+            bytes[4],
+            bytes[5],
+            bytes[6],
+            bytes[7],
+            bytes[8],
+            bytes[9],
+            bytes[10],
+            bytes[11],
+            bytes[12],
+            bytes[13],
+            bytes[14],
+            bytes[15]
+        ))
         return SettingsStore.CustomDictionaryEntry(id: identifier, triggers: [], replacement: label)
     }
 
@@ -353,7 +422,7 @@ final class DictionaryAudioLearningService {
         didFail: (@MainActor () -> Void)? = nil,
         prepare: @escaping @MainActor () async throws -> DictionaryLearningAudioEvidence?
     ) -> Bool {
-        guard !retired, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+        guard !self.retired, PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
               DictionaryMatcherExperiment.sharedFeaturesEnabled, isValid() else { return false }
         guard !self.queue.contains(where: { $0.evidenceID == evidenceID }) else { return false }
         self.pruneExpired()
@@ -361,7 +430,8 @@ final class DictionaryAudioLearningService {
         // Allow a burst of sequential corrections while bounding both count and bytes.
         let maximumRetainedBytes = 128 * 1024 * 1024
         guard self.queue.count < 32, retainedEvidenceBytes >= 0,
-              retainedEvidenceBytes <= maximumRetainedBytes - self.queue.reduce(0, { $0 + $1.retainedEvidenceBytes }) else {
+              retainedEvidenceBytes <= maximumRetainedBytes - self.queue.reduce(0, { $0 + $1.retainedEvidenceBytes })
+        else {
             DebugLogger.shared.warning(
                 "Audio learning queue full; text correction retained",
                 source: "DictionaryLearning"
@@ -392,7 +462,7 @@ final class DictionaryAudioLearningService {
 
     private func drain() {
         self.pruneExpired()
-        guard !retired, self.foregroundAdmissions == 0, PrivateProfileStorage.isReadable(profile), self.task == nil,
+        guard !self.retired, self.foregroundAdmissions == 0, PrivateProfileStorage.isReadable(self.profile), self.task == nil,
               let request = self.queue.first(where: { $0.explicitHistory ? self.canProcessHistory() : self.canProcess() }) else { return }
         self.activeEvidenceID = request.evidenceID
         self.task = Task(priority: .utility) { [weak self] in
@@ -418,7 +488,7 @@ final class DictionaryAudioLearningService {
                 guard let evidence = try await request.prepare(), !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
                 try Task.checkCancellation()
                 guard !self.wasRemoved(evidence, request: request) else { return }
-                guard request.expiresAt > Date(), (request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation()), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
+                guard request.expiresAt > Date(), request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
                 let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
                 if let previous = self.recentCorrections[occurrence]?.receipt, previous.entry.id != request.entry.id {
                     _ = try await self.undoSavedCorrection(previous)
@@ -430,7 +500,7 @@ final class DictionaryAudioLearningService {
                 preparedRevision = revision
                 let capture = try await self.extract(evidence)
                 try Task.checkCancellation()
-                guard request.expiresAt > Date(), (request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation()), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
+                guard request.expiresAt > Date(), request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
                 let inserted = try await self.store.learnOriginalAudio(
                     entryID: request.entry.id,
                     label: request.entry.replacement,
@@ -443,7 +513,8 @@ final class DictionaryAudioLearningService {
                 // An edit can happen while awaiting the store actor. Roll back only this event.
                 if Task.isCancelled || request.expiresAt <= Date() || !request.isValid() ||
                     request.pronunciationGeneration != DictionaryMatcherExperiment.generation ||
-                    !(request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation()) {
+                    !(request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation())
+                {
                     if inserted { try await self.store.removeOriginalAudio(evidenceID: request.evidenceID) }
                     retry = Task.isCancelled && request.expiresAt > Date()
                     return
@@ -467,15 +538,22 @@ final class DictionaryAudioLearningService {
                     if self.createdEntries.count > 128,
                        let oldest = self.createdEntries.filter({ candidate in
                            !self.wordOnlyCorrections.values.contains { $0.entry.id == candidate.key }
-                       }).min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
+                       }).min(by: { $0.value.savedAt < $1.value.savedAt })?.key
+                    {
                         self.createdEntries.removeValue(forKey: oldest)
                     }
-                    let receipt = SavedCorrection(id: request.evidenceID, entry: request.entry,
-                        heardText: evidence.observedText, correctedText: request.entry.replacement,
-                        profile: self.profile, createdEntry: self.createdEntries[request.entry.id]?.entry == request.entry)
+                    let receipt = SavedCorrection(
+                        id: request.evidenceID,
+                        entry: request.entry,
+                        heardText: evidence.observedText,
+                        correctedText: request.entry.replacement,
+                        profile: self.profile,
+                        createdEntry: self.createdEntries[request.entry.id]?.entry == request.entry
+                    )
                     self.recentCorrections = self.recentCorrections.filter { Date().timeIntervalSince($0.value.savedAt) < 600 }
                     if self.recentCorrections.count >= 128,
-                       let oldest = self.recentCorrections.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
+                       let oldest = self.recentCorrections.min(by: { $0.value.savedAt < $1.value.savedAt })?.key
+                    {
                         self.recentCorrections.removeValue(forKey: oldest)
                     }
                     self.recentCorrections[occurrence] = (receipt, Date())
@@ -483,9 +561,15 @@ final class DictionaryAudioLearningService {
                 } else {
                     // Idempotent enrollment is still a completed correction.
                     // Acknowledging it must not grant Undo over an older sample.
-                    request.didPersist?(SavedCorrection(id: request.evidenceID, entry: request.entry,
-                        heardText: evidence.observedText, correctedText: request.entry.replacement,
-                        profile: self.profile, createdEntry: false, wasAlreadyPresent: true))
+                    request.didPersist?(SavedCorrection(
+                        id: request.evidenceID,
+                        entry: request.entry,
+                        heardText: evidence.observedText,
+                        correctedText: request.entry.replacement,
+                        profile: self.profile,
+                        createdEntry: false,
+                        wasAlreadyPresent: true
+                    ))
                 }
                 DebugLogger.shared.info(
                     inserted ? "Original pronunciation evidence saved" : "Original pronunciation evidence already present",
@@ -498,7 +582,8 @@ final class DictionaryAudioLearningService {
                 // Retry the still-admitted event with a fresh snapshot; renamed,
                 // removed or concealed targets remain rejected by their guards.
                 if let preparedRevision, request.expiresAt > Date(), request.isValid(),
-                   request.isCurrentBeforePreparation(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
+                   request.isCurrentBeforePreparation(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation
+                {
                     let currentRevision = await self.store.revision(for: request.entry.id)
                     retry = currentRevision != preparedRevision
                 }
@@ -522,7 +607,9 @@ final class DictionaryAudioLearningService {
         let expired = self.queue.filter { $0.expiresAt <= Date() }
         if expired.contains(where: { $0.evidenceID == self.activeEvidenceID }) { self.task?.cancel() }
         self.queue.removeAll { $0.expiresAt <= Date() }
-        for request in expired where request.evidenceID != self.activeEvidenceID { self.reportFailure(request) }
+        for request in expired where request.evidenceID != self.activeEvidenceID {
+            self.reportFailure(request)
+        }
         self.pruneRemovedOccurrences()
     }
 

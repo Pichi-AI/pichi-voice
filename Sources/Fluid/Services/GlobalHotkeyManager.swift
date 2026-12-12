@@ -1012,7 +1012,7 @@ final class GlobalHotkeyManager: NSObject {
         DebugLogger.shared.info("Mouse observer tap enabled (listen-only)", source: "GlobalHotkeyManager")
     }
 
-    // Filter tap, created only for the button families that have a shortcut.
+    /// Filter tap, created only for the button families that have a shortcut.
     private func setupMouseShortcutTap(mouseButtons: Set<Int>, preservePrimaryPress: Bool = false) {
         let preservesHeldPress = preservePrimaryPress && self.activePrimaryShortcutPress?.mouseButton != nil
         if !preservesHeldPress { self.finishInterruptedMouseShortcutPress(reason: "mouse shortcut tap rebuilt") }
@@ -1315,11 +1315,11 @@ final class GlobalHotkeyManager: NSObject {
                 var handled = result == .cancelled
                 if !handled, self.asrService.isRunningOrStarting {
                     Task { @MainActor in if let capture = self.fallbackCapture {
-                _ = await capture.stop()
-                capture.acknowledgeVisibleResult()
-                let completed = await capture.complete()
-                if completed, self.fallbackCapture?.output.id == capture.output.id { self.fallbackCapture = nil }
-            } }
+                        _ = await capture.stop()
+                        capture.acknowledgeVisibleResult()
+                        let completed = await capture.complete()
+                        if completed, self.fallbackCapture?.output.id == capture.output.id { self.fallbackCapture = nil }
+                    } }
                     handled = true
                 }
                 let hasPendingPress = self.state.withLock {
@@ -2422,10 +2422,12 @@ final class GlobalHotkeyManager: NSObject {
 
     private func startFallbackCapture() async {
         let settings = SettingsStore.shared
-        guard let capture = try? PrivateDirectDictationCapture(asr: self.asrService,
+        guard let capture = try? PrivateDirectDictationCapture(
+            asr: self.asrService,
             savesHistory: settings.saveTranscriptionHistory,
             savesAudio: settings.saveAudioWithTranscriptionHistory,
-            transcriptionModel: settings.selectedSpeechModel.displayName) else { return }
+            transcriptionModel: settings.selectedSpeechModel.displayName
+        ) else { return }
         self.fallbackCapture = capture
         _ = await capture.start()
         if capture.isFinished, self.fallbackCapture?.output.id == capture.output.id {

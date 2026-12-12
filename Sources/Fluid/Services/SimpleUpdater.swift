@@ -87,8 +87,8 @@ final class UpdateOperationGate {
     }
 }
 
-nonisolated struct GHRelease: Decodable, Sendable {
-    struct Asset: Decodable, Sendable {
+nonisolated struct GHRelease: Decodable {
+    struct Asset: Decodable {
         let name: String
         let browser_download_url: URL
         let content_type: String
@@ -99,12 +99,15 @@ nonisolated struct GHRelease: Decodable, Sendable {
     let tag_name: String
     let prerelease: Bool
     private let draftValue: Bool?
-    var draft: Bool { draftValue ?? false }
+    var draft: Bool {
+        self.draftValue ?? false
+    }
 
     enum CodingKeys: String, CodingKey {
         case tag_name, prerelease, assets, body, name, published_at, html_url
         case draftValue = "draft"
     }
+
     let assets: [Asset]
     let body: String?
     let name: String?
@@ -159,18 +162,18 @@ private struct SemanticVersion: Comparable {
 
 @MainActor
 final class SimpleUpdater: ObservableObject {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     struct ReleaseBuildOption {
         let version: String
         let url: URL
         var displayVersion: String {
-            guard let identity = UpdateReleaseSelection.pichiVersion(version) else { return version }
+            guard let identity = UpdateReleaseSelection.pichiVersion(version) else { return self.version }
             // Historical releases share a marketing version; keep their build
             // visible only in this diagnostic rollback picker.
             if let build = identity.build { return "\(identity.version) (\(build))" }
-            return String(version.dropFirst())
+            return String(self.version.dropFirst())
         }
     }
 
@@ -206,6 +209,7 @@ final class SimpleUpdater: ObservableObject {
     enum DownloadState: Equatable {
         case idle, downloading(String), ready(String), failed(String)
     }
+
     @Published private(set) var downloadState: DownloadState = .idle
     @Published private(set) var canCancelUpdate = false
     private let installationAdmission: @MainActor () throws -> (@MainActor () -> Void)
@@ -222,12 +226,13 @@ final class SimpleUpdater: ObservableObject {
     private var previousSelectionsRevision: Int?
     private var stagedDownload: StagedDownload?
     private var downloadCleanup: Task<[URL: Bool], Never>?
-    private struct StagedDownload: Sendable {
+    private struct StagedDownload {
         let selection: UpdateReleaseSelection
         let root: URL
         let app: URL
         let workspace: UpdateDownload.Workspace
     }
+
     #if DEBUG
     /// External staging/security boundary only. Release selection and operation ownership stay real.
     var stageDownloadForTesting: (@Sendable (URL, URL, UpdateReleaseSelection) throws -> URL)?
@@ -248,7 +253,7 @@ final class SimpleUpdater: ObservableObject {
     #if DEBUG
     var simulationInstallHandler: (@MainActor () async throws -> Void)?
     var simulationHasUpdate = true
-    // URLProtocol fixtures can verify upstream update UI without enabling a distribution feed.
+    /// URLProtocol fixtures can verify upstream update UI without enabling a distribution feed.
     var updatesEnabledForTesting: Bool?
     #endif
 
@@ -307,7 +312,10 @@ final class SimpleUpdater: ObservableObject {
         return Bundle.main.infoDictionary ?? [:]
     }
 
-    private var currentComparableVersion: String { "v\(self.currentAppVersion)+\(self.currentAppBuild)-public.1" }
+    private var currentComparableVersion: String {
+        "v\(self.currentAppVersion)+\(self.currentAppBuild)-public.1"
+    }
+
     private func installedSemanticVersion() throws -> SemanticVersion {
         var value = self.isPichiDistribution ? self.currentComparableVersion : self.currentAppVersion
         // Unknown installed build metadata must fail closed, never compare as build zero.
@@ -489,8 +497,8 @@ final class SimpleUpdater: ObservableObject {
         }
     }
 
-    // Allowed Apple Developer Team IDs for code-sign validation
-    // No additional signing teams are approved for this downstream distribution.
+    /// Allowed Apple Developer Team IDs for code-sign validation
+    /// No additional signing teams are approved for this downstream distribution.
     private nonisolated static var allowedTeamIDs: Set<String> {
         Set([AppBrand.distribution.expectedSigningTeam].compactMap { $0 })
     }
@@ -519,7 +527,7 @@ final class SimpleUpdater: ObservableObject {
         return trimmed
     }
 
-    // Fetch latest release notes from GitHub
+    /// Fetch latest release notes from GitHub
     func fetchLatestReleaseNotes(
         owner: String,
         repo: String,
@@ -540,7 +548,7 @@ final class SimpleUpdater: ObservableObject {
         return (version, notes)
     }
 
-    // Silent check that returns update info without showing alerts or installing
+    /// Silent check that returns update info without showing alerts or installing
     func checkForUpdate(
         owner: String,
         repo: String,
@@ -819,7 +827,8 @@ final class SimpleUpdater: ObservableObject {
         }
         let selection = self.selection(for: latest, repo: repo)
         if let expectedVersion, (expectedVersion != selection?.displayVersion && expectedVersion != latestTag)
-            || (approvedSelection != nil && approvedSelection != selection) {
+            || (approvedSelection != nil && approvedSelection != selection)
+        {
             self.availableChannelRevision = self.channelRevision
             self.availableUpdateVersion = selection?.displayVersion ?? latestTag
             self.selectedRelease = selection
@@ -847,9 +856,14 @@ final class SimpleUpdater: ObservableObject {
             return UpdateReleaseSelection.pichi(release, owner: AppBrand.repositoryOwner, repo: repo)
         }
         guard let asset = self.releaseArchiveAsset(release, repo: repo) else { return nil }
-        return UpdateReleaseSelection(tag: release.tag_name,
+        return UpdateReleaseSelection(
+            tag: release.tag_name,
             version: release.tag_name.hasPrefix("v") ? String(release.tag_name.dropFirst()) : release.tag_name,
-            build: nil, assetName: asset.name, assetURL: asset.browser_download_url, digest: asset.digest)
+            build: nil,
+            assetName: asset.name,
+            assetURL: asset.browser_download_url,
+            digest: asset.digest
+        )
     }
 
     private func releaseArchiveAsset(_ release: GHRelease, repo: String) -> GHRelease.Asset? {
@@ -1014,7 +1028,8 @@ final class SimpleUpdater: ObservableObject {
             .compactMap { release in
                 guard !release.draft,
                       !self.isPichiDistribution || self.selection(for: release, repo: AppBrand.repositoryName) != nil,
-                      let version = self.parseSemanticVersion(release.tag_name) else {
+                      let version = self.parseSemanticVersion(release.tag_name)
+                else {
                     return nil
                 }
                 let isPrerelease = self.isPrereleaseRelease(release)
@@ -1232,7 +1247,7 @@ final class SimpleUpdater: ObservableObject {
         )
     }
 
-    nonisolated struct PreparedInstallation: Sendable {
+    nonisolated struct PreparedInstallation {
         let replacement: UpdateAppReplacement
         let backupURL: URL
     }
@@ -1272,10 +1287,16 @@ final class SimpleUpdater: ObservableObject {
         var backupCreated = false
         do {
             try Task.checkCancellation()
-            _ = try validateBundle(replacement.stagedAppURL,
-                .init(bundleIdentifier: installedExpectation.bundleIdentifier, version: expectedVersion, build: expectedBuild,
-                      releaseTag: expectedReleaseTag),
-                isRollback ? .installedApp(allowedTeamIDs: teams) : .developerID(allowedTeamIDs: teams))
+            _ = try validateBundle(
+                replacement.stagedAppURL,
+                .init(
+                    bundleIdentifier: installedExpectation.bundleIdentifier,
+                    version: expectedVersion,
+                    build: expectedBuild,
+                    releaseTag: expectedReleaseTag
+                ),
+                isRollback ? .installedApp(allowedTeamIDs: teams) : .developerID(allowedTeamIDs: teams)
+            )
             do {
                 try UpdateRollbackBackup.create(installedAppURL: installedAppURL, backupURL: backupURL) { url in
                     _ = try validateBundle(url, installedExpectation, .installedApp(allowedTeamIDs: teams))
@@ -1485,7 +1506,7 @@ extension SimpleUpdater {
         if self.simulationInstallHandler != nil { return }
         #endif
         if self.downloadSelection == selection,
-           (self.stagedDownload != nil || (self.downloadTask != nil && self.downloadTask?.isCancelled == false)) { return }
+           self.stagedDownload != nil || (self.downloadTask != nil && self.downloadTask?.isCancelled == false) { return }
         self.downloadObserver = Task { [weak self] in
             guard let self else { return }
             do { _ = try await self.verifiedDownload(for: selection) }
@@ -1505,7 +1526,7 @@ extension SimpleUpdater {
     }
 
     func cancelPendingUpdate() async {
-        if self.updateOperationGate.isActive && self.updateOperationGate.commitStarted { return }
+        if self.updateOperationGate.isActive, self.updateOperationGate.commitStarted { return }
         self.cancellationRequested = true
         self.installTask?.cancel()
         if self.releaseInstallationAdmission == nil {
@@ -1657,10 +1678,16 @@ extension SimpleUpdater {
             guard apps.count == 1, let only = apps.first else { throw SimpleUpdateError.notAnAppBundle }
             app = only
         }
-        _ = try UpdateBundleValidator.validate(at: app,
-            expectation: .init(bundleIdentifier: identifier, version: selection.version, build: selection.build,
-                               releaseTag: selection.expectedBundleReleaseTag),
-            policy: .developerID(allowedTeamIDs: teams))
+        _ = try UpdateBundleValidator.validate(
+            at: app,
+            expectation: .init(
+                bundleIdentifier: identifier,
+                version: selection.version,
+                build: selection.build,
+                releaseTag: selection.expectedBundleReleaseTag
+            ),
+            policy: .developerID(allowedTeamIDs: teams)
+        )
         return app
     }
 }
@@ -1670,10 +1697,13 @@ extension SimpleUpdater {
 final class UpdateCancelButton: NSButton {
     var cancelUpdate: (@MainActor () -> Void)?
     convenience init(cancel: @escaping @MainActor () -> Void) {
-        self.init(title: AppLocalization.text("Cancel"), target: nil, action: #selector(cancelClicked))
+        self.init(title: AppLocalization.text("Cancel"), target: nil, action: #selector(self.cancelClicked))
         self.target = self
         self.cancelUpdate = cancel
         self.setAccessibilityIdentifier("updater.cancel")
     }
-    @objc private func cancelClicked() { self.cancelUpdate?() }
+
+    @objc private func cancelClicked() {
+        self.cancelUpdate?()
+    }
 }

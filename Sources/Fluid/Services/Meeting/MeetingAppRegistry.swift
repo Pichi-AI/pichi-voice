@@ -5,7 +5,7 @@ import PichiCallObservation
 
 /// Detection tier for a registry app. Tier 1 (native) is default-on; Tier 2 (browser) is an
 /// opt-in sub-toggle because it reads the frontmost tab's URL.
-nonisolated enum MeetingDetectionTier: Sendable, Equatable {
+nonisolated enum MeetingDetectionTier: Equatable {
     case nativeTier1
     case browserTier2
 }
@@ -18,16 +18,18 @@ nonisolated enum MeetingAppRegistry {
     /// current "new Teams" bundle since both ship in the wild.
     static var nativeBundleIdentifiers: Set<String> {
         #if os(macOS)
-        return Set(MeetingCommunicationModuleHost.snapshot.registry.modules.filter { $0.descriptor.validation != .researchOnly }
-            .flatMap { $0.descriptor.nativeBundleIdentifiers })
+        return Set(
+            MeetingCommunicationModuleHost.snapshot.registry.modules.filter { $0.descriptor.validation != .researchOnly }
+                .flatMap { $0.descriptor.nativeBundleIdentifiers }
+        )
         #else
         return [
-        "us.zoom.xos",
-        "com.microsoft.teams2",
-        "com.microsoft.teams",
-        "com.cisco.webexmeetingsapp",
-        "Cisco-Systems.Spark",
-    ]
+            "us.zoom.xos",
+            "com.microsoft.teams2",
+            "com.microsoft.teams",
+            "com.cisco.webexmeetingsapp",
+            "Cisco-Systems.Spark",
+        ]
         #endif
     }
 

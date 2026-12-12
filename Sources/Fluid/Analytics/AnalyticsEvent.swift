@@ -23,9 +23,9 @@ nonisolated enum AnalyticsEvent: String {
 }
 
 enum AnalyticsBuildPolicy {
-    // Release artifacts identify the beta cohort in their installed version
-    // (e.g. 1.6.10-beta.1). The updater preference only selects future updates;
-    // enabling it on a stable installation must not turn on beta telemetry.
+    /// Release artifacts identify the beta cohort in their installed version
+    /// (e.g. 1.6.10-beta.1). The updater preference only selects future updates;
+    /// enabling it on a stable installation must not turn on beta telemetry.
     static func automaticallyCollectsDictationPerformance(appVersion: String) -> Bool {
         appVersion
             .lowercased()
@@ -115,7 +115,7 @@ enum AnalyticsInsertionOutcome: String {
     case partialInsertion = "partial_insertion"
 }
 
-nonisolated struct AnalyticsModelDescriptor: Equatable, Sendable {
+nonisolated struct AnalyticsModelDescriptor: Equatable {
     let provider: String
     let model: String
 
@@ -126,10 +126,10 @@ nonisolated struct AnalyticsModelDescriptor: Equatable, Sendable {
         self.model = Self.approvedModels.contains(model) ? model : "custom_model"
     }
 
-    // Custom endpoint labels, locally served model names and paths can contain
-    // customer names or private project data. Only shipped public identifiers
-    // are analytics dimensions. New providers/models require explicit review.
-    // "pichi" is GigaAM's provider in rows recorded before it was credited to its publisher.
+    /// Custom endpoint labels, locally served model names and paths can contain
+    /// customer names or private project data. Only shipped public identifiers
+    /// are analytics dimensions. New providers/models require explicit review.
+    /// "pichi" is GigaAM's provider in rows recorded before it was credited to its publisher.
     private static let approvedProviders: Set<String> = [
         "salutedevices", "pichi", "nvidia", "apple", "openai", "qwen", "cohere", "fluid_audio",
         "anthropic", "xai", "groq", "cerebras", "google", "openrouter", "ollama", "lmstudio",

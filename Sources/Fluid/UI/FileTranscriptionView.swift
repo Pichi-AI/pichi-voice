@@ -10,7 +10,7 @@ enum FileTranscriptionSearchReveal {
 
 /// NSItemProvider may finish after cancellation. Its callback owns no view state;
 /// cancellation resumes and joins our UI waiter, and late URLs are discarded.
-nonisolated private final class FileTranscriptionDropRequest: @unchecked Sendable {
+private final nonisolated class FileTranscriptionDropRequest: @unchecked Sendable {
     private let lock = NSLock()
     private var completed = false
     private var continuation: CheckedContinuation<URL?, Never>?
@@ -96,7 +96,7 @@ struct FileTranscriptionView: View {
         return entries.first { $0.id == self.fileHistoryStore.selectedEntryID } ?? entries.first
     }
 
-    nonisolated enum ExportFormat: String, CaseIterable, Sendable {
+    nonisolated enum ExportFormat: String, CaseIterable {
         case text = "Text (.txt)"
         case json = "JSON (.json)"
 
@@ -513,8 +513,10 @@ struct FileTranscriptionView: View {
                 .fill(self.theme.palette.cardBorder)
                 .frame(width: 1)
             Capsule()
-                .fill(self.isSplitterHovered || self.splitterDragStart != nil
-                    ? self.theme.palette.accent : self.theme.palette.secondaryText.opacity(0.5))
+                .fill(
+                    self.isSplitterHovered || self.splitterDragStart != nil
+                        ? self.theme.palette.accent : self.theme.palette.secondaryText.opacity(0.5)
+                )
                 .frame(width: 3, height: 28)
         }
         .frame(width: 10)

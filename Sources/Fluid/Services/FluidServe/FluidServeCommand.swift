@@ -157,12 +157,14 @@ nonisolated enum FluidServeCommand {
         switch action {
         case "list":
             let options = try self.parse(rest, valued: ["--since", "--limit"], flags: ["--json"])
-            let entries = try Array(FluidServeMeetings.checkedEntries(root: root, since: since(options))
-                .prefix(limit(options, default: 20)))
+            let entries = try Array(
+                FluidServeMeetings.checkedEntries(root: root, since: since(options))
+                    .prefix(limit(options, default: 20))
+            )
             if options.flags.contains("--json") {
-                return try Result(output: self.json(try entries.map { try self.summaryObject($0, fileManager: fileManager) }), exitCode: 0)
+                return try Result(output: self.json(entries.map { try self.summaryObject($0, fileManager: fileManager) }), exitCode: 0)
             }
-            return Result(output: try FluidServeMeetings.listing(entries, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
+            return try Result(output: FluidServeMeetings.listing(entries, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
 
         case "show":
             let options = try self.parse(rest, valued: ["--from", "--to"], flags: ["--json"])

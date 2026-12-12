@@ -90,7 +90,9 @@ protocol PasteboardManaging: AnyObject {
 
 extension PasteboardManaging {
     func recordAudit(_: String, detail _: String) {}
-    func observeTemporaryTextRead(sessionID _: String, onRead _: @escaping @MainActor @Sendable (TimeInterval) -> Void) -> Bool { false }
+    func observeTemporaryTextRead(sessionID _: String, onRead _: @escaping @MainActor @Sendable (TimeInterval) -> Void) -> Bool {
+        false
+    }
 }
 
 /// Supplies immutable text on demand. A read receipt means somebody requested
@@ -136,7 +138,7 @@ protocol PasteCommandPosting: AnyObject {
 
 @MainActor
 final class SystemPasteboardManager: PasteboardManaging {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
@@ -162,7 +164,9 @@ final class SystemPasteboardManager: PasteboardManaging {
         self.pasteboard = pasteboard
     }
 
-    var changeCount: Int { self.pasteboard.changeCount }
+    var changeCount: Int {
+        self.pasteboard.changeCount
+    }
 
     func recordAudit(_ event: String, detail: String) {
         ClipboardAudit.record(event, pasteboard: self.pasteboard, detail: detail)
@@ -636,11 +640,11 @@ final class SystemPasteboardManager: PasteboardManaging {
 
 @MainActor
 final class SystemPasteCommandPoster: PasteCommandPosting {
-    // Paste is an application shortcut. Inject into the login session rather
-    // than changing HID modifier state or passing through hardware hotkey taps.
+    /// Paste is an application shortcut. Inject into the login session rather
+    /// than changing HID modifier state or passing through hardware hotkey taps.
     nonisolated static let pasteEventTapLocation = CGEventTapLocation.cgSessionEventTap
-    // Flutter synchronizes Command from its left/right device bits, rather
-    // than the generic Command flag alone. Match a physical left-Command chord.
+    /// Flutter synchronizes Command from its left/right device bits, rather
+    /// than the generic Command flag alone. Match a physical left-Command chord.
     nonisolated static let commandFlags: CGEventFlags = [.maskCommand, CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK))]
 
     func postGlobalPasteCommand() async -> Bool {
@@ -935,7 +939,8 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
 
     private func temporaryTextWasRead(sessionID: String, generation: UInt64, readAt: TimeInterval) {
         if let lease = self.lease, lease.sessionID == sessionID,
-           lease.generation == generation, lease.readAt == nil {
+           lease.generation == generation, lease.readAt == nil
+        {
             self.lease?.readAt = readAt
             self.lease?.settlementTask?.cancel()
             DebugLogger.$pipelineID.withValue(lease.pipelineID) {
@@ -943,7 +948,8 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
                 self.scheduleSettlement(sessionID: sessionID, generation: generation, delayNanoseconds: self.settlementDelayNanoseconds)
             }
         } else if let recovery = self.recoveryLease, recovery.sessionID == sessionID,
-                  recovery.generation == generation, recovery.readAt == nil {
+                  recovery.generation == generation, recovery.readAt == nil
+        {
             self.recoveryLease?.readAt = readAt
             DebugLogger.$pipelineID.withValue(recovery.pipelineID) {
                 self.recordRead(recovery, readAt: readAt)

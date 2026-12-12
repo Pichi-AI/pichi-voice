@@ -4,14 +4,14 @@ import Carbon.HIToolbox
 import Foundation
 
 final class TypingService {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     nonisolated static let synthesizedEventUserData: Int64 = 0x46565353
 
     /// Native dispatch is not atomic: a later chunk can fail after earlier keys
     /// were emitted. Only an untouched destination permits a full-text fallback.
-    nonisolated enum DirectDispatchOutcome: Equatable, Sendable {
+    nonisolated enum DirectDispatchOutcome: Equatable {
         case notDispatched
         case partiallyDispatched
         case fullyDispatched
@@ -635,8 +635,15 @@ final class TypingService {
             completedAt: completedAt
         )
         if verifiesLanding, result == .commandPosted, deliveryPath != .direct, let verificationBefore {
-            self.verifyPasteLanded(text, before: verificationBefore, profile: profile,
-                verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence)
+            self.verifyPasteLanded(
+                text,
+                before: verificationBefore,
+                profile: profile,
+                verificationID: verificationID,
+                postedAt: completedAt,
+                isOutputValid: isOutputValid,
+                evidence: evidence
+            )
         } else if verifiesLanding, result == .commandPosted, deliveryPath != .direct {
             DebugLogger.shared.info("PASTE_VERIFY unknown reason=baseline_unavailable \(focusDiagnostic)", source: "TypingService")
             let owner = PrivateProfileOperationOwner(registerForTransitions: true)
@@ -799,10 +806,15 @@ final class TypingService {
     /// Bounded off-main read-back records readable-owner diagnostics even with alerts off.
     /// Only a certain miss from the current delivery may produce a recovery card.
     @MainActor @discardableResult
-    private func verifyPasteLanded(_ text: String, before: PasteVerifier.Snapshot,
-                                   profile: PrivateProfileSnapshot,
-                                   verificationID: UInt64, postedAt: TimeInterval,
-                                   isOutputValid: @escaping @MainActor () -> Bool, evidence: PasteRecoveryEvidence) -> Task<Void, Never>? {
+    private func verifyPasteLanded(
+        _ text: String,
+        before: PasteVerifier.Snapshot,
+        profile: PrivateProfileSnapshot,
+        verificationID: UInt64,
+        postedAt: TimeInterval,
+        isOutputValid: @escaping @MainActor () -> Bool,
+        evidence: PasteRecoveryEvidence
+    ) -> Task<Void, Never>? {
         guard !Task.isCancelled, isOutputValid(), PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return nil }
         let pipelineID = DebugLogger.pipelineID
         // Register before queueing so retirement also closes a verifier that has not started.

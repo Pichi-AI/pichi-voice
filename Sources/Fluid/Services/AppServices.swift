@@ -48,8 +48,10 @@ final class AppServices: ObservableObject {
                 self.activeMeetingSummarySession = nil
             }, activate: { [weak self] profile in
                 guard let self else { throw AccountError.isolationRequired }
-                try await PrivateProfileSources.activate(profile,
-                    asr: self.isTerminating ? nil : self._asr)
+                try await PrivateProfileSources.activate(
+                    profile,
+                    asr: self.isTerminating ? nil : self._asr
+                )
                 if !self.isTerminating, self.isUIReady { self.refreshFluidMeetAvailability() }
             }, conceal: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
@@ -72,39 +74,47 @@ final class AppServices: ObservableObject {
         PrivateProfileStorage.closeAdmission()
         return profiles
     }()
+
     lazy var accountSession: AccountSessionService = {
         let service = AccountSessionService.production()
-        do { try service.installLifecycle(privateProfiles) }
+        do { try service.installLifecycle(self.privateProfiles) }
         catch { DebugLogger.shared.warning("Private profile lifecycle unavailable", source: "AppServices") }
         return service
     }()
+
     private var _cloudPublicationActivation: PichiCloudPublicationActivation?
     var cloudPublication: PichiCloudPublicationService {
-        cloudPublicationActivation.service
+        self.cloudPublicationActivation.service
     }
+
     private var cloudPublicationActivation: PichiCloudPublicationActivation {
         if let existing = _cloudPublicationActivation { return existing }
-        let account = accountSession
+        let account = self.accountSession
         let http = account.configuration.flatMap { try? PichiPublicationHTTPClient(configuration: $0) }
-        let service = PichiCloudPublicationService(account: account, meetings: .shared,
-            profiles: privateProfiles, http: http)
+        let service = PichiCloudPublicationService(
+            account: account,
+            meetings: .shared,
+            profiles: privateProfiles,
+            http: http
+        )
         let owner = PichiCloudPublicationActivation(service: service, account: account, profiles: privateProfiles)
-        _cloudPublicationActivation = owner
+        self._cloudPublicationActivation = owner
         return owner
     }
+
     private var accountRestorationTask: Task<Void, Never>?
     @Published private(set) var hasRestoredAccount = false
 
     func restoreAccountBeforePrivateUI() async {
-        if accountRestorationTask == nil {
-            let session = accountSession, publication = cloudPublicationActivation
-            accountRestorationTask = Task { @MainActor in
+        if self.accountRestorationTask == nil {
+            let session = self.accountSession, publication = self.cloudPublicationActivation
+            self.accountRestorationTask = Task { @MainActor in
                 do { try await publication.install() }
                 catch {
                     DebugLogger.shared.warning("Cloud publication composition unavailable", source: "AppServices")
                     return
                 }
-                guard !Task.isCancelled, !isTerminating else { return }
+                guard !Task.isCancelled, !self.isTerminating else { return }
                 await session.restore()
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
@@ -113,11 +123,11 @@ final class AppServices: ObservableObject {
                     AnalyticsService.shared.recordInstallationMode(isGuest: current.isGuest)
                 }
                 await publication.activateAfterAccountCommand()
-                guard !Task.isCancelled, !isTerminating else { return }
-                hasRestoredAccount = true
+                guard !Task.isCancelled, !self.isTerminating else { return }
+                self.hasRestoredAccount = true
             }
         }
-        await accountRestorationTask?.value
+        await self.accountRestorationTask?.value
     }
 
     func restorePrivateSourcesAfterCommit() async {
@@ -147,18 +157,19 @@ final class AppServices: ObservableObject {
     func stopPrivateCaptureAndLogout() async {
         if self._meetingSessionCoordinator?.isRecording == true {
             _ = try? await self._meetingSessionCoordinator?.stopAndTranscribe()
-        } else { await privateProfiles.requestCaptureStop() }
-        await accountSession.logout()
+        } else { await self.privateProfiles.requestCaptureStop() }
+        await self.accountSession.logout()
     }
 
     func retryPrivateProfileCleanupAndLogout() async {
-        if !privateProfiles.hasRetainedCaptureStopHandler,
-           _meetingSessionCoordinator?.isQuiescent != false,
-           _asr?.canBeginPrivateProfileTransition != false,
-           _fileTranscriptionService?.isTranscribing != true {
+        if !self.privateProfiles.hasRetainedCaptureStopHandler,
+           self._meetingSessionCoordinator?.isQuiescent != false,
+           self._asr?.canBeginPrivateProfileTransition != false,
+           self._fileTranscriptionService?.isTranscribing != true
+        {
             try? await TranscriptionHistoryStore.shared.retryAdmittedRecordingWrites()
         }
-        await accountSession.logout()
+        await self.accountSession.logout()
     }
 
     // MARK: - Startup Gate
@@ -284,12 +295,13 @@ final class AppServices: ObservableObject {
         return service
     }
 
-    // Active summaries outlive navigation. Idle controllers belong to their views;
-    // weak lookup preserves identity across multiple views without retaining every
-    // meeting document visited during the app's lifetime.
+    /// Active summaries outlive navigation. Idle controllers belong to their views;
+    /// weak lookup preserves identity across multiple views without retaining every
+    /// meeting document visited during the app's lifetime.
     private struct SummaryControllerReference {
         weak var value: PichiMeetingSummaryController?
     }
+
     private var summaryControllers: [UUID?: SummaryControllerReference] = [:]
     private var activeSummaryControllers: [UUID?: PichiMeetingSummaryController] = [:]
     @Published private(set) var activeMeetingSummarySession: MeetingSession?
@@ -645,8 +657,13 @@ final class AppServices: ObservableObject {
     }
 
     /// Read-only checks for MeetingAutoDetector: never force either lazy service into existence.
-    var isMeetingSessionCoordinatorMaterialized: Bool { self._meetingSessionCoordinator != nil }
-    var activeExclusiveActivityIfASRMaterialized: ASRExclusiveActivity? { self._asr?.activeExclusiveActivity }
+    var isMeetingSessionCoordinatorMaterialized: Bool {
+        self._meetingSessionCoordinator != nil
+    }
+
+    var activeExclusiveActivityIfASRMaterialized: ASRExclusiveActivity? {
+        self._asr?.activeExclusiveActivity
+    }
 
     /// Legacy UI guard; ASRService is the atomic source of truth for acquisition.
     var hasActiveMeetingActivity: Bool {
@@ -677,7 +694,8 @@ final class AppServices: ObservableObject {
     private func refreshFluidMeetAvailability() {
         guard SettingsStore.shared.fluidMeetEnabled,
               PrivateProfileStorage.acceptsNewWork,
-              PrivateProfileStorage.isReadable(PrivateProfileStorage.current) else {
+              PrivateProfileStorage.isReadable(PrivateProfileStorage.current)
+        else {
             MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector)
             self._meetingAutoDetector = nil
             self.meetingAutomaticTarget = nil

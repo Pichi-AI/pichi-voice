@@ -9,7 +9,7 @@ import AppKit
 import Combine
 import Foundation
 
-nonisolated struct AudioBudgetMeasurementGate: Equatable, Sendable {
+nonisolated struct AudioBudgetMeasurementGate: Equatable {
     let revision: UInt64
     let budgetBytes: Int64
 
@@ -20,9 +20,9 @@ nonisolated struct AudioBudgetMeasurementGate: Equatable, Sendable {
 
 // MARK: - Transcription History Entry Model
 
-nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
     /// One explicitly confirmed source term, including any internal whitespace.
-    nonisolated struct SourceFragment: Codable, Equatable, Sendable {
+    nonisolated struct SourceFragment: Codable, Equatable {
         let location: Int
         let length: Int
         let text: String
@@ -47,16 +47,18 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
             return NSRange(location: originalLocation, length: originalLength)
         }
 
-        var range: NSRange { NSRange(location: location, length: length) }
+        var range: NSRange {
+            NSRange(location: self.location, length: self.length)
+        }
 
         func isValid(in source: String) -> Bool {
-            guard location >= 0, length > 0, length <= 320,
-                  location <= source.utf16.count, length <= source.utf16.count - location,
+            guard self.location >= 0, self.length > 0, self.length <= 320,
+                  self.location <= source.utf16.count, self.length <= source.utf16.count - self.location,
                   let span = Range(range, in: source), source.indices.contains(span.lowerBound),
                   span.upperBound == source.endIndex || source.indices.contains(span.upperBound),
                   text.rangeOfCharacter(from: .alphanumerics) != nil,
                   text.rangeOfCharacter(from: .newlines) == nil else { return false }
-            return String(source[span]) == text
+            return String(source[span]) == self.text
         }
     }
 
@@ -71,7 +73,10 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
     let correctedRawText: String?
     let sourceFragments: [SourceFragment]
     let dictionaryReplacements: [DictionaryHistoryReplacement]
-    var sourceTranscriptText: String { self.correctedRawText ?? self.rawText }
+    var sourceTranscriptText: String {
+        self.correctedRawText ?? self.rawText
+    }
+
     let appName: String
     let windowTitle: String
     let characterCount: Int
@@ -191,9 +196,11 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
         self.originalProcessedText = try container.decodeIfPresent(String.self, forKey: .originalProcessedText)
         self.correctedRawText = try container.decodeIfPresent(String.self, forKey: .correctedRawText)
         let fragmentSource = self.correctedRawText ?? self.rawText
-        self.sourceFragments = Array((try container.decodeIfPresent([SourceFragment].self, forKey: .sourceFragments) ?? [])
-            .filter { $0.isValid(in: fragmentSource) }.prefix(128))
-        self.dictionaryReplacements = DictionaryHistoryReplacement.sanitized(try container.decodeIfPresent([DictionaryHistoryReplacement].self, forKey: .dictionaryReplacements) ?? [], in: self.rawText)
+        self.sourceFragments = try Array(
+            (container.decodeIfPresent([SourceFragment].self, forKey: .sourceFragments) ?? [])
+                .filter { $0.isValid(in: fragmentSource) }.prefix(128)
+        )
+        self.dictionaryReplacements = try DictionaryHistoryReplacement.sanitized(container.decodeIfPresent([DictionaryHistoryReplacement].self, forKey: .dictionaryReplacements) ?? [], in: self.rawText)
         self.appName = try container.decode(String.self, forKey: .appName)
         self.windowTitle = try container.decode(String.self, forKey: .windowTitle)
         self.characterCount = try container.decode(Int.self, forKey: .characterCount)
@@ -388,14 +395,19 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
 
     /// Disjoint edits preserve approval IDs. Replacing any part of a confirmed
     /// group creates a fresh approval and retires queued evidence for that group.
-    func fragmentsAfterReplacing(_ range: NSRange, with replacement: String, in updatedText: String,
-                                 confirmationRange: NSRange? = nil) -> [SourceFragment] {
+    func fragmentsAfterReplacing(
+        _ range: NSRange,
+        with replacement: String,
+        in updatedText: String,
+        confirmationRange: NSRange? = nil
+    ) -> [SourceFragment] {
         let delta = replacement.utf16.count - range.length
         var confirmed = confirmationRange ?? range
         var preserved: [SourceFragment] = []
         let source = self.sourceTranscriptText as NSString
         if source.substring(with: range) == replacement,
-           self.sourceFragments.contains(where: { $0.range == confirmed && $0.isValid(in: self.sourceTranscriptText) }) {
+           self.sourceFragments.contains(where: { $0.range == confirmed && $0.isValid(in: self.sourceTranscriptText) })
+        {
             return self.sourceFragments
         }
         for fragment in self.sourceFragments where fragment.isValid(in: self.sourceTranscriptText) {
@@ -406,15 +418,25 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
         for fragment in self.sourceFragments where fragment.isValid(in: self.sourceTranscriptText) {
             if NSMaxRange(fragment.range) <= confirmed.location { preserved.append(fragment) }
             else if fragment.location >= NSMaxRange(confirmed) {
-                preserved.append(SourceFragment(location: fragment.location + delta, length: fragment.length, text: fragment.text,
-                    correctionID: fragment.correctionID, originalRange: fragment.originalRange))
+                preserved.append(SourceFragment(
+                    location: fragment.location + delta,
+                    length: fragment.length,
+                    text: fragment.text,
+                    correctionID: fragment.correctionID,
+                    originalRange: fragment.originalRange
+                ))
             }
         }
         let updated = updatedText as NSString
         let finalRange = NSRange(location: confirmed.location, length: confirmed.length + delta)
         if finalRange.length > 0, finalRange.location <= updated.length, finalRange.length <= updated.length - finalRange.location {
-            let fragment = SourceFragment(location: finalRange.location, length: finalRange.length,
-                text: updated.substring(with: finalRange), correctionID: UUID(), originalRange: self.originalSourceRange(for: confirmed))
+            let fragment = SourceFragment(
+                location: finalRange.location,
+                length: finalRange.length,
+                text: updated.substring(with: finalRange),
+                correctionID: UUID(),
+                originalRange: self.originalSourceRange(for: confirmed)
+            )
             if fragment.isValid(in: updatedText) { preserved.append(fragment) }
         }
         return Array(preserved.sorted { $0.location < $1.location }.prefix(128))
@@ -458,26 +480,57 @@ nonisolated struct HistorySearchSelectionRequest: Equatable {
         let model: String?
         let error: Error
     }
+
     fileprivate var failedAudioSave: FailedAudioSave?
     fileprivate init(history: TranscriptionHistoryStore, write: TranscriptionHistoryWriteAdmission) {
         self.history = history; self.write = write; self.entryID = write.entryID
     }
+
     func admitAudioSave(timestamp: Date) throws -> DictationAudioSaveAdmission {
         try self.history.admitAudioSave(for: self, timestamp: timestamp)
     }
-    func attachAudio(_ metadata: DictationAudioMetadata, from audio: DictationAudioSaveAdmission,
-                     audioRecoveryTimestamp: Date? = nil) throws {
-        try self.history.attachAudio(metadata, admission: self, from: audio,
-            audioRecoveryTimestamp: audioRecoveryTimestamp)
+
+    func attachAudio(
+        _ metadata: DictationAudioMetadata,
+        from audio: DictationAudioSaveAdmission,
+        audioRecoveryTimestamp: Date? = nil
+    ) throws {
+        try self.history.attachAudio(
+            metadata,
+            admission: self,
+            from: audio,
+            audioRecoveryTimestamp: audioRecoveryTimestamp
+        )
     }
-    func retainFailedAudioSave(_ snapshot: DictationAudioSnapshot, timestamp: Date, model: String?,
-                              from audio: DictationAudioSaveAdmission, error: Error) {
-        self.history.retainFailedAudioSave(snapshot, timestamp: timestamp, model: model,
-            admission: self, from: audio, error: error)
+
+    func retainFailedAudioSave(
+        _ snapshot: DictationAudioSnapshot,
+        timestamp: Date,
+        model: String?,
+        from audio: DictationAudioSaveAdmission,
+        error: Error
+    ) {
+        self.history.retainFailedAudioSave(
+            snapshot,
+            timestamp: timestamp,
+            model: model,
+            admission: self,
+            from: audio,
+            error: error
+        )
     }
-    func finish() async throws { try await self.history.finishRecordingWrite(self) }
-    func retryPersistence() async throws { try await self.history.retryRecordingWrite(self) }
-    var acceptsDictionaryEvidence: Bool { self.history.allowsDictionaryEvidence(self) }
+
+    func finish() async throws {
+        try await self.history.finishRecordingWrite(self)
+    }
+
+    func retryPersistence() async throws {
+        try await self.history.retryRecordingWrite(self)
+    }
+
+    var acceptsDictionaryEvidence: Bool {
+        self.history.allowsDictionaryEvidence(self)
+    }
 }
 
 // MARK: - Transcription History Store
@@ -502,11 +555,16 @@ final class TranscriptionHistoryStore: ObservableObject {
     private var canAccess: Bool {
         !self.transitioning && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
     }
+
     private var recordingWrites: [UUID: DictationHistoryWriteAdmission] = [:]
-    var admittedRecordingWriteCount: Int { self.recordingWrites.count }
+    var admittedRecordingWriteCount: Int {
+        self.recordingWrites.count
+    }
+
     fileprivate func allowsDictionaryEvidence(_ admission: DictationHistoryWriteAdmission) -> Bool {
         self.validates(admission) && admission.write.saveGeneration == self.audioSaveGeneration
     }
+
     private var retainedEntries: [TranscriptionHistoryEntry] = []
     private var loadTask: Task<Void, Never>?
     @Published private var hasLoaded = false
@@ -524,6 +582,7 @@ final class TranscriptionHistoryStore: ObservableObject {
             if self.canAccess { self.visibleEntries = newValue }
         }
     }
+
     var entriesPublisher: AnyPublisher<[TranscriptionHistoryEntry], Never> {
         self.$visibleEntries.map { [weak self] entries in self?.canAccess == true ? entries : [] }.eraseToAnyPublisher()
     }
@@ -558,11 +617,13 @@ final class TranscriptionHistoryStore: ObservableObject {
         get { self.canAccess ? self.visibleTodaySummary : TodaySummary(words: 0, transcriptions: 0) }
         set { if self.canAccess { self.visibleTodaySummary = newValue } }
     }
+
     var todaySummaryPublisher: AnyPublisher<TodaySummary, Never> {
         self.$visibleTodaySummary.map { [weak self] summary in
             self?.canAccess == true ? summary : TodaySummary(words: 0, transcriptions: 0)
         }.eraseToAnyPublisher()
     }
+
     private var todaySummaryTask: Task<Void, Never>?
     private var todaySummaryRevision: UInt64 = 0
     private var todaySummaryDay: DateInterval?
@@ -641,31 +702,46 @@ final class TranscriptionHistoryStore: ObservableObject {
         return audio
     }
 
-    fileprivate func attachAudio(_ metadata: DictationAudioMetadata, admission: DictationHistoryWriteAdmission,
-                                 from audio: DictationAudioSaveAdmission,
-                                 audioRecoveryTimestamp: Date? = nil) throws {
+    fileprivate func attachAudio(
+        _ metadata: DictationAudioMetadata,
+        admission: DictationHistoryWriteAdmission,
+        from audio: DictationAudioSaveAdmission,
+        audioRecoveryTimestamp: Date? = nil
+    ) throws {
         guard admission.history === self, admission.audio === audio else { throw CancellationError() }
         defer { audio.complete() }
         let existing = self.retainedEntries.first(where: { $0.id == admission.entryID }) ?? admission.entry
         guard self.validates(admission, allowFinishing: true), admission.write.saveGeneration == self.audioSaveGeneration,
               existing != nil || audioRecoveryTimestamp != nil,
-              self.audioStore.claimMetadata(metadata, from: audio, history: admission.write) else {
+              self.audioStore.claimMetadata(metadata, from: audio, history: admission.write)
+        else {
             audio.discardUnattached()
             throw CancellationError()
         }
         // An approved recording can have no recognized text. Create its existing history
         // representation only after claiming the exact reserved WAV, without inventing text.
-        let entry = existing ?? TranscriptionHistoryEntry(id: admission.entryID,
-            timestamp: audioRecoveryTimestamp!, rawText: "", processedText: "", appName: "",
-            windowTitle: "", wasAIProcessed: false)
+        let entry = existing ?? TranscriptionHistoryEntry(
+            id: admission.entryID,
+            timestamp: audioRecoveryTimestamp!,
+            rawText: "",
+            processedText: "",
+            appName: "",
+            windowTitle: "",
+            wasAIProcessed: false
+        )
         let updated = entry.replacingAudio(metadata)
         admission.entry = updated
         self.writeAdmitted(updated, admission: admission)
     }
 
-    fileprivate func retainFailedAudioSave(_ snapshot: DictationAudioSnapshot, timestamp: Date, model: String?,
-                                           admission: DictationHistoryWriteAdmission,
-                                           from audio: DictationAudioSaveAdmission, error: Error) {
+    fileprivate func retainFailedAudioSave(
+        _ snapshot: DictationAudioSnapshot,
+        timestamp: Date,
+        model: String?,
+        admission: DictationHistoryWriteAdmission,
+        from audio: DictationAudioSaveAdmission,
+        error: Error
+    ) {
         guard self.validates(admission, allowFinishing: true), admission.audio === audio,
               admission.write.saveGeneration == self.audioSaveGeneration else { return }
         audio.discardUnattached()
@@ -717,12 +793,22 @@ final class TranscriptionHistoryStore: ObservableObject {
                 let metadata = try await Task.detached(priority: .utility) {
                     try audio.save(snapshot: failed.snapshot, model: failed.model)
                 }.value
-                try self.attachAudio(metadata, admission: admission, from: audio,
-                    audioRecoveryTimestamp: failed.timestamp)
+                try self.attachAudio(
+                    metadata,
+                    admission: admission,
+                    from: audio,
+                    audioRecoveryTimestamp: failed.timestamp
+                )
                 admission.failedAudioSave = nil
             } catch {
-                self.retainFailedAudioSave(failed.snapshot, timestamp: failed.timestamp, model: failed.model,
-                    admission: admission, from: audio, error: error)
+                self.retainFailedAudioSave(
+                    failed.snapshot,
+                    timestamp: failed.timestamp,
+                    model: failed.model,
+                    admission: admission,
+                    from: audio,
+                    error: error
+                )
                 audio.complete()
                 throw error
             }
@@ -738,7 +824,9 @@ final class TranscriptionHistoryStore: ObservableObject {
 
     /// Retries only retained failed recording payloads under their original capabilities.
     func retryAdmittedRecordingWrites() async throws {
-        for admission in Array(self.recordingWrites.values) { try await self.retryRecordingWrite(admission) }
+        for admission in Array(self.recordingWrites.values) {
+            try await self.retryRecordingWrite(admission)
+        }
     }
 
     private func writeAdmitted(_ entry: TranscriptionHistoryEntry, admission: DictationHistoryWriteAdmission) {
@@ -862,8 +950,12 @@ final class TranscriptionHistoryStore: ObservableObject {
               !replacement.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { return false }
         let protected = isOriginal ? self.entries[index].currentDictionaryReplacements.map(\.range) : []
-        let plan = replacesAllOccurrences ? DictionaryCorrectionReplacementPlan(sourceText: expectedText, range: range,
-            replacement: replacement, protectedRanges: protected) : nil
+        let plan = replacesAllOccurrences ? DictionaryCorrectionReplacementPlan(
+            sourceText: expectedText,
+            range: range,
+            replacement: replacement,
+            protectedRanges: protected
+        ) : nil
         let final = plan?.text ?? expectedText.replacingCharacters(in: swiftRange, with: replacement)
         guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               final.utf16.count <= 100_000 else { return false }
@@ -889,7 +981,7 @@ final class TranscriptionHistoryStore: ObservableObject {
             entry = entry.replacingFinalText(final)
         }
         guard entry.sourceTranscriptText != self.entries[index].sourceTranscriptText ||
-              entry.processedText != self.entries[index].processedText || entry.sourceFragments != self.entries[index].sourceFragments else { return false }
+            entry.processedText != self.entries[index].processedText || entry.sourceFragments != self.entries[index].sourceFragments else { return false }
         entry.markRestored(over: self.entries[index].searchRevision)
         self.entries[index] = entry
         // A reserved audio write may complete after this edit. Its retry capsule
@@ -972,7 +1064,9 @@ final class TranscriptionHistoryStore: ObservableObject {
     func deleteEntries(ids: Set<UUID>) {
         guard self.canAccess else { return }
         self.removeRetainedDictionaryEvidence(from: self.entries.filter { ids.contains($0.id) })
-        for id in ids { self.revokeRecordingWrite(for: id) }
+        for id in ids {
+            self.revokeRecordingWrite(for: id)
+        }
         self.invalidateAutomaticAudioBudgetMeasurement()
         for entry in self.entries where ids.contains(entry.id) {
             if let audio = entry.audio {
@@ -996,7 +1090,9 @@ final class TranscriptionHistoryStore: ObservableObject {
     func clearAllHistory() {
         guard self.canAccess else { return }
         self.removeRetainedDictionaryEvidence(from: self.entries)
-        for id in self.recordingWrites.keys { self.revokeRecordingWrite(for: id) }
+        for id in self.recordingWrites.keys {
+            self.revokeRecordingWrite(for: id)
+        }
         self.audioSaveGeneration &+= 1
         self.invalidateAutomaticAudioBudgetMeasurement()
         self.deleteAllAudioFiles()
@@ -1052,7 +1148,9 @@ final class TranscriptionHistoryStore: ObservableObject {
 
     func restore(from payload: [TranscriptionHistoryEntry]) {
         guard self.canAccess else { return }
-        for id in self.recordingWrites.keys { self.revokeRecordingWrite(for: id) }
+        for id in self.recordingWrites.keys {
+            self.revokeRecordingWrite(for: id)
+        }
         self.audioSaveGeneration &+= 1
         self.invalidateAutomaticAudioBudgetMeasurement()
         let indexed = Dictionary(self.entries.map { ($0.id, $0.searchRevision ?? 1) }) { first, _ in first }
@@ -1253,7 +1351,8 @@ final class TranscriptionHistoryStore: ObservableObject {
                 var upserts = self.pendingUpserts
                 for admission in self.recordingWrites.values {
                     if !admission.revoked, !self.pendingDeletes.contains(admission.entryID),
-                       let entry = admission.entry, upserts[entry.id] == nil {
+                       let entry = admission.entry, upserts[entry.id] == nil
+                    {
                         upserts[entry.id] = self.retainedEntries.first(where: { $0.id == entry.id }) ?? entry
                     }
                 }
@@ -1389,7 +1488,9 @@ final class TranscriptionHistoryStore: ObservableObject {
         self.audioSaveGeneration &+= 1
         self.retainedEntries = []
         self.concealPrivateProjections()
-        for observer in self.calendarObservers { NotificationCenter.default.removeObserver(observer) }
+        for observer in self.calendarObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.calendarObservers = []
     }
 
@@ -1465,7 +1566,7 @@ final class TranscriptionHistoryStore: ObservableObject {
 // MARK: - Stats Computation Extension
 
 extension TranscriptionHistoryStore {
-    nonisolated struct TodaySummary: Equatable, Sendable {
+    nonisolated struct TodaySummary: Equatable {
         let words: Int
         let transcriptions: Int
 

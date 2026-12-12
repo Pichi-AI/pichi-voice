@@ -7,7 +7,9 @@ import Speech
 /// A TranscriptionProvider that uses Apple's native SFSpeechRecognizer.
 /// This uses Apple's system speech path and lets macOS choose local or online recognition.
 final class AppleSpeechProvider: TranscriptionProvider {
-    var name: String { "Apple Speech (Legacy)" }
+    var name: String {
+        "Apple Speech (Legacy)"
+    }
 
     /// Always available on macOS 10.15+ (Catalina and later)
     var isAvailable: Bool {
@@ -57,8 +59,12 @@ final class AppleSpeechProvider: TranscriptionProvider {
             return Array(self.recognitionOperations.values)
         }
         guard let operations else { return }
-        for operation in operations { operation.cancel() }
-        for operation in operations { await operation.waitUntilFinished() }
+        for operation in operations {
+            operation.cancel()
+        }
+        for operation in operations {
+            await operation.waitUntilFinished()
+        }
         self.dictationCaptureLock.withLock {
             guard self.dictationCaptureConfiguration?.leaseID == leaseID else { return }
             self.dictationCaptureConfiguration = nil

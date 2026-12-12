@@ -86,8 +86,10 @@ extension VoiceEngineSettingsView {
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
-                                        AppLocalization.text(self.viewModel.installations.isChecking ? "Checking downloaded models…"
-                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
+                                        AppLocalization.text(
+                                            self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                                : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")
+                                        ),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
                                     .font(self.theme.typography.bodySmall)
@@ -429,9 +431,11 @@ extension VoiceEngineSettingsView {
                     .controlSize(.small)
                     .disabled(self.viewModel.isCancellingModelDownload)
                 }
-            } else if (self.viewModel.asr.isDownloadingModel
-                || self.viewModel.asr.isLoadingModel
-                || self.viewModel.asr.isCancellingModelPreparation)
+            } else if (
+                self.viewModel.asr.isDownloadingModel
+                    || self.viewModel.asr.isLoadingModel
+                    || self.viewModel.asr.isCancellingModelPreparation
+            )
                 && isConfiguredActive
                 && !self.viewModel.asr.isAsrReady
             {
@@ -968,16 +972,21 @@ extension VoiceEngineSettingsView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(self.theme.palette.cardBackground.opacity(0.8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(self.theme.palette.cardBorder.opacity(0.5), lineWidth: 1)))
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(self.theme.palette.cardBackground.opacity(0.8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(self.theme.palette.cardBorder.opacity(0.5), lineWidth: 1))
+        )
     }
 
     // MARK: - Speech Model Logo View
 
     private func speechModelLogoView(for model: SettingsStore.SpeechModel, size: CGFloat = 28) -> some View {
-        SpeechModelProviderMark(presentation: model.provider.presentation,
-            providerColor: Color(hex: model.brandColorHex), size: size)
+        SpeechModelProviderMark(
+            presentation: model.provider.presentation,
+            providerColor: Color(hex: model.brandColorHex),
+            size: size
+        )
     }
 
     private var unratedModelLabel: some View {
@@ -985,7 +994,6 @@ extension VoiceEngineSettingsView {
             .font(self.theme.typography.caption)
             .foregroundStyle(self.voiceEngineSecondaryText)
     }
-
 }
 
 extension Notification.Name {

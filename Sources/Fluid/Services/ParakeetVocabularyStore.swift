@@ -12,8 +12,8 @@ import FluidAudio
         }
     }
 
-    nonisolated struct VocabularyConfig: Codable, Sendable {
-        nonisolated struct Term: Codable, Hashable, Sendable {
+    nonisolated struct VocabularyConfig: Codable {
+        nonisolated struct Term: Codable, Hashable {
             let text: String
             let weight: Float?
             let aliases: [String]
@@ -55,7 +55,7 @@ import FluidAudio
         let terms: [Term]
     }
 
-    struct ResolvedConfig: Sendable {
+    struct ResolvedConfig {
         let alpha: Float
         let minCtcScore: Float
         let minSimilarity: Float
@@ -212,7 +212,8 @@ import FluidAudio
                 defer { file.close() }
                 rawJSON = try file.read { String(decoding: $0, as: UTF8.self) }
             } else if let bundled = Bundle.main.url(forResource: "parakeet_custom_vocabulary.default", withExtension: "json"),
-                      let text = try? String(contentsOf: bundled, encoding: .utf8) {
+                      let text = try? String(contentsOf: bundled, encoding: .utf8)
+            {
                 rawJSON = try Self.brandedFactoryDefaultJSON(text)
             } else {
                 rawJSON = Self.defaultTemplateJSON()
@@ -261,8 +262,7 @@ import FluidAudio
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
                 .filter { $0.caseInsensitiveCompare(text) != .orderedSame }
-            let deduped = Array(Set(normalized.map { $0.lowercased() })).sorted()
-            return deduped
+            return Array(Set(normalized.map { $0.lowercased() })).sorted()
         }
 
         func upsert(_ term: VocabularyConfig.Term) {
@@ -340,24 +340,32 @@ import FluidAudio
             term.text == "${brand.appName}" || term.text == "FluidVoice"
                 ? VocabularyConfig.Term(text: appName, weight: term.weight) : term
         }
-        let config = VocabularyConfig(alpha: original.alpha, minCtcScore: original.minCtcScore,
-            minSimilarity: original.minSimilarity, minCombinedConfidence: original.minCombinedConfidence,
-            minTermLength: original.minTermLength, terms: terms)
+        let config = VocabularyConfig(
+            alpha: original.alpha,
+            minCtcScore: original.minCtcScore,
+            minSimilarity: original.minSimilarity,
+            minCombinedConfidence: original.minCombinedConfidence,
+            minTermLength: original.minTermLength,
+            terms: terms
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return String(decoding: try encoder.encode(config), as: UTF8.self)
+        return try String(decoding: encoder.encode(config), as: UTF8.self)
     }
 
     static func defaultTemplateJSON() -> String {
-        let config = VocabularyConfig(alpha: Defaults.alpha, minCtcScore: Defaults.minCtcScore,
-            minSimilarity: Defaults.minSimilarity, minCombinedConfidence: Defaults.minCombinedConfidence,
+        let config = VocabularyConfig(
+            alpha: Defaults.alpha,
+            minCtcScore: Defaults.minCtcScore,
+            minSimilarity: Defaults.minSimilarity,
+            minCombinedConfidence: Defaults.minCombinedConfidence,
             minTermLength: Defaults.minTermLength,
-            terms: [VocabularyConfig.Term(text: AppBrand.appName, weight: 10)])
+            terms: [VocabularyConfig.Term(text: AppBrand.appName, weight: 10)]
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return (try? encoder.encode(config)).map { String(decoding: $0, as: UTF8.self) } ?? "{\"terms\":[]}"
     }
-
 }
 
 extension Notification.Name {
@@ -370,12 +378,15 @@ nonisolated enum DictionaryEntriesChangeNotice {
     private static let entriesOnlyKey = "CustomDictionaryEntriesOnly"
 
     static func post() {
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil,
-            userInfo: [entriesOnlyKey: true])
+        NotificationCenter.default.post(
+            name: .parakeetVocabularyDidChange,
+            object: nil,
+            userInfo: [entriesOnlyKey: true]
+        )
     }
 
     static func requiresVocabularyReload(_ notification: Notification) -> Bool {
-        notification.userInfo?[entriesOnlyKey] as? Bool != true
+        notification.userInfo?[self.entriesOnlyKey] as? Bool != true
     }
 }
 

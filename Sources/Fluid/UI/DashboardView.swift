@@ -14,9 +14,18 @@ struct DashboardLayout {
         self.contentWidth = max(0, min(width, Self.maximumWidth) - Self.inset * 2)
     }
 
-    var hasActionColumn: Bool { self.contentWidth >= 640 + Self.gap + Self.actionWidth }
-    var mainWidth: CGFloat { self.hasActionColumn ? self.contentWidth - Self.gap - Self.actionWidth : self.contentWidth }
-    var hasHorizontalActions: Bool { !self.hasActionColumn && self.contentWidth >= 620 }
+    var hasActionColumn: Bool {
+        self.contentWidth >= 640 + Self.gap + Self.actionWidth
+    }
+
+    var mainWidth: CGFloat {
+        self.hasActionColumn ? self.contentWidth - Self.gap - Self.actionWidth : self.contentWidth
+    }
+
+    var hasHorizontalActions: Bool {
+        !self.hasActionColumn && self.contentWidth >= 620
+    }
+
     func setupColumns(count: Int) -> Int {
         guard count > 0 else { return 1 }
         return self.contentWidth >= CGFloat(count) * 280 + CGFloat(count - 1) * 10 ? count : 1
@@ -91,9 +100,17 @@ struct DashboardView: View {
         self._recommendations = StateObject(wrappedValue: recommendations ?? DashboardRecommendationsController(asr: asr))
     }
 
-    private var busy: Bool { self.asr.isRunning || self.asr.isStarting || self.contentState.isProcessing }
-    private var shortcut: String { self.settings.primaryDictationShortcutDisplayString }
-    private var supportsScreenContext: Bool { PrivateAIProviderFeature.shared.isAvailable && CPUArchitecture.isAppleSilicon }
+    private var busy: Bool {
+        self.asr.isRunning || self.asr.isStarting || self.contentState.isProcessing
+    }
+
+    private var shortcut: String {
+        self.settings.primaryDictationShortcutDisplayString
+    }
+
+    private var supportsScreenContext: Bool {
+        PrivateAIProviderFeature.shared.isAvailable && CPUArchitecture.isAppleSilicon
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -150,12 +167,14 @@ struct DashboardView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(self.greetingName.isEmpty
-                ? AppLocalization.text(self.greeting) + "."
-                : AppLocalization.text(self.greeting) + ", " + self.greetingName + ".")
-                .font(.fluidSystem(size: 34, weight: .regular, design: .serif))
-                .foregroundStyle(self.theme.palette.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                self.greetingName.isEmpty
+                    ? AppLocalization.text(self.greeting) + "."
+                    : AppLocalization.text(self.greeting) + ", " + self.greetingName + "."
+            )
+            .font(.fluidSystem(size: 34, weight: .regular, design: .serif))
+            .foregroundStyle(self.theme.palette.primaryText)
+            .fixedSize(horizontal: false, vertical: true)
             Button {
                 self.selectedSidebarItem = .voiceEngine
             } label: {
@@ -420,7 +439,6 @@ struct DashboardView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(self.theme.palette.accent.opacity(0.18)))
     }
 
-    @ViewBuilder
     private var shortcutKey: some View {
         Button(action: self.openShortcutSettings) {
             Text(self.settings.primaryDictationShortcuts.first?.displayString ?? AppLocalization.text("Off"))

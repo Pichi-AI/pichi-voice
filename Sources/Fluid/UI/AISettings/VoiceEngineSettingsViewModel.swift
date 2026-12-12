@@ -27,7 +27,9 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     let installations = SpeechModelInstallationSnapshot.shared
 
-    var asr: ASRService { self.appServices.asr }
+    var asr: ASRService {
+        self.appServices.asr
+    }
 
     var areSpeechModelActionsBlocked: Bool {
         !self.installations.canUseModelActions
@@ -52,7 +54,9 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     @Published private(set) var isCancellingModelImport = false
     @Published private(set) var isRestoringDefaultModelSource = false
     private var modelImportTask: Task<Void, Never>?
-    var isImportingModel: Bool { self.importingModel != nil }
+    var isImportingModel: Bool {
+        self.importingModel != nil
+    }
 
     @Published var selectedSpeechProvider: SettingsStore.SpeechModel.Provider
     @Published var previewSpeechModel: SettingsStore.SpeechModel

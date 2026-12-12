@@ -1,6 +1,6 @@
 import Foundation
-import Security
 import LocalAuthentication
+import Security
 
 enum KeychainServiceError: Error, LocalizedError {
     case invalidData
@@ -31,15 +31,22 @@ enum KeychainServiceError: Error, LocalizedError {
 /// Lightweight helper for storing provider API keys in the system Keychain.
 /// Keys are stored as generic passwords scoped to the FluidVoice service.
 final class KeychainService: @unchecked Sendable {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private static let profiles = PrivateProfileStoreCache<KeychainService>()
-    static var shared: KeychainService { self.bound(to: PrivateProfileStorage.current) }
+    static var shared: KeychainService {
+        self.bound(to: PrivateProfileStorage.current)
+    }
+
     static func bound(to snapshot: PrivateProfileSnapshot) -> KeychainService {
         self.profiles.value(for: snapshot) { profile in
-            KeychainService(service: profile.credentialService, account: AppBrand.keychainAccount,
-                migratesLegacyEntries: profile.isGuest, profile: profile)
+            KeychainService(
+                service: profile.credentialService,
+                account: AppBrand.keychainAccount,
+                migratesLegacyEntries: profile.isGuest,
+                profile: profile
+            )
         }
     }
 
@@ -80,8 +87,12 @@ final class KeychainService: @unchecked Sendable {
     private let worker = DispatchQueue(label: "provider-credential-storage", qos: .utility)
     private let testingBackend: TestingBackend?
 
-    init(service: String, account: String, migratesLegacyEntries: Bool = false,
-         profile: PrivateProfileSnapshot? = nil) {
+    init(
+        service: String,
+        account: String,
+        migratesLegacyEntries: Bool = false,
+        profile: PrivateProfileSnapshot? = nil
+    ) {
         self.service = service
         self.account = account
         self.migratesLegacyEntries = migratesLegacyEntries
@@ -147,9 +158,10 @@ final class KeychainService: @unchecked Sendable {
             self.readinessState = .unavailable
             return waiters
         }
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
-
 
     var readiness: Readiness {
         guard self.profileIsReadable else { return .unavailable }
@@ -235,13 +247,19 @@ final class KeychainService: @unchecked Sendable {
             return try await self.performIO {
                 self.ioLock.lock()
                 defer { self.ioLock.unlock() }
-                var current = self.canonicalizedKeys(try self.readStoredKeys(), mapping: canonicalProviderIDs)
+                var current = try self.canonicalizedKeys(self.readStoredKeys(), mapping: canonicalProviderIDs)
                 let proposed = self.canonicalizedKeys(values, mapping: canonicalProviderIDs)
                 let known = self.canonicalizedKeys(knownValues, mapping: canonicalProviderIDs)
                 var affected = Set(providerIDs.map { self.canonicalProviderID($0, mapping: canonicalProviderIDs) })
-                for id in known.keys where proposed[id] == nil { affected.insert(id); current.removeValue(forKey: id) }
-                for (id, value) in proposed where known[id] != value { affected.insert(id); current[id] = value }
-                for id in providerIDs { current.removeValue(forKey: self.canonicalProviderID(id, mapping: canonicalProviderIDs)) }
+                for id in known.keys where proposed[id] == nil {
+                    affected.insert(id); current.removeValue(forKey: id)
+                }
+                for (id, value) in proposed where known[id] != value {
+                    affected.insert(id); current[id] = value
+                }
+                for id in providerIDs {
+                    current.removeValue(forKey: self.canonicalProviderID(id, mapping: canonicalProviderIDs))
+                }
                 // Explicit edit/removal retires all older secure entries for its
                 // affected providers before committing intent to the aggregate.
                 let legacy = try self.legacyProviderEntries()
@@ -312,7 +330,7 @@ final class KeychainService: @unchecked Sendable {
         self.ioLock.lock()
         defer { self.ioLock.unlock() }
         // A failed aggregate or legacy read aborts before any write or cleanup.
-        var keys = self.canonicalizedKeys(try self.readStoredKeys(interactive: interactive), mapping: canonicalProviderIDs)
+        var keys = try self.canonicalizedKeys(self.readStoredKeys(interactive: interactive), mapping: canonicalProviderIDs)
         let legacy = try self.legacyProviderEntries(interactive: interactive)
         let normalizedLegacy = legacy.reduce(into: [String: String]()) { values, pair in
             let key = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)

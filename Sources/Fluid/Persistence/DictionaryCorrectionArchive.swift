@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 
 /// Frozen at capture admission. Pronunciation consent never supplies this capability.
-nonisolated struct DictionaryCorrectionArchiveAdmission: Sendable, Equatable {
+nonisolated struct DictionaryCorrectionArchiveAdmission: Equatable {
     let profileID: String
     let generation: UUID
     let rootDirectory: URL
@@ -29,7 +29,7 @@ nonisolated struct DictionaryCorrectionArchiveAdmission: Sendable, Equatable {
 }
 
 /// Kept only in memory until a correction is explicitly saved. Independent of pronunciation matching.
-nonisolated struct DictionaryCorrectionRecording: Sendable {
+nonisolated struct DictionaryCorrectionRecording {
     static let sampleRate = 16_000
     static let maximumSamples = sampleRate * 60 * 15
     static let lifetime: TimeInterval = 120
@@ -52,7 +52,7 @@ nonisolated struct DictionaryCorrectionRecording: Sendable {
     }
 }
 
-nonisolated struct DictionaryCorrectionExample: Sendable {
+nonisolated struct DictionaryCorrectionExample {
     let id: UUID
     let recording: DictionaryCorrectionRecording
     let originalText: String
@@ -93,17 +93,23 @@ nonisolated struct DictionaryCorrectionExample: Sendable {
 actor DictionaryCorrectionArchive {
     #if !DICTIONARY_ARCHIVE_STANDALONE
     private static let cache = PrivateProfileStoreCache<DictionaryCorrectionArchive>()
-    static var shared: DictionaryCorrectionArchive { scoped(to: PrivateProfileStorage.current) }
+    static var shared: DictionaryCorrectionArchive {
+        scoped(to: PrivateProfileStorage.current)
+    }
+
     static func scoped(to profile: PrivateProfileSnapshot) -> DictionaryCorrectionArchive {
-        cache.value(for: profile) {
-            DictionaryCorrectionArchive(directory: $0.rootDirectory.appendingPathComponent("Dictionary/TrainingExamples", isDirectory: true),
-                profile: $0)
+        self.cache.value(for: profile) {
+            DictionaryCorrectionArchive(
+                directory: $0.rootDirectory.appendingPathComponent("Dictionary/TrainingExamples", isDirectory: true),
+                profile: $0
+            )
         }
     }
+
     private let profile: PrivateProfileSnapshot?
     #endif
 
-    struct Metadata: Codable, Sendable, Equatable {
+    struct Metadata: Codable, Equatable {
         let schemaVersion: Int
         let profileID: String?
         let profileGeneration: UUID?
@@ -275,7 +281,8 @@ actor DictionaryCorrectionArchive {
         for url in [audioURL, jsonURL] {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let size = values.fileSize, size <= DictionaryCorrectionRecording.maximumSamples * 4 + 4_000_000 else {
+                  let size = values.fileSize, size <= DictionaryCorrectionRecording.maximumSamples * 4 + 4_000_000
+            else {
                 throw ArchiveError.invalidExistingExample
             }
         }
@@ -293,7 +300,8 @@ actor DictionaryCorrectionArchive {
               metadata.rawTranscript == recording.rawTranscript, metadata.originalText == example.originalText,
               metadata.correctedText == example.correctedText, metadata.heardWord == example.heardWord,
               metadata.correctedWord == example.correctedWord, metadata.audioFile == "audio.wav",
-              metadata.sampleRate == DictionaryCorrectionRecording.sampleRate, metadata.frameCount == recording.samples.count else {
+              metadata.sampleRate == DictionaryCorrectionRecording.sampleRate, metadata.frameCount == recording.samples.count
+        else {
             throw ArchiveError.invalidExistingExample
         }
         let file = try AVAudioFile(forReading: audioURL)
@@ -336,18 +344,22 @@ actor DictionaryCorrectionArchive {
     static var shared: DictionaryCorrectionArchiveSaveCoordinator {
         PrivateProfileObjectCache.value(key: "DictionaryCorrectionArchiveSaveCoordinator") { Self() }
     }
+
     private let profile = PrivateProfileStorage.current
     private let owner = PrivateProfileOperationOwner(registerForTransitions: true)
     private final class Work { var task: Task<Void, Never>? }
     /// The existing pronunciation queue retains only this bounded optional archive lease.
     /// Dropping/cancelling a queue request releases PCM even when it has no failure callback.
-    nonisolated fileprivate final class Budget: @unchecked Sendable {
+    fileprivate final nonisolated class Budget: @unchecked Sendable {
         private let lock = NSLock()
         private let maximumBytes: Int
         private let maximumCount: Int
         private var bytes = 0
         private var count = 0
-        init(bytes: Int, count: Int) { self.maximumBytes = max(0, bytes); self.maximumCount = max(0, count) }
+        init(bytes: Int, count: Int) {
+            self.maximumBytes = max(0, bytes); self.maximumCount = max(0, count)
+        }
+
         func acquire(_ bytes: Int) -> Bool {
             self.lock.withLock {
                 guard self.count < self.maximumCount, bytes <= self.maximumBytes - self.bytes else { return false }
@@ -355,9 +367,13 @@ actor DictionaryCorrectionArchive {
                 return true
             }
         }
-        func release(_ bytes: Int) { self.lock.withLock { self.count -= 1; self.bytes -= bytes } }
+
+        func release(_ bytes: Int) {
+            self.lock.withLock { self.count -= 1; self.bytes -= bytes }
+        }
     }
-    nonisolated final class PendingExample: @unchecked Sendable {
+
+    final nonisolated class PendingExample: @unchecked Sendable {
         let example: DictionaryCorrectionExample
         private let budget: Budget
         private let lock = NSLock()
@@ -369,9 +385,14 @@ actor DictionaryCorrectionArchive {
                 return true
             }
         }
-        fileprivate init(example: DictionaryCorrectionExample, budget: Budget) { self.example = example; self.budget = budget }
+
+        fileprivate init(example: DictionaryCorrectionExample, budget: Budget) {
+            self.example = example; self.budget = budget
+        }
+
         deinit { self.budget.release(self.example.recording.samples.count * MemoryLayout<Float>.stride) }
     }
+
     private let budget: Budget
     init(maximumPendingBytes: Int = 128 * 1024 * 1024, maximumPendingSaves: Int = 32) {
         self.budget = Budget(bytes: maximumPendingBytes, count: maximumPendingSaves)
@@ -383,16 +404,20 @@ actor DictionaryCorrectionArchive {
         return PendingExample(example: example, budget: self.budget)
     }
 
-    @discardableResult func accept(_ example: DictionaryCorrectionExample,
+    @discardableResult func accept(
+        _ example: DictionaryCorrectionExample,
         archive: (@Sendable (DictionaryCorrectionExample) async throws -> Void)? = nil,
-        completion: @escaping @MainActor (String?) -> Void = { _ in }) -> Bool {
+        completion: @escaping @MainActor (String?) -> Void = { _ in }
+    ) -> Bool {
         guard let pending = self.holdForCommit(example) else { return false }
         return self.acceptHeld(pending, archive: archive, completion: completion)
     }
 
-    @discardableResult func acceptHeld(_ pending: PendingExample,
+    @discardableResult func acceptHeld(
+        _ pending: PendingExample,
         archive: (@Sendable (DictionaryCorrectionExample) async throws -> Void)? = nil,
-        completion: @escaping @MainActor (String?) -> Void = { _ in }) -> Bool {
+        completion: @escaping @MainActor (String?) -> Void = { _ in }
+    ) -> Bool {
         guard let admission = pending.example.recording.archiveAdmission, admission.belongs(to: self.profile), self.owner.isCurrent, pending.claim() else { return false }
         let store = DictionaryCorrectionArchive.scoped(to: self.profile)
         let save = archive ?? { try await store.saveAccepted($0) }
@@ -417,6 +442,8 @@ actor DictionaryCorrectionArchive {
         return true
     }
 
-    func retireAndJoin() async { await self.owner.retireAndJoin() }
+    func retireAndJoin() async {
+        await self.owner.retireAndJoin()
+    }
 }
 #endif

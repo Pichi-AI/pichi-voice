@@ -5,7 +5,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// One speaker-attributed portion of a file transcription.
-nonisolated struct SpeakerTranscriptSegment: Identifiable, Sendable, Codable, Equatable {
+nonisolated struct SpeakerTranscriptSegment: Identifiable, Codable, Equatable {
     let speaker: String
     let startSeconds: Double
     let endSeconds: Double
@@ -36,7 +36,7 @@ nonisolated struct SpeakerTranscriptSegment: Identifiable, Sendable, Codable, Eq
 }
 
 /// An audio interval for which speaker-attributed ASR produced no usable text.
-nonisolated struct SpeakerTranscriptGap: Sendable, Codable, Equatable {
+nonisolated struct SpeakerTranscriptGap: Codable, Equatable {
     let startSeconds: Double
     let endSeconds: Double
 
@@ -56,32 +56,32 @@ nonisolated struct SpeakerTranscriptGap: Sendable, Codable, Equatable {
     }
 }
 
-nonisolated struct SpeakerChunkTranscription: Sendable, Equatable {
+nonisolated struct SpeakerChunkTranscription: Equatable {
     let text: String
     let confidence: Float
 }
 
-nonisolated struct SpeakerTurnTranscription: Sendable, Equatable {
+nonisolated struct SpeakerTurnTranscription: Equatable {
     let text: String
     let confidence: Float
     let gaps: [SpeakerTranscriptGap]
 }
 
-nonisolated struct SpeakerRecognizedTurn: Sendable, Equatable {
+nonisolated struct SpeakerRecognizedTurn: Equatable {
     let speaker: String
     let startSeconds: Double
     let endSeconds: Double
     let transcription: SpeakerTurnTranscription
 }
 
-nonisolated struct SpeakerLabeledTranscript: Sendable, Equatable {
+nonisolated struct SpeakerLabeledTranscript: Equatable {
     let segments: [SpeakerTranscriptSegment]
     let confidence: Float
     let gaps: [SpeakerTranscriptGap]
     let notice: String?
 }
 
-nonisolated struct SpeakerLabelingCoverage: Sendable, Equatable {
+nonisolated struct SpeakerLabelingCoverage: Equatable {
     let gapCount: Int
     let skippedDurationSeconds: Double
     let maxGapDurationSeconds: Double
@@ -226,7 +226,7 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
 }
 
 /// Result of a transcription operation
-nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
+nonisolated struct TranscriptionResult: Identifiable, Codable {
     let id: UUID
     let text: String
     let confidence: Float
@@ -333,12 +333,18 @@ nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
 @MainActor
 final class FileTranscriptionService: ObservableObject, PrivateProfileTransitionParticipant {
     private let privateOperations = PrivateProfileOperationOwner()
-    private nonisolated final class CallerCancellation: @unchecked Sendable {
+    private final nonisolated class CallerCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var canceled = false
-        var isCanceled: Bool { self.lock.withLock { self.canceled } }
-        func cancel() { self.lock.withLock { self.canceled = true } }
+        var isCanceled: Bool {
+            self.lock.withLock { self.canceled }
+        }
+
+        func cancel() {
+            self.lock.withLock { self.canceled = true }
+        }
     }
+
     private struct Presentation {
         var currentFileURL: URL?
         var isTranscribing = false
@@ -348,32 +354,42 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         var result: TranscriptionResult?
         var fallbackNotice: String?
     }
+
     @Published private var presentation = Presentation()
     private(set) var currentFileURL: URL? {
         get { self.privateOperations.isCurrent ? self.presentation.currentFileURL : nil }
         set { if self.privateOperations.isCurrent { self.presentation.currentFileURL = newValue } }
     }
+
     var isTranscribing: Bool {
         get { self.privateOperations.isCurrent && self.presentation.isTranscribing }
         set { if self.privateOperations.isCurrent { self.presentation.isTranscribing = newValue } }
     }
+
     var progress: Double {
         get { self.privateOperations.isCurrent ? self.presentation.progress : 0 }
         set { if self.privateOperations.isCurrent { self.presentation.progress = newValue } }
     }
+
     private(set) var status: FileTranscriptionStatus {
         get { self.privateOperations.isCurrent ? self.presentation.status : .idle }
         set { if self.privateOperations.isCurrent { self.presentation.status = newValue } }
     }
-    var currentStatus: String { self.status.text() }
+
+    var currentStatus: String {
+        self.status.text()
+    }
+
     var error: String? {
         get { self.privateOperations.isCurrent ? self.presentation.error : nil }
         set { if self.privateOperations.isCurrent { self.presentation.error = newValue } }
     }
+
     var result: TranscriptionResult? {
         get { self.privateOperations.isCurrent ? self.presentation.result : nil }
         set { if self.privateOperations.isCurrent { self.presentation.result = newValue } }
     }
+
     var fallbackNotice: String? {
         get { self.privateOperations.isCurrent ? self.presentation.fallbackNotice : nil }
         set { if self.privateOperations.isCurrent { self.presentation.fallbackNotice = newValue } }
@@ -417,7 +433,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     func prepareForPrivateProfileTransition() async throws {
         self.presentation = Presentation()
         self.historyStore.concealPrivateProjections()
-        await privateOperations.retireAndJoin()
+        await self.privateOperations.retireAndJoin()
         self.presentation = Presentation()
     }
 
@@ -481,8 +497,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                     try await self.transcribeFileBound(fileURL, callerCancellation: callerCancellation)
                 }
             } onCancel: { callerCancellation.cancel() }
-        }
-        catch {
+        } catch {
             guard self.privateOperations.isCurrent, !Task.isCancelled else { throw CancellationError() }
             throw error
         }
@@ -492,9 +507,12 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         guard self.privateOperations.isCurrent, !Task.isCancelled else { throw CancellationError() }
     }
 
-    private func complete(_ result: TranscriptionResult, profile: PrivateProfileSnapshot,
-                          admission: FileTranscriptionHistoryWriteAdmission,
-                          callerCancellation: CallerCancellation) throws -> TranscriptionResult {
+    private func complete(
+        _ result: TranscriptionResult,
+        profile: PrivateProfileSnapshot,
+        admission: FileTranscriptionHistoryWriteAdmission,
+        callerCancellation: CallerCancellation
+    ) throws -> TranscriptionResult {
         // Explicit visible cancellation discards output. A provider already completing after
         // logout may commit only through its original hidden-profile write capability.
         if callerCancellation.isCanceled || (Task.isCancelled && PrivateProfileStorage.isReadable(profile)) { throw CancellationError() }
@@ -581,8 +599,11 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
             guard Self.supportedFileExtensions.contains(fileExtension) else {
                 throw TranscriptionError
-                    .fileNotSupported(AppLocalization.format("Format .%@ not supported. %@", fileExtension,
-                                                               AppLocalization.text(Self.supportedFormatsDescription)))
+                    .fileNotSupported(AppLocalization.format(
+                        "Format .%@ not supported. %@",
+                        fileExtension,
+                        AppLocalization.text(Self.supportedFormatsDescription)
+                    ))
             }
 
             analytics.recordUsage(mode: .meeting, transcriptionModel: analyticsModel)
@@ -920,7 +941,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             .joined(separator: "\n\n")
         let processingTime = Date().timeIntervalSince(startTime)
 
-        let result = TranscriptionResult(
+        return TranscriptionResult(
             id: entryID,
             text: labeledText,
             confidence: labeledTranscript.confidence,
@@ -931,8 +952,6 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             speakerLabelingNotice: labeledTranscript.notice,
             speakerLabelingGaps: labeledTranscript.gaps
         )
-
-        return result
     }
 
     /// Transcribe a single speaker turn, splitting overlong turns into bounded chunks.

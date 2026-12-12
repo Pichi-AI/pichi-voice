@@ -1,13 +1,13 @@
 import Foundation
 
-nonisolated enum ModelPreparationPhase: Sendable, Equatable {
+nonisolated enum ModelPreparationPhase: Equatable {
     case preparingDownload
     case downloading
     case optimizing
     case loading
 }
 
-nonisolated struct ModelPreparationProgress: Sendable, Equatable {
+nonisolated struct ModelPreparationProgress: Equatable {
     let phase: ModelPreparationPhase
     let fractionCompleted: Double?
 
@@ -106,7 +106,7 @@ final nonisolated class ModelPreparationProgressRelay: @unchecked Sendable {
 
 /// Unified result type for ASR transcription across all providers
 /// Named ASRTranscriptionResult to avoid conflict with MeetingTranscriptionService.TranscriptionResult
-nonisolated struct ASRTranscriptionResult: Sendable {
+nonisolated struct ASRTranscriptionResult {
     let text: String
     let confidence: Float
     /// Optional calibrated endpoint evidence from providers that actually expose an EOU head.
@@ -139,14 +139,18 @@ nonisolated struct ASRTranscriptionResult: Sendable {
     }
 }
 
-nonisolated struct ASRWordTiming: Codable, Sendable {
+nonisolated struct ASRWordTiming: Codable {
     let text: String
     let start: TimeInterval
     let end: TimeInterval
     let timingProvenance: ASRWordTimingProvenance?
 
-    init(text: String, start: TimeInterval, end: TimeInterval,
-         timingProvenance: ASRWordTimingProvenance? = nil) {
+    init(
+        text: String,
+        start: TimeInterval,
+        end: TimeInterval,
+        timingProvenance: ASRWordTimingProvenance? = nil
+    ) {
         self.text = text
         self.start = start
         self.end = end
@@ -250,13 +254,24 @@ protocol TranscriptionProvider {
     var shouldClearCacheAfterCancellation: Bool { get }
 }
 
-// Default implementation for optional methods
+/// Default implementation for optional methods
 extension TranscriptionProvider {
-    func modelsExistOnDisk() -> Bool { return false }
+    func modelsExistOnDisk() -> Bool {
+        return false
+    }
+
     func clearCache() async throws {}
-    var shouldClearCacheAfterCancellation: Bool { true }
-    var prefersNativeFileTranscription: Bool { false }
-    var supportsWordTimings: Bool { false }
+    var shouldClearCacheAfterCancellation: Bool {
+        true
+    }
+
+    var prefersNativeFileTranscription: Bool {
+        false
+    }
+
+    var supportsWordTimings: Bool {
+        false
+    }
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         try (await self.transcribe(samples), [])

@@ -8,27 +8,42 @@ protocol MeetingProcessingControlling: AnyObject {
     func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor?
     func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void) async throws
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
-                            confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?) async throws
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
-                            confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?) async throws
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
-                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            delivery: MeetingProtectedPCMDelivery,
-                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void
+    ) async throws
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
+        confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
+    ) async throws
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
+        confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
+    ) async throws
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
+        trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?
+    ) async throws
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        delivery: MeetingProtectedPCMDelivery,
+        trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?
+    ) async throws
     func cancelMemoryAudio(sessionID: MeetingSessionID) async
     func process(
         session: MeetingSession,
@@ -38,57 +53,95 @@ protocol MeetingProcessingControlling: AnyObject {
 }
 
 extension MeetingProcessingControlling {
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            delivery: MeetingProtectedPCMDelivery,
-                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws {
-        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
-            privacyRedactor: privacyRedactor, checkpoint: { try delivery.checkpoint($0) },
-            trackPreview: { try delivery.preview($0, $1) }, trackConfidentlyNonSpeech: trackConfidentlyNonSpeech)
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        delivery: MeetingProtectedPCMDelivery,
+        trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?
+    ) async throws {
+        try await self.prepareMemoryAudio(
+            session: session,
+            sessionDirectory: sessionDirectory,
+            privacyRedactor: privacyRedactor,
+            checkpoint: { try delivery.checkpoint($0) },
+            trackPreview: { try delivery.preview($0, $1) },
+            trackConfidentlyNonSpeech: trackConfidentlyNonSpeech
+        )
     }
 
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
-                            trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?) async throws {
-        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
-            privacyRedactor: privacyRedactor, checkpoint: checkpoint,
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        trackPreview: @escaping @MainActor @Sendable (MeetingAudioTrackKind, MeetingLivePartial?) async throws -> Void,
+        trackConfidentlyNonSpeech: MeetingTrackConfidentNonSpeechQuery?
+    ) async throws {
+        try await self.prepareMemoryAudio(
+            session: session,
+            sessionDirectory: sessionDirectory,
+            privacyRedactor: privacyRedactor,
+            checkpoint: checkpoint,
             preview: { try await trackPreview(.microphone, $0) },
-            confidentlyNonSpeech: trackConfidentlyNonSpeech.map { query in { start, end in await query(.microphone, start, end) } })
+            confidentlyNonSpeech: trackConfidentlyNonSpeech.map { query in { start, end in await query(.microphone, start, end) } }
+        )
     }
 
     /// Recording admission can pass its exact privacy capability through async model
     /// preparation. Older controllers keep their existing preparation implementation.
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            privacyRedactor: (any TranscriptTextRedacting)?,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
-                            confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?) async throws {
-        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
-            checkpoint: checkpoint, preview: preview, confidentlyNonSpeech: confidentlyNonSpeech)
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        privacyRedactor: (any TranscriptTextRedacting)?,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
+        confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
+    ) async throws {
+        try await self.prepareMemoryAudio(
+            session: session,
+            sessionDirectory: sessionDirectory,
+            checkpoint: checkpoint,
+            preview: preview,
+            confidentlyNonSpeech: confidentlyNonSpeech
+        )
     }
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
-                            confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?) async throws {
-        try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory,
-            checkpoint: checkpoint, preview: preview)
+
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void,
+        confidentlyNonSpeech: MeetingConfidentNonSpeechQuery?
+    ) async throws {
+        try await self.prepareMemoryAudio(
+            session: session,
+            sessionDirectory: sessionDirectory,
+            checkpoint: checkpoint,
+            preview: preview
+        )
     }
+
     func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor? {
         configuration.audioStorageMode == .memoryOnly
             ? try self.validateMemoryAudioInput(configuration: configuration, backendID: backendID) : nil
     }
+
     func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor {
         throw MeetingBackendError.unsupportedInput(backend: backendID, input: .boundedMicrophonePCM)
     }
+
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {
         throw MeetingProcessingError.noRecoverableAudio
     }
+
     func cancelMemoryAudio(sessionID: MeetingSessionID) async {}
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
-                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void) async throws {
+    func prepareMemoryAudio(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+        preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void
+    ) async throws {
         try await self.prepareMemoryAudio(session: session, sessionDirectory: sessionDirectory, checkpoint: checkpoint)
     }
 }
@@ -1432,9 +1485,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     /// inject a fake here; production wires ASRService and the Nemotron model locator.
     let meetingRuntimeFactory: MeetingParakeetNemotronRuntimeFactory
     let idleResourcePreparation: (@MainActor @Sendable (MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)?)?
-    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = {
-        asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
-    }()
+    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
+
     /// Parakeet+Nemotron path only: makes the diarization model available before planning, which
     /// requires it installed. Production downloads it here when the background download has not
     /// finished; tests inject nothing and supply the model themselves.
@@ -1476,9 +1528,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.chunkObserver = chunkObserver
         self.echoVerdictProvider = echoVerdictProvider
         self.meetingRuntimeFactory = meetingRuntimeFactory ?? { [asrServiceProvider] request in
-            MeetingParakeetNemotronRuntime(
+            try MeetingParakeetNemotronRuntime(
                 asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: request.configuration)
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: request.configuration)
             )
         }
         // The existing runtime factory is request-bound. An optional, registered resource
@@ -1486,8 +1538,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.idleResourcePreparation = idleResourcePreparation ?? (meetingRuntimeFactory == nil ? { [asrServiceProvider] configuration in
             let service = asrServiceProvider()
             guard service.supportsPreparedProviderAdoption, try await service.retireIdleSpeechResidency() else { return nil }
-            let runtime = MeetingParakeetNemotronRuntime(asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: configuration))
+            let runtime = try MeetingParakeetNemotronRuntime(
+                asrServiceProvider: asrServiceProvider,
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: configuration)
+            )
             return try await runtime.prepareIdleResources(configuration: configuration)
         } : nil)
         self.diarizationSupported = diarizationSupported
@@ -1510,9 +1564,11 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             self.backendIDProvider = { _ in registryDefault }
         } else {
             self.backendIDProvider = { languageCode in
-                PichiMeetingProviderFactory.selectedBackendID(languageCode: languageCode,
+                PichiMeetingProviderFactory.selectedBackendID(
+                    languageCode: languageCode,
                     selectedModelID: settings.selectedSpeechModel.rawValue,
-                    savedBackendID: settings.meetingTranscriptionBackendID)
+                    savedBackendID: settings.meetingTranscriptionBackendID
+                )
             }
         }
     }
@@ -1537,9 +1593,13 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     func prepareSpeakerDependencies(for descriptor: MeetingBackendDescriptor, session: MeetingSession) async throws {
         guard session.speakerLabelsEnabled != false else { return }
         if session.effectiveSpeakerProcessingMode == .streaming {
-            let configuration = try await PichiMeetingProviderFactory.frozenConfiguration(backendID: descriptor.id,
-                languageCode: session.languageCode, artifactFingerprintOverride: session.recordingASRArtifactFingerprint,
-                diarizationEnabled: true, speakerProcessingMode: session.effectiveSpeakerProcessingMode)
+            let configuration = try await PichiMeetingProviderFactory.frozenConfiguration(
+                backendID: descriptor.id,
+                languageCode: session.languageCode,
+                artifactFingerprintOverride: session.recordingASRArtifactFingerprint,
+                diarizationEnabled: true,
+                speakerProcessingMode: session.effectiveSpeakerProcessingMode
+            )
             try descriptor.validateSpeakerProcessingMode(configuration: configuration, mode: session.mode)
             try await PichiMeetingProviderFactory.prepareSpeakerResources(for: configuration)
             try Task.checkCancellation()
@@ -1621,7 +1681,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         let retainedPin = try await withTaskCancellationHandler { try await pinTask.value } onCancel: { pinTask.cancel() }
         try Task.checkCancellation()
         if let retainedPin, retainedPin.privacyFingerprint != attemptRedactor?.checkpointIdentity
-            || retainedPin.configuration.recordingTimePolicy != session.timebase.recordingTimePolicy {
+            || retainedPin.configuration.recordingTimePolicy != session.timebase.recordingTimePolicy
+        {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
         // The reader recovers a pin's ephemeral rules only when their digest matches.
@@ -1635,8 +1696,11 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // for new captures changed. Live PCM finalization has no retained inference pin.
         let usesRecordingPin = self.usesRecordingBackendPin && (
             session.effectiveSpeakerProcessingMode == .streaming
-                || (session.processingAttempts.count <= 1
-                    && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
+                || (
+                    session.processingAttempts.count <= 1
+                        && session.processingAttempts.allSatisfy { $0.completedAt == nil }
+                )
+        )
         if let retainedPin {
             backendID = retainedPin.backendID
         } else if usesRecordingPin, let recordingBackendID = session.recordingBackendID {
@@ -1645,7 +1709,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             backendID = self.backendIDProvider(session.languageCode)
         }
         if let descriptor = self.backendRegistry.descriptor(for: backendID),
-           !descriptor.supportedLanguageCodes.contains(session.languageCode) {
+           !descriptor.supportedLanguageCodes.contains(session.languageCode)
+        {
             throw MeetingBackendError.unsupportedLanguage(backend: backendID, languageCode: session.languageCode)
         }
         DebugLogger.shared.info(
@@ -1667,11 +1732,13 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             if usesRecordingPin {
                 if let recordingModelID = session.recordingASRModel {
                     guard let recorded = SettingsStore.SpeechModel(rawValue: recordingModelID),
-                          MeetingProviderOptions.supportedModels.contains(recorded) else {
+                          MeetingProviderOptions.supportedModels.contains(recorded)
+                    else {
                         throw MeetingProviderOptionsError.unsupportedASRModel(recordingModelID)
                     }
                     _ = try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(
-                        asrModel: recordingModelID, languageCode: session.languageCode))
+                        asrModel: recordingModelID, languageCode: session.languageCode
+                    ))
                     preferredASRModel = recorded
                 } else { preferredASRModel = try await self.preferredASRModelProvider() }
             } else { preferredASRModel = try await self.preferredASRModelProvider() }
@@ -1875,7 +1942,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         privacyIdentity: String?
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
-        if configuration.customDictionaryRewritingEnabled && configuration.customDictionaryEntries.isEmpty {
+        if configuration.customDictionaryRewritingEnabled, configuration.customDictionaryEntries.isEmpty {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
         let worker = Task.detached(priority: .utility) {
@@ -1897,7 +1964,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             for (members, turn) in zip(groups, formatted) {
                 try Task.checkCancellation()
                 let texts = try Self.projectNormalizedText(turn.text, onto: members)
-                for (member, text) in zip(members, texts) { replacements[member.id] = text }
+                for (member, text) in zip(members, texts) {
+                    replacements[member.id] = text
+                }
             }
             return segments.map { segment in
                 var copy = segment
@@ -1940,7 +2009,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         for members in Dictionary(grouping: ordered, by: \.sourceTrackID).values {
             try Task.checkCancellation()
             for paragraph in MeetingTranscriptExporter.displayParagraphs(for: members, in: session) {
-                for member in paragraph.segments { paragraphByMember[member.id] = paragraph.id }
+                for member in paragraph.segments {
+                    paragraphByMember[member.id] = paragraph.id
+                }
             }
         }
         let completedSpeech = ordered.filter { !$0.isEcho && $0.hasReadableContent }.sorted { $0.end < $1.end }
@@ -1971,14 +2042,15 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                next.start.seconds - previous.end.seconds <= Self.canonicalTurnMergeGapSeconds,
                next.end.seconds - groups[index][0].start.seconds <= Self.canonicalTurnMaximumDurationSeconds,
                // Bound the character diff as well as the normalizer's own input budget.
-               lengths[index] + next.text.utf8.count + 1 <= 4_096,
+               lengths[index] + next.text.utf8.count + 1 <= 4096,
                !latestCompleted.contains(where: {
                    !next.isEcho && $0.sourceTrackID != next.sourceTrackID && $0.start >= previous.end
                }),
                !(session.transcriptCoverageGaps ?? []).contains(where: {
                    $0.trackID == next.sourceTrackID
                        && $0.start < next.end.seconds && $0.end > previous.start.seconds
-               }) {
+               })
+            {
                 groups[index].append(next)
                 lengths[index] += next.text.utf8.count + 1
             } else {
@@ -2333,7 +2405,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                    current.originalText == nil, next.originalText == nil,
                    current.isUserTextEdited != true, next.isUserTextEdited != true,
                    current.isUserSpeakerAssigned != true, next.isUserSpeakerAssigned != true,
-                   nextKey == currentKey, !interrupted, gap <= maximumGapSeconds, combinedDuration <= maximumDurationSeconds {
+                   nextKey == currentKey, !interrupted, gap <= maximumGapSeconds, combinedDuration <= maximumDurationSeconds
+                {
                     current.end = Self.mediaTime(max(current.end.seconds, next.end.seconds))
                     current.text = Self.joinTranscriptText(current.text, next.text)
                     memberIDsByTrack[next.sourceTrackID, default: []].append(next.id)

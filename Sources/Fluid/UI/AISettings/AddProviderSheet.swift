@@ -42,8 +42,8 @@ struct AddProviderSheet<Logo: View>: View {
                         guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
                         self.dismiss()
                     }
-                        .keyboardShortcut(.cancelAction)
-                        .fluidGlassAction()
+                    .keyboardShortcut(.cancelAction)
+                    .fluidGlassAction()
                 }
                 Divider()
                 if self.isEditing {
@@ -149,7 +149,7 @@ struct AddProviderSheet<Logo: View>: View {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
                     self.cancelModelFetch(); self.isEditing = false; self.saveFailed = false; self.showingManualModel = false
                 }
-                    .fluidGlassAction()
+                .fluidGlassAction()
                 Spacer()
                 Button("Add Provider") {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
@@ -201,10 +201,12 @@ struct AddProviderSheet<Logo: View>: View {
             if self.showingManualModel {
                 self.field("Model ID") { TextField("Enter a model ID", text: self.$draft.model) }
             }
-            Text(AppLocalization.text(self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "Enter your API key, then load models with the reload button."
-                : "Load models with the reload button, or use + to enter a model ID."))
-                .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+            Text(AppLocalization.text(
+                self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Enter your API key, then load models with the reload button."
+                    : "Load models with the reload button, or use + to enter a model ID."
+            ))
+            .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
             if let error = self.modelFetchError {
                 Text(AppLocalization.text(error)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.readableText(.red))
                     .textSelection(.enabled)

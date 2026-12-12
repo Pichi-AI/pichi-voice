@@ -15,14 +15,16 @@ import ZeppelinEmbed
 /// interrupted run leaves nothing to undo; the next run finishes it.
 actor SearchIndex {
     private static let profiles = PrivateProfileStoreCache<SearchIndex>()
-    static var shared: SearchIndex { profiles.value { _ in SearchIndex(root: .shared) } }
+    static var shared: SearchIndex {
+        profiles.value { _ in SearchIndex(root: .shared) }
+    }
 
-    struct ReconcileReport: Equatable, Sendable {
+    struct ReconcileReport: Equatable {
         var upserted = 0
         var deleted = 0
     }
 
-    struct Hit: Equatable, Sendable {
+    struct Hit: Equatable {
         let id: UUID
         let score: Double
     }

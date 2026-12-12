@@ -16,7 +16,10 @@ struct OnboardingPolishPracticeView: View {
     @State private var hasActivated = false
     @State private var isKeyPressed = false
 
-    private var blue: Color { self.theme.palette.accent }
+    private var blue: Color {
+        self.theme.palette.accent
+    }
+
     private var status: String {
         if !self.hasActivated { return AppLocalization.format("Press %@ to begin.", self.shortcutDisplay) }
         if self.isRunning { return "Listening" }

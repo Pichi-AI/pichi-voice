@@ -9,9 +9,18 @@ struct StatsTodayHero: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
 
-    private var milestone: StatsDailyMilestone { StatsDailyMilestone(words: self.words) }
-    private var nextTarget: Int? { self.milestone.nextTarget }
-    private var progress: Double { self.milestone.progress }
+    private var milestone: StatsDailyMilestone {
+        StatsDailyMilestone(words: self.words)
+    }
+
+    private var nextTarget: Int? {
+        self.milestone.nextTarget
+    }
+
+    private var progress: Double {
+        self.milestone.progress
+    }
+
     private var savedTime: String {
         AppLocalization.formattedTimeSaved(minutes: self.savedMinutes)
     }

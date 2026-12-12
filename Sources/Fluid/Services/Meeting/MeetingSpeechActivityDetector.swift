@@ -87,7 +87,10 @@ nonisolated struct MeetingLocalSileroActivityModel: MeetingSpeechActivityFrameMo
 }
 
 nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFrameModel> {
-    static var version: String { "speech-shadow-b2-v3" }
+    static var version: String {
+        "speech-shadow-b2-v3"
+    }
+
     struct Frame: Codable, Equatable {
         enum Unknown: String, Codable { case invalidInput, invalidClock, unscoredCoverage, contextWarmup, modelFailure, budgetCooldown, cancelled, disabled }
         let start: Double
@@ -97,7 +100,9 @@ nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFra
         /// Scheduling telemetry, independent of whether a finite same-source score is valid.
         let budgetExceeded: Bool
         /// Window-level activity only; not a voiced-duration annotation or near-end decision.
-        var active: Bool? { self.probability.map { $0 >= 0.85 } }
+        var active: Bool? {
+            self.probability.map { $0 >= 0.85 }
+        }
     }
 
     private var model: Model
@@ -110,7 +115,10 @@ nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFra
     // nil is normal operation, zero permits one recovery prediction. Positive values
     // consume only real, valid, contiguous PCM, not wall time or padded samples.
     private var budgetCooldownRemainingSamples: Int?
-    private static var budgetCooldownSamples: Int { 32_000 }
+    private static var budgetCooldownSamples: Int {
+        32_000
+    }
+
     private let clock: () -> Double
     init(model: Model, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.model = model; self.clock = clock
@@ -135,8 +143,13 @@ nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFra
         }
         self.sessionID = session
         func unknown(_ reason: Frame.Unknown, budgetExceeded: Bool = false) -> Frame {
-            Frame(start: start.isFinite ? start : 0, epoch: epoch, probability: nil,
-                  unknown: reason, budgetExceeded: budgetExceeded)
+            Frame(
+                start: start.isFinite ? start : 0,
+                epoch: epoch,
+                probability: nil,
+                unknown: reason,
+                budgetExceeded: budgetExceeded
+            )
         }
         guard start.isFinite, start >= 0, !route.isEmpty,
               samples.count == 4096, valid.count == samples.count,
@@ -189,8 +202,13 @@ nonisolated struct MeetingSpeechActivityDetector<Model: MeetingSpeechActivityFra
             // its recurrent state. Only subsequent cooldown frames go unscored.
             self.needsReset = false
             if reset { return unknown(.contextWarmup, budgetExceeded: budgetExceeded) }
-            return Frame(start: start, epoch: epoch, probability: probability, unknown: nil,
-                         budgetExceeded: budgetExceeded)
+            return Frame(
+                start: start,
+                epoch: epoch,
+                probability: probability,
+                unknown: nil,
+                budgetExceeded: budgetExceeded
+            )
         } catch {
             self.modelFailures += 1; self.consecutiveOverBudget = 0
             self.needsReset = true; return unknown(.modelFailure)

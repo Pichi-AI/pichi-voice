@@ -17,7 +17,10 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     /// User-facing name; never changes the source file or its original filename.
     var customTitle: String?
     var searchRevision: UInt64?
-    var displayTitle: String { self.customTitle ?? self.fileName }
+    var displayTitle: String {
+        self.customTitle ?? self.fileName
+    }
+
     let duration: TimeInterval
     let processingTime: TimeInterval
     let confidence: Float
@@ -167,14 +170,17 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     fileprivate init(store: FileTranscriptionHistoryStore, preferences: PrivateProfileFileHistoryWrite) {
         self.store = store; self.preferences = preferences
     }
-    func finish() { self.store.finish(self) }
+
+    func finish() {
+        self.store.finish(self)
+    }
 }
 
 // MARK: - File Transcription History Store
 
 @MainActor
 final class FileTranscriptionHistoryStore: ObservableObject {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     static var shared: FileTranscriptionHistoryStore {
@@ -191,8 +197,14 @@ final class FileTranscriptionHistoryStore: ObservableObject {
     private var retainedEntries: [FileTranscriptionEntry] = []
     private var admissions: [UUID: FileTranscriptionHistoryWriteAdmission] = [:]
     private var joinWaiters: [CheckedContinuation<Void, Never>] = []
-    var admittedWriteCount: Int { self.admissions.count }
-    private var canAccess: Bool { !self.retiring && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
+    var admittedWriteCount: Int {
+        self.admissions.count
+    }
+
+    private var canAccess: Bool {
+        !self.retiring && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
+    }
+
     private let maxEntries = 50
 
     private enum Keys {
@@ -207,11 +219,11 @@ final class FileTranscriptionHistoryStore: ObservableObject {
             if self.canAccess { self.visibleEntries = newValue }
         }
     }
-    // SwiftUI's onReceive must keep the same subscription across projection updates.
-    // A fresh erased publisher replays @Published's initial value after every render.
-    private(set) lazy var entriesPublisher: AnyPublisher<[FileTranscriptionEntry], Never> = {
-        self.$visibleEntries.map { [weak self] entries in self?.canAccess == true ? entries : [] }.eraseToAnyPublisher()
-    }()
+
+    /// SwiftUI's onReceive must keep the same subscription across projection updates.
+    /// A fresh erased publisher replays @Published's initial value after every render.
+    private(set) lazy var entriesPublisher: AnyPublisher<[FileTranscriptionEntry], Never> = self.$visibleEntries.map { [weak self] entries in self?.canAccess == true ? entries : [] }.eraseToAnyPublisher()
+
     @Published var selectedEntryID: UUID?
 
     init(defaults: UserDefaults? = nil, profile: PrivateProfileSnapshot? = nil) {
@@ -272,7 +284,9 @@ final class FileTranscriptionHistoryStore: ObservableObject {
 
     private func signalAdmissionChange() {
         let waiters = self.joinWaiters; self.joinWaiters = []
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     fileprivate func finish(_ admission: FileTranscriptionHistoryWriteAdmission) {

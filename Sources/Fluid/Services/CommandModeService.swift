@@ -19,7 +19,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     private var currentTurnCount = 0
     private let maxTurns = 20
 
-    // Flag to enable notch output display
+    /// Flag to enable notch output display
     var enableNotchOutput: Bool = true
 
     // Streaming UI update throttling - adaptive rate based on content length
@@ -374,9 +374,12 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
     /// Process user voice/text command
     func processUserCommand(_ text: String, notifyInvalidRequest: Bool = false, isOutputValid: (@MainActor () -> Bool)? = nil) async {
-        _ = try? await privateOperations.perform {
-            await self.processUserCommandBound(text, notifyInvalidRequest: notifyInvalidRequest,
-                isOutputValid: { self.privateOperations.isCurrent && (isOutputValid?() ?? true) })
+        _ = try? await self.privateOperations.perform {
+            await self.processUserCommandBound(
+                text,
+                notifyInvalidRequest: notifyInvalidRequest,
+                isOutputValid: { self.privateOperations.isCurrent && (isOutputValid?() ?? true) }
+            )
         }
     }
 
@@ -433,7 +436,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// Process follow-up command from notch input
     @discardableResult
     func processFollowUpCommand(_ text: String) async -> Bool {
-        (try? await privateOperations.perform { await self.processFollowUpCommandBound(text) }) ?? false
+        (try? await self.privateOperations.perform { await self.processFollowUpCommandBound(text) }) ?? false
     }
 
     private func processFollowUpCommandBound(_ text: String) async -> Bool {
@@ -472,11 +475,11 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
     /// Execute pending command (after user confirmation)
     func confirmAndExecute() async {
-        _ = try? await privateOperations.perform { await self.confirmAndExecuteBound() }
+        _ = try? await self.privateOperations.perform { await self.confirmAndExecuteBound() }
     }
 
     private func confirmAndExecuteBound() async {
-        guard privateOperations.isCurrent else { return }
+        guard self.privateOperations.isCurrent else { return }
         guard !self.isProcessing else { return }
         guard !self.cancelInvalidPendingCommand() else { return }
         guard let summaryActivity = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
@@ -490,16 +493,20 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         self.pendingVoiceCommandCancellation = nil
         self.isProcessing = true
 
-        await self.executeCommand(pending.command, workingDirectory: pending.workingDirectory, callId: pending.id,
-            isOutputValid: { self.privateOperations.isCurrent && !Task.isCancelled })
+        await self.executeCommand(
+            pending.command,
+            workingDirectory: pending.workingDirectory,
+            callId: pending.id,
+            isOutputValid: { self.privateOperations.isCurrent && !Task.isCancelled }
+        )
     }
 
     func prepareForPrivateProfileTransition() async throws {
-        await privateOperations.retireAndJoin()
-        pendingCommand = nil; pendingVoiceCommandCancellation = nil
-        conversationHistory = []; currentChatID = nil; currentStep = nil
-        streamingText = ""; streamingThinkingText = ""; streamingBuffer = []; thinkingBuffer = []
-        isProcessing = false
+        await self.privateOperations.retireAndJoin()
+        self.pendingCommand = nil; self.pendingVoiceCommandCancellation = nil
+        self.conversationHistory = []; self.currentChatID = nil; self.currentStep = nil
+        self.streamingText = ""; self.streamingThinkingText = ""; self.streamingBuffer = []; self.thinkingBuffer = []
+        self.isProcessing = false
     }
 
     /// Cancel pending command
@@ -753,7 +760,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
     /// programs named in the repository's own configuration.
     nonisolated static func requiresConfirmation(_ command: String) -> Bool {
-        let readOnlyCommands: Set<String> = [
+        let readOnlyCommands: Set = [
             "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
         // Characters that redirect, substitute, group, escape or run code inside zsh globs.
@@ -779,7 +786,9 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             if !startsName, !isLiteral { return true }
             guard startsName else { continue }
             var end = index + 1
-            while end < scalars.count, continuesName(scalars[end]) { end += 1 }
+            while end < scalars.count, continuesName(scalars[end]) {
+                end += 1
+            }
             if end < scalars.count, !endsExpansion.contains(scalars[end]) { return true }
         }
         // Unbalanced quotes leave the real segment boundaries unknown.

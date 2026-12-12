@@ -222,10 +222,14 @@ struct TranscriptionHistoryView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(self.theme.palette.cardBackground)
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)))
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(self.theme.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Entry List
@@ -405,8 +409,10 @@ struct TranscriptionHistoryView: View {
         }
         .padding(12)
         .background(isSelected ? self.theme.palette.elevatedCardBackground : self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .strokeBorder(isSelected ? self.theme.palette.accent.opacity(0.6) : self.theme.palette.cardBorder.opacity(0.25)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(isSelected ? self.theme.palette.accent.opacity(0.6) : self.theme.palette.cardBorder.opacity(0.25))
+        )
         .contextMenu { self.entryActions(entry) }
     }
 
@@ -909,8 +915,10 @@ private struct TranscriptionFeedbackReportSheet: View {
 
     private var isSendDisabled: Bool {
         self.projection.isSending ||
-            (self.projection.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                self.projection.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
+            (
+                self.projection.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    self.projection.outputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ) ||
             self.projection.processingModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -936,7 +944,6 @@ private struct TranscriptionFeedbackReportSheet: View {
                 )
         }
     }
-
 }
 
 private struct HistoryHoverRow<Content: View>: View {

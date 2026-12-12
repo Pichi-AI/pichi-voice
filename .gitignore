@@ -361,3 +361,7 @@ builds/
 
 # Imported probe helpers create only reproducible Python bytecode here.
 /Tests/Standalone/__pycache__/
+
+# Python bytecode from test helpers
+__pycache__/
+*.pyc

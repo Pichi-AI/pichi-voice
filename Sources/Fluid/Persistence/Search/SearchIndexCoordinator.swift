@@ -57,7 +57,7 @@ final class SearchIndexCoordinator {
     }
 
     /// Chat metadata stays on the main actor; only immutable text fields cross it.
-    private nonisolated struct ChatFields: Sendable {
+    private nonisolated struct ChatFields {
         let id: UUID
         let revision: UInt64
         let timestamp: Date
@@ -201,16 +201,22 @@ final class SearchIndexCoordinator {
         self.historyWaiters.removeAll()
         let workers = self.states.values.compactMap(\.worker)
         let debounces = Array(self.debounceTasks.values)
-        for debounce in debounces { debounce.cancel() }
+        for debounce in debounces {
+            debounce.cancel()
+        }
         for state in self.states.values {
             state.debounce?.cancel()
             state.debounce = nil
             state.latest = nil
             self.finishWaiters(state, through: .max, result: .failure(CancellationError()))
         }
-        for debounce in debounces { await debounce.value }
+        for debounce in debounces {
+            await debounce.value
+        }
         if let historyLoad { await historyLoad.value }
-        for worker in workers { await worker.value }
+        for worker in workers {
+            await worker.value
+        }
         self.states.removeAll()
     }
 

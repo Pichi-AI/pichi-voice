@@ -46,7 +46,10 @@ struct CommandModeView: View {
     @State private var isThinkingExpanded = false
     @FocusState private var composerFocused: Bool
 
-    private var asr: ASRService { self.appServices.asr }
+    private var asr: ASRService {
+        self.appServices.asr
+    }
+
     private var inputText: Binding<String> {
         Binding(
             get: { self.drafts.text(for: self.service.currentChatID) },
@@ -523,7 +526,10 @@ struct CommandModeView: View {
         return nil
     }
 
-    private var canChangeSession: Bool { self.sessionBlockingReason == nil }
+    private var canChangeSession: Bool {
+        self.sessionBlockingReason == nil
+    }
+
     private var canSubmitCommand: Bool {
         !self.inputText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !self.compactHistoryPresented && self.canChangeSession && self.settings.commandModeReadinessIssue == nil
@@ -575,11 +581,13 @@ struct CommandModeView: View {
                 defer { self.isASRStopPending = false }
                 let command = await capture.stop().trimmingCharacters(in: .whitespacesAndNewlines)
                 if capture.isVisible, !command.isEmpty, let sessionID,
-                   self.chatStore.sessions.contains(where: { $0.id == sessionID }) {
+                   self.chatStore.sessions.contains(where: { $0.id == sessionID })
+                {
                     self.drafts.set(command, for: sessionID)
                     if self.isPresentationActive, self.service.currentChatID == sessionID,
                        !self.service.isProcessing, self.service.pendingCommand == nil,
-                       self.settings.commandModeReadinessIssue == nil {
+                       self.settings.commandModeReadinessIssue == nil
+                    {
                         self.drafts.set("", for: sessionID)
                         self.followsLatestMessage = true
                         await self.service.processUserCommand(command)
@@ -592,10 +600,12 @@ struct CommandModeView: View {
         } else {
             guard !self.isSubmissionPending, !self.isASRStartPending, !self.isASRStopPending, !self.service.isProcessing,
                   self.service.pendingCommand == nil else { return }
-            guard let capture = try? PrivateDirectDictationCapture(asr: self.asr,
+            guard let capture = try? PrivateDirectDictationCapture(
+                asr: self.asr,
                 savesHistory: self.settings.saveTranscriptionHistory,
                 savesAudio: self.settings.saveAudioWithTranscriptionHistory,
-                transcriptionModel: self.settings.selectedSpeechModel.displayName) else { return }
+                transcriptionModel: self.settings.selectedSpeechModel.displayName
+            ) else { return }
             self.privateCapture = capture
             self.isASRStartPending = true
             self.recordingSessionID = self.service.currentChatID

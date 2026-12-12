@@ -12,7 +12,9 @@ import Speech
 /// This provides advanced speech-to-text with streaming capabilities.
 @available(macOS 26.0, *)
 final class AppleSpeechAnalyzerProvider: TranscriptionProvider {
-    var name: String { "Apple Speech (macOS 26+)" }
+    var name: String {
+        "Apple Speech (macOS 26+)"
+    }
 
     var isAvailable: Bool {
         // SpeechAnalyzer is always available on macOS 26+
@@ -20,7 +22,9 @@ final class AppleSpeechAnalyzerProvider: TranscriptionProvider {
     }
 
     private(set) var isReady: Bool = false
-    var shouldClearCacheAfterCancellation: Bool { false }
+    var shouldClearCacheAfterCancellation: Bool {
+        false
+    }
 
     /// Buffer converter for audio format conversion
     private var converter: BufferConverter?
@@ -51,8 +55,12 @@ final class AppleSpeechAnalyzerProvider: TranscriptionProvider {
             return Array(self.analysisOperations.values)
         }
         guard let operations else { return }
-        for operation in operations { operation.cancel() }
-        for operation in operations { await operation.waitUntilFinished() }
+        for operation in operations {
+            operation.cancel()
+        }
+        for operation in operations {
+            await operation.waitUntilFinished()
+        }
         self.captureLock.withLock {
             guard self.dictationCaptureLocale?.leaseID == leaseID else { return }
             self.dictationCaptureLocale = nil
@@ -414,7 +422,9 @@ final nonisolated class AppleSpeechAnalyzerOperation: @unchecked Sendable {
             self.joinWaiters.removeAll()
             return waiters
         }
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters {
+            waiter.resume()
+        }
     }
 
     func waitUntilFinished() async {

@@ -2,7 +2,7 @@ import Foundation
 
 /// A chosen application is separate from an automatic suggestion. A missing suggestion
 /// must never change an online call into a microphone-only recording.
-nonisolated enum MeetingRecordingSource: Equatable, Sendable {
+nonisolated enum MeetingRecordingSource: Equatable {
     case automatic
     case systemAudio
     case allInstances(bundleIdentifier: String, displayName: String)
@@ -13,11 +13,16 @@ nonisolated enum MeetingRecordingSource: Equatable, Sendable {
             self = .systemAudio
         } else if defaults.isConfigured, let bundleIdentifier = defaults.applicationBundleIdentifier {
             if defaults.applicationCapturesAllInstances == true {
-                self = .allInstances(bundleIdentifier: bundleIdentifier,
-                    displayName: defaults.applicationDisplayName ?? bundleIdentifier)
+                self = .allInstances(
+                    bundleIdentifier: bundleIdentifier,
+                    displayName: defaults.applicationDisplayName ?? bundleIdentifier
+                )
             } else {
-                self = .application(bundleIdentifier: bundleIdentifier, processID: nil,
-                    displayName: defaults.applicationDisplayName ?? bundleIdentifier)
+                self = .application(
+                    bundleIdentifier: bundleIdentifier,
+                    processID: nil,
+                    displayName: defaults.applicationDisplayName ?? bundleIdentifier
+                )
             }
         } else {
             self = .automatic
