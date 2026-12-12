@@ -33,12 +33,15 @@ nonisolated enum CommandModeSecretReads {
         // Key formats and credential files of common developer tools.
         ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn", ".codex", ".vault-token", ".terraform.d", ".cargo", ".gem", ".m2",
         ".boto", ".my.cnf", ".lesshst", ".viminfo", "credentials",
+        // Secret names that continue a fragment above with letters, which the component rule lets run.
+        ".keytab", ".keyring", ".keyfile", ".keypair", ".keys", "kubeconfig", ".dockerconfigjson", ".envrc", ".sshkey",
     ]
 
     /// Endings of secret file names that a glob without a leading dot can still match.
     static let secretNameEndings = [
         ".keychain", ".keychain-db", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
-        ".history", "_history", ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn",
+        ".history", "_history", ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn", ".keytab", ".keyring", ".keyfile",
+        ".keypair", ".keys", "kubeconfig", ".dockerconfigjson", ".envrc", ".sshkey",
     ]
 
     /// A word after quote removal and expansion. A scalar counts as a pattern scalar only when zsh

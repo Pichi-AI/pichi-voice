@@ -302,4 +302,18 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertAsks(["cat auth.json"], in: "/Users/synthetic/.codex")
         self.assertRuns(["cat Cargo.toml", "cat *.toml", "cat video.m2ts", "cat *.json", "cat package.json", "cat *.swift"])
     }
+
+    /// The component rule lets a name that continues a fragment with letters run, so real key and
+    /// credential names of that shape are listed as fragments of their own: Kerberos keytabs,
+    /// kubeconfig files, keyrings, key files, key lists, key pairs, Docker registry secrets, direnv
+    /// files and SSH keys saved with an sshkey extension.
+    func testKeyAndCredentialNamesThatContinueAFragmentWithLettersAsk() {
+        self.assertAsks([
+            "cat /etc/krb5.keytab", "cat ~/svc.keytab", "cat proj/admin.kubeconfig", "cat kubeconfig", "cat kubeconfig.yaml",
+            "cat ~/.local/share/keyrings/login.keyring", "cat mongo.keyfile", "cat trusted.keys", "cat id.keypair",
+            "cat regcred.dockerconfigjson", "cat prod.envrc", "cat deploy.sshkey", "cat *.keytab", "cat *ytab", "cat *.keyring",
+            "cat *.kubeconfig", "cat *.envrc", "cat *.keyfile",
+        ])
+        self.assertRuns(["cat notes.keynote", "cat README.environment.md", "cat m.keyes.txt", "cat *.yaml", "cat Dockerfile"])
+    }
 }
