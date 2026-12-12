@@ -190,4 +190,17 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         XCTAssertEqual(segments[0][1].isPattern, [false, false])
         XCTAssertEqual(segments[0][2].isPattern, [false, false, false, false, false, true])
     }
+
+    /// zsh matches Keychains with ranges, character classes and quoted brackets that a case-folded
+    /// fnmatch reads differently (checked with zsh 5.9), so a bracket expression counts as any one
+    /// character and a bracket form whose extent the check does not model asks. No row ends in a
+    /// glob, so the bracket rule alone decides.
+    func testBracketExpressionsThatMayMatchTheKeychainsFolderAsk() {
+        self.assertAsks([
+            "ls Library/[K-_]eychains", "ls Library/[[:upper:]]eychains", "ls Library/[[:IDENT:]]eychains",
+            "ls Library/[K\"]\"]eychains", "ls Library/[']'K]eychains", "ls Library/[]K]eychains", "ls Library/[K-\u{E9}]eychains",
+            "cat Library/[K-_]eychains/x.db", "cat ~/Library/[K\"]\"]eychains/a/k.db", "ls ~/Library/[A-Z]eychains", "ls Library/[K",
+        ])
+        self.assertRuns(["ls Library/[K-_]eyboards", "ls Library/[PQ]references", "cat [Rr]EADME.md", "ls ~/[a-z]*.txt"])
+    }
 }

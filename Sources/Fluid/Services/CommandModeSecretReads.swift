@@ -230,7 +230,7 @@ nonisolated enum CommandModeSecretReads {
     static func mayNameSecret(_ word: Word) -> Bool {
         if self.containsSecretFragment(word.text) { return true }
         guard word.isPattern.contains(true) else { return false }
-        var components: [(text: String, trailingLiteral: String, isPattern: Bool)] = []
+        var components: [(text: String, trailingLiteral: String, isPattern: Bool, matchPattern: String?)] = []
         var current = Word()
         for (scalar, isPattern) in zip(word.scalars + ["/"], word.isPattern + [false]) {
             guard scalar == "/", !isPattern else {
@@ -238,16 +238,45 @@ nonisolated enum CommandModeSecretReads {
                 continue
             }
             let tail = current.isPattern.lastIndex(of: true).map { Array(current.scalars[($0 + 1)...]) } ?? current.scalars
-            components.append((current.text, String(String.UnicodeScalarView(tail)), current.isPattern.contains(true)))
+            components.append((current.text, String(String.UnicodeScalarView(tail)), current.isPattern.contains(true), self.matchPattern(current)))
             current = Word()
         }
         for component in components where component.isPattern {
-            let pattern = self.folded(component.text)
+            // A bracket form the check does not model may match any name, the Keychains folder included.
+            guard let matchPattern = component.matchPattern else { return true }
+            let pattern = self.folded(matchPattern)
             if pattern.hasPrefix(".") || fnmatch(pattern, "keychains", FNM_CASEFOLD) == 0 { return true }
         }
         guard let last = components.last, last.isPattern else { return false }
         let ending = self.folded(last.trailingLiteral)
         return self.secretNameEndings.contains { $0.hasSuffix(ending) || ending.hasSuffix($0) }
+    }
+
+    /// The path component as an fnmatch pattern in which every bracket expression becomes '?': in zsh
+    /// it matches exactly one character whatever its ranges, classes or quoted members, which fnmatch
+    /// on folded text reads differently. Nil when zsh may read the extent of a bracket differently
+    /// from a plain scan to the first unquoted ']' (a leading ']', a nested '[' such as a character
+    /// class, no closing ']'), so the caller asks. Unquoted '!' and '^' never get here: the lexer
+    /// refuses them, and zsh 5.9 reads them quoted as ordinary members.
+    static func matchPattern(_ component: Word) -> String? {
+        var result = String.UnicodeScalarView()
+        var index = 0
+        while index < component.scalars.count {
+            guard component.isPattern[index], component.scalars[index] == "[" else {
+                result.append(component.scalars[index])
+                index += 1
+                continue
+            }
+            var close = index + 1
+            while close < component.scalars.count, !(component.isPattern[close] && component.scalars[close] == "]") {
+                if component.isPattern[close], component.scalars[close] == "[" { return nil }
+                close += 1
+            }
+            guard close < component.scalars.count, close > index + 1 else { return nil }
+            result.append("?")
+            index = close + 1
+        }
+        return String(result)
     }
 
     /// grep -r and ls -R enter folders the command does not name, including hidden ones. For grep any
