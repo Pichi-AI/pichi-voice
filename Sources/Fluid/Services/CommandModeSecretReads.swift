@@ -28,9 +28,10 @@ nonisolated enum CommandModeSecretReads {
         ".ssh", ".aws", ".gnupg", ".netrc", ".config", "keychain", ".env", ".git-credentials", ".docker", ".kube",
         ".azure", ".pgpass", ".npmrc", ".pypirc", ".password-store", "_history", ".pem", ".key", ".p12", ".pfx",
         "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".vol",
-        // Per-session history of the default macOS Terminal setup and shell startup files, which often export tokens.
-        ".zsh_sessions", ".bash_sessions", ".history", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile",
-        ".bash_login", ".profile",
+        // Per-session history of the default macOS Terminal setup, history files of zsh frameworks (.zhistory)
+        // and zsh-newuser-install (.histfile), and shell startup files, which often export tokens.
+        ".zsh_sessions", ".bash_sessions", ".history", ".zhistory", ".histfile", ".zsh-history", ".zshrc", ".zshenv", ".zprofile",
+        ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile",
         // Key formats and credential files of common developer tools.
         ".p8", ".ppk", ".jks", ".keystore", ".kdbx", ".ovpn", ".codex", ".vault-token", ".terraform.d", ".cargo", ".gem", ".m2",
         ".boto", ".my.cnf", ".lesshst", ".viminfo", "credentials",
