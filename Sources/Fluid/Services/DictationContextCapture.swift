@@ -492,9 +492,7 @@ nonisolated enum DictationContextReader {
         ) { item in
             // Text without a position cannot be placed reliably in the window.
             if let frame = item.frame, !frame.isEmpty {
-                for text in item.texts {
-                    lines.add(text, frame: frame)
-                }
+                for text in item.texts { lines.add(text, frame: frame) }
             }
             return lines.isFull
         }

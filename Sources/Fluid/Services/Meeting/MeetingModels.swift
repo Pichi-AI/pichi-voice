@@ -467,13 +467,8 @@ nonisolated struct MeetingAudioClockSpan: Codable, Equatable {
     var hostEnd: MeetingMediaTime
     var discontinuityBefore: Bool = false
 
-    init(
-        frameStart: Double,
-        frameEnd: Double,
-        hostStart: MeetingMediaTime,
-        hostEnd: MeetingMediaTime,
-        discontinuityBefore: Bool = false
-    ) {
+    init(frameStart: Double, frameEnd: Double, hostStart: MeetingMediaTime,
+         hostEnd: MeetingMediaTime, discontinuityBefore: Bool = false) {
         self.frameStart = frameStart; self.frameEnd = frameEnd
         self.hostStart = hostStart; self.hostEnd = hostEnd
         self.discontinuityBefore = discontinuityBefore
@@ -482,7 +477,6 @@ nonisolated struct MeetingAudioClockSpan: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case frameStart, frameEnd, hostStart, hostEnd, discontinuityBefore
     }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.frameStart = try c.decode(Double.self, forKey: .frameStart)
@@ -507,7 +501,6 @@ nonisolated struct MeetingAudioClockMapping: Codable, Equatable {
     init(version: Int = 1, frameCount: Int64, spans: [MeetingAudioClockSpan]) {
         self.version = version; self.frameCount = frameCount; self.spans = spans
     }
-
     private enum CodingKeys: String, CodingKey { case version, frameCount, spans }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -996,9 +989,7 @@ nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable {
         var reserved = Set(speakers.compactMap(\.generatedParticipantNumber).filter { $0 > 0 })
         var nextNumber = 1
         func reserveNextNumber() -> Int {
-            while reserved.contains(nextNumber) {
-                nextNumber += 1
-            }
+            while reserved.contains(nextNumber) { nextNumber += 1 }
             let number = nextNumber
             reserved.insert(number)
             return number
@@ -1157,9 +1148,7 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
         }
     }
 
-    var hasLexicalContent: Bool {
-        Self.textContainsLexicalContent(self.text)
-    }
+    var hasLexicalContent: Bool { Self.textContainsLexicalContent(self.text) }
 
     var hasReadableContent: Bool {
         self.hasLexicalContent || (self.containsPrivacyReplacement == true && !self.text.isEmpty)
@@ -1303,14 +1292,8 @@ nonisolated struct MeetingProfileOwnership: Codable, Equatable {
     let organizationID: String?
     let workspaceID: String?
 
-    static let guest = Self(
-        profileID: "guest",
-        issuer: nil,
-        subject: nil,
-        internalUserID: nil,
-        organizationID: nil,
-        workspaceID: nil
-    )
+    static let guest = Self(profileID: "guest", issuer: nil, subject: nil,
+        internalUserID: nil, organizationID: nil, workspaceID: nil)
 
     /// Schema-1 ownerless records are legacy guest data, never an account admission.
     func matchesPersistedOwner(_ owner: Self?) -> Bool {
@@ -1333,14 +1316,8 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
     /// Nil is the backward-compatible representation of an earlier title artifact.
     let languageCode: String?
 
-    init(
-        algorithmVersion: String,
-        candidateID: String,
-        localizationKey: String,
-        previousTitle: String,
-        previousDefaultTitleBase: String?,
-        languageCode: String? = nil
-    ) {
+    init(algorithmVersion: String, candidateID: String, localizationKey: String,
+         previousTitle: String, previousDefaultTitleBase: String?, languageCode: String? = nil) {
         self.algorithmVersion = algorithmVersion
         self.candidateID = candidateID
         self.localizationKey = localizationKey
@@ -1409,7 +1386,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var isLocalContentConcealed: Bool {
         self.requiresEncryptedPersistence == true && self.profileOwnership != MeetingProfileOwnership.guest
     }
-
     /// Explicit for canonical sessions published after the timeline-domain fix. A nil value on a
     /// canonical session with a result sidecar identifies the one-time absolute-host-time migration.
     var transcriptTimeDomain: MeetingTranscriptTimeDomain? = nil
@@ -1490,16 +1466,13 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.mode == .systemAudio ? .systemAudio : (self.applicationAudioScope ?? .selectedApplication)
     }
 
-    var displayTitle: String {
-        self.displayTitle(language: AppLocalization.language)
-    }
+    var displayTitle: String { self.displayTitle(language: AppLocalization.language) }
 
     func displayTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         if let automaticTitle = self.automaticTitle {
             guard automaticTitle.algorithmVersion == MeetingAutomaticTitle.supportedAlgorithmVersion else { return self.title }
             guard let rawLanguage = automaticTitle.languageCode,
-                  let titleLanguage = PichiInterfaceLanguage(rawValue: rawLanguage)
-            else {
+                  let titleLanguage = PichiInterfaceLanguage(rawValue: rawLanguage) else {
                 // Earlier generated snapshots already retain their original output language.
                 // Remove only the separator our prior automatic renderer appended. The
                 // admitted store read backfills a real dominant language from this recording.
@@ -1534,8 +1507,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var duration: TimeInterval {
         if self.timebase.recordingTimePolicy == .hostMonotonicV1,
            let end = self.timebase.endedHostTime, end >= self.timebase.startedHostTime,
-           self.timebase.machTimebaseDenominator > 0
-        {
+           self.timebase.machTimebaseDenominator > 0 {
             return Double(end - self.timebase.startedHostTime) * Double(self.timebase.machTimebaseNumerator)
                 / Double(self.timebase.machTimebaseDenominator) / 1_000_000_000
         }
@@ -1577,17 +1549,13 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         for segment in self.transcriptSegments where !segment.isEcho && segment.hasReadableContent {
             guard var id = segment.speakerID else { continue }
             var visited = Set<SessionSpeakerID>()
-            while let target = aliases[id], visited.insert(id).inserted {
-                id = target
-            }
+            while let target = aliases[id], visited.insert(id).inserted { id = target }
             referenced.insert(id)
         }
         return self.speakers.filter {
-            $0.mergedIntoSpeakerID == nil && (
-                referenced.contains($0.id)
-                    || $0.usesCustomDisplayName == true
-                    || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil)
-            )
+            $0.mergedIntoSpeakerID == nil && (referenced.contains($0.id)
+                || $0.usesCustomDisplayName == true
+                || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil))
         }
     }
 
@@ -1644,10 +1612,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             }
         }
         guard changed else { return }
-        self.speakers = MeetingSessionSpeaker.numberingGeneratedParticipants(
-            self.speakers,
-            speakerNameFormat: speakerNameFormat
-        )
+        self.speakers = MeetingSessionSpeaker.numberingGeneratedParticipants(self.speakers,
+            speakerNameFormat: speakerNameFormat)
         self.updatedAt = Date()
     }
 
@@ -1667,11 +1633,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         else {
             throw MeetingDomainError.speakerNotFound
         }
-        self.reassignValidatedSegment(
-            at: segmentIndex,
-            to: speakerID,
-            replacingReadingSpeakerID: replacingReadingSpeakerID
-        )
+        self.reassignValidatedSegment(at: segmentIndex, to: speakerID,
+            replacingReadingSpeakerID: replacingReadingSpeakerID)
     }
 
     /// Single and grouped corrections share the same assignment semantics. The caller
@@ -1689,10 +1652,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             || self.transcriptSegments[index].speakerAttributionInference != nil
             || self.transcriptSegments[index].attributionState.map({ $0 != .assigned }) == true
             || self.transcriptSegments[index].overlap != .none
-            || (
-                self.transcriptSegments[index].speakerIdentityIsProvisional == true
-                    && self.transcriptSegments[index].isUserSpeakerAssigned != true
-            )
+            || (self.transcriptSegments[index].speakerIdentityIsProvisional == true
+                && self.transcriptSegments[index].isUserSpeakerAssigned != true)
             || replacingReadingSpeakerID.map({ $0 != speakerID }) == true else { return false }
         self.transcriptSegments[index].speakerID = speakerID
         self.transcriptSegments[index].isUserSpeakerAssigned = true
@@ -2134,12 +2095,8 @@ nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable {
                 track.id,
                 track.chunks
                     .filter { $0.finalizationState == .finalized && $0.byteCount > 0 }
-                    .map { ChunkFingerprint(
-                        id: $0.id,
-                        byteCount: $0.byteCount,
-                        sha256: $0.sha256,
-                        clockMappingDigest: $0.clockMapping?.identityFingerprint
-                    ) }
+                    .map { ChunkFingerprint(id: $0.id, byteCount: $0.byteCount, sha256: $0.sha256,
+                        clockMappingDigest: $0.clockMapping?.identityFingerprint) }
             )
         })
     }
@@ -2201,8 +2158,7 @@ nonisolated extension MeetingSession {
             if let timing = segment.nativeTiming {
                 guard timing.start.isFinite, timing.end.isFinite, timing.start >= 0, timing.end > timing.start,
                       abs(timing.start - segment.start.seconds) <= 0.001,
-                      abs(timing.end - segment.end.seconds) <= 0.001
-                else {
+                      abs(timing.end - segment.end.seconds) <= 0.001 else {
                     throw MeetingModelValidationError.invalidTimeRange
                 }
             }
@@ -2213,10 +2169,9 @@ nonisolated extension MeetingSession {
                 if case .ambiguous = native { validCardinality = tokens.count >= 2 } else { validCardinality = true }
                 guard validCardinality, Set(tokens).count == tokens.count,
                       tokens.allSatisfy({ $0.analysisEpochID == epoch
-                              && $0.analysisEpochID.trackID == segment.sourceTrackID
-                              && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0
-                              && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-                else {
+                          && $0.analysisEpochID.trackID == segment.sourceTrackID
+                          && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0
+                          && !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                     throw MeetingModelValidationError.invalidSpeakerAttribution
                 }
             }
@@ -2238,12 +2193,12 @@ nonisolated extension MeetingSession {
                               } } == true
                       ),
                       attribution.selectedSpeakerID == nil || attribution.selectedToken != nil
-                      || attribution.rule == .readingParticipantContext,
+                        || attribution.rule == .readingParticipantContext,
                       attribution.selectedSpeakerID.map({ speakerIDs.contains($0) }) ?? true,
                       Set(attribution.candidates.map(\.token)).count == attribution.candidates.count,
                       tokens.allSatisfy({ $0.analysisEpochID == epoch
-                              && $0.analysisEpochID.trackID == segment.sourceTrackID
-                              && !$0.label.isEmpty && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0 }),
+                          && $0.analysisEpochID.trackID == segment.sourceTrackID
+                          && !$0.label.isEmpty && $0.analysisEpochID.ordinal >= 0 && $0.analysisEpochID.generation >= 0 }),
                       references.allSatisfy({ $0.speakerID.map { speakerIDs.contains($0) } ?? true })
                 else { throw MeetingModelValidationError.invalidSpeakerAttribution }
             }

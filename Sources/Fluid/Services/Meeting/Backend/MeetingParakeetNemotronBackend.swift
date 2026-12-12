@@ -184,7 +184,6 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         var asr: [MeetingAnalysisEpochID: ASRProgress] = [:]
         var confirmedOwnerTokens: Set<MeetingBackendSpeakerToken>?
     }
-
     private actor ResumeOwner {
         private let store: MeetingRetainedProcessingCheckpoint
         private let session: MeetingSession
@@ -194,60 +193,31 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         private let runtimeFingerprint: String?
         private var state: ResumeState
 
-        init(
-            request: MeetingBackendRequest,
-            manifest: MeetingAnalysisManifest,
-            backendID: MeetingBackendID,
-            backendVersion: String,
-            ownerVoiceIdentity: String?,
-            runtimeFingerprint: String?
-        ) throws {
+        init(request: MeetingBackendRequest, manifest: MeetingAnalysisManifest,
+             backendID: MeetingBackendID, backendVersion: String, ownerVoiceIdentity: String?, runtimeFingerprint: String?) throws {
             self.store = .init(sessionDirectory: request.sessionDirectory)
             self.session = request.session
-            self.pin = .init(
-                schema: 1,
-                sessionID: request.session.id,
-                backendID: backendID,
-                backendVersion: backendVersion,
-                configuration: request.configuration,
+            self.pin = .init(schema: 1, sessionID: request.session.id, backendID: backendID,
+                backendVersion: backendVersion, configuration: request.configuration,
                 piiRedactionEnabled: request.session.piiRedactionEnabled == true,
-                privacyFingerprint: request.privacyFingerprint
-            )
+                privacyFingerprint: request.privacyFingerprint)
             // A retry has a fresh attempt UUID, but every source byte/hash, timing mapping,
             // epoch separator and backend version must still describe the same physical input.
             let neutralAttempt = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
             let stableTracks = try manifest.tracks.map { track in
                 let spans = track.spans.map { span in
-                    MeetingAnalysisSpan(
-                        id: MeetingAnalysisSpan.stableID(attemptID: neutralAttempt, chunk: span.chunk, pieceIndex: span.pieceIndex),
-                        chunk: span.chunk,
-                        pieceIndex: span.pieceIndex,
-                        trackKind: span.trackKind,
-                        analysisEpochID: span.analysisEpochID,
-                        recordedInterval: span.recordedInterval,
-                        sourceLocalInterval: span.sourceLocalInterval,
-                        analysisInterval: span.analysisInterval,
-                        presentationInterval: span.presentationInterval,
-                        presentationMapping: span.presentationMapping,
-                        captureEra: span.captureEra,
-                        admission: span.admission,
-                        observed: span.observed,
-                        discontinuity: span.discontinuity,
-                        timing: span.timing
-                    )
+                    MeetingAnalysisSpan(id: MeetingAnalysisSpan.stableID(attemptID: neutralAttempt, chunk: span.chunk, pieceIndex: span.pieceIndex),
+                        chunk: span.chunk, pieceIndex: span.pieceIndex, trackKind: span.trackKind, analysisEpochID: span.analysisEpochID,
+                        recordedInterval: span.recordedInterval, sourceLocalInterval: span.sourceLocalInterval,
+                        analysisInterval: span.analysisInterval, presentationInterval: span.presentationInterval,
+                        presentationMapping: span.presentationMapping, captureEra: span.captureEra, admission: span.admission,
+                        observed: span.observed, discontinuity: span.discontinuity, timing: span.timing)
                 }
                 let ids = Dictionary(uniqueKeysWithValues: zip(track.spans.map(\.id), spans.map(\.id)))
                 let gaps = track.gaps.map { gap in
-                    MeetingAnalysisGap(
-                        id: MeetingAnalysisGap.stableID(attemptID: neutralAttempt, chunk: gap.chunk, pieceIndex: gap.pieceIndex),
-                        chunk: gap.chunk,
-                        pieceIndex: gap.pieceIndex,
-                        reason: gap.reason,
-                        recordedInterval: gap.recordedInterval,
-                        captureEra: gap.captureEra,
-                        admission: gap.admission,
-                        detail: gap.detail
-                    )
+                    MeetingAnalysisGap(id: MeetingAnalysisGap.stableID(attemptID: neutralAttempt, chunk: gap.chunk, pieceIndex: gap.pieceIndex),
+                        chunk: gap.chunk, pieceIndex: gap.pieceIndex, reason: gap.reason, recordedInterval: gap.recordedInterval,
+                        captureEra: gap.captureEra, admission: gap.admission, detail: gap.detail)
                 }
                 let epochs = try track.epochs.map { epoch in
                     try MeetingAnalysisEpochRecord(
@@ -256,34 +226,23 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                         spanIDs: epoch.spanIDs.map { id in
                             guard let stableID = ids[id] else { throw MeetingRetainedProcessingCheckpoint.Failure.invalid }
                             return stableID
-                        },
-                        analysisInterval: epoch.analysisInterval
-                    )
+                        }, analysisInterval: epoch.analysisInterval)
                 }
                 return MeetingAnalysisTrackManifest(id: track.id, kind: track.kind, spans: spans, gaps: gaps, epochs: epochs)
             }
-            let stable = MeetingAnalysisManifest(
-                backendID: manifest.backendID,
-                backendVersion: manifest.backendVersion,
-                attemptID: neutralAttempt,
-                sessionID: manifest.sessionID,
-                captureMode: manifest.captureMode,
-                presentationOriginSeconds: manifest.presentationOriginSeconds,
-                analysisSampleRate: manifest.analysisSampleRate,
-                residualBoundSeconds: manifest.residualBoundSeconds,
-                tracks: stableTracks
-            )
+            let stable = MeetingAnalysisManifest(backendID: manifest.backendID, backendVersion: manifest.backendVersion,
+                attemptID: neutralAttempt, sessionID: manifest.sessionID,
+                captureMode: manifest.captureMode, presentationOriginSeconds: manifest.presentationOriginSeconds,
+                analysisSampleRate: manifest.analysisSampleRate, residualBoundSeconds: manifest.residualBoundSeconds,
+                tracks: stableTracks)
             let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
             self.inputFingerprint = try SHA256.hash(data: encoder.encode(stable)).map { String(format: "%02x", $0) }.joined()
             self.ownerVoiceIdentity = ownerVoiceIdentity
             self.runtimeFingerprint = runtimeFingerprint
-            if let saved = try self.store.read(
-                session: request.session,
-                availableDictionary: request.configuration.customDictionaryEntries
-            ) {
+            if let saved = try self.store.read(session: request.session,
+                                               availableDictionary: request.configuration.customDictionaryEntries) {
                 guard saved.pin == self.pin, saved.ownerVoiceIdentity == ownerVoiceIdentity,
-                      saved.runtimeFingerprint == runtimeFingerprint
-                else {
+                      saved.runtimeFingerprint == runtimeFingerprint else {
                     throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
                 }
                 guard saved.inputFingerprint == self.inputFingerprint else {
@@ -297,37 +256,28 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                       Set(self.state.trackSegments.keys) == self.state.completedTracks,
                       Set(self.state.streamingStates.keys).isSubset(of: trackIDs),
                       self.state.completedTracks.isDisjoint(with: self.state.streamingStates.keys),
-                      Set(self.state.asr.keys).isSubset(of: epochIDs)
-                else {
+                      Set(self.state.asr.keys).isSubset(of: epochIDs) else {
                     throw MeetingRetainedProcessingCheckpoint.Failure.invalid
                 }
             } else { self.state = ResumeState() }
         }
-
-        func snapshot() -> ResumeState {
-            self.state
-        }
-
+        func snapshot() -> ResumeState { self.state }
         func saveStreaming(_ data: Data, trackID: UUID) throws {
             self.state.streamingStates[trackID] = data; try self.persist()
         }
-
         func completeTrack(_ segments: [MeetingNemotronSpeakerSegment], trackID: UUID) throws {
             self.state.completedTracks.insert(trackID); self.state.trackSegments[trackID] = segments
             self.state.streamingStates.removeValue(forKey: trackID); try self.persist()
         }
-
         func saveASR(_ progress: ASRProgress, epochID: MeetingAnalysisEpochID) throws {
             // A model name (or two equal nil fingerprints) does not prove the same weights.
             // Such adapters can resume the independently pinned diarizer, but must redo ASR.
             guard self.pin.configuration.asrArtifactFingerprint?.isEmpty == false else { return }
             self.state.asr[epochID] = progress; try self.persist()
         }
-
         func saveOwnerTokens(_ tokens: Set<MeetingBackendSpeakerToken>) throws {
             self.state.confirmedOwnerTokens = tokens; try self.persist()
         }
-
         private func persist() throws {
             try Task.checkCancellation()
             let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
@@ -411,26 +361,19 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         // retained streaming retry. Anonymous, owner-v1 and ordinary batch behavior stay strict.
         let adaptiveOwnerEvidence = request.configuration.effectiveSpeakerProcessingMode == .streaming
             && artifact?.profile.usesAdaptiveStreamingOwnerEvidence(
-                implementationFingerprint: request.configuration.diarizationFingerprint
-            ) == true
+                implementationFingerprint: request.configuration.diarizationFingerprint) == true
         let fullOwnerEvidence = request.configuration.effectiveSpeakerProcessingMode == .streaming
             && artifact?.profile.requiresFullStreamingOwnerEvidence(
-                implementationFingerprint: request.configuration.diarizationFingerprint
-            ) == true
+                implementationFingerprint: request.configuration.diarizationFingerprint) == true
         let ownerPolicy: MeetingOwnerVoiceVerifier.Policy = fullOwnerEvidence
             ? .streamingV4 : (adaptiveOwnerEvidence ? .streamingV2 : .legacy)
         let ownerIdentity = ownerProfile.map { "\($0.metadata.generation.uuidString):\($0.encoderFingerprint)" }
         let runtimeFingerprint = artifact.map { "\($0.implementationFingerprint);manifest=\($0.manifestSHA256)" }
         let resume = request.session.audioStorageMode == .retainedFiles
             && (request.session.piiRedactionEnabled != true || request.privacyFingerprint != nil)
-            ? try ResumeOwner(
-                request: request,
-                manifest: manifest,
-                backendID: backendID,
-                backendVersion: backendVersion,
-                ownerVoiceIdentity: ownerIdentity,
-                runtimeFingerprint: runtimeFingerprint
-            ) : nil
+            ? try ResumeOwner(request: request, manifest: manifest, backendID: backendID,
+                              backendVersion: backendVersion, ownerVoiceIdentity: ownerIdentity,
+                              runtimeFingerprint: runtimeFingerprint) : nil
         var restoredState = await resume?.snapshot() ?? ResumeState()
         if request.configuration.asrArtifactFingerprint?.isEmpty != false {
             guard restoredState.asr.isEmpty else { throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration }
@@ -473,8 +416,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                     }
                     let separatorSamples = pieces.isEmpty ? 0 : Int(Self.epochJoinSilenceSeconds * materialized.sampleRate)
                     guard materialized.source.totalSampleCount > 0,
-                          trackSampleCount <= Int.max - separatorSamples - materialized.source.totalSampleCount
-                    else {
+                          trackSampleCount <= Int.max - separatorSamples - materialized.source.totalSampleCount else {
                         throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
                     }
                     trackSampleCount += separatorSamples
@@ -488,10 +430,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 let completeTrackInput = pieces.count == epochWork.filter { $0.track.id == track.id }.count
                 try Task.checkCancellation()
                 do {
-                    let source = TrackReplay(
-                        pieces: pieces.map { ($0.materialized.source, $0.offset) },
-                        totalSampleCount: trackSampleCount
-                    )
+                    let source = TrackReplay(pieces: pieces.map { ($0.materialized.source, $0.offset) },
+                                             totalSampleCount: trackSampleCount)
                     let segments: [MeetingNemotronSpeakerSegment]
                     if completeTrackInput, restored.completedTracks.contains(track.id), let saved = restored.trackSegments[track.id] {
                         guard saved.allSatisfy({ segment in
@@ -514,11 +454,9 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                             let samples = adaptiveOwnerEvidence
                                 ? try await MeetingSpeakerVoiceSamples.collectFirstAndLatest(
                                     epoch: first.work.epoch.id, source: source, segments: segments,
-                                    requireSuccessfulRead: fullOwnerEvidence
-                                )
+                                    requireSuccessfulRead: fullOwnerEvidence)
                                 : try await MeetingSpeakerVoiceSamples.collect(
-                                    epoch: first.work.epoch.id, source: source, segments: segments
-                                )
+                                    epoch: first.work.epoch.id, source: source, segments: segments)
                             let remainingCapacity = max(0, MeetingSpeakerVoiceSamples.maximumProfiles - result.voiceSamples.count)
                             if fullOwnerEvidence, samples.count > remainingCapacity { result.ownerEvidenceComplete = false }
                             result.voiceSamples.append(contentsOf: samples.prefix(remainingCapacity))
@@ -534,12 +472,9 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                     for piece in pieces {
                         let pieceStart = Double(piece.offset) / piece.materialized.sampleRate
                         let pieceEnd = pieceStart + Double(piece.materialized.source.totalSampleCount) / piece.materialized.sampleRate
-                        let timeline = MaterializedTimeline(
-                            sampleRate: piece.materialized.sampleRate,
+                        let timeline = MaterializedTimeline(sampleRate: piece.materialized.sampleRate,
                             sampleCount: piece.materialized.source.totalSampleCount,
-                            spanSamples: piece.materialized.spanSamples,
-                            spans: piece.work.spans
-                        )
+                            spanSamples: piece.materialized.spanSamples, spans: piece.work.spans)
                         for segment in segments {
                             try Task.checkCancellation()
                             let localStart = max(segment.start, pieceStart) - pieceStart
@@ -595,21 +530,13 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 let profiles = try await runtime.speakerVoiceProfiles(samples: phaseA.voiceSamples)
                 let clipFrames = MeetingOwnerVoiceVerifier.clipFramesByToken(samples: phaseA.voiceSamples, profiles: profiles)
                 let complete = !fullOwnerEvidence || MeetingOwnerVoiceVerifier.hasCompleteEncoderResults(
-                    samples: phaseA.voiceSamples, profiles: profiles
-                )
+                    samples: phaseA.voiceSamples, profiles: profiles)
                 let confirmed: Set<MeetingBackendSpeakerToken> = complete
-                    ? MeetingOwnerVoiceVerifier.confirmedTokens(
-                        owner: ownerProfile,
-                        profiles: profiles,
-                        policy: ownerPolicy,
-                        clipFramesByToken: clipFrames,
-                        diagnostics: MeetingPCMRuntimeDiagnostics.ownerVerificationObserver(
-                            samples: phaseA.voiceSamples,
-                            profiles: profiles,
-                            streaming: request.configuration.effectiveSpeakerProcessingMode == .streaming,
-                            clipFramesByToken: clipFrames
-                        )
-                    ) : []
+                    ? MeetingOwnerVoiceVerifier.confirmedTokens(owner: ownerProfile, profiles: profiles,
+                    policy: ownerPolicy, clipFramesByToken: clipFrames,
+                    diagnostics: MeetingPCMRuntimeDiagnostics.ownerVerificationObserver(samples: phaseA.voiceSamples,
+                        profiles: profiles, streaming: request.configuration.effectiveSpeakerProcessingMode == .streaming,
+                        clipFramesByToken: clipFrames)) : []
                 let matchedSlots = Set(confirmed.map { "\($0.analysisEpochID.trackID.uuidString):\($0.label)" })
                 ownerTokens = Set(phaseA.activity.map(\.token).filter {
                     matchedSlots.contains("\($0.analysisEpochID.trackID.uuidString):\($0.label)")
@@ -708,13 +635,9 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
     /// Timed providers receive overlapping context. A word belongs to the core containing its
     /// midpoint, retaining a boundary word once with its original provider times. Providers
     /// without word timing use contiguous cores; no textual/word alignment is manufactured.
-    private nonisolated static func transcribeReplay(
-        _ audio: MeetingEpochAudioReplay,
-        epochID: MeetingAnalysisEpochID,
-        asr: any MeetingParakeetASRSession,
-        restoring: ASRProgress?,
-        resume: ResumeOwner?
-    ) async throws -> MeetingParakeetEpochOutput {
+    private nonisolated static func transcribeReplay(_ audio: MeetingEpochAudioReplay,
+        epochID: MeetingAnalysisEpochID, asr: any MeetingParakeetASRSession,
+        restoring: ASRProgress?, resume: ResumeOwner?) async throws -> MeetingParakeetEpochOutput {
         let count = audio.source.totalSampleCount
         let coreSamples = Int(20 * audio.sampleRate)
         let contextSamples = Int(2 * audio.sampleRate)
@@ -723,7 +646,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
               saved.nextSample >= 0, saved.nextSample <= count,
               saved.nextSample == count || saved.nextSample % coreSamples == 0,
               saved.words.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0
-                      && $0.end > $0.start && $0.end <= Double(count) / audio.sampleRate + 1e-6 }),
+                  && $0.end > $0.start && $0.end <= Double(count) / audio.sampleRate + 1e-6 }),
               saved.untimedChunks.allSatisfy({ $0.sampleRange.lowerBound >= 0
                       && $0.sampleRange.upperBound <= saved.nextSample && !$0.sampleRange.isEmpty
                       && $0.segmentTimings.allSatisfy { $0.start.isFinite && $0.end.isFinite
@@ -749,22 +672,17 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 let windowID = "asr:\(epochID):\(lower):\(upper)"
                 return output.words.compactMap { word in
                     guard
-                        !word.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    !word.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         && word.start.isFinite && word.end.isFinite && word.start >= 0
                         && word.end > word.start && word.end <= Double(upper - lower) / audio.sampleRate + 1e-6
                     else { return nil }
-                    return ASRWordTiming(
-                        text: word.text,
-                        start: word.start,
-                        end: word.end,
-                        timingProvenance: word.timingProvenance?.scoped(to: windowID)
-                    )
+                    return ASRWordTiming(text: word.text, start: word.start, end: word.end,
+                        timingProvenance: word.timingProvenance?.scoped(to: windowID))
                 }
             }
             var physicalWords = validWords()
             if physicalWords.isEmpty, !output.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               lower != start || upper != end
-            {
+               lower != start || upper != end {
                 // Word timing can be unavailable or malformed for one core. Its actual text
                 // survives a bounded core-only retry; this says nothing about later cores.
                 lower = start; upper = end
@@ -777,12 +695,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                     let midpoint = (word.start + word.end) * audio.sampleRate / 2 + Double(lower)
                     return midpoint >= Double(start) && (midpoint < Double(end) || end == count)
                 }
-                words.append(contentsOf: kept.map { .init(
-                    text: $0.text,
-                    start: $0.start + offset,
-                    end: $0.end + offset,
-                    timingProvenance: $0.timingProvenance
-                ) })
+                words.append(contentsOf: kept.map { .init(text: $0.text, start: $0.start + offset, end: $0.end + offset,
+                    timingProvenance: $0.timingProvenance) })
                 text.append(kept.map(\.text).joined(separator: " "))
             } else if output.words.isEmpty || upper - lower >= 16_000 {
                 // Timed words rejected from padded silence cannot become an untimed utterance.
@@ -790,35 +704,19 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 let value = output.result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !value.isEmpty {
                     text.append(value)
-                    let native = ASRSegmentTiming.validated(
-                        output.result.segmentTimings,
-                        text: value,
-                        duration: Double(upper - lower) / audio.sampleRate
-                    )
-                    untimedChunks.append(.init(
-                        sampleRange: lower..<upper,
-                        text: value,
-                        segmentTimings: native.map { .init(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
-                    ))
+                    let native = ASRSegmentTiming.validated(output.result.segmentTimings, text: value,
+                        duration: Double(upper - lower) / audio.sampleRate)
+                    untimedChunks.append(.init(sampleRange: lower..<upper, text: value,
+                        segmentTimings: native.map { .init(text: $0.text, start: $0.start + offset, end: $0.end + offset) }))
                 }
             }
             start = end
-            try await resume?.saveASR(.init(
-                nextSample: start,
-                text: text,
-                words: words,
-                untimedChunks: untimedChunks
-            ), epochID: epochID)
+            try await resume?.saveASR(.init(nextSample: start, text: text, words: words,
+                                            untimedChunks: untimedChunks), epochID: epochID)
         }
-        return MeetingParakeetEpochOutput(
-            epochID: epochID,
-            text: text.filter { !$0.isEmpty }.joined(separator: " "),
-            words: words,
-            sampleRate: audio.sampleRate,
-            sampleCount: count,
-            spanSamples: audio.spanSamples,
-            untimedChunks: untimedChunks
-        )
+        return MeetingParakeetEpochOutput(epochID: epochID, text: text.filter { !$0.isEmpty }.joined(separator: " "),
+            words: words, sampleRate: audio.sampleRate, sampleCount: count, spanSamples: audio.spanSamples,
+            untimedChunks: untimedChunks)
     }
 
     nonisolated static func asrInput(_ samples: [Float]) -> [Float] {
@@ -874,11 +772,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         if !activity.isEmpty, !units.isEmpty {
             // One scoped index serves the entire batch, including nested utterance envelopes.
             // Contextual reading rules run later in the common assembler, never in this phase.
-            let assignments = try MeetingSpeakerAttribution.acousticAssignments(
-                units: units,
-                activity: activity,
-                policy: request.configuration.speakerAttributionPolicy ?? .standard
-            )
+            let assignments = try MeetingSpeakerAttribution.acousticAssignments(units: units,
+                activity: activity, policy: request.configuration.speakerAttributionPolicy ?? .standard)
             units = try units.map { unit in
                 guard let assignment = assignments[unit.id] else {
                     throw MeetingSpeakerAttributionError.invalidUnit(unit.id)
@@ -937,63 +832,39 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         let units: [MeetingFinalTextUnit]
         if usable {
             units = words.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map { index, word in
-                MeetingFinalTextUnit(
-                    id: "pcm:\(epoch):\(index)",
-                    trackID: epoch.trackID,
-                    analysisEpochID: epoch,
-                    precision: .word,
+                MeetingFinalTextUnit(id: "pcm:\(epoch):\(index)", trackID: epoch.trackID,
+                    analysisEpochID: epoch, precision: .word,
                     text: word.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                    analysisStart: word.start,
-                    analysisEnd: word.end,
-                    speaker: .unassigned,
-                    analysisSpanIDs: [],
-                    confidence: nil,
-                    wordTimingProvenance: word.timingProvenance?.scoped(to: "pcm:\(epoch)")
-                )
+                    analysisStart: word.start, analysisEnd: word.end, speaker: .unassigned,
+                    analysisSpanIDs: [], confidence: nil,
+                    wordTimingProvenance: word.timingProvenance?.scoped(to: "pcm:\(epoch)"))
             }
         } else {
             let segments = ASRSegmentTiming.validated(result.segmentTimings, text: text, duration: duration)
             if !segments.isEmpty {
                 units = segments.enumerated().map { index, segment in
-                    MeetingFinalTextUnit(
-                        id: "pcm:\(epoch):segment:\(index)",
-                        trackID: epoch.trackID,
-                        analysisEpochID: epoch,
-                        precision: .utterance,
+                    MeetingFinalTextUnit(id: "pcm:\(epoch):segment:\(index)", trackID: epoch.trackID,
+                        analysisEpochID: epoch, precision: .utterance,
                         text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                        analysisStart: segment.start,
-                        analysisEnd: segment.end,
-                        speaker: .unassigned,
-                        analysisSpanIDs: [],
-                        confidence: nil
-                    )
+                        analysisStart: segment.start, analysisEnd: segment.end, speaker: .unassigned,
+                        analysisSpanIDs: [], confidence: nil)
                 }
             } else {
-                units = [MeetingFinalTextUnit(
-                    id: "pcm:\(epoch):utterance",
-                    trackID: epoch.trackID,
-                    analysisEpochID: epoch,
-                    precision: .utterance,
-                    text: text,
-                    analysisStart: 0,
-                    analysisEnd: duration,
-                    speaker: .unassigned,
-                    analysisSpanIDs: [],
-                    confidence: nil
-                )]
+                units = [MeetingFinalTextUnit(id: "pcm:\(epoch):utterance", trackID: epoch.trackID,
+                    analysisEpochID: epoch, precision: .utterance, text: text,
+                    analysisStart: 0, analysisEnd: duration, speaker: .unassigned,
+                    analysisSpanIDs: [], confidence: nil)]
             }
         }
         try Task.checkCancellation()
         guard !activity.isEmpty else { return units }
         guard activity.allSatisfy({ $0.token.analysisEpochID == epoch
-                && $0.start.isFinite && $0.end.isFinite && $0.start >= 0
-                && $0.end > $0.start && $0.end <= duration + 1e-6 })
-        else {
+            && $0.start.isFinite && $0.end.isFinite && $0.start >= 0
+            && $0.end > $0.start && $0.end <= duration + 1e-6 }) else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
         let assignments = try MeetingSpeakerAttribution.acousticAssignments(
-            units: units, activity: activity, policy: speakerAttributionPolicy
-        )
+            units: units, activity: activity, policy: speakerAttributionPolicy)
         let assignedUnits = try units.map { unit in
             guard var assignment = assignments[unit.id] else {
                 throw MeetingSpeakerAttributionError.invalidUnit(unit.id)
@@ -1086,11 +957,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         guard output.words.isEmpty else { return [] }
         let text = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
-        let nativeSegments = ASRSegmentTiming.validated(
-            output.segmentTimings,
-            text: text,
-            duration: Double(output.sampleCount) / output.sampleRate
-        )
+        let nativeSegments = ASRSegmentTiming.validated(output.segmentTimings, text: text,
+            duration: Double(output.sampleCount) / output.sampleRate)
         if !nativeSegments.isEmpty {
             var segmentUnits: [MeetingFinalTextUnit] = []
             for (index, segment) in nativeSegments.enumerated() {
@@ -1105,8 +973,7 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                     text: segment.text.trimmingCharacters(in: .whitespacesAndNewlines),
                     analysisStart: start, analysisEnd: end,
                     speaker: .unassigned,
-                    analysisSpanIDs: ids, confidence: nil
-                ))
+                    analysisSpanIDs: ids, confidence: nil))
             }
             if !segmentUnits.isEmpty { return segmentUnits }
         }
@@ -1143,12 +1010,8 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
         let samplesAreOrdered: Bool
         let intervalsAreOrdered: Bool
 
-        init(
-            sampleRate: Double,
-            sampleCount: Int,
-            spanSamples: [MeetingMaterializedSpanSamples],
-            spans: [MeetingAnalysisSpan]
-        ) {
+        init(sampleRate: Double, sampleCount: Int, spanSamples: [MeetingMaterializedSpanSamples],
+             spans: [MeetingAnalysisSpan]) {
             self.sampleRate = sampleRate
             self.sampleCount = sampleCount
             self.spanSamples = spanSamples

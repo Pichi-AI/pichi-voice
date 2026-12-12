@@ -175,16 +175,14 @@ nonisolated struct MeetingProviderOptions: Equatable {
     ) throws -> MeetingProviderOptions {
         guard let model = SettingsStore.SpeechModel(rawValue: configuration.asrModel),
               self.supportedModels.contains(model)
-              || PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel) != nil
+                || PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel) != nil
         else {
             throw MeetingProviderOptionsError.unsupportedASRModel(configuration.asrModel)
         }
         let languageSupported = PichiMeetingProviderFactory.registeredLanguageCodes(for: configuration.asrModel)
             .map { $0.contains(configuration.languageCode) }
-            ?? (
-                ParakeetSpeechModelCatalog.descriptor(forModelID: model.rawValue)?
-                    .supportedLanguageCodes.contains(configuration.languageCode) == true
-            )
+            ?? (ParakeetSpeechModelCatalog.descriptor(forModelID: model.rawValue)?
+                .supportedLanguageCodes.contains(configuration.languageCode) == true)
         guard languageSupported
         else {
             throw MeetingProviderOptionsError.unsupportedLanguageCode(configuration.languageCode)
@@ -345,7 +343,6 @@ final class FluidAudioProvider: TranscriptionProvider {
     var pronunciationProfileModelKey: String? {
         self.isReady && !self.pronunciationModelKey.isEmpty ? self.pronunciationModelKey : nil
     }
-
     #if DEBUG
     var modelCacheRootForTesting: URL?
     var pronunciationModelKeyForTesting: String {
@@ -409,7 +406,6 @@ final class FluidAudioProvider: TranscriptionProvider {
         let pronunciation: PronunciationDictionaryStore.CaptureRead?
         let negatives: DictionaryNegativeExampleStore.CaptureRead?
     }
-
     private var dictationCaptureOptions: DictationCaptureOptions?
 
     func beginAdmittedTranscription(leaseID: UUID) throws {
@@ -481,27 +477,21 @@ final class FluidAudioProvider: TranscriptionProvider {
     private var sharedFeaturesEnabled: Bool {
         self.dictationCaptureOptions?.sharedFeatures ?? DictionaryMatcherExperiment.sharedFeaturesEnabled
     }
-
     private var pronunciationGeneration: String {
         self.dictationCaptureOptions?.pronunciationGeneration ?? DictionaryMatcherExperiment.generation
     }
-
     private var automaticLearningEnabled: Bool {
         self.dictationCaptureOptions?.automaticLearning ?? SettingsStore.shared.automaticDictionaryLearningEnabled
     }
-
     private var collectNegativeExamples: Bool {
         self.dictationCaptureOptions?.collectNegatives ?? DictionaryMatcherExperiment.collectNegatives
     }
-
     private var compareNegativeExamples: Bool {
         self.dictationCaptureOptions?.compareNegatives ?? DictionaryMatcherExperiment.compareNegatives
     }
-
     private var captureInspectionEnabled: Bool {
         self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.captureEnabled
     }
-
     private func storedPronunciationProfiles(hiddenSize: Int? = nil) async -> [PronunciationDictionaryProfile] {
         if let capture = self.dictationCaptureOptions {
             return PronunciationDictionaryStore.selectSharedProfiles(
@@ -510,7 +500,6 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return await self.pronunciationStore.sharedProfiles(modelKey: self.pronunciationModelKey, hiddenSize: hiddenSize)
     }
-
     private func pronunciationInspection(for id: UUID) async throws -> DictionaryAudioInspection {
         if let capture = self.dictationCaptureOptions {
             guard let snapshot = capture.pronunciation else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -518,7 +507,6 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return try await self.pronunciationStore.inspection(for: id)
     }
-
     private func pronunciationOriginalAudio(for capture: PronunciationEnrollmentCapture, entryID: UUID) async throws -> [Float] {
         if let options = self.dictationCaptureOptions {
             guard let snapshot = options.pronunciation else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -526,12 +514,10 @@ final class FluidAudioProvider: TranscriptionProvider {
         }
         return try await self.pronunciationStore.originalAudioSamples(for: capture, entryID: entryID)
     }
-
     private func negativeRevision() async -> UUID {
         if let capture = self.dictationCaptureOptions { return capture.negatives?.revision ?? capture.leaseID }
         return await DictionaryNegativeExampleStore.shared.revision()
     }
-
     private func negativeFrames(entryID: UUID, profileKey: String, modelKey: String) async -> [DictionaryMatchFrames] {
         if let capture = self.dictationCaptureOptions {
             return capture.negatives?.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey) ?? []
@@ -714,8 +700,7 @@ final class FluidAudioProvider: TranscriptionProvider {
         let modelCacheDirectory = self.meetingConfiguration?.asrArtifactDirectory
             ?? descriptor.cacheDirectory(in: cacheDirectory)
         if let pinnedDirectory = self.meetingConfiguration?.asrArtifactDirectory,
-           !descriptor.artifactsAreComplete(at: pinnedDirectory)
-        {
+           !descriptor.artifactsAreComplete(at: pinnedDirectory) {
             // A frozen external attempt is read-only. Setup owns installation/repair.
             throw NSError(domain: "FluidAudioProvider", code: -4, userInfo: [
                 NSLocalizedDescriptionKey: "The pinned meeting model artifacts are unavailable. Restore them or start a new processing run.",

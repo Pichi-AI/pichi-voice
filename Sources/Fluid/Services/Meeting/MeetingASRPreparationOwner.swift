@@ -354,8 +354,7 @@ final class MeetingASRPreparedProvider {
     func take(matching configuration: MeetingFinalProcessingConfiguration) throws -> any TranscriptionProvider {
         try Task.checkCancellation()
         guard self.configuration == configuration, self.cleanupTask == nil,
-              let provider = self.provider, provider.isReady
-        else {
+              let provider = self.provider, provider.isReady else {
             throw MeetingASRPreparationError.invalidPreparedProvider
         }
         self.provider = nil

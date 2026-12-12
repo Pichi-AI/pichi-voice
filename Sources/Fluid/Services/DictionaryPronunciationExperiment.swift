@@ -125,7 +125,6 @@ actor DictionaryPronunciationDebugArchive {
     static var shared: DictionaryPronunciationDebugArchive {
         profiles.value { profile in DictionaryPronunciationDebugArchive(directory: profile.directory("DictionaryDebug"), profile: profile) }
     }
-
     private let directory: URL
     private let profile: PrivateProfileSnapshot
     private let defaults: UserDefaults

@@ -14,17 +14,11 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     private var profileTransitionCancellable: AnyCancellable?
     private final class WeakOwner {
         weak var value: AIEnhancementSettingsViewModel?
-        init(_ value: AIEnhancementSettingsViewModel) {
-            self.value = value
-        }
+        init(_ value: AIEnhancementSettingsViewModel) { self.value = value }
     }
-
     private static var profileOwners: [WeakOwner] = []
     /// A read-only lifetime diagnostic: live owners plus registrations not yet pruned.
-    static var profileOwnerRegistrationCount: Int {
-        self.profileOwners.count
-    }
-
+    static var profileOwnerRegistrationCount: Int { self.profileOwners.count }
     private var privateRequests: [UUID: (cancel: () -> Void, join: () async -> Void)] = [:]
     private var profileRetired = false
 
@@ -32,12 +26,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         let owners = self.profileOwners.compactMap(\.value)
         self.profileOwners.removeAll { $0.value == nil }
         let requests = owners.flatMap { Array($0.privateRequests.values) }
-        for request in requests {
-            request.cancel()
-        }
-        for request in requests {
-            await request.join()
-        }
+        for request in requests { request.cancel() }
+        for request in requests { await request.join() }
     }
 
     private func privateProfileRequest<Value: Sendable>(
@@ -60,7 +50,6 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         let current = PrivateProfileStorage.current
         return current.isReadable && profile.id == current.id && profile.generation == current.generation
     }
-
     let settings: SettingsStore
     let menuBarManager: MenuBarManager
     let promptTest: DictationPromptTestCoordinator
@@ -721,12 +710,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             guard self.profileIsCurrent else { return false }
             // Preserve any newer edit made while the OS handled authentication.
             var merged = persisted
-            for id in draft.keys where self.providerAPIKeys[id] == nil {
-                merged.removeValue(forKey: id)
-            }
-            for (id, value) in self.providerAPIKeys where draft[id] != value {
-                merged[id] = value
-            }
+            for id in draft.keys where self.providerAPIKeys[id] == nil { merged.removeValue(forKey: id) }
+            for (id, value) in self.providerAPIKeys where draft[id] != value { merged[id] = value }
             self.knownProviderAPIKeys = persisted
             self.providerAPIKeys = merged
             if persisted[self.providerKey(for: invalidationTarget)] != nil || persisted[invalidationTarget] != nil {
@@ -922,12 +907,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             }
         }
         var merged = keys
-        for id in self.knownProviderAPIKeys.keys where self.providerAPIKeys[id] == nil {
-            merged.removeValue(forKey: id)
-        }
-        for (id, value) in self.providerAPIKeys where self.knownProviderAPIKeys[id] != value {
-            merged[id] = value
-        }
+        for id in self.knownProviderAPIKeys.keys where self.providerAPIKeys[id] == nil { merged.removeValue(forKey: id) }
+        for (id, value) in self.providerAPIKeys where self.knownProviderAPIKeys[id] != value { merged[id] = value }
         self.knownProviderAPIKeys = keys
         self.providerAPIKeys = merged
         self.refreshVerifiedProviders()
@@ -1071,14 +1052,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         // Registered protocol policies use the same transport as enhancement and
         // summaries. Verification sends only this public synthetic prompt.
         if CloudTextProvider.descriptor(forEndpoint: baseURL) != nil || OllamaChatAdapter.supports(baseURL) {
-            var config = LLMClient.Config(
-                messages: [["role": "user", "content": "test"]],
-                model: trimmedModel,
-                baseURL: baseURL,
-                apiKey: apiKey,
-                streaming: false,
-                maxTokens: 50
-            )
+            var config = LLMClient.Config(messages: [["role": "user", "content": "test"]], model: trimmedModel,
+                                          baseURL: baseURL, apiKey: apiKey, streaming: false, maxTokens: 50)
             config.providerOptions = self.settings.providerConnectionOptions[providerID] ?? [:]
             config.timeoutSeconds = 15
             config.maxRetries = 1
@@ -1229,7 +1204,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
                 if statusCode >= 200, statusCode < 300, !hasAPIError {
                     await MainActor.run {
-                        guard self.profileIsCurrent else { return }
+                guard self.profileIsCurrent else { return }
                         guard self.profileIsCurrent, verificationIdentity == self.modelVerificationIdentity(for: providerID) else { return }
                         self.modelVerifications.recordSuccess(verificationIdentity)
                         self.updateConnectionStatus(.success, for: providerID)
@@ -1247,7 +1222,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                         source: "AISettingsView"
                     )
                     await MainActor.run {
-                        guard self.profileIsCurrent else { return }
+                guard self.profileIsCurrent else { return }
                         guard self.profileIsCurrent, verificationIdentity == self.modelVerificationIdentity(for: providerID) else { return }
                         self.modelVerifications.remove(verificationIdentity)
                         self.updateConnectionStatus(.failed, for: providerID)
@@ -1256,7 +1231,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                 }
             } else {
                 await MainActor.run {
-                    guard self.profileIsCurrent else { return }
+                guard self.profileIsCurrent else { return }
                     guard self.profileIsCurrent, verificationIdentity == self.modelVerificationIdentity(for: providerID) else { return }
                     self.modelVerifications.remove(verificationIdentity)
                     self.updateConnectionStatus(.failed, for: providerID)
@@ -1541,12 +1516,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
         do {
             let models = try await self.privateProfileRequest {
-                try await ModelRepository.shared.fetchModels(
-                    for: providerID,
-                    baseURL: baseURL,
-                    apiKey: apiKey,
-                    connectionOptions: connectionOptions
-                )
+                try await ModelRepository.shared.fetchModels(for: providerID, baseURL: baseURL,
+                    apiKey: apiKey, connectionOptions: connectionOptions)
             }
 
             // Update state on main thread
@@ -1617,10 +1588,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     func discoveredModels(for providerID: String) -> [String] {
         let key = self.providerKey(for: providerID)
         guard let snapshot = self.modelDiscoveryByProvider[key],
-              snapshot.fingerprint == self.fingerprint(
-                  baseURL: self.providerBaseURL(for: providerID),
-                  apiKey: self.providerAPIKey(for: providerID)
-              ) else { return [] }
+              snapshot.fingerprint == self.fingerprint(baseURL: self.providerBaseURL(for: providerID),
+                                                       apiKey: self.providerAPIKey(for: providerID)) else { return [] }
         return snapshot.models
     }
 
@@ -1685,12 +1654,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
         do {
             let models = try await self.privateProfileRequest {
-                try await ModelRepository.shared.fetchModels(
-                    for: providerID,
-                    baseURL: baseURL,
-                    apiKey: apiKey,
-                    connectionOptions: connectionOptions
-                )
+                try await ModelRepository.shared.fetchModels(for: providerID, baseURL: baseURL,
+                    apiKey: apiKey, connectionOptions: connectionOptions)
             }
 
             await MainActor.run {
@@ -1780,11 +1745,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
     private func fingerprint(baseURL: String, apiKey: String) -> String? {
         let providerID = CloudTextProvider.descriptor(forEndpoint: baseURL)?.id ?? ""
-        return CloudTextProvider.connectionFingerprint(
-            baseURL: baseURL,
-            apiKey: apiKey,
-            options: self.settings.providerConnectionOptions[providerID] ?? [:]
-        )
+        return CloudTextProvider.connectionFingerprint(baseURL: baseURL, apiKey: apiKey,
+                                                       options: self.settings.providerConnectionOptions[providerID] ?? [:])
     }
 
     private func privateAIFingerprint(for modelID: String) -> String {

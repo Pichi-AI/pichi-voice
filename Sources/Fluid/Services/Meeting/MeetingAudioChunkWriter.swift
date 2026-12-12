@@ -55,10 +55,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private var metadataFailureReported = false
     private let pendingSlots: DispatchSemaphore
     private let audioBudget = MeetingPCMIntakeGate(maximumBytes: 16 * 1024 * 1024, maximumSeconds: 10, closeOnRejection: false)
-    var retainedPCMBytes: Int {
-        self.audioBudget.retainedBytes
-    }
-
+    var retainedPCMBytes: Int { self.audioBudget.retainedBytes }
     private let stateLock = NSLock()
     private let sessionDirectory: URL
     private let trackDirectory: URL
@@ -150,9 +147,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 self.receiveJournal(chunks, error: error)
-                for completion in completions {
-                    completion(error.map { .failure($0) } ?? .success(()))
-                }
+                for completion in completions { completion(error.map { .failure($0) } ?? .success(())) }
             }
         }
         // The header is on disk when init returns, as in the upstream writer, so nothing else touches
@@ -209,11 +204,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private func reservePCM(_ sample: CMSampleBuffer) -> MeetingPCMIntakeGate.Reservation? {
         guard let format = CMSampleBufferGetFormatDescription(sample),
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return nil }
-        return self.audioBudget.reserve(
-            frames: CMSampleBufferGetNumSamples(sample),
-            channels: Int(asbd.mChannelsPerFrame),
-            sampleRate: asbd.mSampleRate
-        )
+        return self.audioBudget.reserve(frames: CMSampleBufferGetNumSamples(sample),
+            channels: Int(asbd.mChannelsPerFrame), sampleRate: asbd.mSampleRate)
     }
 
     /// Runs a safety-era mutation, durable manifest write, and sample consume as one writer-queue
@@ -407,9 +399,9 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.scheduledMetadata = metadata
                 self.publishJournal(track: metadata) { result in
                     if self.metadataRevision == revision {
-                        if case .success = result { self.applyMetadata(metadata) }
-                        self.scheduledMetadata = nil
-                    }
+                    if case .success = result { self.applyMetadata(metadata) }
+                    self.scheduledMetadata = nil
+                }
                     continuation.resume(with: result)
                 }
             }
@@ -488,8 +480,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         // The same measured gap represents excluded input, not clock drift. It must remain
         // a boundary even when it is shorter than the legacy half-second chunk threshold.
         if let previousEnd, let first = hostMapping?.spans.first,
-           first.hostStart.seconds > previousEnd.seconds + 1e-9
-        {
+           first.hostStart.seconds > previousEnd.seconds + 1e-9 {
             hostMapping?.spans[0].discontinuityBefore = true
         }
         let epochChanged = self.currentProducerEpoch.map { producerEpoch > $0 } ?? false
@@ -550,8 +541,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
 
         if let voiceMask, let previousEnd,
            epochChanged || backwardReset || hostMapping?.spans.first?.discontinuityBefore == true
-           || presentationTime - previousEnd > CMTime(value: 1, timescale: 1_000_000)
-        {
+            || presentationTime - previousEnd > CMTime(value: 1, timescale: 1_000_000) {
             // Never carry the previous speech envelope across missing input or a new producer.
             voiceMask.reset()
         }
@@ -604,15 +594,10 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 // the container before that budget is spent; valid PCM must not be discarded
                 // merely because its optional timing representation needs another record.
                 if let mapping = activeChunk.clockMapping,
-                   mapping.spans.count > self.maximumClockSpans - hostMapping.spans.count
-                {
+                   mapping.spans.count > self.maximumClockSpans - hostMapping.spans.count {
                     self.scheduleActiveChunkFinalization()
-                    try self.beginChunk(
-                        with: sampleBuffer,
-                        at: presentationTime,
-                        producerEpoch: producerEpoch,
-                        discontinuities: []
-                    )
+                    try self.beginChunk(with: sampleBuffer, at: presentationTime, producerEpoch: producerEpoch,
+                        discontinuities: [])
                     guard let replacement = self.activeChunk else { return }
                     activeChunk = replacement
                 }
@@ -725,15 +710,9 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         }
         try sink.begin(relativeFilePath: relativePath, format: clientFormat, contract: formatContract)
         let id = UUID()
-        self.activeIntent = MeetingAudioChunkLedgerIntent(
-            chunkID: id,
-            sequence: sequence,
-            canonicalStart: Self.mediaTime(start),
-            producerEpoch: producerEpoch,
-            sourceFormat: format,
-            partialRelativeFilePath: sink.partialRelativeFilePath ?? relativePath,
-            createdAt: Date()
-        )
+        self.activeIntent = MeetingAudioChunkLedgerIntent(chunkID: id, sequence: sequence,
+            canonicalStart: Self.mediaTime(start), producerEpoch: producerEpoch, sourceFormat: format,
+            partialRelativeFilePath: sink.partialRelativeFilePath ?? relativePath, createdAt: Date())
         self.latestCheckpoint = nil
         self.track.format = format
         self.activeChunk = ActiveChunk(
@@ -764,40 +743,19 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         guard chunk.framesWritten > 0 else { chunk.sink.cancel(); return }
         let mapping = (try? chunk.clockMapping?.compacted()) ?? chunk.clockMapping
         let partial = chunk.sink.partialRelativeFilePath ?? chunk.relativeFinalPath
-        let record = MeetingAudioChunk(
-            id: chunk.id,
-            sequence: chunk.sequence,
-            relativeFilePath: chunk.relativeFinalPath,
-            presentationStart: Self.mediaTime(chunk.start),
-            presentationEnd: Self.mediaTime(chunk.end),
-            discontinuities: chunk.discontinuities,
-            sha256: "",
-            byteCount: 0,
-            finalizationState: .writing,
-            audioSchemaVersion: 2,
-            captureAnalysisAsset: .init(
-                role: .captureAnalysis,
-                encoding: .linearPCMFloat32CAFV1,
-                presence: .partial,
-                relativeFilePath: partial,
-                byteCount: 0,
-                sampleRate: chunk.format.sampleRate,
-                channelCount: chunk.format.channelCount,
-                frameCount: chunk.framesWritten
-            ),
-            clockMapping: mapping
-        )
+        let record = MeetingAudioChunk(id: chunk.id, sequence: chunk.sequence, relativeFilePath: chunk.relativeFinalPath,
+            presentationStart: Self.mediaTime(chunk.start), presentationEnd: Self.mediaTime(chunk.end),
+            discontinuities: chunk.discontinuities, sha256: "", byteCount: 0, finalizationState: .writing,
+            audioSchemaVersion: 2, captureAnalysisAsset: .init(role: .captureAnalysis,
+                encoding: .linearPCMFloat32CAFV1, presence: .partial, relativeFilePath: partial, byteCount: 0,
+                sampleRate: chunk.format.sampleRate, channelCount: chunk.format.channelCount, frameCount: chunk.framesWritten),
+            clockMapping: mapping)
         do {
             let eras = (self.scheduledMetadata ?? self.track).captureEras ?? []
             let first = eras.lastIndex(where: { $0.startSeconds <= record.presentationStart.seconds }) ?? 0
             let relevant = eras.isEmpty ? [] : Array(eras.dropFirst(first).prefix(while: { $0.startSeconds <= record.presentationEnd.seconds }))
-            let capsule = MeetingAudioRecoveryCapsule(
-                trackID: self.track.id,
-                kind: self.track.kind,
-                chunk: record,
-                sessionID: UUID(uuidString: self.sessionDirectory.lastPathComponent),
-                captureEras: relevant.isEmpty ? nil : relevant
-            )
+            let capsule = MeetingAudioRecoveryCapsule(trackID: self.track.id, kind: self.track.kind, chunk: record, sessionID: UUID(uuidString: self.sessionDirectory.lastPathComponent),
+                captureEras: relevant.isEmpty ? nil : relevant)
             try chunk.sink.writeRecoveryMetadata(JSONEncoder().encode(capsule))
         } catch {
             self.eventHandler(.interrupted(
@@ -812,19 +770,12 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         self.publishJournal()
     }
 
-    private func publishJournal(
-        track: MeetingAudioTrack? = nil,
-        final: Bool = false,
-        completion: MeetingAudioRecordingJournal.Completion? = nil
-    ) {
+    private func publishJournal(track: MeetingAudioTrack? = nil, final: Bool = false,
+                                completion: MeetingAudioRecordingJournal.Completion? = nil) {
         var snapshot = track ?? self.scheduledMetadata ?? self.track
         snapshot.chunks = self.track.chunks; snapshot.health = self.track.health; snapshot.format = self.track.format
-        self.journal?.submit(.init(
-            track: snapshot,
-            intent: self.activeIntent,
-            checkpoint: self.latestCheckpoint,
-            final: final
-        ), completion: completion)
+        self.journal?.submit(.init(track: snapshot, intent: self.activeIntent,
+            checkpoint: self.latestCheckpoint, final: final), completion: completion)
     }
 
     private func receiveJournal(_ chunks: [MeetingAudioChunk], error: Error?) {
@@ -833,22 +784,15 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             let wasReady = self.track.chunks[index].finalizationState == .finalized
             self.track.chunks[index] = chunk
             if !wasReady, chunk.finalizationState == .finalized, let asset = chunk.captureAnalysisAsset,
-               let rate = asset.sampleRate, let channels = asset.channelCount
-            {
-                self.eventHandler(.chunkFinalized(
-                    trackID: self.track.id,
-                    chunk: chunk,
-                    format: .init(codec: "lpcm-f32", sampleRate: rate, channelCount: channels, bitRate: nil)
-                ))
+               let rate = asset.sampleRate, let channels = asset.channelCount {
+                self.eventHandler(.chunkFinalized(trackID: self.track.id, chunk: chunk,
+                    format: .init(codec: "lpcm-f32", sampleRate: rate, channelCount: channels, bitRate: nil)))
             }
         }
         if error != nil, !self.metadataFailureReported {
             self.metadataFailureReported = true
-            self.eventHandler(.interrupted(
-                kind: .metadataPersistenceDelayed,
-                trackID: self.track.id,
-                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")
-            ))
+            self.eventHandler(.interrupted(kind: .metadataPersistenceDelayed, trackID: self.track.id,
+                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")))
         } else if error == nil, self.metadataFailureReported {
             self.metadataFailureReported = false
             self.eventHandler(.interrupted(kind: .metadataPersistenceRecovered, trackID: self.track.id, detail: nil))

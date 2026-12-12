@@ -213,7 +213,6 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
         }
     }
-
     /// Capture events may be invalidated before a joined stop; its durable text drain still owns
     /// this token until recognition/privacy finalization and terminal persistence have completed.
     private var memoryCheckpointGeneration: UUID?
@@ -243,17 +242,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             if self.intervals.count > 1024 { self.intervals.removeFirst(self.intervals.count - 1024) }
         }
     }
-
     private var operationGeneration: UUID?
     private var stopRequestedAt: (sessionID: MeetingSessionID, date: Date, hostTime: UInt64)?
     /// A joined capture can outlive the processing generation during termination. Retain
     /// only its immutable physical facts, never an older transcript/session snapshot.
-    private var captureStopHandoff: (
-        sessionID: MeetingSessionID,
-        generation: UUID,
-        result: MeetingCaptureStopResult?,
-        failure: MeetingSessionFailure?
-    )?
+    private var captureStopHandoff: (sessionID: MeetingSessionID, generation: UUID,
+        result: MeetingCaptureStopResult?, failure: MeetingSessionFailure?)?
 
     private var stopTask: Task<MeetingSession, Error>? {
         willSet { if (newValue == nil) != (self.stopTask == nil) { self.objectWillChange.send() } }
@@ -318,14 +312,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         )
         case rename(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)
         case reassign([SpeakerAssignmentCorrection])
-        case localUserRole([(
-            speakerID: SessionSpeakerID,
-            previousIsLocalUser: Bool,
-            previousName: String,
-            previousGeneratedNumber: Int?,
-            previousCustomDisplayName: Bool?,
-            previousIdentityIsProvisional: Bool?
-        )])
+        case localUserRole([(speakerID: SessionSpeakerID, previousIsLocalUser: Bool,
+                             previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?,
+                             previousIdentityIsProvisional: Bool?)])
         case nameUnknown(
             segmentID: MeetingTranscriptSegmentID,
             createdSpeakerID: SessionSpeakerID,
@@ -577,15 +566,10 @@ final class MeetingSessionCoordinator: ObservableObject {
             if defaults.usesAutomaticApplication {
                 resolved = try MeetingCaptureSourceCatalog.resolveApplication(
                     from: applications, preferredBundleIdentifier: preferredBundleIdentifier,
-                    preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication
-                )
+                    preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication)
             } else {
-                guard let saved = try MeetingRecordingSourceResolver.resolve(
-                    mode: .onlineCall,
-                    source: MeetingRecordingSource(defaults: defaults),
-                    target: nil,
-                    applications: applications
-                )
+                guard let saved = try MeetingRecordingSourceResolver.resolve(mode: .onlineCall,
+                    source: MeetingRecordingSource(defaults: defaults), target: nil, applications: applications)
                 else { throw MeetingCaptureError.applicationNotSelected }
                 resolved = saved
             }
@@ -653,8 +637,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         for descriptor: MeetingBackendDescriptor, configuration: MeetingFinalProcessingConfiguration
     ) async throws {
         if configuration.effectiveSpeakerProcessingMode == .streaming,
-           PichiMeetingProviderFactory.registeredBackendDescriptor(for: configuration.asrModel)?.id == descriptor.id
-        {
+           PichiMeetingProviderFactory.registeredBackendDescriptor(for: configuration.asrModel)?.id == descriptor.id {
             try await self.prepareRegisteredSpeakerResources(configuration)
         } else {
             try await self.prepareRecordingDependencies(descriptor.diarizationDependencies)
@@ -713,10 +696,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         let persistencePolicy = try await self.store.prepareCapturePersistencePolicy()
         if persistencePolicy.requiresPIIRedaction {
             guard configuration.piiRedactionEnabled == true else {
-                throw NSError(domain: "ProtectedRecording", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey:
-                        AppLocalization.text("cloud.automatic.requiresPrivacy", defaultValue: "Turn on Data cleanup before recording with automatic protected delivery."),
-                ])
+                throw NSError(domain: "ProtectedRecording", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    AppLocalization.text("cloud.automatic.requiresPrivacy", defaultValue: "Turn on Data cleanup before recording with automatic protected delivery.")])
             }
         }
         if persistencePolicy.requiresEncryptedPersistence {
@@ -729,21 +710,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         let selectedModelID = selectedSpeechModel.rawValue
         let savedBackendID = self.settings.meetingTranscriptionBackendID
         let requestedBackendID = configuration.transcriptionBackendID.map(MeetingBackendID.init(rawValue:))
-            ?? PichiMeetingProviderFactory.selectedBackendID(
-                languageCode: configuration.languageCode,
-                selectedModelID: selectedModelID,
-                savedBackendID: savedBackendID
-            )
+            ?? PichiMeetingProviderFactory.selectedBackendID(languageCode: configuration.languageCode,
+                selectedModelID: selectedModelID, savedBackendID: savedBackendID)
         if configuration.transcriptionBackendID == nil,
-           PichiMeetingProviderFactory.registeredLanguageCodes(for: selectedModelID) != nil
-        {
+           PichiMeetingProviderFactory.registeredLanguageCodes(for: selectedModelID) != nil {
             do {
-                _ = try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(
-                    asrModel: selectedModelID,
-                    languageCode: configuration.languageCode,
-                    speakerLabelsEnabled: configuration.speakerLabelsEnabled ?? true,
-                    speakerProcessingMode: configuration.effectiveSpeakerProcessingMode
-                ))
+                _ = try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(asrModel: selectedModelID,
+                    languageCode: configuration.languageCode, speakerLabelsEnabled: configuration.speakerLabelsEnabled ?? true,
+                    speakerProcessingMode: configuration.effectiveSpeakerProcessingMode))
             } catch {
                 if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
                 speechDeferredAtStart = true
@@ -774,8 +748,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             backendID: requestedBackendID, languageCode: configuration.languageCode,
             preferredASRModel: selectedSpeechModel,
             diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
-            speakerProcessingMode: configuration.effectiveSpeakerProcessingMode
-        )
+            speakerProcessingMode: configuration.effectiveSpeakerProcessingMode)
         validationSnapshot.recordingTimePolicy = self.capture.recordingTimePolicy
         do { try initialDescriptor?.validateSpeakerProcessingMode(configuration: validationSnapshot, mode: configuration.mode) }
         catch {
@@ -787,29 +760,23 @@ final class MeetingSessionCoordinator: ObservableObject {
         // before any dependency work or permission prompt and retain this exact snapshot.
         let explicitRecordingConfiguration: MeetingFinalProcessingConfiguration?
         if configuration.transcriptionBackendID != nil {
-            do {
-                var snapshot = try await PichiMeetingProviderFactory.frozenConfiguration(
-                    backendID: requestedBackendID,
-                    languageCode: configuration.languageCode,
-                    preferredASRModel: selectedSpeechModel,
-                    diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
-                    speakerProcessingMode: configuration.effectiveSpeakerProcessingMode
-                )
-                snapshot.recordingTimePolicy = self.capture.recordingTimePolicy
-                let registeredOverride = PichiMeetingProviderFactory.registeredBackendDescriptor(for: snapshot.asrModel)?.id == requestedBackendID
-                try PichiMeetingProviderFactory.validateRecordingConfiguration(
-                    snapshot,
-                    isAppleSilicon: CPUArchitecture.isAppleSilicon,
-                    requiresInstalledArtifact: registeredOverride,
-                    captureMode: configuration.mode
-                )
-                try self.validateFrozenRecordingConfiguration(snapshot)
-                explicitRecordingConfiguration = snapshot
-            } catch {
-                if configuration.audioStorageMode == .memoryOnly || Task.isCancelled
-                    || Self.isExplicitUnsupportedRequest(error, configuration) { throw error }
-                explicitRecordingConfiguration = nil; speechDeferredAtStart = true
-            }
+          do {
+            var snapshot = try await PichiMeetingProviderFactory.frozenConfiguration(backendID: requestedBackendID,
+                languageCode: configuration.languageCode, preferredASRModel: selectedSpeechModel,
+                diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
+                speakerProcessingMode: configuration.effectiveSpeakerProcessingMode)
+            snapshot.recordingTimePolicy = self.capture.recordingTimePolicy
+            let registeredOverride = PichiMeetingProviderFactory.registeredBackendDescriptor(for: snapshot.asrModel)?.id == requestedBackendID
+            try PichiMeetingProviderFactory.validateRecordingConfiguration(snapshot,
+                isAppleSilicon: CPUArchitecture.isAppleSilicon, requiresInstalledArtifact: registeredOverride,
+                captureMode: configuration.mode)
+            try self.validateFrozenRecordingConfiguration(snapshot)
+            explicitRecordingConfiguration = snapshot
+          } catch {
+            if configuration.audioStorageMode == .memoryOnly || Task.isCancelled
+                || Self.isExplicitUnsupportedRequest(error, configuration) { throw error }
+            explicitRecordingConfiguration = nil; speechDeferredAtStart = true
+          }
         } else { explicitRecordingConfiguration = nil }
         // Permission prompts are outside the exclusive audio lease. A prompt can remain
         // open indefinitely; reserving meeting audio first would unnecessarily block dictation.
@@ -821,8 +788,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // Retained capture writes independently while optional live captions are preparing.
         // A missing installation still uses the existing download owner before admission.
         if configuration.transcriptionBackendID == nil,
-           self.registeredModelsExistOnDisk(selectedModelID) != true
-        {
+           self.registeredModelsExistOnDisk(selectedModelID) != true {
             if configuration.audioStorageMode != .memoryOnly, Self.usesPCMProcessing(configuration) {
                 speechDeferredAtStart = true
             } else {
@@ -849,8 +815,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 try Task.checkCancellation()
                 DebugLogger.shared.warning(
                     "Optional speech activity preparation failed; capture and recognition remain available.",
-                    source: "MeetingSessionCoordinator"
-                )
+                    source: "MeetingSessionCoordinator")
             }
             try Task.checkCancellation()
             guard self.settings.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
@@ -861,8 +826,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let dependencyDescriptor = initialDescriptor
             ?? PichiMeetingProviderFactory.registeredBackendDescriptor(for: self.settings.selectedSpeechModel.rawValue)
         if configuration.audioStorageMode == .memoryOnly, configuration.speakerLabelsEnabled != false, let dependencyDescriptor,
-           CPUArchitecture.isAppleSilicon || !dependencyDescriptor.allowsTranscriptOnlyOnUnsupportedHardware || Self.usesPCMProcessing(configuration)
-        {
+           CPUArchitecture.isAppleSilicon || !dependencyDescriptor.allowsTranscriptOnlyOnUnsupportedHardware || Self.usesPCMProcessing(configuration) {
             do { try await self.prepareRecordingSpeakerResources(for: dependencyDescriptor, configuration: validationSnapshot) }
             catch {
                 if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
@@ -925,7 +889,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // Model installation and permission prompts run before the capture lease. Keep
             // their chosen model pinned; only freeze its installed artifact after preparation.
             guard self.settings.selectedSpeechModel.rawValue == selectedModelID,
-                  self.settings.meetingTranscriptionBackendID == savedBackendID else { throw CancellationError() }
+              self.settings.meetingTranscriptionBackendID == savedBackendID else { throw CancellationError() }
             recordingModelID = selectedModelID
             recordingBackendID = requestedBackendID
             let admittedPCMDescriptor: MeetingBackendDescriptor?
@@ -937,15 +901,14 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if configuration.audioStorageMode == .memoryOnly, !speechDeferredAtStart, configuration.speakerLabelsEnabled != false,
                let descriptor = admittedPCMDescriptor ?? PichiMeetingProviderFactory.registeredBackendDescriptor(for: recordingModelID),
-               CPUArchitecture.isAppleSilicon || !descriptor.allowsTranscriptOnlyOnUnsupportedHardware || Self.usesPCMProcessing(configuration)
-            {
+               CPUArchitecture.isAppleSilicon || !descriptor.allowsTranscriptOnlyOnUnsupportedHardware || Self.usesPCMProcessing(configuration) {
                 do { try await self.prepareRecordingSpeakerResources(for: descriptor, configuration: validationSnapshot) }
                 catch {
                     if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
                     speechDeferredAtStart = true
                 }
                 try Task.checkCancellation()
-                guard self.settings.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
+            guard self.settings.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
                 guard self.startReservation == reservation,
                       self.settings.selectedSpeechModel.rawValue == recordingModelID,
                       self.settings.meetingTranscriptionBackendID == savedBackendID,
@@ -956,18 +919,18 @@ final class MeetingSessionCoordinator: ObservableObject {
             } else if let explicitRecordingConfiguration {
                 recordingASRConfiguration = explicitRecordingConfiguration
             } else {
-                do {
-                    recordingASRConfiguration = try await PichiMeetingProviderFactory.frozenConfiguration(
-                        backendID: recordingBackendID,
-                        languageCode: configuration.languageCode,
-                        preferredASRModel: selectedSpeechModel,
-                        diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
-                        speakerProcessingMode: configuration.effectiveSpeakerProcessingMode
-                    )
-                } catch {
-                    if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
-                    recordingASRConfiguration = validationSnapshot; speechDeferredAtStart = true
-                }
+              do {
+                recordingASRConfiguration = try await PichiMeetingProviderFactory.frozenConfiguration(
+                    backendID: recordingBackendID,
+                    languageCode: configuration.languageCode,
+                    preferredASRModel: selectedSpeechModel,
+                    diarizationEnabled: configuration.speakerLabelsEnabled ?? true,
+                    speakerProcessingMode: configuration.effectiveSpeakerProcessingMode
+                )
+              } catch {
+                if configuration.audioStorageMode == .memoryOnly || Task.isCancelled { throw error }
+                recordingASRConfiguration = validationSnapshot; speechDeferredAtStart = true
+              }
                 guard self.startReservation == reservation,
                       self.settings.selectedSpeechModel.rawValue == recordingModelID,
                       self.settings.meetingTranscriptionBackendID == savedBackendID,
@@ -977,22 +940,16 @@ final class MeetingSessionCoordinator: ObservableObject {
                 _ = try MeetingProviderOptions.resolve(recordingASRConfiguration)
                 try self.validateFrozenRecordingConfiguration(recordingASRConfiguration)
             }
-            recordingLiveModelID = PichiMeetingProviderFactory.liveModelID(
-                backendID: recordingBackendID,
-                configuration: recordingASRConfiguration,
-                selectedModelID: recordingModelID
-            )
+            recordingLiveModelID = PichiMeetingProviderFactory.liveModelID(backendID: recordingBackendID,
+                configuration: recordingASRConfiguration, selectedModelID: recordingModelID)
             if Self.legacyCaptionStorage(for: configuration, speechDeferred: speechDeferredAtStart) != nil,
                recordingLiveModelID != recordingASRConfiguration.asrModel,
                case .buffered = MeetingLiveTranscriptionCoordinator.captionRoute(
-                   languageCode: configuration.languageCode, modelID: recordingLiveModelID
-               )
-            {
+                   languageCode: configuration.languageCode, modelID: recordingLiveModelID) {
                 // The compatibility executor may not bind its ASR model. Preserve its existing
                 // selected-model caption route, but freeze that provider before capture too.
                 recordingLiveConfiguration = try await PichiMeetingProviderFactory.frozenConfiguration(
-                    asrModel: recordingLiveModelID, languageCode: configuration.languageCode
-                )
+                    asrModel: recordingLiveModelID, languageCode: configuration.languageCode)
             } else { recordingLiveConfiguration = recordingASRConfiguration }
             try Task.checkCancellation()
             guard self.startReservation == reservation,
@@ -1049,8 +1006,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if timebase.recordingTimePolicy != nil { _ = captureOrigin.freeze(origin) }
             else { _ = captureOrigin.establish(origin) }
         }
-        let liveTranscriptionCoordinator = MeetingLiveTranscriptionCoordinator(
-            originBox: captureOrigin,
+        let liveTranscriptionCoordinator = MeetingLiveTranscriptionCoordinator(originBox: captureOrigin,
             onResolvedAudioWithoutCaption: { [weak self] source, start, end in
                 CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
                     MainActor.assumeIsolated {
@@ -1060,8 +1016,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     }
                 }
                 CFRunLoopWakeUp(CFRunLoopGetMain())
-            }
-        ) { [weak self] snapshot in
+            }) { [weak self] snapshot in
             // Common-modes trampoline, not the main dispatch queue: the queue is starved while the
             // user drags a window (event-tracking mode), which froze live captions mid-drag.
             CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
@@ -1088,34 +1043,24 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
         } else { pendingDiagnostics = nil }
         await MeetingTimelineTrace.shared?.claimSession(session.id.uuidString)
-        let pendingSpeechCapture = MeetingPendingSpeechCapture(
-            originBox: captureOrigin,
+        let pendingSpeechCapture = MeetingPendingSpeechCapture(originBox: captureOrigin,
             activityModel: self.speechActivityModel,
-            activitySources: configuration.mode.capturesComputerAudio ? [.you, .them] : [.you],
-            diagnostics: pendingDiagnostics
-        ) { [weak self] snapshot in
+            activitySources: configuration.mode.capturesComputerAudio ? [.you, .them] : [.you], diagnostics: pendingDiagnostics) { [weak self] snapshot in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 guard self.captureGeneration == generation,
                       self.pendingSpeechCapture != nil,
-                      snapshot.revision > self.pendingSpeech.revision
-                else {
-                    self.logPendingSpeechState(
-                        "capture_snapshot_rejected",
-                        incomingRevision: snapshot.revision,
-                        incomingCaptureID: pendingDiagnosticID
-                    )
+                      snapshot.revision > self.pendingSpeech.revision else {
+                    self.logPendingSpeechState("capture_snapshot_rejected", incomingRevision: snapshot.revision,
+                        incomingCaptureID: pendingDiagnosticID)
                     return
                 }
                 self.pendingSpeech = snapshot
                 self.logPendingSpeechState("capture_snapshot_published", incomingRevision: snapshot.revision)
             }
         }
-        MeetingTimelineTrace.shared?.record("capture_started", fields: [
-            "sessionID": session.id.uuidString,
-            "captureID": pendingDiagnosticID.uuidString,
-            "vadConfigured": String(self.speechActivityModel != nil),
-        ])
+        MeetingTimelineTrace.shared?.record("capture_started", fields: ["sessionID": session.id.uuidString,
+            "captureID": pendingDiagnosticID.uuidString, "vadConfigured": String(self.speechActivityModel != nil)])
         self.pendingSpeechCapture = pendingSpeechCapture
         self.pendingSpeech = MeetingPendingSpeechSnapshot(isCapturing: true)
         self.logPendingSpeechState("capture_started")
@@ -1222,11 +1167,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 }
             }
             if speechDeferredAtStart {
-                self.handleCaptureEvent(.interrupted(
-                    kind: .liveTranscriptionDeferred,
-                    trackID: nil,
-                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")
-                ), generation: generation)
+                self.handleCaptureEvent(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
+                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
                 session = self.activeSession ?? session
             }
             guard self.startReservation == reservation, self.operationGeneration == generation,
@@ -1300,11 +1242,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if self.retainedPCMDelivery != nil { try await self.persistence.save(session) }
                 else { try await self.store.save(session) }
             } catch {
-                self.handleCaptureEvent(.interrupted(
-                    kind: .metadataPersistenceDelayed,
-                    trackID: nil,
-                    detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")
-                ), generation: generation)
+                self.handleCaptureEvent(.interrupted(kind: .metadataPersistenceDelayed, trackID: nil,
+                    detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
                 session = self.activeSession ?? session
             }
             guard self.startReservation == reservation,
@@ -1598,8 +1537,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // Keep the saved transcript and audio; only the admitted retry owns this reset.
         guard restarting || requestedLanguage != nil else { return }
         guard session.audioStorageMode == .retainedFiles, session.retention.audioDeletedAt == nil,
-              let directory = try await self.store.existingSessionDirectory(for: session.id)
-        else {
+              let directory = try await self.store.existingSessionDirectory(for: session.id) else {
             throw MeetingCoordinatorError.noRecoverableAudio
         }
         try Task.checkCancellation()
@@ -1711,11 +1649,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         )
     }
 
-    func deleteSession(
-        id: MeetingSessionID,
-        expectedOwnership: MeetingProfileOwnership? = nil,
-        validating: (@Sendable (MeetingSession) throws -> Void)? = nil
-    ) async throws {
+    func deleteSession(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil,
+                       validating: (@Sendable (MeetingSession) throws -> Void)? = nil) async throws {
         await self.ensureRestored()
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.maintenanceInProgress }
         guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
@@ -1860,8 +1795,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         try self.assertSafeToMutate(sessionID: session.id)
         let safe = try await MeetingTranscriptPrivacyPolicy.redactedCopy(
-            session: session, using: redactor, preservingPublicationArtifacts: true
-        )
+            session: session, using: redactor, preservingPublicationArtifacts: true)
         try Task.checkCancellation()
         guard redactor.checkpointIdentity == identity else {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
@@ -1925,12 +1859,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
             let previous = session.speakers.first(where: { $0.id == speakerID })
             try session.renameSpeaker(id: speakerID, to: displayName)
-            return .rename(
-                speakerID: speakerID,
-                previousName: previous?.displayName ?? "",
-                previousGeneratedNumber: previous?.generatedParticipantNumber,
-                previousCustomDisplayName: previous?.usesCustomDisplayName
-            )
+            return .rename(speakerID: speakerID, previousName: previous?.displayName ?? "",
+                           previousGeneratedNumber: previous?.generatedParticipantNumber,
+                           previousCustomDisplayName: previous?.usesCustomDisplayName)
         }
     }
 
@@ -1963,14 +1894,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         let speakerNameFormat = AppLocalization.text("Speaker %lld")
         return try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
             let previous = session.speakers.map { speaker in
-                (
-                    speakerID: speaker.id,
-                    previousIsLocalUser: speaker.isLocalUser,
-                    previousName: speaker.displayName,
-                    previousGeneratedNumber: speaker.generatedParticipantNumber,
-                    previousCustomDisplayName: speaker.usesCustomDisplayName,
-                    previousIdentityIsProvisional: speaker.identityIsProvisional
-                )
+                (speakerID: speaker.id, previousIsLocalUser: speaker.isLocalUser,
+                 previousName: speaker.displayName, previousGeneratedNumber: speaker.generatedParticipantNumber,
+                 previousCustomDisplayName: speaker.usesCustomDisplayName,
+                 previousIdentityIsProvisional: speaker.identityIsProvisional)
             }
             try session.setLocalUserSpeaker(id: speakerID, speakerNameFormat: speakerNameFormat)
             return .localUserRole(previous)
@@ -2039,11 +1966,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             var inverse: [SpeakerAssignmentCorrection] = []
             for index in selectedIndices {
                 let previous = session.transcriptSegments[index]
-                if session.reassignValidatedSegment(
-                    at: index,
-                    to: speakerID,
-                    replacingReadingSpeakerID: presentations[previous.id]?.participantID
-                ) {
+                if session.reassignValidatedSegment(at: index, to: speakerID,
+                    replacingReadingSpeakerID: presentations[previous.id]?.participantID) {
                     inverse.append(SpeakerAssignmentCorrection(previous))
                 }
             }
@@ -2366,9 +2290,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.isReadingRetentionSessions = false
         let waiters = self.retentionReadWaiters
         self.retentionReadWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume()
-        }
+        for waiter in waiters { waiter.resume() }
         guard self.sweepPending, !self.isMutatingSession else { return }
         self.sweepPending = false
         guard self.terminationTask == nil else { return }
@@ -2881,12 +2803,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             AudioTopologyDiagnostics.record(.phaseEnd, owner: .meetingCoordinator, queueRole: .mainControl, phase: .captureStop, status: -1)
             #endif
             if let partial = Self.partialStopResult(from: error) {
-                self.preserveCaptureStopHandoff(
-                    partial,
-                    sessionID: session.id,
-                    generation: generation,
-                    failure: Self.failure(from: error, domain: .capture, recoverable: true)
-                )
+                self.preserveCaptureStopHandoff(partial, sessionID: session.id, generation: generation,
+                    failure: Self.failure(from: error, domain: .capture, recoverable: true))
             }
             await self.handleStopFailure(error, session: session, generation: generation)
             throw error
@@ -2988,15 +2906,11 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.reconcilePendingSpeech()
             return
         }
-        self.livePrivacyPublication.submit(
-            snapshot,
-            generation: generation,
-            using: redactor,
+        self.livePrivacyPublication.submit(snapshot, generation: generation, using: redactor,
             latestSnapshot: { [weak self] in
                 guard let self, self.captureGeneration == generation else { return nil }
                 return self.liveTranscriptionCoordinator?.latestSnapshot()
-            },
-            publish: { [weak self] safe, generation in
+            }, publish: { [weak self] safe, generation in
                 guard let self, self.liveTranscriptionCoordinator != nil,
                       self.liveTranscript.accepts(safe, generation: generation, activeGeneration: self.captureGeneration) else { return }
                 if safe.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
@@ -3015,32 +2929,22 @@ final class MeetingSessionCoordinator: ObservableObject {
                             "partialID": partial.id.uuidString, "sourceStartSeconds": String(partial.start),
                             "sourceEndSeconds": partial.end.map { String($0) } ?? "unavailable",
                             "utf16Count": String(partial.text.utf16.count),
-                            "publicationScope": "accepted-coordinator-assignment-not-render-frame",
-                        ])
+                            "publicationScope": "accepted-coordinator-assignment-not-render-frame"])
                     }
                 }
-            },
-            failed: { [weak self] generation in
+            }, failed: { [weak self] generation in
                 guard let self, self.captureGeneration == generation else { return }
-                self.handleCaptureEvent(.interrupted(
-                    kind: self.activeSession?.audioStorageMode == .memoryOnly ? .captureStoppedUnexpectedly : .liveTranscriptionDeferred,
-                    trackID: nil,
-                    detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")
-                ), generation: generation)
-            }
-        )
+                self.handleCaptureEvent(.interrupted(kind: self.activeSession?.audioStorageMode == .memoryOnly ? .captureStoppedUnexpectedly : .liveTranscriptionDeferred,
+                    trackID: nil, detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")), generation: generation)
+            })
     }
 
     /// The durable protected transcript is the reading history, not an inference window.
     /// Construct the contextual projection away from the UI executor; only this already
     /// privacy-filtered value may be handed to the caption renderer.
-    nonisolated static func protectedLiveHistory(
-        session: MeetingSession,
-        revision: UInt64,
-        preview: MeetingLivePartial?,
-        previewSource: MeetingLiveSpeaker = .you,
-        otherPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]
-    ) async throws -> MeetingLiveTranscriptSnapshot {
+    nonisolated static func protectedLiveHistory(session: MeetingSession, revision: UInt64,
+                                 preview: MeetingLivePartial?, previewSource: MeetingLiveSpeaker = .you,
+                                 otherPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]) async throws -> MeetingLiveTranscriptSnapshot {
         let projection = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let reading = MeetingTranscriptExporter.speakerPresentations(in: session)
@@ -3053,14 +2957,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             }.sorted {
                 ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
             }.map { _, segment in
-                MeetingLiveUtterance(
-                    id: segment.id,
-                    speaker: kinds[segment.sourceTrackID] == .applicationAudio ? .them : .you,
-                    text: segment.text,
-                    start: segment.start.seconds,
-                    end: segment.end.seconds,
-                    participant: reading[segment.id]
-                )
+                MeetingLiveUtterance(id: segment.id, speaker: kinds[segment.sourceTrackID] == .applicationAudio ? .them : .you, text: segment.text,
+                    start: segment.start.seconds, end: segment.end.seconds,
+                    participant: reading[segment.id])
             }
             let readablePreview = preview.flatMap { value in
                 MeetingTranscriptSegment.textContainsLexicalContent(value.text) || value.containsPrivacyReplacement ? value : nil
@@ -3132,48 +3031,37 @@ final class MeetingSessionCoordinator: ObservableObject {
         var snapshot = try await Self.protectedLiveHistory(
             session: session, revision: revisionBeforeProjection + 1, preview: committingSource == nil ? self.liveTranscript.partials[.you] : batch.livePreview,
             previewSource: committingSource ?? .you,
-            otherPartials: self.liveTranscript.partials
-        )
+            otherPartials: self.liveTranscript.partials)
         guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else {
             throw CancellationError()
         }
         // A newer safe preview may arrive while the pure reading projection runs.
         // Publishing durable history must not roll that preview or revision backward.
-        snapshot = snapshot.preservingConcurrentPartials(
-            from: self.liveTranscript,
-            since: partialsBeforeProjection,
-            committing: committingSource
-        )
+        snapshot = snapshot.preservingConcurrentPartials(from: self.liveTranscript,
+            since: partialsBeforeProjection, committing: committingSource)
         snapshot.revision = self.liveTranscript.revision + 1
         self.liveTranscript = snapshot
         self.reconcilePendingSpeech()
-        MeetingTimelineTrace.shared?.record("protected_publication", fields: [
-            "sessionID": sessionID.uuidString,
-            "transcriptRevision": String(snapshot.revision),
-            "insertedWords": String(batch.segments.count),
+        MeetingTimelineTrace.shared?.record("protected_publication", fields: ["sessionID": sessionID.uuidString,
+            "transcriptRevision": String(snapshot.revision), "insertedWords": String(batch.segments.count),
             "revisedWords": String(batch.speakerRevisions.count),
-            "protectedThroughSample": batch.protectedSourceThroughSample.map(String.init) ?? "unavailable",
-        ])
+            "protectedThroughSample": batch.protectedSourceThroughSample.map(String.init) ?? "unavailable"])
         // The strict runtime acknowledges a physical source prefix only after ASR,
         // attribution and privacy have admitted it. Publish that protected history
         // first; acoustic progress or a provisional preview cannot retire waves.
         if let through = batch.protectedSourceThroughSample,
            let track = batch.sourceTrack,
            self.activeSession?.audioTracks.contains(where: { $0.id == track.id }) == true,
-           let capture = self.pendingSpeechCapture
-        {
+           let capture = self.pendingSpeechCapture {
             self.pendingSpeech = capture.acknowledgeProtectedSource(
-                source: track.kind == .microphone ? .you : .them, throughSample: through, transcriptRevision: snapshot.revision
-            )
+                source: track.kind == .microphone ? .you : .them, throughSample: through, transcriptRevision: snapshot.revision)
         }
         if !batch.protectedSourceIntervals.isEmpty, let track = batch.sourceTrack,
            self.activeSession?.audioTracks.contains(where: { $0.id == track.id }) == true,
-           let capture = self.pendingSpeechCapture
-        {
+           let capture = self.pendingSpeechCapture {
             self.pendingSpeech = capture.acknowledgeProtectedIntervals(
                 source: track.kind == .microphone ? .you : .them,
-                intervals: batch.protectedSourceIntervals, transcriptRevision: snapshot.revision
-            )
+                intervals: batch.protectedSourceIntervals, transcriptRevision: snapshot.revision)
         }
     }
 
@@ -3251,18 +3139,12 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard let capture = self.pendingSpeechCapture else { return }
         for (source, acknowledgement) in acknowledgements {
             if let through = acknowledgement.throughSample {
-                self.pendingSpeech = capture.acknowledgeProtectedSource(
-                    source: source,
-                    throughSample: through,
-                    transcriptRevision: self.liveTranscript.revision
-                )
+                self.pendingSpeech = capture.acknowledgeProtectedSource(source: source,
+                    throughSample: through, transcriptRevision: self.liveTranscript.revision)
             }
             if !acknowledgement.intervals.isEmpty {
-                self.pendingSpeech = capture.acknowledgeProtectedIntervals(
-                    source: source,
-                    intervals: acknowledgement.intervals,
-                    transcriptRevision: self.liveTranscript.revision
-                )
+                self.pendingSpeech = capture.acknowledgeProtectedIntervals(source: source,
+                    intervals: acknowledgement.intervals, transcriptRevision: self.liveTranscript.revision)
             }
         }
     }
@@ -3289,8 +3171,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private func projectRetainedPCM(sessionID: UUID, generation: UUID) async {
         defer { self.retainedPCMProjection = nil }
         while self.retainedPCMDisplayDirty, !Task.isCancelled, self.canShowRetainedPCM(generation: generation),
-              let session = self.activeSession, session.id == sessionID
-        {
+              let session = self.activeSession, session.id == sessionID {
             self.retainedPCMDisplayDirty = false
             let partials = self.retainedPCMPartials
             let acknowledgements = self.retainedPCMAcknowledgements
@@ -3326,11 +3207,8 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     /// Capture event time before the logger queue runs. Only bounded IDs, timings
     /// and character counts are retained by the asynchronous diagnostic closure.
-    private func logPendingSpeechState(
-        _ event: String,
-        incomingRevision: UInt64? = nil,
-        incomingCaptureID: UUID? = nil
-    ) {
+    private func logPendingSpeechState(_ event: String, incomingRevision: UInt64? = nil,
+                                       incomingCaptureID: UUID? = nil) {
         guard DebugLogger.diagnosticsEnabled else { return }
         let uptime = ProcessInfo.processInfo.systemUptime
         let captureID = self.pendingSpeechDiagnosticID?.uuidString ?? "none"
@@ -3341,21 +3219,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         let transcriptRevision = self.liveTranscript.revision
         let rowCount = self.liveTranscript.utterances.count
         let rows = self.liveTranscript.utterances.suffix(8).map {
-            (
-                id: $0.id,
-                start: $0.start,
-                end: $0.end,
-                incomplete: $0.hasIncompleteTextCoverage,
-                characters: $0.text.utf16.count
-            )
+            (id: $0.id, start: $0.start, end: $0.end,
+             incomplete: $0.hasIncompleteTextCoverage, characters: $0.text.utf16.count)
         }
         let partials = self.liveTranscript.partials.values.prefix(2).map {
             (id: $0.id, start: $0.start, end: $0.end, characters: $0.text.utf16.count)
         }
         DebugLogger.shared.logLazy(level: .debug, source: "MeetingPendingSpeech") {
-            func time(_ value: TimeInterval?) -> String {
-                value.map { String(format: "%.6f", $0) } ?? "none"
-            }
+            func time(_ value: TimeInterval?) -> String { value.map { String(format: "%.6f", $0) } ?? "none" }
             let rowFields = rows.map {
                 "\($0.id.uuidString):\(time($0.start))-\(time($0.end)):utf16=\($0.characters):incomplete=\($0.incomplete)"
             }.joined(separator: ",")
@@ -3480,10 +3351,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             let discardedMemoryPCM = session.audioStorageMode == .memoryOnly && session.transcriptIsComplete == false
                 && session.events.contains(where: { $0.kind == .writerBackpressure })
             let lostCaptureInput = session.audioTracks.contains { $0.health.droppedSampleCount > 0 }
-            session.transcriptIsComplete = lostCaptureInput ? false : (
-                (result.resultSidecarReference != nil || Self.usesPCMProcessing(session))
-                    ? result.isComplete && !discardedMemoryPCM : nil
-            )
+            session.transcriptIsComplete = lostCaptureInput ? false : ((result.resultSidecarReference != nil || Self.usesPCMProcessing(session))
+                ? result.isComplete && !discardedMemoryPCM : nil)
             if result.resultSidecarReference != nil || Self.usesPCMProcessing(session) {
                 session.transcriptTimeDomain = .meetingRelative
             }
@@ -3571,12 +3440,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             do {
                 let began = MeetingPCMRuntimeDiagnostics.beginDetailed(.resultPersist)
                 var succeeded = false
-                defer { MeetingPCMRuntimeDiagnostics.completedDetailed(
-                    .resultPersist,
-                    since: began,
-                    samples: session.transcriptSegments.count,
-                    succeeded: succeeded
-                ) }
+                defer { MeetingPCMRuntimeDiagnostics.completedDetailed(.resultPersist, since: began,
+                    samples: session.transcriptSegments.count, succeeded: succeeded) }
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
@@ -3595,10 +3460,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             let handbackStarted = ContinuousClock.now
             await self.releaseActivityLease()
             handbackDuration = handbackStarted.duration(to: .now)
-            MeetingTimelineTrace.shared?.record("meeting_processing_completed", fields: [
-                "sessionID": session.id.uuidString,
-                "isComplete": String(result.isComplete),
-            ])
+            MeetingTimelineTrace.shared?.record("meeting_processing_completed", fields: ["sessionID": session.id.uuidString,
+                "isComplete": String(result.isComplete)])
             await MeetingTimelineTrace.shared?.finish()
             diagnosticOutcome = "completed"
             diagnosticStage = .completed
@@ -3609,10 +3472,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             #endif
             return session
         } catch {
-            MeetingTimelineTrace.shared?.record("meeting_processing_failed", fields: [
-                "sessionID": session.id.uuidString,
-                "cancelled": String(error is CancellationError),
-            ])
+            MeetingTimelineTrace.shared?.record("meeting_processing_failed", fields: ["sessionID": session.id.uuidString,
+                "cancelled": String(error is CancellationError)])
             await MeetingTimelineTrace.shared?.finish()
             if error is CancellationError { diagnosticOutcome = "cancelled" }
             guard self.operationGeneration == generation else {
@@ -3634,11 +3495,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.releaseActivityLease()
                 throw error
             }
-            let failure = Self.failure(
-                from: error,
-                domain: .processing,
-                recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio
-            )
+            let failure = Self.failure(from: error, domain: .processing,
+                recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
             diagnosticFailure = failure
             // A failed completed-session save must not durably publish a sidecar or overwrite the
             // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
@@ -3812,10 +3670,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             // Live recognition continues. The session takes the coverage receipt now, and
             // Stop processes the saved audio once when the recording kept it.
             self.liveAudioShedSessionID = session.id
-            self.handleCaptureEvent(
-                .interrupted(kind: .transcriptCoverageIncomplete, trackID: trackID, detail: detail),
-                generation: generation
-            )
+            self.handleCaptureEvent(.interrupted(kind: .transcriptCoverageIncomplete, trackID: trackID, detail: detail),
+                                    generation: generation)
             return
         case let .interrupted(kind, trackID, detail):
             if kind == .transcriptCoverageIncomplete {
@@ -3848,8 +3704,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if kind == .metadataPersistenceRecovered {
                 if self.degradeReason == .metadata, session.state == .preparing { self.degradeReason = nil }
                 if self.degradeReason == .metadata, session.state == .recordingDegraded,
-                   !session.audioTracks.contains(where: { $0.health.status == .degraded })
-                {
+                   !session.audioTracks.contains(where: { $0.health.status == .degraded }) {
                     session.state = .recording; self.state = .recording(session.id); self.degradeReason = nil
                 }
                 session.updatedAt = Date(); self.activeSession = session
@@ -3955,12 +3810,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             Self.apply(stopResult, to: &session)
         } catch {
             if let partialResult = Self.partialStopResult(from: error) {
-                self.preserveCaptureStopHandoff(
-                    partialResult,
-                    sessionID: sessionID,
-                    generation: generation,
-                    failure: Self.failure(from: error, domain: .capture, recoverable: true)
-                )
+                self.preserveCaptureStopHandoff(partialResult, sessionID: sessionID, generation: generation,
+                    failure: Self.failure(from: error, domain: .capture, recoverable: true))
                 Self.apply(partialResult, to: &session)
             } else {
                 await self.capture.shutdownForTermination()
@@ -4131,10 +3982,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private func removeCheckpoint(sessionDirectory: URL, removeRetainedState: Bool) {
         do { if removeRetainedState { try MeetingRetainedProcessingCheckpoint.remove(in: sessionDirectory) } }
         catch {
-            DebugLogger.shared.warning(
-                "Failed to remove retained meeting processing state after completion.",
-                source: "MeetingSessionCoordinator"
-            )
+            DebugLogger.shared.warning("Failed to remove retained meeting processing state after completion.",
+                                       source: "MeetingSessionCoordinator")
         }
         let url = sessionDirectory.appendingPathComponent("checkpoint.json", isDirectory: false)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -4194,8 +4043,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private func takeCaptureStopHandoff(sessionID: MeetingSessionID, generation: UUID?)
-        -> (result: MeetingCaptureStopResult, failure: MeetingSessionFailure?)?
-    {
+        -> (result: MeetingCaptureStopResult, failure: MeetingSessionFailure?)? {
         guard self.activeSession?.id == sessionID, let owner = self.captureStopHandoff,
               owner.sessionID == sessionID, owner.generation == generation,
               let result = owner.result else { return nil }
@@ -4210,13 +4058,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         if stopResult.transcriptionDeferred {
             session.transcriptIsComplete = false
             if !session.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) {
-                session.events.append(.init(
-                    id: UUID(),
-                    occurredAt: stopResult.stoppedAt,
-                    kind: .liveTranscriptionDeferred,
-                    trackID: nil,
-                    detail: AppLocalization.text("Transcription can be retried from the saved audio.")
-                ))
+                session.events.append(.init(id: UUID(), occurredAt: stopResult.stoppedAt, kind: .liveTranscriptionDeferred,
+                    trackID: nil, detail: AppLocalization.text("Transcription can be retried from the saved audio.")))
             }
         }
         if session.timebase.recordingTimePolicy == .hostMonotonicV1 {

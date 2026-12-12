@@ -42,9 +42,7 @@ final class MeetingTranscriptionBackendRegistry {
         self.descriptors[id] = descriptor
     }
 
-    func descriptor(for id: MeetingBackendID) -> MeetingBackendDescriptor? {
-        self.descriptors[id]
-    }
+    func descriptor(for id: MeetingBackendID) -> MeetingBackendDescriptor? { self.descriptors[id] }
 
     /// Unknown custom capabilities cannot justify rejecting a language before construction.
     var supportedLanguageCodes: Set<String>? {

@@ -105,7 +105,6 @@ actor DictionaryCorrectionArchive {
             )
         }
     }
-
     private let profile: PrivateProfileSnapshot?
     #endif
 
@@ -281,8 +280,7 @@ actor DictionaryCorrectionArchive {
         for url in [audioURL, jsonURL] {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let size = values.fileSize, size <= DictionaryCorrectionRecording.maximumSamples * 4 + 4_000_000
-            else {
+                  let size = values.fileSize, size <= DictionaryCorrectionRecording.maximumSamples * 4 + 4_000_000 else {
                 throw ArchiveError.invalidExistingExample
             }
         }
@@ -300,8 +298,7 @@ actor DictionaryCorrectionArchive {
               metadata.rawTranscript == recording.rawTranscript, metadata.originalText == example.originalText,
               metadata.correctedText == example.correctedText, metadata.heardWord == example.heardWord,
               metadata.correctedWord == example.correctedWord, metadata.audioFile == "audio.wav",
-              metadata.sampleRate == DictionaryCorrectionRecording.sampleRate, metadata.frameCount == recording.samples.count
-        else {
+              metadata.sampleRate == DictionaryCorrectionRecording.sampleRate, metadata.frameCount == recording.samples.count else {
             throw ArchiveError.invalidExistingExample
         }
         let file = try AVAudioFile(forReading: audioURL)
@@ -344,7 +341,6 @@ actor DictionaryCorrectionArchive {
     static var shared: DictionaryCorrectionArchiveSaveCoordinator {
         PrivateProfileObjectCache.value(key: "DictionaryCorrectionArchiveSaveCoordinator") { Self() }
     }
-
     private let profile = PrivateProfileStorage.current
     private let owner = PrivateProfileOperationOwner(registerForTransitions: true)
     private final class Work { var task: Task<Void, Never>? }
@@ -356,10 +352,7 @@ actor DictionaryCorrectionArchive {
         private let maximumCount: Int
         private var bytes = 0
         private var count = 0
-        init(bytes: Int, count: Int) {
-            self.maximumBytes = max(0, bytes); self.maximumCount = max(0, count)
-        }
-
+        init(bytes: Int, count: Int) { self.maximumBytes = max(0, bytes); self.maximumCount = max(0, count) }
         func acquire(_ bytes: Int) -> Bool {
             self.lock.withLock {
                 guard self.count < self.maximumCount, bytes <= self.maximumBytes - self.bytes else { return false }
@@ -367,10 +360,7 @@ actor DictionaryCorrectionArchive {
                 return true
             }
         }
-
-        func release(_ bytes: Int) {
-            self.lock.withLock { self.count -= 1; self.bytes -= bytes }
-        }
+        func release(_ bytes: Int) { self.lock.withLock { self.count -= 1; self.bytes -= bytes } }
     }
 
     final nonisolated class PendingExample: @unchecked Sendable {
@@ -385,14 +375,9 @@ actor DictionaryCorrectionArchive {
                 return true
             }
         }
-
-        fileprivate init(example: DictionaryCorrectionExample, budget: Budget) {
-            self.example = example; self.budget = budget
-        }
-
+        fileprivate init(example: DictionaryCorrectionExample, budget: Budget) { self.example = example; self.budget = budget }
         deinit { self.budget.release(self.example.recording.samples.count * MemoryLayout<Float>.stride) }
     }
-
     private let budget: Budget
     init(maximumPendingBytes: Int = 128 * 1024 * 1024, maximumPendingSaves: Int = 32) {
         self.budget = Budget(bytes: maximumPendingBytes, count: maximumPendingSaves)
@@ -404,20 +389,16 @@ actor DictionaryCorrectionArchive {
         return PendingExample(example: example, budget: self.budget)
     }
 
-    @discardableResult func accept(
-        _ example: DictionaryCorrectionExample,
+    @discardableResult func accept(_ example: DictionaryCorrectionExample,
         archive: (@Sendable (DictionaryCorrectionExample) async throws -> Void)? = nil,
-        completion: @escaping @MainActor (String?) -> Void = { _ in }
-    ) -> Bool {
+        completion: @escaping @MainActor (String?) -> Void = { _ in }) -> Bool {
         guard let pending = self.holdForCommit(example) else { return false }
         return self.acceptHeld(pending, archive: archive, completion: completion)
     }
 
-    @discardableResult func acceptHeld(
-        _ pending: PendingExample,
+    @discardableResult func acceptHeld(_ pending: PendingExample,
         archive: (@Sendable (DictionaryCorrectionExample) async throws -> Void)? = nil,
-        completion: @escaping @MainActor (String?) -> Void = { _ in }
-    ) -> Bool {
+        completion: @escaping @MainActor (String?) -> Void = { _ in }) -> Bool {
         guard let admission = pending.example.recording.archiveAdmission, admission.belongs(to: self.profile), self.owner.isCurrent, pending.claim() else { return false }
         let store = DictionaryCorrectionArchive.scoped(to: self.profile)
         let save = archive ?? { try await store.saveAccepted($0) }
@@ -442,8 +423,6 @@ actor DictionaryCorrectionArchive {
         return true
     }
 
-    func retireAndJoin() async {
-        await self.owner.retireAndJoin()
-    }
+    func retireAndJoin() async { await self.owner.retireAndJoin() }
 }
 #endif

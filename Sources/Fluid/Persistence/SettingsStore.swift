@@ -108,7 +108,6 @@ final class SettingsStore: ObservableObject {
         if let scoped = self.defaults as? PrivateProfileDefaults { return KeychainService.bound(to: scoped.selectedProfile) }
         return KeychainService.shared
     }
-
     private var privateProfileTransitionPending = false
 
     private var providerCredentialCleanupNeedsPersistence = false
@@ -1683,13 +1682,9 @@ final class SettingsStore: ObservableObject {
     }
 
     /// Cache-only admission snapshot. Display values may outlive a failed refresh.
-    var loadedProviderAPIKeys: [String: String]? {
-        self.keychain.loadedKeys
-    }
+    var loadedProviderAPIKeys: [String: String]? { self.keychain.loadedKeys }
 
-    var providerAPIKeyReadiness: KeychainService.Readiness {
-        self.keychain.readiness
-    }
+    var providerAPIKeyReadiness: KeychainService.Readiness { self.keychain.readiness }
 
     @MainActor
     func loadProviderAPIKeysForUserAction() async throws -> [String: String] {
@@ -3313,21 +3308,14 @@ final class SettingsStore: ObservableObject {
     func bootstrapOnboardingState(isTrueFirstOpen: Bool) {
         guard self.defaults.object(forKey: Keys.onboardingCompleted) == nil else { return }
         objectWillChange.send()
-        Self.bootstrapOnboardingState(
-            in: self.defaults,
-            isTrueFirstOpen: isTrueFirstOpen,
-            hasLegacyUsageSignals: self.hasLegacyUsageSignals(),
-            defaultLanguageID: VoiceEngineLanguageCatalog.defaultOnboardingLanguageID
-        )
+        Self.bootstrapOnboardingState(in: self.defaults, isTrueFirstOpen: isTrueFirstOpen,
+                                      hasLegacyUsageSignals: self.hasLegacyUsageSignals(),
+                                      defaultLanguageID: VoiceEngineLanguageCatalog.defaultOnboardingLanguageID)
     }
 
     /// Isolated preference transition shared by production bootstrap and regression tests.
-    static func bootstrapOnboardingState(
-        in defaults: UserDefaults,
-        isTrueFirstOpen: Bool,
-        hasLegacyUsageSignals: Bool,
-        defaultLanguageID: String
-    ) {
+    static func bootstrapOnboardingState(in defaults: UserDefaults, isTrueFirstOpen: Bool,
+                                         hasLegacyUsageSignals: Bool, defaultLanguageID: String) {
         guard defaults.object(forKey: Keys.onboardingCompleted) == nil else { return }
         let shouldShowForThisInstall = isTrueFirstOpen && !hasLegacyUsageSignals
         // Only a new installation adopts upstream's browser meeting detection default.
@@ -4413,7 +4401,6 @@ final class SettingsStore: ObservableObject {
             let current = PrivateProfileStorage.current
             return current.isReadable && current.id == profile.id && current.generation == profile.generation
         }
-
         let legacyDefaults: [String: String]?
         let savedProviderBytes: Data?
         let keys: [String: String]
@@ -5765,27 +5752,16 @@ final class SettingsStore: ObservableObject {
         }
 
         /// Installation transport is engine metadata; common screens call the same service API.
-        var supportsFolderImport: Bool {
-            self == .gigaam
-        }
+        var supportsFolderImport: Bool { self == .gigaam }
 
         /// A folder import remains optional when the registered engine has a pinned download.
-        var supportsAutomaticDownload: Bool {
-            self != .gigaam || PichiGigaAMModelStore.supportsDefaultDownload
-        }
-
-        var requiresFolderImport: Bool {
-            self.supportsFolderImport && !self.supportsAutomaticDownload
-        }
+        var supportsAutomaticDownload: Bool { self != .gigaam || PichiGigaAMModelStore.supportsDefaultDownload }
+        var requiresFolderImport: Bool { self.supportsFolderImport && !self.supportsAutomaticDownload }
 
         /// Trusted localization template. The picker inserts the model name exactly once.
-        var importFolderPrompt: String {
-            "Choose the folder containing the %@ model files."
-        }
+        var importFolderPrompt: String { "Choose the folder containing the %@ model files." }
 
-        var defaultDownloadSourceName: String? {
-            self == .gigaam ? "Hugging Face" : nil
-        }
+        var defaultDownloadSourceName: String? { self == .gigaam ? "Hugging Face" : nil }
 
         var modelFolderSourceLabel: String? {
             guard self == .gigaam else { return nil }
@@ -5961,9 +5937,7 @@ final class SettingsStore: ObservableObject {
         }
 
         /// Cohere's owning runtime requires iOS 18; its persisted ID remains unchanged.
-        var requiresIOS18: Bool {
-            self == .cohereTranscribeSixBit
-        }
+        var requiresIOS18: Bool { self == .cohereTranscribeSixBit }
 
         /// Returns models available for the current platform's architecture and OS
         static var availableModels: [SpeechModel] {
@@ -6488,7 +6462,6 @@ final class SettingsStore: ObservableObject {
     }
 
     #if os(macOS)
-
     // MARK: - Transcription Provider (ASR)
 
     /// Available transcription providers
@@ -7218,12 +7191,9 @@ extension SettingsStore {
     private func migrateToSpeechModel() -> SpeechModel {
         let oldProvider = self.defaults.string(forKey: Keys.selectedTranscriptionProvider)
         let oldWhisperSize = self.defaults.string(forKey: Keys.whisperModelSize)
-        let newModel = Self.migratedSpeechModel(
-            legacyProvider: oldProvider,
-            legacyWhisperSize: oldWhisperSize,
-            isAppleSilicon: CPUArchitecture.isAppleSilicon,
-            freshDefault: SpeechModel.defaultModel
-        )
+        let newModel = Self.migratedSpeechModel(legacyProvider: oldProvider, legacyWhisperSize: oldWhisperSize,
+                                               isAppleSilicon: CPUArchitecture.isAppleSilicon,
+                                               freshDefault: SpeechModel.defaultModel)
 
         // Persist only after checking both current and legacy selections.
         self.defaults.set(newModel.rawValue, forKey: Keys.selectedSpeechModel)
@@ -7233,12 +7203,8 @@ extension SettingsStore {
 
     /// Keep old installations' explicit automatic/engine selections while applying
     /// the packaged first-run default only when no speech choice has been saved.
-    static func migratedSpeechModel(
-        legacyProvider: String?,
-        legacyWhisperSize: String?,
-        isAppleSilicon: Bool,
-        freshDefault: SpeechModel
-    ) -> SpeechModel {
+    static func migratedSpeechModel(legacyProvider: String?, legacyWhisperSize: String?,
+                                    isAppleSilicon: Bool, freshDefault: SpeechModel) -> SpeechModel {
         guard legacyProvider != nil || legacyWhisperSize != nil else { return freshDefault }
         switch legacyProvider ?? "auto" {
         case "whisper":

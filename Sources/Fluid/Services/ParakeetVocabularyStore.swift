@@ -212,8 +212,7 @@ import FluidAudio
                 defer { file.close() }
                 rawJSON = try file.read { String(decoding: $0, as: UTF8.self) }
             } else if let bundled = Bundle.main.url(forResource: "parakeet_custom_vocabulary.default", withExtension: "json"),
-                      let text = try? String(contentsOf: bundled, encoding: .utf8)
-            {
+                      let text = try? String(contentsOf: bundled, encoding: .utf8) {
                 rawJSON = try Self.brandedFactoryDefaultJSON(text)
             } else {
                 rawJSON = Self.defaultTemplateJSON()
@@ -340,28 +339,19 @@ import FluidAudio
             term.text == "${brand.appName}" || term.text == "FluidVoice"
                 ? VocabularyConfig.Term(text: appName, weight: term.weight) : term
         }
-        let config = VocabularyConfig(
-            alpha: original.alpha,
-            minCtcScore: original.minCtcScore,
-            minSimilarity: original.minSimilarity,
-            minCombinedConfidence: original.minCombinedConfidence,
-            minTermLength: original.minTermLength,
-            terms: terms
-        )
+        let config = VocabularyConfig(alpha: original.alpha, minCtcScore: original.minCtcScore,
+            minSimilarity: original.minSimilarity, minCombinedConfidence: original.minCombinedConfidence,
+            minTermLength: original.minTermLength, terms: terms)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try String(decoding: encoder.encode(config), as: UTF8.self)
     }
 
     static func defaultTemplateJSON() -> String {
-        let config = VocabularyConfig(
-            alpha: Defaults.alpha,
-            minCtcScore: Defaults.minCtcScore,
-            minSimilarity: Defaults.minSimilarity,
-            minCombinedConfidence: Defaults.minCombinedConfidence,
+        let config = VocabularyConfig(alpha: Defaults.alpha, minCtcScore: Defaults.minCtcScore,
+            minSimilarity: Defaults.minSimilarity, minCombinedConfidence: Defaults.minCombinedConfidence,
             minTermLength: Defaults.minTermLength,
-            terms: [VocabularyConfig.Term(text: AppBrand.appName, weight: 10)]
-        )
+            terms: [VocabularyConfig.Term(text: AppBrand.appName, weight: 10)])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return (try? encoder.encode(config)).map { String(decoding: $0, as: UTF8.self) } ?? "{\"terms\":[]}"
@@ -378,11 +368,8 @@ nonisolated enum DictionaryEntriesChangeNotice {
     private static let entriesOnlyKey = "CustomDictionaryEntriesOnly"
 
     static func post() {
-        NotificationCenter.default.post(
-            name: .parakeetVocabularyDidChange,
-            object: nil,
-            userInfo: [entriesOnlyKey: true]
-        )
+        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil,
+            userInfo: [entriesOnlyKey: true])
     }
 
     static func requiresVocabularyReload(_ notification: Notification) -> Bool {

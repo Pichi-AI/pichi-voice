@@ -469,11 +469,8 @@ nonisolated extension MeetingAudioFilePCMChunkSink {
         if status != noErr { throw MeetingPCMSinkError.writeFailed(status) }
     }
 
-    static func readRecoveryCapsules(
-        in directory: URL,
-        trackID: MeetingAudioTrackID?,
-        kind: MeetingAudioTrackKind
-    ) throws -> [MeetingAudioRecoveryCapsule] {
+    static func readRecoveryCapsules(in directory: URL, trackID: MeetingAudioTrackID?,
+                                     kind: MeetingAudioTrackKind) throws -> [MeetingAudioRecoveryCapsule] {
         let folder = directory.appendingPathComponent("tracks/\(kind.rawValue)")
         try Self.rejectSymlink(directory); try Self.rejectSymlink(folder)
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
@@ -522,9 +519,7 @@ nonisolated extension MeetingAudioFilePCMChunkSink {
             else { throw MeetingPCMSinkError.invalidRelativePath(relative) }
             var url = sessionDirectory.standardizedFileURL
             try Self.rejectSymlink(url)
-            for part in parts {
-                url.appendPathComponent(String(part)); try Self.rejectSymlink(url)
-            }
+            for part in parts { url.appendPathComponent(String(part)); try Self.rejectSymlink(url) }
             return url
         }
         let final = try confined(chunk.relativeFilePath)
@@ -571,13 +566,7 @@ nonisolated extension MeetingAudioFilePCMChunkSink {
             }
             try Self.syncDirectory(final.deletingLastPathComponent())
         }
-        return .init(
-            relativeFilePath: chunk.relativeFilePath,
-            byteCount: check.bytes,
-            sha256: check.hash,
-            sampleRate: check.rate,
-            channelCount: check.channels,
-            frameCount: check.frames
-        )
+        return .init(relativeFilePath: chunk.relativeFilePath, byteCount: check.bytes, sha256: check.hash,
+                     sampleRate: check.rate, channelCount: check.channels, frameCount: check.frames)
     }
 }

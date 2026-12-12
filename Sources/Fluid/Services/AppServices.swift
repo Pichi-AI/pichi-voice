@@ -48,10 +48,8 @@ final class AppServices: ObservableObject {
                 self.activeMeetingSummarySession = nil
             }, activate: { [weak self] profile in
                 guard let self else { throw AccountError.isolationRequired }
-                try await PrivateProfileSources.activate(
-                    profile,
-                    asr: self.isTerminating ? nil : self._asr
-                )
+                try await PrivateProfileSources.activate(profile,
+                    asr: self.isTerminating ? nil : self._asr)
                 if !self.isTerminating, self.isUIReady { self.refreshFluidMeetAvailability() }
             }, conceal: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
@@ -74,34 +72,26 @@ final class AppServices: ObservableObject {
         PrivateProfileStorage.closeAdmission()
         return profiles
     }()
-
     lazy var accountSession: AccountSessionService = {
         let service = AccountSessionService.production()
         do { try service.installLifecycle(self.privateProfiles) }
         catch { DebugLogger.shared.warning("Private profile lifecycle unavailable", source: "AppServices") }
         return service
     }()
-
     private var _cloudPublicationActivation: PichiCloudPublicationActivation?
     var cloudPublication: PichiCloudPublicationService {
         self.cloudPublicationActivation.service
     }
-
     private var cloudPublicationActivation: PichiCloudPublicationActivation {
         if let existing = _cloudPublicationActivation { return existing }
         let account = self.accountSession
         let http = account.configuration.flatMap { try? PichiPublicationHTTPClient(configuration: $0) }
-        let service = PichiCloudPublicationService(
-            account: account,
-            meetings: .shared,
-            profiles: privateProfiles,
-            http: http
-        )
+        let service = PichiCloudPublicationService(account: account, meetings: .shared,
+            profiles: privateProfiles, http: http)
         let owner = PichiCloudPublicationActivation(service: service, account: account, profiles: privateProfiles)
         self._cloudPublicationActivation = owner
         return owner
     }
-
     private var accountRestorationTask: Task<Void, Never>?
     @Published private(set) var hasRestoredAccount = false
 
@@ -301,7 +291,6 @@ final class AppServices: ObservableObject {
     private struct SummaryControllerReference {
         weak var value: PichiMeetingSummaryController?
     }
-
     private var summaryControllers: [UUID?: SummaryControllerReference] = [:]
     private var activeSummaryControllers: [UUID?: PichiMeetingSummaryController] = [:]
     @Published private(set) var activeMeetingSummarySession: MeetingSession?
@@ -702,8 +691,7 @@ final class AppServices: ObservableObject {
     private func refreshFluidMeetAvailability() {
         guard SettingsStore.shared.fluidMeetEnabled,
               PrivateProfileStorage.acceptsNewWork,
-              PrivateProfileStorage.isReadable(PrivateProfileStorage.current)
-        else {
+              PrivateProfileStorage.isReadable(PrivateProfileStorage.current) else {
             MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector)
             self._meetingAutoDetector = nil
             self.meetingAutomaticTarget = nil

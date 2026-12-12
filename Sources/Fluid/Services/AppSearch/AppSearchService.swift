@@ -185,15 +185,9 @@ final class AppSearchService: ObservableObject {
         self.stop()
         let tasks = Array(self.activeTasks.values)
         let cancellations = Array(self.cancellationTasks.values)
-        for task in tasks {
-            task.cancel()
-        }
-        for cancellation in cancellations {
-            await cancellation.value
-        }
-        for task in tasks {
-            await task.value
-        }
+        for task in tasks { task.cancel() }
+        for cancellation in cancellations { await cancellation.value }
+        for task in tasks { await task.value }
         if self.activeSearches > 0 {
             await withCheckedContinuation { self.searchJoinWaiters.append($0) }
         }
@@ -253,9 +247,7 @@ final class AppSearchService: ObservableObject {
             if self.activeSearches == 0 {
                 let waiters = self.searchJoinWaiters
                 self.searchJoinWaiters.removeAll()
-                for waiter in waiters {
-                    waiter.resume()
-                }
+                for waiter in waiters { waiter.resume() }
             }
         }
         do {

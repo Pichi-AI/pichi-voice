@@ -181,15 +181,9 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     private final nonisolated class CallerCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var canceled = false
-        var isCanceled: Bool {
-            self.lock.withLock { self.canceled }
-        }
-
-        func cancel() {
-            self.lock.withLock { self.canceled = true }
-        }
+        var isCanceled: Bool { self.lock.withLock { self.canceled } }
+        func cancel() { self.lock.withLock { self.canceled = true } }
     }
-
     private struct Presentation {
         var currentFileURL: URL?
         var isTranscribing = false
@@ -199,42 +193,32 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         var result: TranscriptionResult?
         var fallbackNotice: String?
     }
-
     @Published private var presentation = Presentation()
     private(set) var currentFileURL: URL? {
         get { self.privateOperations.isCurrent ? self.presentation.currentFileURL : nil }
         set { if self.privateOperations.isCurrent { self.presentation.currentFileURL = newValue } }
     }
-
     var isTranscribing: Bool {
         get { self.privateOperations.isCurrent && self.presentation.isTranscribing }
         set { if self.privateOperations.isCurrent { self.presentation.isTranscribing = newValue } }
     }
-
     var progress: Double {
         get { self.privateOperations.isCurrent ? self.presentation.progress : 0 }
         set { if self.privateOperations.isCurrent { self.presentation.progress = newValue } }
     }
-
     private(set) var status: FileTranscriptionStatus {
         get { self.privateOperations.isCurrent ? self.presentation.status : .idle }
         set { if self.privateOperations.isCurrent { self.presentation.status = newValue } }
     }
-
-    var currentStatus: String {
-        self.status.text()
-    }
-
+    var currentStatus: String { self.status.text() }
     var error: String? {
         get { self.privateOperations.isCurrent ? self.presentation.error : nil }
         set { if self.privateOperations.isCurrent { self.presentation.error = newValue } }
     }
-
     var result: TranscriptionResult? {
         get { self.privateOperations.isCurrent ? self.presentation.result : nil }
         set { if self.privateOperations.isCurrent { self.presentation.result = newValue } }
     }
-
     var fallbackNotice: String? {
         get { self.privateOperations.isCurrent ? self.presentation.fallbackNotice : nil }
         set { if self.privateOperations.isCurrent { self.presentation.fallbackNotice = newValue } }
@@ -342,7 +326,8 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                     try await self.transcribeFileBound(fileURL, callerCancellation: callerCancellation)
                 }
             } onCancel: { callerCancellation.cancel() }
-        } catch {
+        }
+        catch {
             guard self.privateOperations.isCurrent, !Task.isCancelled else { throw CancellationError() }
             throw error
         }
@@ -352,12 +337,9 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         guard self.privateOperations.isCurrent, !Task.isCancelled else { throw CancellationError() }
     }
 
-    private func complete(
-        _ result: TranscriptionResult,
-        profile: PrivateProfileSnapshot,
-        admission: FileTranscriptionHistoryWriteAdmission,
-        callerCancellation: CallerCancellation
-    ) throws -> TranscriptionResult {
+    private func complete(_ result: TranscriptionResult, profile: PrivateProfileSnapshot,
+                          admission: FileTranscriptionHistoryWriteAdmission,
+                          callerCancellation: CallerCancellation) throws -> TranscriptionResult {
         // Explicit visible cancellation discards output. A provider already completing after
         // logout may commit only through its original hidden-profile write capability.
         if callerCancellation.isCanceled || (Task.isCancelled && PrivateProfileStorage.isReadable(profile)) { throw CancellationError() }
@@ -444,11 +426,8 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
             guard Self.supportedFileExtensions.contains(fileExtension) else {
                 throw TranscriptionError
-                    .fileNotSupported(AppLocalization.format(
-                        "Format .%@ not supported. %@",
-                        fileExtension,
-                        AppLocalization.text(Self.supportedFormatsDescription)
-                    ))
+                    .fileNotSupported(AppLocalization.format("Format .%@ not supported. %@", fileExtension,
+                                                               AppLocalization.text(Self.supportedFormatsDescription)))
             }
 
             analytics.recordUsage(mode: .meeting, transcriptionModel: analyticsModel)

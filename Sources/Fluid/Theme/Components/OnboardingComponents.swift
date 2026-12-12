@@ -13,9 +13,7 @@ enum FluidOnboardingLayout {
     static let footerButtonHeight: CGFloat = 52
     static let footerButtonFontSize: CGFloat = 17
     static let progressTopInset: CGFloat = 28
-    static var progressReservedHeight: CGFloat {
-        FluidOnboardingCompactProgress.height + progressTopInset
-    }
+    static var progressReservedHeight: CGFloat { FluidOnboardingCompactProgress.height + progressTopInset }
 }
 
 struct OnboardingModelInfoTooltip: View {
@@ -161,10 +159,8 @@ private struct FluidOnboardingReveal: ViewModifier {
         content
             .opacity(self.isRevealed ? 1 : 0)
             .offset(y: self.isRevealed || self.reduceMotion ? 0 : 12)
-            .animation(
-                self.reduceMotion ? nil : FluidOnboardingMotion.reveal.delay(Double(self.order) * FluidOnboardingMotion.stagger),
-                value: self.isRevealed
-            )
+            .animation(self.reduceMotion ? nil : FluidOnboardingMotion.reveal.delay(Double(self.order) * FluidOnboardingMotion.stagger),
+                       value: self.isRevealed)
     }
 }
 
@@ -192,12 +188,8 @@ struct FluidOnboardingLandingBackdrop: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(
-                        RadialGradient(
-                            colors: [self.theme.palette.accentText.opacity(0.45), self.theme.palette.cardBorder],
-                            center: self.glowCenter,
-                            startRadius: 0,
-                            endRadius: 620
-                        ),
+                        RadialGradient(colors: [self.theme.palette.accentText.opacity(0.45), self.theme.palette.cardBorder],
+                                       center: self.glowCenter, startRadius: 0, endRadius: 620),
                         lineWidth: 1
                     )
             }
@@ -496,18 +488,9 @@ struct FluidOnboardingLandingPrimaryButton: NSViewRepresentable {
 }
 
 private final class LandingPrimaryNSButton: NSButton {
-    private static var normalColor: NSColor {
-        NSColor(FluidOnboardingLandingColors.blue)
-    }
-
-    private static var highlightedColor: NSColor {
-        self.normalColor.blended(withFraction: 0.12, of: .black) ?? self.normalColor
-    }
-
-    private static var hoverColor: NSColor {
-        self.normalColor.blended(withFraction: 0.10, of: .white) ?? self.normalColor
-    }
-
+    private static var normalColor: NSColor { NSColor(FluidOnboardingLandingColors.blue) }
+    private static var highlightedColor: NSColor { self.normalColor.blended(withFraction: 0.12, of: .black) ?? self.normalColor }
+    private static var hoverColor: NSColor { self.normalColor.blended(withFraction: 0.10, of: .white) ?? self.normalColor }
     private var trackingArea: NSTrackingArea?
     private var isHovering = false
 
@@ -663,16 +646,10 @@ enum FluidOnboardingLandingColors {
 
     #if os(macOS)
     private static var dark: Bool {
-        SettingsStore.shared.themePreference == .dark || (
-            SettingsStore.shared.themePreference == .system
-                && NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        )
+        SettingsStore.shared.themePreference == .dark || (SettingsStore.shared.themePreference == .system
+            && NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
-
-    static var blue: Color {
-        Color(hex: self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? FluidBrandColors.blue
-    }
-
+    static var blue: Color { Color(hex: self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? FluidBrandColors.blue }
     static var foreground: Color {
         let accent = self.dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight
         return BrandPalette.luminance(accent) > 0.179 ? .black : .white

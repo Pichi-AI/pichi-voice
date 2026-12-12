@@ -96,14 +96,11 @@ nonisolated enum ParakeetSpeechModelCatalog {
             for name in self.requiredModelNames {
                 let root = directory.appendingPathComponent(name, isDirectory: true)
                 var enumerationFailed = false
-                guard let enumerator = FileManager.default.enumerator(
-                    at: root,
-                    includingPropertiesForKeys: nil,
-                    errorHandler: { _, _ in
-                        enumerationFailed = true
-                        return false
-                    }
-                ) else { return nil }
+                guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                                      errorHandler: { _, _ in
+                    enumerationFailed = true
+                    return false
+                }) else { return nil }
                 for case let file as URL in enumerator {
                     try Task.checkCancellation()
                     count += 1

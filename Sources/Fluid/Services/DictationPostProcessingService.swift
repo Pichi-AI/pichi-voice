@@ -10,14 +10,8 @@ struct DictationProviderRoute: Equatable {
     let apiKey: String
     let connectionOptions: [String: String]
 
-    init(
-        providerID: String,
-        providerKey: String,
-        baseURL: String,
-        model: String,
-        apiKey: String,
-        connectionOptions: [String: String] = [:]
-    ) {
+    init(providerID: String, providerKey: String, baseURL: String, model: String, apiKey: String,
+         connectionOptions: [String: String] = [:]) {
         self.providerID = providerID
         self.providerKey = providerKey
         self.baseURL = baseURL
@@ -281,14 +275,9 @@ final class DictationPostProcessingService {
     func prewarmLocalModel(_ route: DictationProviderRoute, client: LLMClient = .shared) async throws {
         guard OllamaChatAdapter.supports(route.baseURL), !route.model.isEmpty else { throw LLMError.invalidURL }
         try Task.checkCancellation()
-        var config = LLMClient.Config(
-            messages: [["role": "user", "content": "Reply with OK only."]],
-            model: route.model,
-            baseURL: route.baseURL,
-            apiKey: route.apiKey,
-            streaming: false,
-            benchmarkID: "warm-\(UUID().uuidString)"
-        )
+        var config = LLMClient.Config(messages: [["role": "user", "content": "Reply with OK only."]], model: route.model, baseURL: route.baseURL,
+                                      apiKey: route.apiKey, streaming: false,
+                                      benchmarkID: "warm-\(UUID().uuidString)")
         config.maxTokens = 16
         config.providerOptions = route.connectionOptions
         Self.configureInteractiveLocalRequest(&config)

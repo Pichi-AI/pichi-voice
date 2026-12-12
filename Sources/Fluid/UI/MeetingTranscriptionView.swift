@@ -70,8 +70,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
            recent.bundleIdentifier == self.selectedApplicationBundleIdentifier,
-           recent.capturesAllInstances == true || (recent.processID ?? 0) > 0
-        {
+           recent.capturesAllInstances == true || (recent.processID ?? 0) > 0 {
             self.selectedApplicationID = MeetingApplicationOption(identity: recent).id
         }
     }
@@ -593,16 +592,16 @@ struct MeetingTranscriptionView: View {
 
     private var deleteMeetingIsPresented: Binding<Bool> {
         Binding(
-            get: { self.privateState.pendingDeleteSession != nil },
-            set: { if !$0 { self.privateState.pendingDeleteSession = nil } }
-        )
+                        get: { self.privateState.pendingDeleteSession != nil },
+                        set: { if !$0 { self.privateState.pendingDeleteSession = nil } }
+                    )
     }
 
     private var deleteAudioIsPresented: Binding<Bool> {
         Binding(
-            get: { self.privateState.pendingDeleteAudioSession != nil },
-            set: { if !$0 { self.privateState.pendingDeleteAudioSession = nil } }
-        )
+                        get: { self.privateState.pendingDeleteAudioSession != nil },
+                        set: { if !$0 { self.privateState.pendingDeleteAudioSession = nil } }
+                    )
     }
 
     @ViewBuilder
@@ -800,12 +799,8 @@ struct MeetingTranscriptionView: View {
         )
     }
 
-    static func summarySessionSelection(
-        active: MeetingSession?,
-        selectedID: MeetingSessionID?,
-        history: [MeetingSession],
-        resumed: MeetingSession?
-    ) -> MeetingSession? {
+    static func summarySessionSelection(active: MeetingSession?, selectedID: MeetingSessionID?,
+                                        history: [MeetingSession], resumed: MeetingSession?) -> MeetingSession? {
         if let active, !active.isLocalContentConcealed { return active }
         guard let selectedID else { return nil }
         return history.first(where: { $0.id == selectedID && !$0.isLocalContentConcealed })
@@ -893,8 +888,7 @@ struct MeetingTranscriptionView: View {
             let trackCount = MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode)
             blockingMessage = AppLocalization.format("Free at least %@ of storage before recording.", MeetingPCMStoragePolicy.requiredFreeSpaceDescription(trackCount: trackCount))
         } else if !CPUArchitecture.isAppleSilicon
-            && (!self.isRegisteredMeetingProviderSelected || self.settings.selectedSpeechModel.requiresAppleSilicon)
-        {
+            && (!self.isRegisteredMeetingProviderSelected || self.settings.selectedSpeechModel.requiresAppleSilicon) {
             blockingMessage = AppLocalization.text("Select a compatible meeting model for Intel.")
         } else {
             blockingMessage = nil
@@ -908,15 +902,11 @@ struct MeetingTranscriptionView: View {
             microphoneStatus: microphoneStatusText,
             microphoneReady: microphoneReady && !self.microphones.isEmpty,
             modelStatus: self.isRegisteredMeetingProviderSelected
-                ? (
-                    modelReady
-                        ? (
-                            self.cachedSpeakerModelReady
-                                ? AppLocalization.format("%@ and speaker model installed", self.settings.selectedSpeechModel.displayName)
-                                : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.settings.selectedSpeechModel.displayName)
-                        )
-                        : AppLocalization.format("Import %@ in Voice Engine before transcription", self.settings.selectedSpeechModel.displayName)
-                )
+                ? (modelReady
+                    ? (self.cachedSpeakerModelReady
+                        ? AppLocalization.format("%@ and speaker model installed", self.settings.selectedSpeechModel.displayName)
+                        : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.settings.selectedSpeechModel.displayName))
+                    : AppLocalization.format("Import %@ in Voice Engine before transcription", self.settings.selectedSpeechModel.displayName))
                 : (modelReady ? AppLocalization.text("Speaker model installed · transcription prepares after Stop") : AppLocalization.text("Speaker model downloads before transcription")),
             modelReady: modelReady,
             storageStatus: self.cachedStorageStatus.text(language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian),
@@ -1094,8 +1084,7 @@ struct MeetingTranscriptionView: View {
         guard !self.isStarting else { return }
         if self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
-           self.privateState.setupDraft.selectedApplicationID == nil
-        {
+           self.privateState.setupDraft.selectedApplicationID == nil {
             MeetingRecordingSourcePromptController.shared.handleShortcut(microphoneID: self.privateState.setupDraft.selectedMicrophoneID)
             return
         }
@@ -1467,10 +1456,8 @@ struct MeetingTranscriptionView: View {
         self.privateState.run { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
-                let loaded = try await MeetingSessionStore.shared.loadExistingSource(
-                    id: session.id,
-                    expectedOwnership: session.profileOwnership ?? .guest
-                )
+                let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,
+                    expectedOwnership: session.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
                     self.privateState.actionErrorMessage = AppLocalization.text("Captured audio could not be revealed: recording no longer on disk.")
@@ -1516,10 +1503,8 @@ struct MeetingTranscriptionView: View {
         self.privateState.run { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
-                let loaded = try await MeetingSessionStore.shared.loadExistingSource(
-                    id: session.id,
-                    expectedOwnership: session.profileOwnership ?? .guest
-                )
+                let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,
+                    expectedOwnership: session.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
                     self.privateState.actionErrorMessage = AppLocalization.text("Export failed: recording no longer on disk.")
@@ -1560,13 +1545,8 @@ struct MeetingTranscriptionView: View {
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
         validatePublication: @escaping @Sendable () throws -> Void = {}
     ) async throws -> URL {
-        try await MeetingAudioExporter.exportAudioFiles(
-            of: session,
-            from: sourceDirectory,
-            into: destinationFolder,
-            copyItem: copyItem,
-            validatePublication: validatePublication
-        )
+        try await MeetingAudioExporter.exportAudioFiles(of: session, from: sourceDirectory, into: destinationFolder,
+                                                       copyItem: copyItem, validatePublication: validatePublication)
     }
 
     private nonisolated static func sanitizedExportName(_ title: String) -> String {
@@ -2139,13 +2119,9 @@ struct MeetingTranscriptionCanvas: View {
             if let session = concealedSettledSession {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     MeetingLocalContentConcealmentView()
-                    DesktopCloudRecordingStatusView(
-                        sessionID: session.id,
-                        publication: AppServices.shared.cloudPublication,
-                        account: AppServices.shared.accountSession,
-                        profiles: .shared,
-                        showsActions: false
-                    )
+                    DesktopCloudRecordingStatusView(sessionID: session.id,
+                        publication: AppServices.shared.cloudPublication, account: AppServices.shared.accountSession,
+                        profiles: .shared, showsActions: false)
                 }
             } else {
                 switch self.state {

@@ -89,9 +89,7 @@ nonisolated protocol MeetingParakeetASRSession: Sendable {
 }
 
 extension MeetingParakeetASRSession {
-    nonisolated func allowsIntermediatePCMObservations() async -> Bool {
-        true
-    }
+    nonisolated func allowsIntermediatePCMObservations() async -> Bool { true }
 }
 
 nonisolated struct MeetingNemotronPhaseResult {
@@ -122,16 +120,9 @@ nonisolated struct MeetingParakeetEpochOutput {
     let spanSamples: [MeetingMaterializedSpanSamples]
     let untimedChunks: [MeetingUntimedASRChunk]
 
-    init(
-        epochID: MeetingAnalysisEpochID,
-        text: String,
-        words: [ASRWordTiming],
-        segmentTimings: [ASRSegmentTiming] = [],
-        sampleRate: Double,
-        sampleCount: Int,
-        spanSamples: [MeetingMaterializedSpanSamples],
-        untimedChunks: [MeetingUntimedASRChunk] = []
-    ) {
+    init(epochID: MeetingAnalysisEpochID, text: String, words: [ASRWordTiming],
+         segmentTimings: [ASRSegmentTiming] = [], sampleRate: Double, sampleCount: Int,
+         spanSamples: [MeetingMaterializedSpanSamples], untimedChunks: [MeetingUntimedASRChunk] = []) {
         self.epochID = epochID
         self.text = text
         self.words = words
@@ -165,10 +156,8 @@ nonisolated struct MeetingParakeetPhaseResult {
 /// witness across the app/test module boundary is not ABI-stable under MainActor-by-default.
 protocol MeetingParakeetNemotronRunning: Sendable {
     nonisolated func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)?
-    nonisolated func adoptIdleResources(
-        _ resource: any MeetingIdlePreparedResource,
-        configuration: MeetingFinalProcessingConfiguration
-    ) async throws
+    nonisolated func adoptIdleResources(_ resource: any MeetingIdlePreparedResource,
+        configuration: MeetingFinalProcessingConfiguration) async throws
     nonisolated var supportsProgressivePCMInput: Bool { get }
     /// Optional continuous speaker processing. The caller owns one outer residency grant;
     /// the body must finish or cancel its joined worker before this resource scope returns.
@@ -189,31 +178,17 @@ protocol MeetingParakeetNemotronRunning: Sendable {
         body: @escaping @Sendable ([MeetingAudioTrackID: any MeetingPreparedStreamingPCMProcessing]) async throws -> Void
     ) async throws
     nonisolated var ownerVoiceProfileSnapshot: MeetingOwnerVoiceProfileSnapshot? { get }
-    nonisolated func recognizePCM(
-        window: MeetingPCMProgressiveWindow,
-        offset: TimeInterval,
-        trackID: MeetingAudioTrackID,
-        attemptID: UUID,
-        configuration: MeetingFinalProcessingConfiguration,
-        preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
-    ) async throws -> MeetingPCMTranscriptBatch
-    nonisolated func recognizePCM(
-        samples: [Float],
-        offset: TimeInterval,
-        trackID: MeetingAudioTrackID,
-        attemptID: UUID,
-        configuration: MeetingFinalProcessingConfiguration
-    ) async throws -> MeetingPCMTranscriptBatch
+    nonisolated func recognizePCM(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
+                                 trackID: MeetingAudioTrackID, attemptID: UUID,
+                                 configuration: MeetingFinalProcessingConfiguration,
+                                 preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingPCMTranscriptBatch
+    nonisolated func recognizePCM(samples: [Float], offset: TimeInterval, trackID: MeetingAudioTrackID,
+                                 attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws -> MeetingPCMTranscriptBatch
     /// A display-only speech observation after the ASR scope has drained, before attribution.
     /// The owner must apply privacy and generation checks; this batch is not a durable result.
-    nonisolated func recognizePCM(
-        samples: [Float],
-        offset: TimeInterval,
-        trackID: MeetingAudioTrackID,
-        attemptID: UUID,
-        configuration: MeetingFinalProcessingConfiguration,
-        preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
-    ) async throws -> MeetingPCMTranscriptBatch
+    nonisolated func recognizePCM(samples: [Float], offset: TimeInterval, trackID: MeetingAudioTrackID,
+                                 attemptID: UUID, configuration: MeetingFinalProcessingConfiguration,
+                                 preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingPCMTranscriptBatch
     /// Capture is already stopped and ASR is drained. Reassign only speaker metadata on
     /// the accepted, privacy-protected transcript using one global recording analysis.
     nonisolated func diarizePCMRecording(
@@ -239,29 +214,12 @@ protocol MeetingParakeetNemotronRunning: Sendable {
 }
 
 extension MeetingParakeetNemotronRunning {
-    nonisolated func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)? {
-        nil
-    }
-
-    nonisolated func adoptIdleResources(
-        _ resource: any MeetingIdlePreparedResource,
-        configuration: MeetingFinalProcessingConfiguration
-    ) async throws {
-        throw MeetingModelResidencyError.unsupportedProvider
-    }
-
-    nonisolated var supportsProgressivePCMInput: Bool {
-        false
-    }
-
-    nonisolated var supportsStreamingPCMProcessing: Bool {
-        false
-    }
-
-    nonisolated var supportsMultiTrackStreamingPCMProcessing: Bool {
-        false
-    }
-
+    nonisolated func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)? { nil }
+    nonisolated func adoptIdleResources(_ resource: any MeetingIdlePreparedResource,
+        configuration: MeetingFinalProcessingConfiguration) async throws { throw MeetingModelResidencyError.unsupportedProvider }
+    nonisolated var supportsProgressivePCMInput: Bool { false }
+    nonisolated var supportsStreamingPCMProcessing: Bool { false }
+    nonisolated var supportsMultiTrackStreamingPCMProcessing: Bool { false }
     nonisolated func withPreparedStreamingPCM(
         trackID: MeetingAudioTrackID, attemptID: UUID,
         configuration: MeetingFinalProcessingConfiguration,
@@ -270,7 +228,6 @@ extension MeetingParakeetNemotronRunning {
     ) async throws {
         throw MeetingPCMInputError.unsupportedRuntime
     }
-
     nonisolated func withPreparedStreamingPCMTracks(
         trackIDs: [MeetingAudioTrackID], attemptID: UUID,
         configuration: MeetingFinalProcessingConfiguration,
@@ -282,13 +239,9 @@ extension MeetingParakeetNemotronRunning {
         guard trackIDs.count == 1, let trackID = trackIDs.first else {
             throw MeetingPCMInputError.unsupportedRuntime
         }
-        try await self.withPreparedStreamingPCM(
-            trackID: trackID,
-            attemptID: attemptID,
-            configuration: configuration,
-            onProgress: { try await onProgress(trackID, $0) },
-            body: { try await body([trackID: $0]) }
-        )
+        try await self.withPreparedStreamingPCM(trackID: trackID, attemptID: attemptID,
+            configuration: configuration, onProgress: { try await onProgress(trackID, $0) },
+            body: { try await body([trackID: $0]) })
     }
 
     nonisolated var ownerVoiceProfileSnapshot: MeetingOwnerVoiceProfileSnapshot? {
@@ -305,34 +258,18 @@ extension MeetingParakeetNemotronRunning {
     ) async throws -> MeetingPCMTranscriptBatch {
         throw MeetingPCMInputError.unsupportedRuntime
     }
-
-    nonisolated func recognizePCM(
-        samples: [Float],
-        offset: TimeInterval,
-        trackID: MeetingAudioTrackID,
-        attemptID: UUID,
-        configuration: MeetingFinalProcessingConfiguration
-    ) async throws -> MeetingPCMTranscriptBatch {
+    nonisolated func recognizePCM(samples: [Float], offset: TimeInterval, trackID: MeetingAudioTrackID,
+                                 attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws -> MeetingPCMTranscriptBatch {
         throw MeetingPCMInputError.unsupportedRuntime
     }
 
     /// Existing injected runtimes keep their original final operation without claiming an
     /// early observation. Concrete adapters can implement the additive preview capability.
-    nonisolated func recognizePCM(
-        samples: [Float],
-        offset: TimeInterval,
-        trackID: MeetingAudioTrackID,
-        attemptID: UUID,
-        configuration: MeetingFinalProcessingConfiguration,
-        preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
-    ) async throws -> MeetingPCMTranscriptBatch {
-        try await self.recognizePCM(
-            samples: samples,
-            offset: offset,
-            trackID: trackID,
-            attemptID: attemptID,
-            configuration: configuration
-        )
+    nonisolated func recognizePCM(samples: [Float], offset: TimeInterval, trackID: MeetingAudioTrackID,
+                                 attemptID: UUID, configuration: MeetingFinalProcessingConfiguration,
+                                 preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingPCMTranscriptBatch {
+        try await self.recognizePCM(samples: samples, offset: offset, trackID: trackID,
+                                    attemptID: attemptID, configuration: configuration)
     }
 
     nonisolated func diarizePCMRecording(
@@ -347,7 +284,6 @@ extension MeetingParakeetNemotronRunning {
     nonisolated func preparePCMResources(attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws {
         throw MeetingModelResidencyError.unsupportedProvider
     }
-
     /// Existing injected runtimes without a voice encoder retain separate speaker identities.
     nonisolated func speakerVoiceProfiles(
         samples _: [MeetingSpeakerVoiceSamples]
@@ -358,7 +294,5 @@ extension MeetingParakeetNemotronRunning {
 
 nonisolated enum MeetingPCMInputError: LocalizedError {
     case unsupportedRuntime
-    var errorDescription: String? {
-        AppLocalization.text("The selected meeting runtime does not support in-memory audio.")
-    }
+    var errorDescription: String? { AppLocalization.text("The selected meeting runtime does not support in-memory audio.") }
 }

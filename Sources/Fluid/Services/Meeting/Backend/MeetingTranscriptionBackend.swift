@@ -147,8 +147,7 @@ nonisolated struct MeetingBackendDescriptor: Equatable {
             let input: MeetingBackendInputKind = mode.capturesComputerAudio ? .boundedMultiTrackPCM : .boundedMicrophonePCM
             let requiredTracks: Set<MeetingAudioTrackKind> = mode.capturesComputerAudio ? [.microphone, .applicationAudio] : [.microphone]
             guard self.supportedInputs.contains(input), requiredTracks.isSubset(of: self.supportedTrackKinds),
-                  self.resultContract == .canonicalEvidence
-            else {
+                  self.resultContract == .canonicalEvidence else {
                 throw MeetingBackendError.unsupportedTrackTopology(backend: self.id)
             }
         }
@@ -172,8 +171,7 @@ nonisolated struct MeetingBackendDescriptor: Equatable {
         if let policy = self.pcmObservationPolicy {
             guard policy.initialSeconds.isFinite, policy.intervalSeconds.isFinite,
                   (0.25...12).contains(policy.initialSeconds),
-                  (0.25...12).contains(policy.intervalSeconds)
-            else {
+                  (0.25...12).contains(policy.intervalSeconds) else {
                 throw MeetingBackendError.unsupportedInput(backend: self.id, input: .boundedMicrophonePCM)
             }
         }
@@ -189,10 +187,8 @@ nonisolated struct MeetingBackendDescriptor: Equatable {
     func validatePCMInput(_ request: MeetingBackendRequest) throws {
         try self.validatePCMInput(configuration: request.configuration, mode: request.session.mode)
         guard request.configuration.effectiveSpeakerProcessingMode == request.session.effectiveSpeakerProcessingMode else {
-            throw MeetingBackendError.unsupportedSpeakerProcessingMode(
-                backend: self.id,
-                mode: request.session.effectiveSpeakerProcessingMode
-            )
+            throw MeetingBackendError.unsupportedSpeakerProcessingMode(backend: self.id,
+                mode: request.session.effectiveSpeakerProcessingMode)
         }
         guard request.configuration.languageCode == request.session.languageCode else {
             throw MeetingBackendError.unsupportedLanguage(backend: self.id, languageCode: request.session.languageCode)
@@ -204,8 +200,7 @@ nonisolated struct MeetingBackendDescriptor: Equatable {
               !multiTrack || (request.session.effectiveSpeakerProcessingMode == .streaming && request.session.audioStorageMode != .memoryOnly),
               request.session.audioTracks.count <= requiredKinds.count,
               Set(kinds).count == kinds.count,
-              request.session.audioTracks.allSatisfy({ requiredKinds.contains($0.kind) && $0.chunks.isEmpty })
-        else {
+              request.session.audioTracks.allSatisfy({ requiredKinds.contains($0.kind) && $0.chunks.isEmpty }) else {
             throw MeetingBackendError.unsupportedTrackTopology(backend: self.id)
         }
     }
@@ -224,13 +219,8 @@ nonisolated struct MeetingBackendRequest: Equatable {
     let configuration: MeetingFinalProcessingConfiguration
     let privacyFingerprint: String?
 
-    init(
-        attemptID: UUID,
-        session: MeetingSession,
-        sessionDirectory: URL,
-        configuration: MeetingFinalProcessingConfiguration,
-        privacyFingerprint: String? = nil
-    ) {
+    init(attemptID: UUID, session: MeetingSession, sessionDirectory: URL,
+         configuration: MeetingFinalProcessingConfiguration, privacyFingerprint: String? = nil) {
         self.attemptID = attemptID; self.session = session; self.sessionDirectory = sessionDirectory
         self.configuration = configuration; self.privacyFingerprint = privacyFingerprint
     }
@@ -413,13 +403,8 @@ protocol MeetingTranscriptionBackend: AnyObject {
 }
 
 extension MeetingTranscriptionBackend {
-    func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)? {
-        nil
-    }
-
-    var echoVerdictProvider: (any MeetingUnitEchoVerdictProviding)? {
-        nil
-    }
+    func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)? { nil }
+    var echoVerdictProvider: (any MeetingUnitEchoVerdictProviding)? { nil }
 
     func validatePCMInput(configuration: MeetingFinalProcessingConfiguration, mode: MeetingCaptureMode) throws {
         throw MeetingBackendError.unsupportedInput(backend: self.descriptor.id, input: .boundedMicrophonePCM)

@@ -5,9 +5,7 @@ import Foundation
 /// It only ever touches the one file it wrote: a skill of the same name from somewhere else is left alone.
 nonisolated enum FluidServeSkillInstaller {
     static let skillName = FluidServeSkill.name
-    static var marker: String {
-        FluidServeSkill.marker(ownerBundleIdentifier: AppBrand.bundleIdentifier)
-    }
+    static var marker: String { FluidServeSkill.marker(ownerBundleIdentifier: AppBrand.bundleIdentifier) }
 
     enum Agent: String, CaseIterable, Identifiable {
         case claudeCode

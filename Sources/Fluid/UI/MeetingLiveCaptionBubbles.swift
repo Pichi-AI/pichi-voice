@@ -81,17 +81,13 @@ struct MeetingLiveBubbleScrollList: View {
     var body: some View {
         #if os(iOS)
         ZStack(alignment: .bottomTrailing) {
-            MeetingNativeCaptionTable(
-                rows: self.rows,
-                paragraphs: self.paragraphs,
+            MeetingNativeCaptionTable(rows: self.rows, paragraphs: self.paragraphs,
                 revision: self.documentStyle ? self.renderedParagraphRevision : self.presentationRevision,
                 textSize: self.dynamicTypeSize,
-                documentStyle: self.documentStyle,
-                pending: self.inlinePending,
+                documentStyle: self.documentStyle, pending: self.inlinePending,
                 separatePending: self.separatePending,
                 hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
-                isPinned: self.$isPinnedToBottom
-            )
+                isPinned: self.$isPinnedToBottom)
             if !self.isPinnedToBottom {
                 self.latestButton { self.isPinnedToBottom = true }
             }
@@ -103,7 +99,7 @@ struct MeetingLiveBubbleScrollList: View {
                 try Task.checkCancellation()
                 self.paragraphs = composed
                 self.renderedParagraphRevision &+= 1
-            } catch is CancellationError {}
+            } catch is CancellationError { }
             catch { assertionFailure("Caption presentation failed: \(error)") }
         }
         #else
@@ -156,13 +152,9 @@ struct MeetingLiveBubbleRow: View, Equatable {
         self.row.captionLabel
     }
 
-    private var rows: [MeetingLiveBubbleComposer.Row] {
-        [self.row] + self.continuation
-    }
+    private var rows: [MeetingLiveBubbleComposer.Row] { [self.row] + self.continuation }
 
-    private var paragraph: MeetingLiveCaptionParagraphs.Paragraph {
-        .init(rows: self.rows)
-    }
+    private var paragraph: MeetingLiveCaptionParagraphs.Paragraph { .init(rows: self.rows) }
 
     /// The composer orders protected words before partials, so a paragraph whose first
     /// row is partial holds only partials and `fill` can keep reading the first row.
@@ -183,11 +175,8 @@ struct MeetingLiveBubbleRow: View, Equatable {
             if self.row.showsLabel {
                 Text(self.sourceLabel)
                     .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(MeetingSpeakerPalette.labelColor(
-                        forSpeakerIndex: self.row.participant?.participantIndex,
-                        theme: self.theme,
-                        colorScheme: self.colorScheme
-                    ))
+                    .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: self.row.participant?.participantIndex,
+                        theme: self.theme, colorScheme: self.colorScheme))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Group {
@@ -199,9 +188,9 @@ struct MeetingLiveBubbleRow: View, Equatable {
                     self.flowingText
                 }
             }
-            // The partial→final color swap solidifies in place; it must never animate.
-            .transaction { $0.animation = nil }
-            .meetingBubbleStyle(self.presentationStyle)
+                // The partial→final color swap solidifies in place; it must never animate.
+                .transaction { $0.animation = nil }
+                .meetingBubbleStyle(self.presentationStyle)
         }
         .frame(maxWidth: .infinity, alignment: self.isMicrophone && !self.documentStyle ? .trailing : .leading)
         .padding(self.isMicrophone ? .leading : .trailing, self.documentStyle ? 0 : 32)
@@ -222,8 +211,7 @@ struct MeetingLiveBubbleRow: View, Equatable {
         var text = AttributedString()
         for (index, row) in rows.enumerated() {
             var fragment = AttributedString(MeetingLiveCaptionParagraphs.Paragraph.separator(
-                after: index > 0 ? rows[index - 1].text : nil, before: row.text
-            ) + row.text)
+                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
             if row.isPartial && !allPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
             text.append(fragment)
         }

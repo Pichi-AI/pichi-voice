@@ -39,11 +39,9 @@ struct MeetingRecordingCanvas: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(
-                    AppLocalization.format(
-                        "%@, %@ elapsed",
+                    AppLocalization.format("%@, %@ elapsed",
                         AppLocalization.text(self.isStopping ? "Meeting recording is stopping" : "Meeting recording in progress"),
-                        Self.durationText(context.date.timeIntervalSince(self.session.startedAt))
-                    )
+                        Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
                 )
             }
 
@@ -518,11 +516,9 @@ private struct MeetingDocumentActionLabel: View {
 }
 
 private extension View {
-    func loadMeetingTranscript(
-        _ session: MeetingSession,
-        source: MeetingTranscriptExporter.ReadingInput,
-        into projection: Binding<MeetingResultTranscriptProjection?>
-    ) -> some View {
+    func loadMeetingTranscript(_ session: MeetingSession,
+                               source: MeetingTranscriptExporter.ReadingInput,
+                               into projection: Binding<MeetingResultTranscriptProjection?>) -> some View {
         self.task(id: source) {
             projection.wrappedValue = nil
             do {
@@ -584,20 +580,14 @@ struct MeetingResultCanvas: View {
     @State private var documentSection: MeetingDocumentSection = .transcript
     @ObservedObject private var appServices = AppServices.shared
 
-    static func visibleDocumentSection(
-        selected: MeetingDocumentSection,
-        sessionID: MeetingSessionID,
-        activeSummarySessionID: MeetingSessionID?
-    ) -> MeetingDocumentSection {
+    static func visibleDocumentSection(selected: MeetingDocumentSection, sessionID: MeetingSessionID,
+                                       activeSummarySessionID: MeetingSessionID?) -> MeetingDocumentSection {
         activeSummarySessionID == sessionID ? .summary : selected
     }
 
     private var visibleDocumentSection: MeetingDocumentSection {
-        Self.visibleDocumentSection(
-            selected: self.documentSection,
-            sessionID: self.session.id,
-            activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id
-        )
+        Self.visibleDocumentSection(selected: self.documentSection, sessionID: self.session.id,
+                                    activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id)
     }
 
     @State private var isTitleScrolledOff = false
@@ -628,10 +618,8 @@ struct MeetingResultCanvas: View {
         self.session.transcriptSegments.contains(where: \.isEcho)
     }
 
-    private func beginMemberAction(
-        _ purpose: MeetingTranscriptMemberSelection.Purpose,
-        paragraph: MeetingTranscriptExporter.DisplayParagraph
-    ) {
+    private func beginMemberAction(_ purpose: MeetingTranscriptMemberSelection.Purpose,
+                                   paragraph: MeetingTranscriptExporter.DisplayParagraph) {
         guard self.isQuiescent else { return }
         self.playback.stop()
         if paragraph.segments.count == 1 {
@@ -641,10 +629,8 @@ struct MeetingResultCanvas: View {
         }
     }
 
-    private func selectMember(
-        _ member: MeetingTranscriptSegment,
-        purpose: MeetingTranscriptMemberSelection.Purpose
-    ) {
+    private func selectMember(_ member: MeetingTranscriptSegment,
+                              purpose: MeetingTranscriptMemberSelection.Purpose) {
         guard self.isQuiescent else { return }
         switch purpose {
         case .editText: self.pendingEditedSegment = member
@@ -685,13 +671,9 @@ struct MeetingResultCanvas: View {
                         )
                     }
                     if self.session.hasIncompleteTranscriptCoverage {
-                        MeetingAudioTranscriptNotice(
-                            text: "Some recorded audio was not transcribed.",
-                            visibleDetail: MeetingTranscriptExporter.coverageDescription(
-                                in: self.session,
-                                language: PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language
-                            )
-                        )
+                        MeetingAudioTranscriptNotice(text: "Some recorded audio was not transcribed.",
+                            visibleDetail: MeetingTranscriptExporter.coverageDescription(in: self.session,
+                                language: PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language))
                     }
                     LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl, pinnedViews: [.sectionHeaders]) {
                         Section {
@@ -894,10 +876,8 @@ struct MeetingResultCanvas: View {
         let audioExpanded = self.playback.activeSegmentID == row.id
         return MeetingTranscriptSegmentRow(
             paragraph: row.paragraph,
-            speakerName: MeetingTranscriptExporter.captionLabel(
-                for: row.presentation,
-                language: PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language
-            ) ?? "",
+            speakerName: MeetingTranscriptExporter.captionLabel(for: row.presentation,
+                language: PichiInterfaceLanguage(rawValue: self.locale.identifier) ?? AppLocalization.language) ?? "",
             showsSpeakerLabel: row.paragraph.showsSpeakerLabel && row.presentation.hasReadableParticipant,
             isUnknownSpeaker: row.presentation.participantID == nil,
             speakerTint: row.presentation.participantID.flatMap { self.speakerTints[$0] },
@@ -1033,10 +1013,8 @@ struct MeetingResultCanvas: View {
                         .disabled(!self.isQuiescent)
                         .contextMenu {
                             if let onSetLocalUserSpeaker = self.onSetLocalUserSpeaker {
-                                Button(
-                                    AppLocalization.text(speaker.isLocalUser ? "Remove You designation" : "Mark as You"),
-                                    systemImage: speaker.isLocalUser ? "person.crop.circle.badge.minus" : "person.crop.circle.badge.checkmark"
-                                ) {
+                                Button(AppLocalization.text(speaker.isLocalUser ? "Remove You designation" : "Mark as You"),
+                                       systemImage: speaker.isLocalUser ? "person.crop.circle.badge.minus" : "person.crop.circle.badge.checkmark") {
                                     onSetLocalUserSpeaker(speaker.isLocalUser ? nil : speaker.id)
                                 }
                                 .disabled(!self.isQuiescent)
@@ -1149,7 +1127,7 @@ struct MeetingResultCanvas: View {
                     Image(systemName: self.session.mode.capturesComputerAudio ? "macwindow" : "person.2")
                 }
                 .lineLimit(1)
-                .help(self.sourceName + "\n" + AppLocalization.format("microphone: %@", self.session.selectedMicrophone.displayName))
+                    .help(self.sourceName + "\n" + AppLocalization.format("microphone: %@", self.session.selectedMicrophone.displayName))
                 Text("·").accessibilityHidden(true)
                 Label(self.transcriptLanguageName, systemImage: "globe")
                     .lineLimit(1)
@@ -1443,8 +1421,7 @@ struct MeetingRecoveryTranscript: View {
                         Text(MeetingTranscriptExporter.timestampText(row.paragraph.firstSegment.start.seconds))
                             .font(self.theme.typography.codeCaption)
                         if row.paragraph.showsSpeakerLabel,
-                           let label = MeetingTranscriptExporter.captionLabel(for: row.presentation, language: language)
-                        {
+                           let label = MeetingTranscriptExporter.captionLabel(for: row.presentation, language: language) {
                             Text(label).font(self.theme.typography.captionStrong)
                         }
                     }
@@ -1504,7 +1481,6 @@ private struct MeetingTrackHealthRow: View {
             ? self.mutePresentation.title(language: self.language)
             : self.health.localizedStatusText(language: self.language)
     }
-
     private var helpText: String {
         guard self.mutePresentation.isMonitored else { return "\(self.title): \(self.statusText)" }
         let detail = self.mutePresentation.detail(language: self.language)
@@ -1542,9 +1518,9 @@ private struct MeetingTrackHealthRow: View {
                         Image(systemName: self.systemImage)
                     }
                 }
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize()
+                    .font(self.theme.typography.captionStrong)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize()
                 ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(self.health.level), 0), 1))
                     .progressViewStyle(.linear)
                     .frame(width: 44)
@@ -1628,13 +1604,8 @@ private struct MeetingTranscriptSegmentRow: View {
 
     @Environment(\.theme) private var theme
 
-    private var segment: MeetingTranscriptSegment {
-        self.paragraph.firstSegment
-    }
-
-    private var isEditingText: Bool {
-        self.editingSegment != nil
-    }
+    private var segment: MeetingTranscriptSegment { self.paragraph.firstSegment }
+    private var isEditingText: Bool { self.editingSegment != nil }
 
     var body: some View {
         HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {

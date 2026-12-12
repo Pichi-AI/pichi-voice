@@ -742,9 +742,7 @@ final class MeetingStillRecordingNudgeController: ObservableObject, PrivateProfi
 
     func prepareForPrivateProfileTransition() async throws {
         self.concealPrivatePresentation()
-        for task in Array(self.countdownTasks.values) {
-            await task.value
-        }
+        for task in Array(self.countdownTasks.values) { await task.value }
         self.concealPrivatePresentation()
     }
 

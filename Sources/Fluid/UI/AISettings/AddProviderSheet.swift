@@ -42,8 +42,8 @@ struct AddProviderSheet<Logo: View>: View {
                         guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
                         self.dismiss()
                     }
-                    .keyboardShortcut(.cancelAction)
-                    .fluidGlassAction()
+                        .keyboardShortcut(.cancelAction)
+                        .fluidGlassAction()
                 }
                 Divider()
                 if self.isEditing {
@@ -149,7 +149,7 @@ struct AddProviderSheet<Logo: View>: View {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
                     self.cancelModelFetch(); self.isEditing = false; self.saveFailed = false; self.showingManualModel = false
                 }
-                .fluidGlassAction()
+                    .fluidGlassAction()
                 Spacer()
                 Button("Add Provider") {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }

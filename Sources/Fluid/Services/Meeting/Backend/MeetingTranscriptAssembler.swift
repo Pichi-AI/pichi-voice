@@ -338,8 +338,7 @@ nonisolated struct MeetingTranscriptAssembler {
                     trackID: unit.trackID
                 ))
                 excludedPresentationBarriers[unit.trackID, default: []].append(.init(
-                    start: presentation.start, end: presentation.end
-                ))
+                    start: presentation.start, end: presentation.end))
                 continue
             }
 
@@ -383,8 +382,7 @@ nonisolated struct MeetingTranscriptAssembler {
                         reasonCode: MeetingUnitDispositionReason.crossTrackEcho.rawValue
                     ))
                     excludedPresentationBarriers[unit.trackID, default: []].append(.init(
-                        start: presentation.start, end: presentation.end
-                    ))
+                        start: presentation.start, end: presentation.end))
                     continue
                 }
             }
@@ -399,8 +397,7 @@ nonisolated struct MeetingTranscriptAssembler {
                     reasonCode: MeetingUnitDispositionReason.outsideSpeakerActivity.rawValue
                 ))
                 excludedPresentationBarriers[unit.trackID, default: []].append(.init(
-                    start: presentation.start, end: presentation.end
-                ))
+                    start: presentation.start, end: presentation.end))
                 continue
             }
 
@@ -440,8 +437,7 @@ nonisolated struct MeetingTranscriptAssembler {
         let attributionDecisions = try Self.attributionDecisions(
             units: evidence.units, activity: evidence.speakerActivity,
             policy: input.speakerAttributionPolicy, dispositions: dispositions,
-            coverageReceipts: receipts, manifest: manifest
-        )
+            coverageReceipts: receipts, manifest: manifest)
         let decisionsByID = Dictionary(uniqueKeysWithValues: attributionDecisions.map { ($0.unitID, $0) })
         // Ambiguous-admitted units produce a segment but mint no speaker: their candidates are
         // reported, never resolved into a product identity.
@@ -569,8 +565,7 @@ nonisolated struct MeetingTranscriptAssembler {
             barriersByTrack: publicationBarriers, contextualBarrierEpochIDs: unsafeProvisionalEpochs,
             epochForSegment: { segment in
                 segment.nativeUnitID.flatMap { unitsByID[$0]?.analysisEpochID }
-            }
-        )
+            })
         return MeetingAssemblyResult(
             speakers: product.speakers,
             segments: product.segments,
@@ -607,16 +602,12 @@ nonisolated struct MeetingTranscriptAssembler {
             guard let span = spans[receipt.spanID] else {
                 throw MeetingAssemblyError.unknownCoverageReceiptSpan(spanID: receipt.spanID)
             }
-            contextualBarriers.append(.init(
-                analysisEpochID: span.analysisEpochID,
-                interval: .init(start: receipt.analysisStart, end: receipt.analysisEnd)
-            ))
+            contextualBarriers.append(.init(analysisEpochID: span.analysisEpochID,
+                interval: .init(start: receipt.analysisStart, end: receipt.analysisEnd)))
         }
         for span in manifest.allSpans where span.timing.certainty == .timingUncertain {
-            contextualBarriers.append(.init(
-                analysisEpochID: span.analysisEpochID,
-                interval: .init(start: span.analysisInterval.start, end: span.analysisInterval.end)
-            ))
+            contextualBarriers.append(.init(analysisEpochID: span.analysisEpochID,
+                interval: .init(start: span.analysisInterval.start, end: span.analysisInterval.end)))
         }
         // Manifest gaps are in recorded time and have no analysis samples. Their validated
         // epoch resets already separate context; never reinterpret recorded bounds as analysis.
@@ -625,14 +616,9 @@ nonisolated struct MeetingTranscriptAssembler {
             let publishable = record.disposition == .emitted || record.disposition == .ambiguousUnassigned
             return !publishable || unit.analysisSpanIDs.contains { spans[$0]?.timing.certainty == .timingUncertain }
         }.map(\.id))
-        return try MeetingSpeakerAttribution.resolve(
-            units: usable,
-            activity: activity,
-            policy: policy,
-            barrierUnitIDs: barriers,
-            contextualBarrierEpochIDs: unsafeEpochs,
-            contextualBarriers: contextualBarriers
-        )
+        return try MeetingSpeakerAttribution.resolve(units: usable, activity: activity, policy: policy,
+            barrierUnitIDs: barriers, contextualBarrierEpochIDs: unsafeEpochs,
+            contextualBarriers: contextualBarriers)
     }
 
     // MARK: - Coverage reconciliation
@@ -861,9 +847,7 @@ nonisolated struct MeetingTranscriptAssembler {
             guard case let .assigned(token) = unit.speaker, seen.insert(token).inserted else { continue }
             tokens.append(token)
         }
-        for token in qualifiedNativeTokens where seen.insert(token).inserted {
-            tokens.append(token)
-        }
+        for token in qualifiedNativeTokens where seen.insert(token).inserted { tokens.append(token) }
         tokens.sort {
             ($0.analysisEpochID.trackID.uuidString, $0.analysisEpochID.ordinal, $0.analysisEpochID.generation, $0.label)
                 < ($1.analysisEpochID.trackID.uuidString, $1.analysisEpochID.ordinal, $1.analysisEpochID.generation, $1.label)
@@ -883,10 +867,8 @@ nonisolated struct MeetingTranscriptAssembler {
                     : unit.text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { continue }
                 if voicedAdmissionUnitIDs?.contains(unit.id) != false,
                    !contextualBarriers.contains(where: { $0.analysisEpochID == unit.analysisEpochID
-                           && min($0.interval.end, unit.analysisEnd) - max($0.interval.start, unit.analysisStart)
-                           > MeetingAnalysisManifestSchema.mappingToleranceSeconds
-                   })
-                {
+                       && min($0.interval.end, unit.analysisEnd) - max($0.interval.start, unit.analysisStart)
+                           > MeetingAnalysisManifestSchema.mappingToleranceSeconds }) {
                     voicedUnitIntervals[token, default: []].append(.init(start: unit.analysisStart, end: unit.analysisEnd))
                 }
             }
@@ -912,10 +894,8 @@ nonisolated struct MeetingTranscriptAssembler {
                     } }
                     // Unsafe/manual source rows retain the former envelope admission, but
                     // cannot expand forty milliseconds into a whole native voiced bout.
-                    secondsByIdentity[identity, default: 0] += max(
-                        Self.intersectionDuration(intervals, voice),
-                        supported.reduce(0) { $0 + $1.duration }
-                    )
+                    secondsByIdentity[identity, default: 0] += max(Self.intersectionDuration(intervals, voice),
+                        supported.reduce(0) { $0 + $1.duration })
                 } else {
                     secondsByIdentity[identity, default: 0] += Self.intersectionDuration(intervals, voice)
                 }
@@ -932,8 +912,7 @@ nonisolated struct MeetingTranscriptAssembler {
         // consuming a product number for every brief or unstable bout.
         let tracksWithPriorSpeaker = Set(trackKinds.keys.filter { trackID in
             priorSpeakers.contains { $0.mergedIntoSpeakerID == nil
-                && $0.diarizationClusterID?.hasPrefix("\(trackID.uuidString)#") == true
-            }
+                && $0.diarizationClusterID?.hasPrefix("\(trackID.uuidString)#") == true }
         })
         var firstTokenByTrack: [MeetingAudioTrackID: MeetingBackendSpeakerToken] = [:]
         if useStableSpeakerOpening {
@@ -956,10 +935,8 @@ nonisolated struct MeetingTranscriptAssembler {
                 } == true
                 return existing || qualifiedNativeTokens.contains(token) || isSubstantial(identity)
                     || confirmedLocalUserTokens.contains(token)
-                    || (
-                        !tracksWithPriorSpeaker.contains(token.analysisEpochID.trackID)
-                            && sharesFirstIdentity
-                    )
+                    || (!tracksWithPriorSpeaker.contains(token.analysisEpochID.trackID)
+                        && sharesFirstIdentity)
             }
             return useProvisionalIdentities || qualifiedNativeTokens.contains(token) || isSubstantial(identity)
                 || !tracksWithSubstantialSpeaker.contains(identity.analysisEpochID.trackID)
@@ -1044,25 +1021,20 @@ nonisolated struct MeetingTranscriptAssembler {
               Set(units.map(\.id)).count == units.count,
               voicedAdmissionUnitIDs?.isSubset(of: Set(units.map(\.id))) ?? true,
               activity.allSatisfy({ $0.token.analysisEpochID == epoch
-                      && MeetingEvidenceInterval.isValid(start: $0.start, end: $0.end)
-                      && $0.end <= duration + 1e-6 && !$0.token.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                  && MeetingEvidenceInterval.isValid(start: $0.start, end: $0.end)
+                  && $0.end <= duration + 1e-6 && !$0.token.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
               units.allSatisfy({ $0.trackID == epoch.trackID && $0.analysisEpochID == epoch
-                      && $0.analysisStart.isFinite && $0.analysisEnd.isFinite
-                      && $0.analysisStart >= 0 && $0.analysisEnd > $0.analysisStart
-                      && $0.analysisEnd <= duration + 1e-6 && $0.analysisSpanIDs.isEmpty
-                      && !$0.id.isEmpty && ($0.confidence.map { $0.isFinite && $0 >= 0 && $0 <= 1 } ?? true)
-                      && $0.speaker.tokens.allSatisfy { $0.analysisEpochID == epoch && !$0.label.isEmpty } })
-        else {
+                  && $0.analysisStart.isFinite && $0.analysisEnd.isFinite
+                  && $0.analysisStart >= 0 && $0.analysisEnd > $0.analysisStart
+                  && $0.analysisEnd <= duration + 1e-6 && $0.analysisSpanIDs.isEmpty
+                  && !$0.id.isEmpty && ($0.confidence.map { $0.isFinite && $0 >= 0 && $0 <= 1 } ?? true)
+                  && $0.speaker.tokens.allSatisfy { $0.analysisEpochID == epoch && !$0.label.isEmpty } }) else {
             throw MeetingAssemblyError.invalidCoverageReceiptInterval(receiptID: "pcm-window")
         }
         let emitted = units.map { ($0, MeetingAnalysisInterval(start: offset + $0.analysisStart, end: offset + $0.analysisEnd)) }
         let decisions = try speakerAttributionPolicy.map {
-            try MeetingSpeakerAttribution.resolve(
-                units: units,
-                activity: activity,
-                policy: $0,
-                contextualBarriers: contextualBarriers
-            )
+            try MeetingSpeakerAttribution.resolve(units: units, activity: activity, policy: $0,
+                contextualBarriers: contextualBarriers)
         } ?? []
         let decisionsByID = Dictionary(uniqueKeysWithValues: decisions.map { ($0.unitID, $0) })
         let visible = emitted.filter { if case .ambiguous = $0.0.speaker { return false }; return true }
@@ -1078,20 +1050,14 @@ nonisolated struct MeetingTranscriptAssembler {
             speaker.isLocalUser = localSpeakerIDs.contains(speaker.id)
             return speaker
         }
-        let speakers = self.makeSpeakers(
-            attemptID: attemptID,
-            trackKinds: [epoch.trackID: .microphone],
-            emitted: visible,
-            identityLinks: identityLinks,
-            priorSpeakers: reconciledPriorSpeakers,
-            confirmedLocalUserTokens: confirmedLocalUserTokens,
-            activity: activity,
-            useVoicedAdmission: speakerAttributionPolicy?.enableVoicedSpeakerAdmission == true,
-            useProvisionalIdentities: speakerAttributionPolicy?.enableProvisionalSpeakerIdentities == true,
-            useStableSpeakerOpening: speakerAttributionPolicy?.enableStableSpeakerOpening == true,
-            contextualBarriers: contextualBarriers,
-            voicedAdmissionUnitIDs: voicedAdmissionUnitIDs
-        )
+        let speakers = self.makeSpeakers(attemptID: attemptID, trackKinds: [epoch.trackID: .microphone],
+                                         emitted: visible, identityLinks: identityLinks, priorSpeakers: reconciledPriorSpeakers,
+                                         confirmedLocalUserTokens: confirmedLocalUserTokens, activity: activity,
+                                         useVoicedAdmission: speakerAttributionPolicy?.enableVoicedSpeakerAdmission == true,
+                                         useProvisionalIdentities: speakerAttributionPolicy?.enableProvisionalSpeakerIdentities == true,
+                                         useStableSpeakerOpening: speakerAttributionPolicy?.enableStableSpeakerOpening == true,
+                                         contextualBarriers: contextualBarriers,
+                                         voicedAdmissionUnitIDs: voicedAdmissionUnitIDs)
         let speakerIDs = Dictionary(speakers.map { ($0.token, $0.speaker.id) }, uniquingKeysWith: { first, _ in first })
         let segments = emitted.map { unit, interval in
             let decision = decisionsByID[unit.id]
@@ -1126,10 +1092,8 @@ nonisolated struct MeetingTranscriptAssembler {
                 }
             )
         }
-        var batch = MeetingPCMTranscriptBatch(
-            segments: segments,
-            speakers: speakers.map(\.speaker)
-        )
+        var batch = MeetingPCMTranscriptBatch(segments: segments,
+            speakers: speakers.map(\.speaker))
         batch.speakerNameFormat = self.speakerNameFormat
         batch.speakers = batch.mergingSpeakers(into: reconciledPriorSpeakers, speakerNameFormat: self.speakerNameFormat)
         return batch
@@ -1137,47 +1101,33 @@ nonisolated struct MeetingTranscriptAssembler {
 
     /// The bounded strict-memory owner supplies native voiced support earned across windows.
     /// Admit identity records only; ordinary per-word safety and mapping remain unchanged.
-    func admitPCMIdentities(
-        _ qualification: MeetingVoicedSpeakerAdmission,
-        attemptID: UUID,
-        epoch: MeetingAnalysisEpochID,
-        priorSpeakers: [MeetingSessionSpeaker]
+    func admitPCMIdentities(_ qualification: MeetingVoicedSpeakerAdmission,
+        attemptID: UUID, epoch: MeetingAnalysisEpochID, priorSpeakers: [MeetingSessionSpeaker]
     ) throws -> [MeetingSessionSpeaker] {
         try Task.checkCancellation()
         guard qualification.attemptID == attemptID, qualification.epoch == epoch,
               qualification.tokens.count <= MeetingSpeakerVoiceSamples.maximumProfiles,
-              qualification.tokens.allSatisfy({ $0.analysisEpochID == epoch && !$0.label.isEmpty })
-        else {
+              qualification.tokens.allSatisfy({ $0.analysisEpochID == epoch && !$0.label.isEmpty }) else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
         let tokens = qualification.tokens.filter { token in
             let id = Self.speakerID(attemptID: attemptID, token: token), cluster = Self.scopedClusterID(for: token)
             // Do not resurrect a merged identity or replace conflicting/manual registry metadata.
             return !priorSpeakers.contains { ($0.id == id || $0.diarizationClusterID == cluster)
-                && $0.identityIsProvisional != true
-            }
+                && $0.identityIsProvisional != true }
         }
-        let admitted = self.makeSpeakers(
-            attemptID: attemptID,
-            trackKinds: [epoch.trackID: .microphone],
-            emitted: [],
-            identityLinks: [],
-            priorSpeakers: priorSpeakers,
-            useVoicedAdmission: true,
-            qualifiedNativeTokens: tokens
-        ).map(\.speaker)
+        let admitted = self.makeSpeakers(attemptID: attemptID, trackKinds: [epoch.trackID: .microphone],
+            emitted: [], identityLinks: [], priorSpeakers: priorSpeakers,
+            useVoicedAdmission: true, qualifiedNativeTokens: tokens).map(\.speaker)
         try Task.checkCancellation()
         return admitted
     }
 
     /// Identity-only verification reuses the assembler's stable token mapping. It never mints
     /// another participant, edits aliases or reattributes already protected words.
-    static func applyingLocalUserTokens(
-        to speakers: [MeetingSessionSpeaker],
-        attemptID: UUID,
-        tokens: Set<MeetingBackendSpeakerToken>,
-        speakerNameFormat: String = AppLocalization.text("Speaker %lld")
-    ) -> [MeetingSessionSpeaker] {
+    static func applyingLocalUserTokens(to speakers: [MeetingSessionSpeaker], attemptID: UUID,
+                                       tokens: Set<MeetingBackendSpeakerToken>,
+                                       speakerNameFormat: String = AppLocalization.text("Speaker %lld")) -> [MeetingSessionSpeaker] {
         let IDs = Set(tokens.map { Self.speakerID(attemptID: attemptID, token: $0) })
         let updated = speakers.map { source in
             var speaker = source
@@ -1200,37 +1150,21 @@ nonisolated struct MeetingTranscriptAssembler {
 
     /// The protected publication owner supplies the first word of an unresolved bout. This
     /// is a product reading identity only; it carries no fabricated acoustic cluster or token.
-    func provisionalPCMSpeaker(
-        attemptID: UUID,
-        epoch: MeetingAnalysisEpochID,
-        firstWordID: MeetingTranscriptSegmentID,
-        trackKind: MeetingAudioTrackKind = .microphone
-    ) -> MeetingSessionSpeaker {
-        .init(
-            id: Self.stableUUID("provisional-speaker:\(attemptID):\(epoch):\(firstWordID)"),
-            displayName: String(format: self.speakerNameFormat, Int64(1)),
-            diarizationClusterID: nil,
-            trackKind: trackKind,
-            isLocalUser: false,
-            identityCandidates: [],
-            generatedParticipantNumber: 1,
-            identityIsProvisional: true
-        )
+    func provisionalPCMSpeaker(attemptID: UUID, epoch: MeetingAnalysisEpochID,
+                               firstWordID: MeetingTranscriptSegmentID,
+                               trackKind: MeetingAudioTrackKind = .microphone) -> MeetingSessionSpeaker {
+        .init(id: Self.stableUUID("provisional-speaker:\(attemptID):\(epoch):\(firstWordID)"),
+            displayName: String(format: self.speakerNameFormat, Int64(1)), diarizationClusterID: nil,
+            trackKind: trackKind, isLocalUser: false, identityCandidates: [],
+            generatedParticipantNumber: 1, identityIsProvisional: true)
     }
 
     /// One fallback reading identity for a source scope, independent of pauses, transport
     /// chunks and ASR segmentation. It is never a voice profile or an owner-identification cue.
-    func readingFallbackSpeaker(
-        attemptID: UUID,
-        epoch: MeetingAnalysisEpochID,
-        trackKind: MeetingAudioTrackKind = .microphone
-    ) -> MeetingSessionSpeaker {
-        MeetingReadingSpeakerResolver.fallbackSpeaker(
-            namespace: attemptID,
-            scope: epoch,
-            trackKind: trackKind,
-            speakerNameFormat: self.speakerNameFormat
-        )
+    func readingFallbackSpeaker(attemptID: UUID, epoch: MeetingAnalysisEpochID,
+                                trackKind: MeetingAudioTrackKind = .microphone) -> MeetingSessionSpeaker {
+        MeetingReadingSpeakerResolver.fallbackSpeaker(namespace: attemptID, scope: epoch,
+            trackKind: trackKind, speakerNameFormat: self.speakerNameFormat)
     }
 
     private static func mediaTime(_ seconds: TimeInterval) -> MeetingMediaTime {
@@ -1261,37 +1195,25 @@ nonisolated enum MeetingPCMRecordingAttribution {
     ) throws -> MeetingPCMTranscriptBatch {
         guard duration.isFinite, duration > 0,
               transcript.segments.allSatisfy({ $0.sourceTrackID == epoch.trackID
-                      && $0.start.seconds.isFinite && $0.end.seconds.isFinite
-                      && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds
-                      && $0.end.seconds <= duration + 0.001
-                      && ($0.nativeTiming.map { $0.start.isFinite && $0.end.isFinite && $0.start >= 0
-                              && $0.end > $0.start && $0.end <= duration + 0.001
-                      } ?? true) }),
+                  && $0.start.seconds.isFinite && $0.end.seconds.isFinite
+                  && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds
+                  && $0.end.seconds <= duration + 0.001
+                  && ($0.nativeTiming.map { $0.start.isFinite && $0.end.isFinite && $0.start >= 0
+                      && $0.end > $0.start && $0.end <= duration + 0.001 } ?? true) }),
               activity.allSatisfy({ $0.token.analysisEpochID == epoch && $0.start.isFinite && $0.end.isFinite
-                      && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6 })
-        else {
+                  && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6 }) else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
         let rawUnits = transcript.segments.map { segment in
-            MeetingFinalTextUnit(
-                id: segment.nativeUnitID ?? segment.speakerAttribution?.unitID ?? "post-stop:\(segment.id)",
-                trackID: epoch.trackID,
-                analysisEpochID: epoch,
-                precision: segment.nativePrecision ?? .utterance,
-                text: segment.text,
+            MeetingFinalTextUnit(id: segment.nativeUnitID ?? segment.speakerAttribution?.unitID ?? "post-stop:\(segment.id)", trackID: epoch.trackID,
+                analysisEpochID: epoch, precision: segment.nativePrecision ?? .utterance, text: segment.text,
                 analysisStart: segment.nativeTiming?.start ?? segment.start.seconds,
                 analysisEnd: segment.nativeTiming?.end ?? segment.end.seconds,
-                speaker: .unassigned,
-                analysisSpanIDs: [],
-                confidence: nil,
-                wordTimingProvenance: segment.nativeWordTimingProvenance
-            )
+                speaker: .unassigned, analysisSpanIDs: [], confidence: nil,
+                wordTimingProvenance: segment.nativeWordTimingProvenance)
         }
-        let assignments = try MeetingSpeakerAttribution.acousticAssignments(
-            units: rawUnits,
-            activity: activity,
-            policy: speakerAttributionPolicy ?? .standard
-        )
+        let assignments = try MeetingSpeakerAttribution.acousticAssignments(units: rawUnits,
+            activity: activity, policy: speakerAttributionPolicy ?? .standard)
         let units = try rawUnits.map { unit in
             guard let assignment = assignments[unit.id] else {
                 throw MeetingSpeakerAttributionError.invalidUnit(unit.id)
@@ -1321,8 +1243,7 @@ nonisolated enum MeetingPCMRecordingAttribution {
                 || isManualSpeakerAssignment(segment) else { return nil }
             return .init(analysisEpochID: epoch, interval: .init(
                 start: segment.nativeTiming?.start ?? segment.start.seconds,
-                end: segment.nativeTiming?.end ?? segment.end.seconds
-            ))
+                end: segment.nativeTiming?.end ?? segment.end.seconds))
         }
         // Canonical admission has the original publication/manual provenance here, before
         // reconstructing plain native units. A safe short lexical emission may sponsor its
@@ -1354,19 +1275,10 @@ nonisolated enum MeetingPCMRecordingAttribution {
         // exceed the physical frame duration by at most that rounding quantum.
         let assemblyDuration = max(duration, transcript.segments.map { $0.end.seconds }.max() ?? duration)
         let attributed = try MeetingTranscriptAssembler(speakerNameFormat: speakerNameFormat)
-            .assemblePCMWindow(
-                attemptID: attemptID,
-                epoch: epoch,
-                offset: 0,
-                duration: assemblyDuration,
-                units: units,
-                priorSpeakers: transcript.speakers,
-                confirmedLocalUserTokens: confirmedLocalUserTokens,
-                activity: activity,
-                speakerAttributionPolicy: speakerAttributionPolicy,
-                contextualBarriers: contextualBarriers,
-                voicedAdmissionUnitIDs: voicedAdmissionUnitIDs
-            )
+            .assemblePCMWindow(attemptID: attemptID, epoch: epoch, offset: 0, duration: assemblyDuration,
+                units: units, priorSpeakers: transcript.speakers, confirmedLocalUserTokens: confirmedLocalUserTokens,
+                activity: activity, speakerAttributionPolicy: speakerAttributionPolicy,
+                contextualBarriers: contextualBarriers, voicedAdmissionUnitIDs: voicedAdmissionUnitIDs)
         guard attributed.segments.count == transcript.segments.count else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
@@ -1375,8 +1287,7 @@ nonisolated enum MeetingPCMRecordingAttribution {
         for index in result.segments.indices {
             if isManualSpeakerAssignment(transcript.segments[index]),
                let id = transcript.segments[index].speakerID,
-               transcript.speakers.contains(where: { $0.id == id && $0.mergedIntoSpeakerID == nil })
-            {
+               transcript.speakers.contains(where: { $0.id == id && $0.mergedIntoSpeakerID == nil }) {
                 continue
             }
             result.segments[index].speakerID = attributed.segments[index].speakerID

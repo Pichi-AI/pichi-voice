@@ -68,9 +68,8 @@ final class OnboardingAISetupController: ObservableObject {
         self.isPrefetching = false
     }
 
-    func privateProfileDidChange() {
-        self.privateProfileTransitionPending = false
-    }
+    func privateProfileDidChange() { self.privateProfileTransitionPending = false }
+
 
     func resumePendingDownload() {
         guard !self.privateProfileTransitionPending else { return }

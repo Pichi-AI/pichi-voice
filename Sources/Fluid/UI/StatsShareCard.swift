@@ -229,12 +229,10 @@ struct StatsShareSheet: View {
     }
 
     private var image: NSImage? {
-        let renderer = ImageRenderer(
-            content: self.card
-                .appTheme(self.theme)
-                .environment(\.colorScheme, self.colorScheme)
-                .environment(\.locale, AppLocalization.locale)
-        )
+        let renderer = ImageRenderer(content: self.card
+            .appTheme(self.theme)
+            .environment(\.colorScheme, self.colorScheme)
+            .environment(\.locale, AppLocalization.locale))
         renderer.scale = 2
         return renderer.nsImage
     }

@@ -107,7 +107,6 @@ nonisolated struct GHRelease: Decodable {
         case tag_name, prerelease, assets, body, name, published_at, html_url
         case draftValue = "draft"
     }
-
     let assets: [Asset]
     let body: String?
     let name: String?
@@ -209,7 +208,6 @@ final class SimpleUpdater: ObservableObject {
     enum DownloadState: Equatable {
         case idle, downloading(String), ready(String), failed(String)
     }
-
     @Published private(set) var downloadState: DownloadState = .idle
     @Published private(set) var canCancelUpdate = false
     private let installationAdmission: @MainActor () throws -> (@MainActor () -> Void)
@@ -232,7 +230,6 @@ final class SimpleUpdater: ObservableObject {
         let app: URL
         let workspace: UpdateDownload.Workspace
     }
-
     #if DEBUG
     /// External staging/security boundary only. Release selection and operation ownership stay real.
     var stageDownloadForTesting: (@Sendable (URL, URL, UpdateReleaseSelection) throws -> URL)?
@@ -312,10 +309,7 @@ final class SimpleUpdater: ObservableObject {
         return Bundle.main.infoDictionary ?? [:]
     }
 
-    private var currentComparableVersion: String {
-        "v\(self.currentAppVersion)+\(self.currentAppBuild)-public.1"
-    }
-
+    private var currentComparableVersion: String { "v\(self.currentAppVersion)+\(self.currentAppBuild)-public.1" }
     private func installedSemanticVersion() throws -> SemanticVersion {
         var value = self.isPichiDistribution ? self.currentComparableVersion : self.currentAppVersion
         // Unknown installed build metadata must fail closed, never compare as build zero.
@@ -827,8 +821,7 @@ final class SimpleUpdater: ObservableObject {
         }
         let selection = self.selection(for: latest, repo: repo)
         if let expectedVersion, (expectedVersion != selection?.displayVersion && expectedVersion != latestTag)
-            || (approvedSelection != nil && approvedSelection != selection)
-        {
+            || (approvedSelection != nil && approvedSelection != selection) {
             self.availableChannelRevision = self.channelRevision
             self.availableUpdateVersion = selection?.displayVersion ?? latestTag
             self.selectedRelease = selection
@@ -856,14 +849,9 @@ final class SimpleUpdater: ObservableObject {
             return UpdateReleaseSelection.pichi(release, owner: AppBrand.repositoryOwner, repo: repo)
         }
         guard let asset = self.releaseArchiveAsset(release, repo: repo) else { return nil }
-        return UpdateReleaseSelection(
-            tag: release.tag_name,
+        return UpdateReleaseSelection(tag: release.tag_name,
             version: release.tag_name.hasPrefix("v") ? String(release.tag_name.dropFirst()) : release.tag_name,
-            build: nil,
-            assetName: asset.name,
-            assetURL: asset.browser_download_url,
-            digest: asset.digest
-        )
+            build: nil, assetName: asset.name, assetURL: asset.browser_download_url, digest: asset.digest)
     }
 
     private func releaseArchiveAsset(_ release: GHRelease, repo: String) -> GHRelease.Asset? {
@@ -1028,8 +1016,7 @@ final class SimpleUpdater: ObservableObject {
             .compactMap { release in
                 guard !release.draft,
                       !self.isPichiDistribution || self.selection(for: release, repo: AppBrand.repositoryName) != nil,
-                      let version = self.parseSemanticVersion(release.tag_name)
-                else {
+                      let version = self.parseSemanticVersion(release.tag_name) else {
                     return nil
                 }
                 let isPrerelease = self.isPrereleaseRelease(release)

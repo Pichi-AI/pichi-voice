@@ -823,9 +823,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             if !startsName, !isLiteral { return true }
             guard startsName else { continue }
             var end = index + 1
-            while end < scalars.count, continuesName(scalars[end]) {
-                end += 1
-            }
+            while end < scalars.count, continuesName(scalars[end]) { end += 1 }
             if end < scalars.count, !endsExpansion.contains(scalars[end]) { return true }
         }
         // Unbalanced quotes leave the real segment boundaries unknown.

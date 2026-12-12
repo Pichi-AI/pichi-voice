@@ -14,8 +14,7 @@ final nonisolated class DictionaryCaptureEvidenceFile: @unchecked Sendable {
         var attributes = stat()
         guard fstat(descriptor, &attributes) == 0,
               attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              attributes.st_size >= 0, attributes.st_size <= maximumBytes
-        else {
+              attributes.st_size >= 0, attributes.st_size <= maximumBytes else {
             Darwin.close(descriptor)
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
         }
@@ -33,8 +32,7 @@ final nonisolated class DictionaryCaptureEvidenceFile: @unchecked Sendable {
         let rootComponents = expectedRoot.standardizedFileURL.pathComponents
         let fileComponents = url.standardizedFileURL.pathComponents
         guard expectedRoot.standardizedFileURL == profile.rootDirectory.standardizedFileURL,
-              fileComponents.starts(with: rootComponents), fileComponents.count > rootComponents.count
-        else {
+              fileComponents.starts(with: rootComponents), fileComponents.count > rootComponents.count else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         let relative = Array(fileComponents.dropFirst(rootComponents.count))
@@ -101,8 +99,7 @@ nonisolated enum DictionaryNegativeEvidenceResolver {
         if afterWords.count > beforeWords.count, !beforeWords.isEmpty,
            (0...(afterWords.count - beforeWords.count)).contains(where: {
                afterWords[$0..<($0 + beforeWords.count)].elementsEqual(beforeWords)
-           })
-        {
+           }) {
             // Adding a modifier keeps the recognized term; it is not evidence
             // that this term's acoustic match was wrong.
             return nil
@@ -145,7 +142,6 @@ actor DictionaryNegativeExampleStore {
     static var shared: DictionaryNegativeExampleStore {
         scoped(to: PrivateProfileStorage.current)
     }
-
     static func scoped(to selected: PrivateProfileSnapshot) -> DictionaryNegativeExampleStore {
         self.cache.value(for: selected) { profile in DictionaryNegativeExampleStore(
             url: profile.rootDirectory.appendingPathComponent("dictionary-negative-examples-v1.plist"), profile: profile
@@ -162,15 +158,9 @@ actor DictionaryNegativeExampleStore {
 
     private let profile: PrivateProfileSnapshot?
     private var retired = false
-    private var canAccess: Bool {
-        !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
-    }
-
+    private var canAccess: Bool { !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
     private let url: URL
-    private var evidenceURL: URL {
-        self.url.deletingPathExtension().appendingPathExtension("evidence.plist")
-    }
-
+    private var evidenceURL: URL { self.url.deletingPathExtension().appendingPathExtension("evidence.plist") }
     private var generation = UUID()
     private let collectionEnabled: @Sendable () -> Bool
 
@@ -218,7 +208,7 @@ actor DictionaryNegativeExampleStore {
             self.lock.lock(); defer { self.lock.unlock() }
             guard !self.closed,
                   ParakeetSpeechModelCatalog.descriptor(forInstalledPronunciationModelKey: modelKey) != nil
-                  || !ParakeetSpeechModelCatalog.isOutdatedCompactPronunciationModelKey(modelKey) else { return [] }
+                    || !ParakeetSpeechModelCatalog.isOutdatedCompactPronunciationModelKey(modelKey) else { return [] }
             return self.examples.filter {
                 $0.entryID == entryID && $0.profileKey == profileKey && $0.modelKey == modelKey
             }.map(\.frames)
@@ -234,13 +224,8 @@ actor DictionaryNegativeExampleStore {
 
     /// Called synchronously by the admitted provider before its first suspension. The
     /// value is independent of later store selection and has no write authority.
-    nonisolated func admitCaptureRead(
-        leaseID: UUID,
-        modelKey: String,
-        entryIDs: Set<UUID>,
-        fallbackModelKey: String? = nil,
-        fallbackEntryIDs: Set<UUID> = []
-    ) throws -> CaptureRead {
+    nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
+                                     fallbackEntryIDs: Set<UUID> = []) throws -> CaptureRead {
         try Task.checkCancellation()
         guard let profile = self.profile, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.acceptsNewWork else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -253,10 +238,8 @@ actor DictionaryNegativeExampleStore {
                     throw PronunciationDictionaryStoreError.inconsistentEnrollment
                 }
                 return all.filter {
-                    entryIDs.contains($0.entryID) && (
-                        $0.modelKey == modelKey ||
-                            ($0.modelKey == fallbackModelKey && fallbackEntryIDs.contains($0.entryID))
-                    )
+                    entryIDs.contains($0.entryID) && ($0.modelKey == modelKey ||
+                        ($0.modelKey == fallbackModelKey && fallbackEntryIDs.contains($0.entryID)))
                 }
             }
         }

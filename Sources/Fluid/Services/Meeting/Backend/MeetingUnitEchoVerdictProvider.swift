@@ -78,12 +78,8 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
                 end: lastSpan.presentationMapping.presentationTime(forAnalysisTime: unit.analysisEnd)
             )
             guard presentation.isValid else { continue }
-            let positioned = MeetingPositionedEchoUnit(
-                id: unit.id,
-                trackID: unit.trackID,
-                text: unit.text,
-                presentation: presentation
-            )
+            let positioned = MeetingPositionedEchoUnit(id: unit.id, trackID: unit.trackID,
+                text: unit.text, presentation: presentation)
             switch kind {
             case .applicationAudio:
                 // An application unit outside its own speaker activity can never become a visible
@@ -100,10 +96,8 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
             }
         }
 
-        return try MeetingPositionedEchoScoring.verdicts(
-            microphoneUnits: microphoneUnits,
-            applicationUnits: applicationUnits
-        )
+        return try MeetingPositionedEchoScoring.verdicts(microphoneUnits: microphoneUnits,
+            applicationUnits: applicationUnits)
     }
 }
 
@@ -122,10 +116,8 @@ nonisolated enum MeetingPositionedEchoScoring {
     static let wordContextSeconds: TimeInterval = 2
     private static let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
 
-    static func verdicts(
-        microphoneUnits: [MeetingPositionedEchoUnit],
-        applicationUnits: [MeetingPositionedEchoUnit]
-    ) throws -> [String: MeetingUnitEchoVerdict] {
+    static func verdicts(microphoneUnits: [MeetingPositionedEchoUnit],
+                         applicationUnits: [MeetingPositionedEchoUnit]) throws -> [String: MeetingUnitEchoVerdict] {
         let applicationUnits = applicationUnits.sorted {
             ($0.presentation.start, $0.presentation.end, $0.id)
                 < ($1.presentation.start, $1.presentation.end, $1.id)
