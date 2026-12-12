@@ -28,11 +28,11 @@ struct MeetingSummaryView: View {
         if let request = AppServices.shared.meetingSummaryGeneration.request, request.sessionID == session?.id,
            AppServices.shared.meetingSummaryGeneration.isRunning
         {
-            // The kind is a saved preference, so only this meeting's running job overrides it.
+            // The kind is a saved preference, so only this meeting's running job overrides it, and only on this page.
             let kind = request.kind
             self._preferences = StateObject(wrappedValue: {
                 let preferences = MeetingSummaryPreferences()
-                preferences.kind = kind
+                preferences.showRunning(kind)
                 return preferences
             }())
         }

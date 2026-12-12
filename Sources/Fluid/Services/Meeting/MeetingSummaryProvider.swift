@@ -46,7 +46,15 @@ final class MeetingSummaryPreferences: ObservableObject {
     private static let thinksFirstKey = "MeetingSummaryThinksFirst"
     private static let kindKey = "MeetingSummaryKind"
     @Published var kind: MeetingSummaryKind {
-        didSet { self.defaults.set(self.kind.rawValue, forKey: Self.kindKey) }
+        didSet { if self.persistsKind { self.defaults.set(self.kind.rawValue, forKey: Self.kindKey) } }
+    }
+    private var persistsKind = true
+
+    /// Shows a running job's summary type on its page without replacing the type the user saved.
+    func showRunning(_ kind: MeetingSummaryKind) {
+        self.persistsKind = false
+        defer { self.persistsKind = true }
+        self.kind = kind
     }
     @Published var selection: MeetingSummarySelection {
         didSet {

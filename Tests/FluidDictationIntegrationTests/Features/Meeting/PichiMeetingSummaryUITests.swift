@@ -43,6 +43,19 @@ final class PichiMeetingSummaryUITests: XCTestCase {
                             providerID: "synthetic-provider", providerName: "Synthetic", configurationHash: "synthetic")
     }
 
+    func testShowingARunningJobsTypeKeepsTheSavedTypeUntilTheUserChooses() {
+        UserDefaults.standard.set(MeetingSummaryKind.executive.rawValue, forKey: "MeetingSummaryKind")
+        let shown = MeetingSummaryPreferences()
+        shown.showRunning(.decisions)
+        XCTAssertEqual(shown.kind, .decisions, "The page shows the running job's type")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "MeetingSummaryKind"), MeetingSummaryKind.executive.rawValue)
+        XCTAssertEqual(MeetingSummaryPreferences().kind, .executive, "Other pages keep the saved type")
+
+        shown.kind = .actions
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "MeetingSummaryKind"), MeetingSummaryKind.actions.rawValue,
+                       "A type the user picks on that page is saved")
+    }
+
     func testRunningJobKeepsItsSummaryTypeForItsMeeting() async throws {
         let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiMeetingSummaryUITests")
         self.directory = directory
@@ -86,6 +99,8 @@ final class PichiMeetingSummaryUITests: XCTestCase {
             defer { host.close() }
             let showsJobType = await host.settle(timeout: 2) { running.output == "Decisions synthetic summary" }
             XCTAssertTrue(showsJobType, "dark \(dark): the running job's type is shown, not \(running.output)")
+            XCTAssertEqual(UserDefaults.standard.string(forKey: "MeetingSummaryKind"), MeetingSummaryKind.executive.rawValue,
+                           "dark \(dark): showing the running job's type keeps the type the user saved")
 
             await self.waitUntil(timeout: 5) { !generation.isRunning }
             XCTAssertFalse(generation.isRunning)
