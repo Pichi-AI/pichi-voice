@@ -590,8 +590,8 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
     private var masterSamples: [Float] = []
     private var masterMapping = MeetingAudioClockMapping(frameCount: 0, spans: [])
     private var masterGeneration: UInt64 = 0
-    // The existing tap emits owned 100 ms PCM blocks. This handoff only retains them on the
-    // render callback; the privacy gate's deep copy runs on this bounded non-real-time queue.
+    // Recording-clock handoff: the render callback copies each raw packet once and takes one of
+    // eight slots; calibration, resampling and privacy submission run on this serial queue.
     private let privacyQueue = DispatchQueue(label: "com.fluidvoice.meeting.microphone.privacy", qos: .userInteractive)
     private let privacySlots = DispatchSemaphore(value: 8)
     private let privacyHandoffGroup = DispatchGroup()

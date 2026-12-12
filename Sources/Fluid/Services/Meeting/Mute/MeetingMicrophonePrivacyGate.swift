@@ -6,8 +6,9 @@ import Foundation
 /// bounds the response to observed mute state; visual polling is not an audio-source attestation.
 /// One owner must call `stop()` before retiring the capture attempt or its delivery queues.
 final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
-    /// The native tap proves acquisition time against its sample-count timeline before intake.
-    /// Keep this bound shared with that proof; it is not a future-time allowance for other PCM.
+    /// The gate's own bound on a caller-supplied acquisition host time, checked against the canonical
+    /// timestamp only without a recording clock context. No production capture supplies one now
+    /// (tests do); it is not a future-time allowance for other PCM.
     static let maximumAcquisitionDivergenceSeconds: Double = 0.020
     private static let acquisitionAttachmentKey = "ai.pichi.voice.microphoneAcquisitionInterval" as CFString
 
@@ -180,8 +181,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// Call from the adapter's existing non-real-time sample queue. The small PCM block is copied
     /// only after a bounded reservation; retaining an arbitrary system backing allocation is avoided.
     /// False is an intentional privacy rejection, not writer backpressure or permission to fall back.
-    /// The native tap supplies its independently validated acquisition host time. PCM without that
-    /// evidence keeps the strict canonical-clock admission path; its timestamps are never relaxed.
+    /// `acquisitionHostTime` has no production caller (tests only); without a recording clock context
+    /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
+    /// canonical-clock admission path; its timestamps are never relaxed.
     @discardableResult
     func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil,
                 deliveryQueue: DispatchQueue, delivery: @escaping @Sendable (CMSampleBuffer) -> Void) -> Bool {
