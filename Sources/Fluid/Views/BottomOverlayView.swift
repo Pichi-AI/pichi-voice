@@ -2272,10 +2272,20 @@ private struct BottomOverlayActionsMenuView: View {
 }
 
 /// The panel owns the overlay view through its hosting view, so the view keeps the
-/// selector's window weakly. A strong copy in view state kept a panel the controller had
+/// selectors' window weakly. A strong copy in view state kept a panel the controller had
 /// dropped, and its SwiftUI graph, alive until an update of that graph freed the panel.
-private final class WeakWindowReference {
-    weak var window: NSWindow?
+@propertyWrapper
+private struct WeakWindowState: DynamicProperty {
+    private final class Reference {
+        weak var window: NSWindow?
+    }
+
+    @State private var reference = Reference()
+
+    var wrappedValue: NSWindow? {
+        get { self.reference.window }
+        nonmutating set { self.reference.window = newValue }
+    }
 }
 
 private struct PromptSelectorAnchorReader: NSViewRepresentable {
@@ -2447,11 +2457,11 @@ struct BottomOverlayView: View {
     @State private var isHoveringActionsChip = false
     @State private var isHoveringSettingsChip = false
     @State private var modeSelectorFrameInScreen: CGRect = .zero
-    @State private var modeSelectorWindow = WeakWindowReference()
+    @WeakWindowState private var modeSelectorWindow: NSWindow?
     @State private var promptSelectorFrameInScreen: CGRect = .zero
-    @State private var promptSelectorWindow = WeakWindowReference()
+    @WeakWindowState private var promptSelectorWindow: NSWindow?
     @State private var actionsSelectorFrameInScreen: CGRect = .zero
-    @State private var actionsSelectorWindow = WeakWindowReference()
+    @WeakWindowState private var actionsSelectorWindow: NSWindow?
     @State private var dynamicPreviewMeasuredHeight: CGFloat = 0
     @State private var frozenDynamicPreviewHeight: CGFloat?
     @State private var processingStatusVisible = false
@@ -3011,7 +3021,7 @@ struct BottomOverlayView: View {
 
     private func handlePromptSelectorFrameChange(_ frameInScreen: CGRect, window: NSWindow?) {
         self.promptSelectorFrameInScreen = frameInScreen
-        self.promptSelectorWindow.window = window
+        self.promptSelectorWindow = window
         guard self.layout.showsTopControls || self.usesCompactExpansion, self.isPromptSelectableMode, !self.contentState.isProcessing else {
             BottomOverlayPromptMenuController.shared.hide()
             return
@@ -3049,7 +3059,7 @@ struct BottomOverlayView: View {
 
     private func handleModeSelectorFrameChange(_ frameInScreen: CGRect, window: NSWindow?) {
         self.modeSelectorFrameInScreen = frameInScreen
-        self.modeSelectorWindow.window = window
+        self.modeSelectorWindow = window
         guard self.layout.showsTopControls, !self.contentState.isProcessing else {
             BottomOverlayModeMenuController.shared.hide()
             return
@@ -3074,7 +3084,7 @@ struct BottomOverlayView: View {
 
     private func handleActionsSelectorFrameChange(_ frameInScreen: CGRect, window: NSWindow?) {
         self.actionsSelectorFrameInScreen = frameInScreen
-        self.actionsSelectorWindow.window = window
+        self.actionsSelectorWindow = window
         let actionsDisabled = self.contentState.isProcessing
         guard self.layout.showsTopControls, !actionsDisabled else {
             BottomOverlayActionsMenuController.shared.hide()
@@ -3130,7 +3140,7 @@ struct BottomOverlayView: View {
                 self.closeActionsMenu()
                 BottomOverlayModeMenuController.shared.updateAnchor(
                     selectorFrameInScreen: self.modeSelectorFrameInScreen,
-                    parentWindow: self.modeSelectorWindow.window,
+                    parentWindow: self.modeSelectorWindow,
                     maxWidth: self.promptSelectorMaxWidth,
                     menuGap: self.promptMenuGap
                 )
@@ -3178,7 +3188,7 @@ struct BottomOverlayView: View {
             self.closeActionsMenu()
             BottomOverlayPromptMenuController.shared.updateAnchor(
                 selectorFrameInScreen: self.promptSelectorFrameInScreen,
-                parentWindow: self.promptSelectorWindow.window,
+                parentWindow: self.promptSelectorWindow,
                 maxWidth: self.promptSelectorMaxWidth,
                 menuGap: self.promptMenuGap
             )
@@ -3252,7 +3262,7 @@ struct BottomOverlayView: View {
                 self.closeModeMenu()
                 BottomOverlayActionsMenuController.shared.updateAnchor(
                     selectorFrameInScreen: self.actionsSelectorFrameInScreen,
-                    parentWindow: self.actionsSelectorWindow.window,
+                    parentWindow: self.actionsSelectorWindow,
                     maxWidth: self.promptSelectorMaxWidth,
                     menuGap: self.promptMenuGap
                 )

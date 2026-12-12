@@ -18,6 +18,93 @@ final class BottomOverlayPanelLifetimeTests: XCTestCase {
         }
     }
 
+    /// The views that report each selector's frame and window, from left to right.
+    private static func selectorAnchors(in root: NSView) -> [NSView] {
+        var anchors: [NSView] = []
+        var views = [root]
+        while let view = views.popLast() {
+            if String(describing: type(of: view)) == "AnchorReportingView" {
+                anchors.append(view)
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        return anchors.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+    }
+
+    /// Clicks the middle of a view through its window, the way AppKit delivers a mouse click.
+    private static func click(_ view: NSView) throws {
+        let window = try XCTUnwrap(view.window)
+        let frame = view.convert(view.bounds, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: NSPoint(x: frame.midX, y: frame.midY),
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            ))
+            window.sendEvent(event)
+        }
+    }
+
+    /// The view keeps the panel weakly, yet a tap on a selector must still hand the shown
+    /// panel to that selector's menu: without a parent window the menu does not open.
+    func testSelectorTapsOpenTheirMenusOnTheShownPanel() async throws {
+        let settings = SettingsStore.shared
+        let previousSize = settings.overlaySize
+        let controller = BottomOverlayWindowController.shared
+        let promptMenu = BottomOverlayPromptMenuController.shared
+        let actionsMenu = BottomOverlayActionsMenuController.shared
+        defer {
+            promptMenu.hide()
+            actionsMenu.hide()
+            controller.hideImmediately()
+            settings.overlaySize = previousSize
+        }
+        // Medium shows the prompt selector and the actions button side by side.
+        settings.overlaySize = .medium
+        controller.prepare()
+        await Task.yield()
+        controller.show(audioPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
+        let hostingView = try XCTUnwrap(controller.contentViewForTests)
+        let panel = try XCTUnwrap(hostingView.window)
+
+        var anchors: [NSView] = []
+        try await self.eventually {
+            anchors = Self.selectorAnchors(in: hostingView).filter { $0.window === panel && !$0.bounds.isEmpty }
+            return anchors.count == 2
+        }
+        XCTAssertEqual(anchors.count, 2, "The medium overlay must lay out the prompt selector and the actions button")
+        guard anchors.count == 2 else { return }
+        // An anchor reports again whenever its frame or window changed, so after a layout
+        // pass the frame and window it last reported to the view are the current ones.
+        anchors.forEach { $0.needsLayout = true }
+        panel.layoutIfNeeded()
+        await Task.yield()
+
+        try Self.click(anchors[0])
+        try await self.eventually { promptMenu.isMenuVisible }
+        XCTAssertTrue(promptMenu.isMenuVisible, "A tap on the prompt selector must open the prompt menu")
+        let promptMenuWindow = panel.childWindows?.first { $0.isVisible }
+        XCTAssertNotNil(promptMenuWindow, "The prompt menu must open as a child window of the shown panel")
+
+        try Self.click(anchors[1])
+        let actionsMenuWindow: () -> NSWindow? = {
+            panel.childWindows?.first { $0.isVisible && $0 !== promptMenuWindow }
+        }
+        try await self.eventually { !promptMenu.isMenuVisible && actionsMenuWindow() != nil }
+        XCTAssertFalse(promptMenu.isMenuVisible, "A tap on the actions button must close the prompt menu")
+        XCTAssertNotNil(actionsMenuWindow(), "The actions menu must open as a child window of the shown panel")
+
+        promptMenu.hide()
+        actionsMenu.hide()
+        _ = await controller.hideAndWait()
+    }
+
     func testDroppedPanelIsReleasedAfterItsSelectorsReportedIt() async throws {
         let settings = SettingsStore.shared
         let previousSize = settings.overlaySize
