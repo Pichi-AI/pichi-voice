@@ -694,6 +694,17 @@ extension AccountLegacySessionChecks {
         let owner = transfer.context!, beforeLock = await transferStore.session
         await transferStore.setLock(save: true)
         var request = URLRequest(url: config.apiBaseURL.appendingPathComponent("api/recordings/transcript")); request.httpMethod = "POST"; request.httpBody = Data("{}".utf8)
+        // Unchanged session data is not written again, so a locked Keychain does not hold the upload.
+        _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request)
+        expect(!transfer.isAwaitingProtectedData && LegacyHTTPFixtureProtocol.requests.contains { $0.url?.path == "/api/recordings/transcript" },
+               "unchanged session uploads while the Keychain is locked")
+        expect(await transferStore.session == beforeLock, "unchanged session keeps the stored envelope")
+        // A new editable workspace seen by the full read after an offline wait changes the
+        // stored data, so its locked save still holds the upload.
+        LegacyHTTPFixtureProtocol.configure(offline: true)
+        do { _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request); fatalError("offline request sent upload") }
+        catch is LegacyAccountConnectivityFailure { checks += 1 }
+        LegacyHTTPFixtureProtocol.configure(extraWorkspaces: [10])
         do { _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request); fatalError("locked credential save sent upload") }
         catch is ProtectedDataAccessError { checks += 1 }
         expect(transfer.state == .signedIn && transfer.context == owner && transfer.isAwaitingProtectedData, "transfer save lock preserves safe owner for retry")
