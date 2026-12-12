@@ -12,7 +12,8 @@ import Foundation
 /// - a glob may match a hidden name, the Keychains folder or a file with a secret extension;
 /// - a tilde or parameter form whose value it cannot know, or an expansion it does not model;
 /// - a recursive search or listing, which can enter a secret folder the command does not name, and a
-///   glob that zsh may expand to an option of grep or ls, recursion included.
+///   glob that zsh may expand to an option of grep or ls, recursion included;
+/// - any mdfind query other than a name search for one plain word (isPlainNameSearch).
 /// The lists name common secret locations, key formats and credential files; they can never be
 /// complete, so a secret kept under a name they do not hold, for example a token file of a tool not
 /// listed or a key saved with another extension, runs without a prompt. Symbolic and hard links that
@@ -92,6 +93,7 @@ nonisolated enum CommandModeSecretReads {
         for segment in segments {
             if segment.contains(where: self.mayNameSecret) { return true }
             if let name = segment.first?.text, self.mayRecurse(name, arguments: segment.dropFirst()) { return true }
+            if segment.first?.text == "mdfind", !self.isPlainNameSearch(segment.dropFirst()) { return true }
         }
         return false
     }
@@ -332,6 +334,21 @@ nonisolated enum CommandModeSecretReads {
         default:
             return false
         }
+    }
+
+    /// mdfind searches the names, contents and attributes of the whole Spotlight index, which a text
+    /// check cannot bound: a content query answers whether some file holds a given text, -attr prints
+    /// values such as download URLs, and a name query that is part of a secret name (pem, id_ed,
+    /// eychain) lists where key and keychain files are. Only mdfind -name with one word of letters,
+    /// digits, spaces, dots, dashes and underscores that is no part of a listed secret name runs. It
+    /// still reveals the paths of the files whose names contain that word.
+    static func isPlainNameSearch(_ arguments: ArraySlice<Word>) -> Bool {
+        guard arguments.count == 2, arguments.first?.text == "-name", let word = arguments.last, !word.isPattern.contains(true),
+              let first = word.scalars.first, first.properties.isAlphabetic || ("0"..."9").contains(first),
+              word.scalars.allSatisfy({ $0.properties.isAlphabetic || ("0"..."9").contains($0) || " .-_".unicodeScalars.contains($0) })
+        else { return false }
+        let query = self.folded(word.text)
+        return !(self.secretFragments + self.secretNameEndings).contains { self.folded($0).contains(query) }
     }
 
     /// True when zsh may expand the word to a name that starts with a dash: its first character is a

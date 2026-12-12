@@ -316,4 +316,23 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         ])
         self.assertRuns(["cat notes.keynote", "cat README.environment.md", "cat m.keyes.txt", "cat *.yaml", "cat Dockerfile"])
     }
+
+    /// mdfind searches the names, contents and attributes of the whole Spotlight index, which a text
+    /// check cannot bound. A content query answers whether some file holds a given text, -attr prints
+    /// values such as download URLs, and a name query that is part of a secret name lists where key
+    /// and keychain files are. Only a name search for one plain word that is no part of a secret
+    /// name runs.
+    func testMdfindRunsOnlyForANameSearchOfOnePlainWord() {
+        self.assertAsks([
+            "mdfind -name pem", "mdfind -name .pem", "mdfind -name id_ed", "mdfind -name eychain", "mdfind -name key",
+            "mdfind -name SSH", "mdfind -name credential", "mdfind \"PRIVATE KEY\"", "mdfind \"kMDItemTextContent == 'sk-ant*'c\"",
+            "mdfind -attr kMDItemWhereFroms -name zip", "mdfind -name zip -attr kMDItemWhereFroms", "mdfind report",
+            "mdfind -onlyin ~/Documents -name report", "mdfind -name 'rep*'", "mdfind -name", "mdfind -live -name report",
+            "mdfind -name -attr", "mdfind -name report invoice",
+        ])
+        self.assertRuns([
+            "mdfind -name report", "mdfind -name invoice", "mdfind -name \"annual report\"", "mdfind -name budget.xlsx",
+            "mdfind -name Report2026",
+        ])
+    }
 }
