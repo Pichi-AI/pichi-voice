@@ -67,6 +67,29 @@ final class MobileProtectedDeliveryHTTPTests: XCTestCase {
         try await run.assertCompletedQAAssessment(source.id, expected: assessment)
     }
 
+    /// Point the local fixture at an isolated copy of the web service with a zero-balance user.
+    /// The ordinary account, recording coordinator, protected exporter, outbox and HTTPS
+    /// transport run here; the microphone and recognizer supply synthetic content.
+    func testFreeDraftOverHTTPS() async throws {
+        guard ProcessInfo.processInfo.environment["PICHI_NATIVE_DRAFT_ACCEPTANCE"] == "1" else {
+            throw XCTSkip("Enable the isolated draft backend fixture")
+        }
+        let fixture = try HTTPFixture.configuration()
+        let run = try HTTPFixture(configuration: fixture, draftsOnly: true, attach: { self.add($0) })
+        addTeardownBlock { await run.cleanup(preserveFailure: (self.testRun?.failureCount ?? 1) > 0) }
+        try await run.start()
+        try await run.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await run.record()
+        try await run.wait { try run.outbox(source.id)?.receipt?.analysisState == .draft }
+        let accepted = try XCTUnwrap(run.outbox(source.id))
+        XCTAssertEqual(accepted.receipt?.importID, source.id.uuidString.lowercased())
+        XCTAssertNil(accepted.receipt?.billingState)
+        XCTAssertEqual(accepted.mobileDraft, true)
+        let retained = try await run.store.loadTranscript(id: source.id)
+        XCTAssertNotNil(retained)
+        try run.assertCiphertext(source.id)
+    }
+
     func testEncryptedCaptureRealHTTPSReceiptHistoryAndCurrentDeletePolicy() async throws {
         let fixture = try HTTPFixture.configuration()
         let run = try HTTPFixture(configuration: fixture, attach: { self.add($0) })
@@ -366,6 +389,7 @@ private final class HTTPFixture {
     }
     static let text = "Synthetic HTTPS protected transcript [PERSON] Ёё 4829."
     let configuration: Configuration
+    let draftsOnly: Bool
     let scenario: Scenario
     let root: URL
     let runID: UUID
@@ -448,8 +472,9 @@ private final class HTTPFixture {
         #endif
     }
 
-    init(configuration: Configuration, scenario: Scenario = .receiptSmoke, relaunchRoot: URL? = nil, restoring: Bool = false,
+    init(configuration: Configuration, scenario: Scenario = .receiptSmoke, draftsOnly: Bool = false, relaunchRoot: URL? = nil, restoring: Bool = false,
          attach: @escaping @MainActor (XCTAttachment) -> Void) throws {
+        self.draftsOnly = draftsOnly
         self.configuration = configuration
         self.scenario = scenario
         self.attach = attach
@@ -490,7 +515,7 @@ private final class HTTPFixture {
     func start(restoring: Bool = false) async throws {
         guard !running else { throw Failure.invalidConfiguration }
         running = true
-        if !restoring && configuration.mode == .localStand {
+        if !restoring && configuration.mode == .localStand && !draftsOnly {
             try await control(["offline": false, "releaseHeldResponses": true, "resetLedger": true,
                 "dropNextSuccessfulImportResponse": false, "holdNextImportResponse": false,
                 "offlineAfterDroppedResponse": false])
@@ -532,7 +557,7 @@ private final class HTTPFixture {
             restoration: AccountRestorationPolicy(defaults: defaults, scope: runID.uuidString),
             legacyConfiguration: destination, legacyTransport: legacy,
             legacyCredentials: sessionStorage)
-        service = PichiCloudPublicationService(account: account, meetings: store, profiles: profiles,
+        service = PichiCloudPublicationService(account: account, meetings: store, profiles: profiles, savesDraftsOnly: draftsOnly,
             recordingCipher: { try cipherFor($0) },
             localEncryptionRequested: { [settings] _ in settings.meetingEncryptLocalRecordings },
             deleteAcceptedRecording: { [weak self] id, owner, expectedSHA in
@@ -953,7 +978,7 @@ private final class HTTPFixture {
     func cleanup(preserveFailure: Bool) async {
         await stop()
         var mustPreserve = preserveFailure || waitFailed
-        if !preserveForRelaunch && configuration.mode == .localStand {
+        if !preserveForRelaunch && configuration.mode == .localStand && !draftsOnly {
             // Only the task-private stand is controlled. Reset even on failed assertions.
             do {
                 try await control(["offline": false, "releaseHeldResponses": true,

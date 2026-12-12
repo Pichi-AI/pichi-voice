@@ -3,7 +3,7 @@ import Foundation
 extension PichiPublicationOutboxTests {
     /// Real facade, admissions, encrypted stores and retry/cleanup state. The server,
     /// deletion owner and account are synthetic; no model, Keychain, socket or UI runs.
-    static func checkAutomaticCloudPublication(root: URL) async throws -> Int {
+    static func checkAutomaticCloudPublication(root: URL, draftsOnly: Bool = false) async throws -> Int {
         let manager = FileManager.default
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let previous = PrivateProfileStorage.current
@@ -37,7 +37,7 @@ extension PichiPublicationOutboxTests {
         let cleanup = AutomaticCleanupOwner(store: meetings)
         let keyOwner = AutomaticCipherOwner()
         func makeService(_ store: PrivateProfileMeetingStore) -> PichiCloudPublicationService {
-            .init(account: account, meetings: store, profiles: profiles,
+            .init(account: account, meetings: store, profiles: profiles, savesDraftsOnly: draftsOnly,
                 recordingCipher: { try await keyOwner.load($0) },
                 localEncryptionRequested: { _ in keyOwner.localEncryptionEnabled },
                 deleteAcceptedRecording: { try await cleanup.delete($0, owner: $1, expectedSourceSHA256: $2) })
@@ -212,6 +212,21 @@ extension PichiPublicationOutboxTests {
                 status: .final, overlap: .none, completeness: .complete, attributionState: .assigned)]
             try await meetings.save(session)
             return session
+        }
+        if draftsOnly {
+            try await service.setDeleteLocalAfterAcceptance(false)
+            let source = try await createSource()
+            try await wait { try record(source.id)?.receipt?.analysisState == .draft }
+            let accepted = try record(source.id)
+            check(accepted?.mobileDraft == true && accepted?.receipt?.billingState == nil,
+                  "A capture-time free draft receives a receipt without an analysis or billing binding")
+            check(try await meetings.loadTranscript(id: source.id) != nil, "Draft acceptance respects local retention")
+            do { try await service.reconcile(source.id); check(false, "A draft must not fetch the paid report") }
+            catch PichiPublicationOutboxFailure.notAdmitted {}
+            try await service.send(source.id)
+            check(await transport.requestPaths == ["/api/recordings/transcript-drafts"], "A saved draft never accesses a paid endpoint")
+            await service.shutdown(); await account.shutdown()
+            return checks
         }
         await transport.setOffline(true)
         let source = try await createSource()
@@ -782,7 +797,18 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
         rows[key]?["importBillingStatus"] = "not_required"; rows[key]?["summary"] = "Synthetic account-context summary"
         rows[key]?["evaluationResults"] = ["noCriteria": true, "evaluations": []]
     }
+    private(set) var requestPaths: [String] = []
     func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse {
+        requestPaths.append(request.url!.path)
+        if request.url!.path == "/api/recordings/transcript-drafts" {
+            let posted = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            guard Set(posted.keys) == ["workspaceId", "title", "transcriptImport"],
+                  let source = posted["transcriptImport"] as? [String: Any],
+                  let key = source["sessionID"] as? String else { throw AccountError.invalidAccount }
+            let row: [String: Any] = ["id": 201, "workspaceId": posted["workspaceId"]!, "uploadedById": Int(userID)!,
+                                      "sourceMeetingId": key.lowercased(), "transcriptImport": source]
+            return .init(status: 201, body: try JSONSerialization.data(withJSONObject: row), retryAfter: nil)
+        }
         if offline { throw LegacyAccountConnectivityFailure.unavailable }
         let row: [String: Any]
         if request.url!.path == "/api/recordings/transcript" {

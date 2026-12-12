@@ -1,0 +1,412 @@
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+/// Capture-time free drafts and the switch between draft and paid delivery. The real
+/// publication facade, legacy account session, encrypted outbox and recording store run
+/// here; the server, the keys and the local deletion owner are synthetic. No Keychain,
+/// socket, model or UI is involved.
+@MainActor
+final class PichiFreeDraftPublicationXCTests: XCTestCase {
+    private var originalProfile: PrivateProfileSnapshot?
+    private var root: URL?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        originalProfile = PrivateProfileStorage.current
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PichiFreeDraft-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        self.root = root
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+    }
+
+    override func tearDown() async throws {
+        if let originalProfile { PrivateProfileStorage.select(originalProfile) }
+        if let root { try? FileManager.default.removeItem(at: root) }
+        try await super.tearDown()
+    }
+
+    /// A drafts-only build saves each admitted recording through the free route alone, and no
+    /// later command on that draft can reach a paid report, assessment or billing route.
+    func testCaptureTimeDraftUsesOnlyTheFreeRoute() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let prepared = try await fixture.service.prepareAutomaticCapture()
+        XCTAssertTrue(prepared, "Enabled delivery admits encrypted capture")
+
+        let retained = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(retained.id)?.receipt?.analysisState == .draft }
+        let accepted = try XCTUnwrap(fixture.record(retained.id))
+        XCTAssertEqual(accepted.mobileDraft, true)
+        XCTAssertEqual(accepted.automaticAccountContext, true)
+        XCTAssertEqual(accepted.state, .accepted)
+        XCTAssertNil(accepted.managerSpeakerHint, "A draft never infers the represented employee")
+        XCTAssertNil(accepted.receipt?.billingState, "A draft receipt has no billing binding")
+        XCTAssertEqual(accepted.receipt?.importID, retained.id.uuidString.lowercased())
+        XCTAssertEqual(accepted.receipt?.recordingID, "201")
+        let local = try await fixture.meetings.loadTranscript(id: retained.id)
+        XCTAssertNotNil(local, "Draft acceptance respects the retention setting")
+        let receipt = try XCTUnwrap(accepted.receipt)
+        let status = try await fixture.service.status(for: retained.id)
+        XCTAssertEqual(status, .accepted(receipt))
+
+        // Repeating a command on a saved draft neither posts it again nor opens a paid route.
+        try await fixture.service.send(retained.id)
+        try await fixture.service.retry(retained.id)
+        await assertNotAdmitted { try await fixture.service.reconcile(retained.id) }
+        await assertNotAdmitted { _ = try await fixture.service.assessmentOptions(for: retained.id) }
+        await assertNotAdmitted {
+            try await fixture.service.resolveAssessment(retained.id, participantID: UUID(), criteriaIDs: ["31"])
+        }
+        await assertNotAdmitted { _ = try await fixture.service.legacyAssessmentOptions(for: retained.id) }
+        do {
+            try await fixture.service.sendLegacy(retained.id, userID: "123", participantID: UUID(), criteriaIDs: ["31"])
+            XCTFail("A drafts-only build must not offer the paid employee selection")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .invalidConfiguration)
+        }
+        let afterCommands = await fixture.transport.requestPaths
+        XCTAssertEqual(afterCommands, [DraftFixtureTransport.draftPath], "Only one free draft request was sent")
+
+        // With local removal on, an accepted draft is removed through the existing deletion owner.
+        try await fixture.service.setDeleteLocalAfterAcceptance(true)
+        let removed = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(removed.id)?.sourcePurged == true }
+        let purged = try XCTUnwrap(fixture.record(removed.id))
+        XCTAssertEqual(purged.receipt?.analysisState, .draft)
+        XCTAssertNil(purged.transcriptBytes, "A settled draft keeps no transcript")
+        let removedLocal = try await fixture.meetings.loadTranscript(id: removed.id)
+        XCTAssertNil(removedLocal, "Local removal follows draft acceptance")
+
+        // A user pause keeps local removal available without sending anything.
+        await fixture.service.pause()
+        try await fixture.service.activateCurrentProfile()
+        XCTAssertEqual(fixture.service.snapshot.availability, .paused)
+        let paths = await fixture.transport.requestPaths
+        XCTAssertEqual(paths, [DraftFixtureTransport.draftPath, DraftFixtureTransport.draftPath])
+        await fixture.shutdown()
+    }
+
+    /// Paid deliveries that were waiting when the drafts-only build started keep their source
+    /// and operation, but they are retired: they never reach the server and leave the queue.
+    func testUpgradeToDraftsRetiresWaitingPaidDeliveryWithoutReplay() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: false)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        await fixture.transport.setOffline(true)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.state == .retryScheduled }
+        let waiting = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertNil(waiting.mobileDraft)
+        XCTAssertNotNil(waiting.transcriptBytes)
+
+        await fixture.service.shutdown()
+        await fixture.transport.setOffline(false)
+        try await fixture.restartService(savesDraftsOnly: true)
+        try await fixture.eventually { try fixture.record(source.id)?.state == .retired }
+        let retired = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertEqual(retired.operationID, waiting.operationID, "The immutable operation is kept, not replaced")
+        XCTAssertEqual(retired.transcriptBytes, waiting.transcriptBytes, "The protected source is kept locally")
+        XCTAssertNil(retired.nextAttemptAt)
+        XCTAssertNil(retired.receipt)
+        let status = try await fixture.service.status(for: source.id)
+        XCTAssertEqual(status, .paused(.previousDelivery))
+
+        try await fixture.service.send(source.id)
+        do {
+            try await fixture.service.retry(source.id)
+            XCTFail("An explicit retry must not replay a retired paid operation")
+        } catch {
+            XCTAssertEqual(error as? PichiPublicationOutboxFailure, .invalidTransition)
+        }
+        let afterUpgrade = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertEqual(afterUpgrade.state, .retired, "Explicit commands leave the retired record as it was")
+        let paths = await fixture.transport.onlineRequestPaths
+        XCTAssertTrue(paths.isEmpty, "Nothing reached the server after the upgrade: \(paths)")
+
+        let profile = PrivateProfileStorage.current
+        let cipher = try fixture.cipher()
+        await fixture.service.shutdown()
+        let store = PichiPublicationOutboxStore(profile: profile, destination: .legacy(fixture.configuration), cipher: cipher)
+        let pending = try await store.pendingRecords()
+        XCTAssertTrue(pending.isEmpty, "Retired deliveries no longer occupy draft queue capacity")
+        let reopened = try await store.record(id: source.id)
+        XCTAssertEqual(reopened?.state, .retired, "A retired record survives a restart")
+        await fixture.account.shutdown()
+    }
+
+    /// A draft admitted by the drafts-only build is never sent to the paid route by a build
+    /// that delivers paid analyses: it stops with its recording kept.
+    func testDraftAdmissionIsNotReplayedOnThePaidRoute() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        await fixture.transport.setOffline(true)
+        let source = try await fixture.createSource()
+        try await fixture.eventually {
+            let state = try fixture.record(source.id)?.state
+            return state == .retryScheduled || state == .paused
+        }
+        XCTAssertEqual(try fixture.record(source.id)?.mobileDraft, true)
+
+        await fixture.service.shutdown()
+        await fixture.transport.setOffline(false)
+        try await fixture.restartService(savesDraftsOnly: false)
+        await fixture.service.notifyServerAvailabilityChanged()
+        try await fixture.service.send(source.id)
+        try await fixture.eventually { try fixture.record(source.id)?.pauseReason == .previousDelivery }
+        let stopped = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertEqual(stopped.state, .paused)
+        XCTAssertNil(stopped.receipt)
+        XCTAssertNotNil(stopped.transcriptBytes, "The recording is kept for the user")
+        let status = try await fixture.service.status(for: source.id)
+        XCTAssertEqual(status, .paused(.previousDelivery))
+        let local = try await fixture.meetings.loadTranscript(id: source.id)
+        XCTAssertNotNil(local)
+        let paths = await fixture.transport.onlineRequestPaths
+        XCTAssertTrue(paths.isEmpty, "Neither route received the earlier draft: \(paths)")
+        await fixture.shutdown()
+    }
+
+    /// The new states have their own interface text, so a stopped earlier delivery and a saved
+    /// draft never read like another pause reason or analysis result.
+    func testDraftStatesHaveTheirOwnCopy() {
+        let previous = DesktopCloudPublicationCopy.pause(.previousDelivery)
+        let otherPauses: [PichiPublicationPauseReason] = [.userRequested, .profileTransition, .uncertainDelivery,
+                                                          .authenticationRequired, .accountReview, .transportUnavailable]
+        XCTAssertFalse(previous.isEmpty)
+        XCTAssertFalse(otherPauses.map(DesktopCloudPublicationCopy.pause).contains(previous))
+        let draft = DesktopCloudPublicationCopy.analysis(.draft)
+        XCTAssertFalse(draft.isEmpty)
+        let otherStates = PichiPublicationAnalysisState.allCases.filter { $0 != .draft }
+        XCTAssertFalse(otherStates.map(DesktopCloudPublicationCopy.analysis).contains(draft))
+    }
+
+    private func assertNotAdmitted(_ operation: () async throws -> Void,
+                                   file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await operation()
+            XCTFail("A draft must not open a paid operation", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? PichiPublicationOutboxFailure, .notAdmitted, file: file, line: line)
+        }
+    }
+}
+
+private let draftFixtureKey = Data(repeating: 0xA7, count: 32)
+
+private enum DraftFixtureFailure: Error { case timeout, signIn }
+
+@MainActor private final class DraftFixture {
+    let configuration: LegacyAccountConfiguration
+    let transport: DraftFixtureTransport
+    let profiles: PrivateProfileService
+    let account: AccountSessionService
+    private let guestCipher: MeetingRecordingCipher
+    private(set) var meetings: PrivateProfileMeetingStore
+    private(set) var service: PichiCloudPublicationService
+
+    init(savesDraftsOnly: Bool) throws {
+        let configuration = LegacyAccountConfiguration(apiBaseURL: URL(string: "https://drafts.example")!,
+                                                       bundleIdentifier: "ai.synthetic.voice")
+        let transport = DraftFixtureTransport(configuration: configuration)
+        let profiles = PrivateProfileService()
+        try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in })
+        let account = AccountSessionService(configuration: nil, browser: DraftFixtureBrowser(), transport: DraftFixtureOIDC(),
+            credentials: DraftFixtureCredentials(), lifecycle: profiles,
+            legacyConfiguration: configuration, legacyTransport: transport)
+        let guestCipher = try MeetingRecordingCipher(profileID: "guest", key: draftFixtureKey)
+        let meetings = PrivateProfileMeetingStore(sharedGuestCipherProvider: { guestCipher })
+        self.configuration = configuration
+        self.transport = transport
+        self.profiles = profiles
+        self.account = account
+        self.guestCipher = guestCipher
+        self.meetings = meetings
+        self.service = Self.makeService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly)
+    }
+
+    private static func makeService(account: AccountSessionService, meetings: PrivateProfileMeetingStore,
+                                    profiles: PrivateProfileService, savesDraftsOnly: Bool) -> PichiCloudPublicationService {
+        PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly,
+            recordingCipher: { try MeetingRecordingCipher(profileID: $0.id, key: draftFixtureKey) },
+            localEncryptionRequested: { _ in false },
+            deleteAcceptedRecording: { id, owner, expectedSourceSHA256 in
+                if let current = try await meetings.loadTranscript(id: id) {
+                    guard try PichiProtectedPublicationSource.localFingerprint(for: current) == expectedSourceSHA256 else {
+                        throw PichiPublicationOutboxFailure.receiptConflict
+                    }
+                }
+                try await meetings.delete(id: id, expectedOwnership: owner)
+            })
+    }
+
+    func start() async throws {
+        try await service.install()
+        await account.signIn(email: "draft@synthetic.example", password: "synthetic-only")
+        guard account.presentationError == nil, account.context?.workspaceID == "9" else { throw DraftFixtureFailure.signIn }
+        try await service.setCloudSyncEnabled(true)
+    }
+
+    /// A relaunch on the same signed-in profile, after the previous service has shut down,
+    /// with another build of the delivery policy.
+    func restartService(savesDraftsOnly: Bool) async throws {
+        let guestCipher = self.guestCipher
+        meetings = PrivateProfileMeetingStore(sharedGuestCipherProvider: { guestCipher })
+        service = Self.makeService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly)
+        try await service.install()
+        try await service.activateCurrentProfile()
+    }
+
+    func shutdown() async {
+        await service.shutdown()
+        await account.shutdown()
+    }
+
+    func cipher() throws -> MeetingRecordingCipher {
+        try MeetingRecordingCipher(profileID: PrivateProfileStorage.current.id, key: draftFixtureKey)
+    }
+
+    /// Reads the atomic snapshot on disk instead of opening a second live outbox actor,
+    /// which would run crash recovery beside the active owner.
+    func record(_ id: UUID) throws -> PichiPublicationOutboxRecord? {
+        let profile = PrivateProfileStorage.current
+        let cipher = try cipher()
+        for leaf in ["settled", "pending"] {
+            let file = profile.rootDirectory.appendingPathComponent(
+                "CloudPublication/OutboxV1/" + leaf + "/" + id.uuidString.lowercased() + ".json")
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            let bytes: Data
+            do { bytes = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { continue }
+            let json = MeetingRecordingCipher.isEncryptedEnvelope(bytes)
+                ? try cipher.open(bytes, sessionID: id, artifactKind: .publicationOutbox, maximumPlaintextBytes: 1_048_576) : bytes
+            return try JSONDecoder().decode(PichiPublicationOutboxRecord.self, from: json)
+        }
+        return nil
+    }
+
+    /// Waits up to twelve seconds.
+    func eventually(_ condition: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while !(try await condition()) {
+            guard ContinuousClock.now < deadline else { throw DraftFixtureFailure.timeout }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// A completed protected in-room recording admitted through the real store and observer.
+    func createSource() async throws -> MeetingSession {
+        var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic draft Ёё", languageCode: "ru",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"), timestampDefaultTitle: true)
+        configuration.audioStorageMode = .memoryOnly; configuration.piiRedactionEnabled = true
+        configuration.requiresEncryptedPersistence = true
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var session = MeetingSession(configuration: configuration,
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000), timebase: timebase)
+        session.state = .recording; session.audioStorageMode = .memoryOnly; session.piiRedactionEnabled = true
+        session.profileOwnership = try await meetings.captureOwnership(for: session.id, configuration: configuration)
+        let track = UUID(), speaker = UUID()
+        session.audioTracks = [.init(id: track, kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic",
+            format: nil, timebase: timebase, health: .waiting, chunks: [])]
+        try await meetings.create(session)
+        session.state = .completed; session.endedAt = session.startedAt.addingTimeInterval(5); session.transcriptIsComplete = true
+        session.speakers = [.init(id: speaker, displayName: "Unidentified participant", diarizationClusterID: nil,
+            trackKind: .microphone, isLocalUser: false, identityCandidates: [])]
+        session.transcriptSegments = [.init(id: UUID(), start: .init(value: 0, timescale: 1), end: .init(value: 5, timescale: 1),
+            sourceTrackID: track, speakerID: speaker, text: "Synthetic protected draft [PERSON].", revision: 0,
+            status: .final, overlap: .none, completeness: .complete, attributionState: .assigned)]
+        try await meetings.save(session)
+        return session
+    }
+}
+
+@MainActor private final class DraftFixtureBrowser: AccountBrowserAuthenticating {
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL { throw AccountError.unconfigured }
+    func cancel() {}
+}
+
+private actor DraftFixtureCredentials: AccountCredentialStoring {
+    func load() async throws -> AccountGrant? { nil }
+    func save(_ grant: AccountGrant) async throws { throw AccountError.invalidConfiguration }
+    func clear() async throws {}
+}
+
+private actor DraftFixtureOIDC: AccountTransporting {
+    func authorizationURL(state: String, nonce: String, challenge: String) async throws -> URL { throw AccountError.unconfigured }
+    func exchange(code: String, verifier: String, nonce: String) async throws -> AccountTokenResponse { throw AccountError.unconfigured }
+    func refresh(_ grant: AccountGrant) async throws -> AccountTokenResponse { throw AccountError.unconfigured }
+    func account(accessToken: String) async throws -> AccountSnapshot { throw AccountError.unconfigured }
+    func revoke(refreshToken: String) async throws {}
+}
+
+/// The legacy server: one workspace, the free draft route and the paid import route.
+/// While offline every call fails as an unreachable network.
+private actor DraftFixtureTransport: LegacyAccountTransporting {
+    static let draftPath = "/api/recordings/transcript-drafts"
+    static let paidPath = "/api/recordings/transcript"
+    let configuration: LegacyAccountConfiguration
+    private var offline = false
+    private(set) var requestPaths: [String] = []
+    private(set) var onlineRequestPaths: [String] = []
+
+    init(configuration: LegacyAccountConfiguration) { self.configuration = configuration }
+
+    func setOffline(_ value: Bool) {
+        offline = value
+        if !value { onlineRequestPaths = [] }
+    }
+
+    func login(email: String, password: String, captchaToken: String?) async throws -> AccountSnapshot { try await account() }
+
+    func account() async throws -> AccountSnapshot {
+        if offline { throw LegacyAccountConnectivityFailure.unavailable }
+        return .init(schemaVersion: 1, account: .init(id: "123", displayName: "Synthetic", email: nil),
+            identity: .init(issuer: "", subject: "", legacyOrigin: configuration.apiBaseURL.absoluteString),
+            organizations: [.init(id: "17", name: "Synthetic",
+                                  workspaces: [.init(id: "9", name: "Synthetic", capabilities: ["recordings:import"])])],
+            activeOrganizationID: "17")
+    }
+
+    func switchOrganization(_ organizationID: String) async throws -> AccountSnapshot { try await account() }
+    func logout() async throws {}
+    func clearSession() async {}
+    func shutdown() async {}
+    func sessionCookie() async throws -> LegacyAccountCookie? {
+        .init(value: "synthetic-draft-cookie", receivedAt: Date().addingTimeInterval(-60), expiresAt: Date().addingTimeInterval(3_600))
+    }
+    func restoreSession(_ cookie: LegacyAccountCookie) async throws {}
+
+    func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse {
+        let path = request.url?.path ?? ""
+        requestPaths.append(path)
+        if offline { throw LegacyAccountConnectivityFailure.unavailable }
+        onlineRequestPaths.append(path)
+        let body = request.httpBody ?? Data()
+        let posted = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        let source = posted?["transcriptImport"] as? [String: Any]
+        guard let key = (source?["sessionID"] as? String)?.lowercased() else { throw AccountError.invalidConfiguration }
+        switch path {
+        case Self.draftPath:
+            guard let posted, Set(posted.keys) == ["workspaceId", "title", "transcriptImport"] else {
+                throw AccountError.invalidConfiguration
+            }
+            let row: [String: Any] = ["id": 201, "workspaceId": posted["workspaceId"]!, "uploadedById": 123,
+                   "sourceMeetingId": key, "transcriptImport": source!]
+            return .init(status: 201, body: try JSONSerialization.data(withJSONObject: row), retryAfter: nil)
+        case Self.paidPath:
+            var accepted = posted ?? [:]
+            accepted["id"] = 101; accepted["uploadedById"] = 123; accepted["userId"] = 123
+            accepted["managerSpeakerId"] = posted?["managerSpeakerId"] ?? NSNull(); accepted["analysisId"] = NSNull()
+            accepted["criteriaIds"] = []; accepted["assessmentPolicyCriteriaIds"] = []
+            accepted["importSourceId"] = key; accepted["transcriptionStatus"] = "completed"
+            accepted["evaluationResults"] = NSNull(); accepted["importBillingStatus"] = "uncertain"
+            return .init(status: 200, body: try JSONSerialization.data(withJSONObject: accepted), retryAfter: nil)
+        default:
+            throw AccountError.invalidConfiguration
+        }
+    }
+}

@@ -63954,6 +63954,23 @@
         }
       }
     },
+    "cloud.analysis.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновик сохранён"
+          }
+        }
+      }
+    },
     "cloud.analysis.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -64991,6 +65008,40 @@
         }
       }
     },
+    "cloud.draft.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save new transcripts as drafts"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранять новые расшифровки как черновики"
+          }
+        }
+      }
+    },
+    "cloud.draft.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts are free to save, even with zero credits. Only protected transcripts, names and timing are sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновики сохраняются бесплатно, в том числе при нулевом балансе. Отправляются только защищённые расшифровки, имена и временные метки."
+          }
+        }
+      }
+    },
     "cloud.history": {
       "extractionState": "manual",
       "localizations": {
@@ -65208,6 +65259,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверьте доступ к рабочему пространству"
+          }
+        }
+      }
+    },
+    "cloud.pause.previousDelivery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous upload stopped. Recording retained."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прежняя отправка остановлена. Запись сохранена на устройстве."
           }
         }
       }

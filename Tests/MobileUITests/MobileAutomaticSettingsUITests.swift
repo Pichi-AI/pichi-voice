@@ -68,6 +68,8 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             capture(prefix + "-account")
             let automatic = app.switches["cloud.sync.toggle"]
             expose(automatic, in: app, step: prefix + "-automatic")
+            let expectedLabel = language == "ru" ? "Сохранять новые расшифровки как черновики" : "Save new transcripts as drafts"
+            XCTAssertTrue(automatic.label.contains(expectedLabel), "The active mobile account offers draft saving")
             XCTAssertEqual(automatic.value as? String, "0")
             openPrivacy(app, step: prefix + "-privacy")
             let encryption = app.switches["privacy.encryptLocalRecordings"]

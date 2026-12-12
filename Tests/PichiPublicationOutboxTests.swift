@@ -9,6 +9,11 @@ struct PichiPublicationOutboxTests {
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).resolvingSymlinksInPath()
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: root) }
+        if CommandLine.arguments.contains("--draft-only") {
+            let checks = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("free-draft"), draftsOnly: true)
+            print("Free mobile draft: \(checks) synthetic capture and delivery checks passed")
+            return
+        }
         if CommandLine.arguments.contains("--connectivity-race-http-only") {
             let checks = try await Self.checkConnectivityRestorationRace(root: root.appendingPathComponent("http-race"), failure: .http429)
             print("Pichi raw HTTP restoration race: \(checks) synthetic integration checks passed; no live transport")
@@ -384,6 +389,21 @@ struct PichiPublicationOutboxTests {
         print("Pichi publication facade: \(facadeChecks) synthetic integration checks passed; no live transport")
         let legacyChecks = try await Self.checkLegacyCloudPublicationService(root: root.appendingPathComponent("legacy-facade", isDirectory: true))
         print("Pichi legacy facade: \(legacyChecks) synthetic integration checks passed; no live transport")
+        _ = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("free-draft"), draftsOnly: true)
+        let migrationRoot = root.appendingPathComponent("upgrade-frozen")
+        try manager.createDirectory(at: migrationRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let migrationProfile = PrivateProfileSnapshot(id: "upgrade", context: legacyContext, generation: UUID(),
+            rootDirectory: migrationRoot, legacyRootDirectory: root, isReadable: true)
+        let migrationStore = PichiPublicationOutboxStore(profile: migrationProfile, destination: .legacy(legacyConfiguration))
+        let older = try source(participantID: representedID)
+        _ = try await migrationStore.capture(id: older.sessionID, automaticConsent: true)
+        _ = try await migrationStore.installSource(id: older.sessionID, source: older)
+        let preUpgrade = try await migrationStore.freezeLegacySelection(id: older.sessionID, selection: legacySelection)
+        try await migrationStore.retirePreviousDeliveriesForDrafts()
+        let retired = try await migrationStore.record(id: older.sessionID)
+        check(retired?.state == .retired && retired?.transcriptBytes == older.transcriptBytes &&
+              retired?.operationID == preUpgrade.operationID, "Upgrading to draft delivery preserves existing source without replay")
+        check(try await migrationStore.pendingRecords().isEmpty, "Older deliveries no longer occupy draft queue capacity")
         let automaticChecks = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("automatic-facade", isDirectory: true))
         print("Pichi automatic encrypted delivery: \(automaticChecks) synthetic integration checks passed; no live transport")
         let restorationChecks = try await Self.checkConnectivityRetirementMatrix(root: root.appendingPathComponent("retirement-matrix"))
