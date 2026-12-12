@@ -249,7 +249,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         // The restore hashes whole backups: keep it off the caller's actor, as import does.
         let isCompleteBackup = self.isCompleteBackup
         let restore = Task.detached(priority: .userInitiated) {
-            Self.restoreLegacyBackup(descriptor, in: destinationRoot, isComplete: isCompleteBackup)
+            self.restoreLegacyBackupUnlessFailedBefore(descriptor, in: destinationRoot, isComplete: isCompleteBackup)
         }
         let restored = await withTaskCancellationHandler { await restore.value } onCancel: { restore.cancel() }
         if let restored { return (descriptor, restored) }
@@ -333,6 +333,40 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         else { return nil }
         return Self.locate(descriptor, in: root)
     }
+
+    /// Two complete backups, or one corrupt backup of full size, stay where they are, and
+    /// hashing them again would read every copy in full on each preparation. Remember, across
+    /// launches, the backups a finished restore could not use; any change to them clears it,
+    /// and nothing is deleted. A cancelled hash, or a single complete copy that did not move,
+    /// is not remembered.
+    private func restoreLegacyBackupUnlessFailedBefore(_ descriptor: GigaAMModelDescriptor, in root: URL,
+                                                       isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
+        let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
+        let key = target.standardizedFileURL.path
+        var failed = self.preferences.dictionary(forKey: Self.failedBackupRestoreKey) as? [String: String] ?? [:]
+        let files = descriptor.artifacts.map(\.path)
+        guard let state = PichiStagedModelDirectory.legacyBackupState(in: root, prefix: ".backup-", to: target, files: files) else {
+            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            return nil
+        }
+        let memory = "\(descriptor.fingerprint)\n\(state)"
+        if failed[key] == memory { return nil }
+        var completeCount = 0
+        let restored = Self.restoreLegacyBackup(descriptor, in: root) { descriptor, folder in
+            let complete = isComplete(descriptor, folder)
+            if complete { completeCount += 1 }
+            return complete
+        }
+        guard restored == nil, !Task.isCancelled, completeCount != 1 else {
+            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            return restored
+        }
+        failed[key] = memory
+        self.preferences.set(failed, forKey: Self.failedBackupRestoreKey)
+        return nil
+    }
+
+    private static let failedBackupRestoreKey = "pichiGigaAMFailedBackupRestores"
 
     /// Own stage folders. Backups of earlier builds are restored or kept, never swept.
     private static let stagePrefixes = [".download-", ".import-"]
