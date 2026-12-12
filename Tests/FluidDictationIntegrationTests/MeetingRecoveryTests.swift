@@ -3402,14 +3402,14 @@ final class MeetingRecoveryTests: XCTestCase {
         return try decoder.decode(Value.self, from: encoder.encode(value))
     }
 
-    private func makeTempDirectory() -> URL {
+    func makeTempDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRecoveryTests-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private func makeConfiguration(title: String = "Test") -> MeetingCaptureConfiguration {
+    func makeConfiguration(title: String = "Test") -> MeetingCaptureConfiguration {
         MeetingCaptureConfiguration(
             mode: .inRoom,
             title: title,
@@ -3507,7 +3507,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
-    private func makeFinalizedChunk(
+    func makeFinalizedChunk(
         sequence: Int = 0,
         path: String = "tracks/microphone/chunk_0.caf"
     ) -> MeetingAudioChunk {
@@ -3530,7 +3530,7 @@ final class MeetingRecoveryTests: XCTestCase {
         try self.writeFinalizedChunkFiles(of: session, inSessionDirectory: try await store.sessionDirectory(for: session.id))
     }
 
-    private func writeFinalizedChunkFiles(of session: MeetingSession, inSessionDirectory sessionDirectory: URL) throws {
+    func writeFinalizedChunkFiles(of session: MeetingSession, inSessionDirectory sessionDirectory: URL) throws {
         for track in session.audioTracks {
             for chunk in track.chunks where chunk.finalizationState == .finalized {
                 let fileURL = chunk.fileURL(relativeTo: sessionDirectory)
@@ -3541,7 +3541,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
-    private func makeMicrophoneTrack(chunks: [MeetingAudioChunk]) -> MeetingAudioTrack {
+    func makeMicrophoneTrack(chunks: [MeetingAudioChunk]) -> MeetingAudioTrack {
         MeetingAudioTrack(
             id: UUID(),
             kind: .microphone,
@@ -11077,7 +11077,7 @@ private actor PermissionPreflightGate {
     }
 }
 
-private actor EventRecorder {
+actor EventRecorder {
     private(set) var events: [String] = []
     func record(_ event: String) { self.events.append(event) }
 }
@@ -11934,7 +11934,7 @@ private actor GatedCheckpointFlushStore: MeetingSessionStoring {
 /// Wraps a real `MeetingSessionStore`; `save(_:)` records a "store.save.start" event, then either
 /// throws a queued failure or (until `openGate()`) suspends — used to test performCorrection's
 /// commit-only-on-save discipline and the single-in-flight-correction gate.
-private actor GatedThrowingSaveStore: MeetingSessionStoring {
+actor GatedThrowingSaveStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
     private let recorder: EventRecorder
     private var isOpen = true
