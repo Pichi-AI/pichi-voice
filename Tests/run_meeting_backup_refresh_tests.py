@@ -50,7 +50,7 @@ def main() -> None:
             cwd=ROOT, text=True, timeout=10,
         )
         assert "settingsBackupDidRestore" not in baseline
-    assert "self.appDetailContent\n" in (ROOT / "Sources/Fluid/ContentView.swift").read_text()
+    assert "AppPageHost(\n" in (ROOT / "Sources/Fluid/ContentView.swift").read_text()
     assert ".onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore))" in source
     assert ".onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange))" in source
     assert ".onChange(of: self.canRefreshSetupAfterBackupRestore)" in source
@@ -210,7 +210,7 @@ struct MeetingApplicationIcon: Equatable, Sendable {}
 enum MeetingAutoDetector {
     struct ResolvedTarget { let bundleIdentifier: String; let pid: Int32; let windowID: UInt32? }
 }
-enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String) }
+enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String) }
 enum MeetingCaptureSourceCatalog {
 ''' + application_resolver + r'''
 }

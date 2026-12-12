@@ -24,6 +24,7 @@ xcrun swiftc -O -parse-as-library \
     "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Branding/BrandDistribution.swift \
+    Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     "$task_test_dir/HistorySearchRecord.swift" \
     Sources/Fluid/Account/AccountDomain.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileDefaults.swift \

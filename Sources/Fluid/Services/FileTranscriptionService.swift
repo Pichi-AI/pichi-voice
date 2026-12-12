@@ -610,8 +610,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             // Speaker-labeled path: diarize first, then transcribe each speaker turn.
             // Any diarization failure falls back to the standard paths below.
             if speakerLabelsEnabled,
-               SpeakerDiarizationService.isSupported,
-               !isVideoContainer
+               SpeakerDiarizationService.isSupported
             {
                 if let labeledResult = try await self.transcribeFileWithSpeakerLabels(
                     fileURL,
@@ -631,11 +630,6 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 labelingNotice = "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
                 self.fallbackNotice = labelingNotice
                 self.progress = 0.3
-            } else if speakerLabelsEnabled, isVideoContainer {
-                DebugLogger.shared.info(
-                    "Speaker labeling skipped for video container; using standard transcription",
-                    source: "FileTranscriptionService"
-                )
             }
 
             if provider.prefersNativeFileTranscription && !isVideoContainer {

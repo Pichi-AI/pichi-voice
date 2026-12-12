@@ -46,6 +46,8 @@ environment = Path('Sources/Fluid/Theme/Components/FluidPageLayout.swift').read_
 boundary = 'private struct FluidPageActions<Actions: View>: ViewModifier {'
 assert environment.count(boundary) == 1
 (output / 'PageVisibilityEnvironment.swift').write_text(environment[:environment.index(boundary)])
+# The page toolbar store above the boundary keys actions by page; this probe never publishes any.
+(output / 'SidebarItem.swift').write_text('enum SidebarItem: Hashable { case fileTranscription }\n')
 PY
 
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
@@ -55,8 +57,9 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Tests/Support/StandaloneFileHistoryProfile.swift \
     "$task_test_dir/StandaloneSupport.swift" \
     "$task_test_dir/FileTranscriptionHistoryStore.swift" \
-    "$task_test_dir/PageVisibilityEnvironment.swift" \
+    "$task_test_dir/PageVisibilityEnvironment.swift" "$task_test_dir/SidebarItem.swift" \
     Sources/Fluid/Persistence/PersistedHistory.swift \
+    Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     Sources/Fluid/UI/FileTranscriptRelativeDateLabel.swift \
     Tests/FileTranscriptRelativeDateTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests" "$task_test_dir"

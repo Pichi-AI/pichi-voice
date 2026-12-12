@@ -124,4 +124,63 @@ final class ChangelogNoteTests: XCTestCase {
         _ = card.openLink(links[3], in: blocks)
         XCTAssertEqual(positions.map(\.index), [anchor], "Only the in-page anchor scrolls; a discarded link has no effect")
     }
+
+    /// Pichi: a short "Feature name:" lead-in is bolded through its colon so long lists scan by name.
+    @MainActor
+    func testShortLeadInIsBoldedThroughItsColon() {
+        let text = AttributedString("Auto-send: presses your send key after dictation.")
+        let emphasized = ChangelogNoteBlock.emphasizingLeadIn(text)
+        let bold = emphasized.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        XCTAssertEqual(bold.map { String(emphasized[$0.range].characters) }, ["Auto-send:"])
+        XCTAssertEqual(String(emphasized.characters), String(text.characters))
+    }
+
+    /// Long, dotted, styled, linked or missing lead-ins stay as written.
+    @MainActor
+    func testLeadInStaysAsWrittenWhenItIsNotAShortPlainName() {
+        let plain = [
+            "No lead-in here, just a sentence.",
+            String(repeating: "x", count: 41) + ": too long to be a name",
+            "Version 1.2: a dotted lead-in",
+        ]
+        for value in plain {
+            let text = AttributedString(value)
+            XCTAssertEqual(ChangelogNoteBlock.emphasizingLeadIn(text), text, value)
+        }
+        let blocks = ChangelogNote.make(from: "- **Styled**: note\n- [Linked](https://example.org): note",
+                                        releaseTitle: "Example", version: "1")
+        XCTAssertEqual(blocks.map { String($0.text.characters) }, ["Styled: note", "Linked: note"])
+        for block in blocks {
+            XCTAssertEqual(ChangelogNoteBlock.emphasizingLeadIn(block.text), block.text)
+        }
+    }
+
+    /// Pichi: the version and release date follow the interface language and its date format.
+    @MainActor
+    func testReleaseMetadataFollowsTheInterfaceLanguage() {
+        let originalLanguage = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let originalLanguage { setenv("PICHI_INTERFACE_LANGUAGE", originalLanguage, 1) }
+            else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        // Noon UTC keeps the same calendar day in every common time zone.
+        let published = Date(timeIntervalSince1970: 1_796_990_400)
+        func release(title: String, publishedAt: Date?) -> SimpleUpdater.ReleaseNote {
+            .init(version: "v1.2.3", title: title, notes: "", publishedAt: publishedAt, url: nil, isPrerelease: false)
+        }
+        let named = release(title: "Winter update", publishedAt: published)
+        let versioned = release(title: "Pichi Voice v1.2.3", publishedAt: published)
+
+        setenv("PICHI_INTERFACE_LANGUAGE", PichiInterfaceLanguage.english.rawValue, 1)
+        let english = PichiInterfaceLanguage.english.locale
+        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: named, locale: english), "Version v1.2.3, released December 11, 2026")
+        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: versioned, locale: english), "Released December 11, 2026")
+        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: release(title: "Winter update", publishedAt: nil), locale: english), "v1.2.3")
+        XCTAssertNil(ChangelogReleaseCard.metadataText(for: release(title: "Pichi Voice v1.2.3", publishedAt: nil), locale: english))
+
+        setenv("PICHI_INTERFACE_LANGUAGE", PichiInterfaceLanguage.russian.rawValue, 1)
+        let russian = PichiInterfaceLanguage.russian.locale
+        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: named, locale: russian), "Версия v1.2.3, выпущена 11 декабря 2026 г.")
+        XCTAssertEqual(ChangelogReleaseCard.metadataText(for: versioned, locale: russian), "Выпущена 11 декабря 2026 г.")
+    }
 }

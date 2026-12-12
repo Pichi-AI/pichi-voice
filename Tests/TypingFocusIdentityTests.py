@@ -106,6 +106,7 @@ fixture+='@MainActor final class DeliveryFailureOverlayController {\n'+failure_c
 fixture+=(repo/'Tests/Support/TypingNativeTransportFixture.swift').read_text()+'\n'+clipboard_doubles+'\n@MainActor '+coord_body+'\n'
 fixture+='extension PasteDeliveryCoordinator { var fixtureWaiterCount:Int { self.deliveryWaiters.count }; var fixtureHasLease:Bool { self.lease != nil }; var fixtureIsDelivering:Bool { self.isDelivering } }\n'
 methods += [method(read('Sources/Fluid/Services/TypingService.swift'), name) for name in ('verifyPasteLanded', 'capturePasteBaseline')]
+methods += [method(read('Sources/Fluid/Services/TypingService.swift'), 'preparePostInsertionAction', static=True)]
 fixture+='@MainActor final class TypingService {\n'+'\n'.join(declarations+methods)+'''
     nonisolated static let directInsertionQueue = DispatchQueue(label: "test.synthetic.direct-insertion")
     nonisolated static let cgEventUnicodeChunkSize = 200

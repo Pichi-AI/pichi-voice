@@ -2373,11 +2373,19 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             return true
         }
         guard shouldReport else { return }
-        self.eventHandler(.interrupted(
-            kind: .captureStoppedUnexpectedly,
-            trackID: nil,
-            detail: triggeringError.localizedDescription
-        ))
+        self.eventHandler(.rebuildExhausted(triggeringError))
+    }
+}
+
+nonisolated extension MeetingCaptureEvent {
+    /// The event to report once stream recovery gives up. Recovery that can no longer find the meeting
+    /// app to capture (for example after the host ends a Zoom call, or Zoom quits) is the end of the
+    /// meeting. Any other failure is an unexpected stop.
+    static func rebuildExhausted(_ error: Error) -> MeetingCaptureEvent {
+        if case MeetingCaptureError.applicationUnavailable = error {
+            return .sourceApplicationEnded(detail: error.localizedDescription)
+        }
+        return .interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: error.localizedDescription)
     }
 }
 

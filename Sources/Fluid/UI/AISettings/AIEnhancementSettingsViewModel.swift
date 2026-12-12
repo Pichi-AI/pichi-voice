@@ -187,6 +187,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     @Published var pendingDeletePromptName: String = ""
 
     private var newPromptShortcutCancellable: AnyCancellable?
+    private var settingsReloadCancellables = Set<AnyCancellable>()
+    private var needsSettingsReload = true
 
     init(settings: SettingsStore, menuBarManager: MenuBarManager, promptTest: DictationPromptTestCoordinator) {
         self.settings = settings.boundToCurrentPrivateProfile()
@@ -210,6 +212,13 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                     self.mergeLoadedProviderAPIKeys(self.settings.providerAPIKeys)
                 }
             }
+        settings.objectWillChange
+            .sink { [weak self] _ in self?.needsSettingsReload = true }
+            .store(in: &self.settingsReloadCancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.needsSettingsReload = true }
+            .store(in: &self.settingsReloadCancellables)
+
         self.newPromptShortcutCancellable = NotificationCenter.default
             .publisher(for: .newPromptShortcutRecorded)
             .sink { [weak self] notification in
@@ -222,9 +231,15 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             }
     }
 
-    func onAppear() {
+    /// Returns whether settings were reloaded. Reloading republishes every field and redraws the page.
+    @discardableResult
+    func onAppear() -> Bool {
         self.appear = true
+        guard self.needsSettingsReload else { return false }
         self.loadSettings()
+        // Loading can normalize stored values, which reports a change of its own.
+        self.needsSettingsReload = false
+        return true
     }
 
     private func clearForPrivateProfileTransition() {

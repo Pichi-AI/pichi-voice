@@ -262,9 +262,10 @@ assert content.count('private func sidebarLabel<Icon: View>') == 1
 helper = snippet('Sources/Fluid/ContentView.swift',
     '    private func sidebarLabel<Icon: View>', '    private func sidebarNavigationLink(')
 main = snippet('Sources/Fluid/ContentView.swift',
-    '    private func sidebarNavigationLink(', '    private var themePreferenceButton:')
+    '    private func sidebarNavigationLink(', '    private func configureToolbarActions()')
+# Rows select their page themselves; the production lists no longer bind a native selection.
 settings = snippet('Sources/Fluid/ContentView.swift',
-    '                    NavigationLink(value: section) {', '                }\n            }\n            .listStyle(.sidebar)')
+    '                    Button {\n                        self.selectSettingsSection(section)', '                }\n            }\n            .listStyle(.sidebar)')
 assert 'self.sidebarLabel(section.title, isSelected: isSelected)' in settings
 assert 'self.sidebarLabel(item.title, isSelected: isSelected)' in main
 assert 'Color.primary' not in helper and 'Color.secondary' not in helper
@@ -278,10 +279,12 @@ with Path(sys.argv[1]).open('a') as output:
         ' @ObservedObject var state: NativeSidebarContrastTests.State\n'
         ' @Environment(\\.theme) private var theme\n'
         ' let family: NativeSidebarContrastTests.Family\n'
-        ' private var selectedSidebarItem: SidebarItem? { self.state.selection }\n'
+        ' private var selectedSidebarItem: SidebarItem? {\n'
+        '  get { self.state.selection }\n  nonmutating set { self.state.selection = newValue }\n }\n'
+        ' private func selectSettingsSection(_ section: SidebarItem) { self.state.selection = section }\n'
         ' private var accessibilityReduceMotion: Bool { true }\n'
         ' var body: some View {\n'
-        '  List(selection: self.$state.selection) {\n'
+        '  List {\n'
         '   ForEach(self.state.items) { section in\n'
         '    let isSelected = self.state.selection == section\n'
         '    if self.family == .main { self.sidebarNavigationLink(section, systemImage: section.systemImage) }\n'
@@ -540,6 +543,15 @@ dictionary_chrome = input_part(input_paths[2], 'private struct DictionaryInputCh
                               'private struct DictionaryFocusDismissMonitor: NSViewRepresentable {')
 dictionary_preview = input_part(input_paths[2], 'private struct DictionaryReplacementPreview: View {', '// MARK: - Edit Entry Sheet')
 dictionary_parser = input_part(input_paths[2], 'enum CustomDictionaryManualEntry {', 'nonisolated enum DictionaryPronunciationRevisionPolicy {')
+# The edit sheet checks duplicate triggers through the dictionary's immutable index.
+trigger_index = 'nonisolated struct DictionaryTriggerIndex: Sendable {'
+if trigger_index in input_sources[input_paths[2]]:
+    dictionary_triggers = input_part(input_paths[2], trigger_index, 'enum CustomDictionaryManualEntry {')
+else:
+    # Historical negative controls took a plain trigger set; the empty fixture index maps onto it.
+    dictionary_triggers = ('typealias DictionaryTriggerIndex = Set<String>\n'
+        'extension Set where Element == String {\n'
+        '    init(entries _: [SettingsStore.CustomDictionaryEntry]) { self.init() }\n}\n')
 meeting_actions = input_part(input_paths[3], '/// Pointer-only feedback;', 'enum MeetingDocumentSection:')
 # The retranscription language sheet in the transcript root uses these two production types.
 # VoiceEngineLanguage is exact; MeetingRetranscriptionLanguage is exact except `choices`, whose
@@ -562,7 +574,7 @@ Path(sys.argv[1]).with_name('ProductionNativeInputPresentations.swift').write_te
     + 'struct ProductionWPMEditor: View {\n @Environment(\\.theme) private var theme\n'
       ' @State private var editingWPM = "55"\n @State private var showWPMEditor = true\n'
       ' private let settings = SettingsStore.shared\n' + wpm_root + '\n}\n'
-    + transcript_root + dictionary_root + dictionary_chrome + dictionary_preview + dictionary_parser + meeting_actions
+    + transcript_root + dictionary_root + dictionary_chrome + dictionary_preview + dictionary_triggers + dictionary_parser + meeting_actions
     + '\n// Service delivery and physical-input monitoring are excluded; no appearance logic is adapted.\n'
       'extension View { func dictionaryDictationInput(focused: Bool) -> some View { self } }\n'
       'private struct DictionaryFocusDismissMonitor: View { var body: some View { EmptyView() } }\n'
@@ -646,18 +658,25 @@ toolbar_revision = os.environ.get('PICHI_TOOLBAR_INK_LEGACY_REVISION')
 def toolbar_source(path):
     return historical_source(toolbar_revision, path) if toolbar_revision else Path(path).read_text()
 page_layout = toolbar_source('Sources/Fluid/Theme/Components/FluidPageLayout.swift')
+content_source = toolbar_source('Sources/Fluid/ContentView.swift')
 paired = 'private func pairedActions(theme: AppTheme, colorScheme: ColorScheme)' in page_layout
 if paired:
     first = page_layout.index('    private func pairedActions(')
     page_method = page_layout[first:page_layout.index('\n    }', first) + len('\n    }')]
     first = page_layout.index('        let pageTheme = self.theme')
-    # The capture ends where the page action toolbar begins; historical revisions still trace first.
-    page_capture_end = ('\n        #if os(macOS)' if 'ToolbarAppearanceTrace.emit(' in page_layout
-                        else '\n        return content.toolbar {')
+    # The capture ends where the page actions leave the page: a page toolbar in older revisions
+    # (historical ones still trace first), the window toolbar's anchor since cached page hosts.
+    if 'ToolbarAppearanceTrace.emit(' in page_layout:
+        page_capture_end = '\n        #if os(macOS)'
+    elif '\n        return content.toolbar {' in page_layout:
+        page_capture_end = '\n        return content.toolbar {'
+    else:
+        page_capture_end = '\n        return content.background(FluidPageToolbarAnchor('
     page_capture = page_layout[first:page_layout.index(page_capture_end, first)] + '\n'
     assert '.buttonStyle(FluidOutlinedButtonStyle())' in page_method
     assert '.environment(\\.theme, theme)' in page_method
-    assert '.sharedBackgroundVisibility(.hidden)' in page_layout
+    # The window toolbar now hosts page actions, so it owns their hidden shared glass.
+    assert '.sharedBackgroundVisibility(.hidden)' in (page_layout if '.toolbar {' in page_layout else content_source)
     page_chain = 'self.pairedActions(theme: pageTheme, colorScheme: pageColorScheme)'
 else:
     page_method = ''
@@ -681,15 +700,19 @@ Path(sys.argv[1]).with_name('ToolbarPageLayout.swift').write_text(page_layout + 
     '  return Group {\n' + page_chain + '\n  }\n'
     '  .environment(\\.colorScheme, self.staleHostScheme ?? self.colorScheme)\n }\n'
     + page_method + '\n}\n')
-content_source = toolbar_source('Sources/Fluid/ContentView.swift')
-main_toolbar = content_source[content_source.index('    private func applyMainWindowToolbar'):content_source.index('    private var hasPageToolbarActions:')]
+if 'private struct MainWindowToolbar: ToolbarContent {' in content_source:
+    # Cached page hosts moved the window toolbar and its theme control into their own types.
+    main_toolbar = content_source[content_source.index('private struct MainWindowToolbar: ToolbarContent {'):content_source.index('private struct ThemePreferenceToolbarButton: View {')]
+    theme_button = content_source[content_source.index('private struct ThemePreferenceToolbarButton: View {'):content_source.index('private struct UpdateAvailableToolbarButton: View {')]
+else:
+    main_toolbar = content_source[content_source.index('    private func applyMainWindowToolbar'):content_source.index('    private var hasPageToolbarActions:')]
+    theme_button = content_source[content_source.index('    private var themePreferenceButton:'):content_source.index('    private func nextThemePreference(')]
 assert '.buttonStyle(.automatic)' in main_toolbar
 labels = {}
 for name, symbol in [('Sidebar', 'sidebar.left'), ('Issue', 'ladybug.fill')]:
     match = re.search(r'Image\(systemName: "' + re.escape(symbol) + r'"\)\s*\.fluidToolbarIcon\(\)', main_toolbar)
     assert match, 'Expected unchanged native toolbar label'
     labels[name] = match.group()
-theme_button = content_source[content_source.index('    private var themePreferenceButton:'):content_source.index('    private func nextThemePreference(')]
 match = re.search(r'Image\(systemName: self.settings.themePreference.systemImageName\)\s*\.fluidToolbarIcon\(\)', theme_button)
 assert match
 labels['Theme'] = match.group()

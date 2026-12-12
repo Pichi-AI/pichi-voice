@@ -57,6 +57,13 @@ enum NativeSidebarContrastTests {
         // strokes one pixel wide and report the ink as absent.
         let bitmap = FixedScaleSnapshot.bitmap(of: view)!
         try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent(name + ".png"))
+        let (matching, iconMatching) = self.inkCounts(bitmap, width: view.bounds.width, ink: ink, iconInk: iconInk, iconWidth: iconWidth)
+        precondition(matching >= 20, "\(name): actual native sidebar palette ink is absent")
+        precondition(iconMatching >= 12, "\(name): actual native sidebar icon ink is absent")
+    }
+
+    /// Opaque pixels drawn in the text ink right of the icon, and in the icon ink within it.
+    @MainActor private static func inkCounts(_ bitmap: NSBitmapImageRep, width: CGFloat, ink: Color, iconInk: Color, iconWidth: CGFloat) -> (text: Int, icon: Int) {
         let image = bitmap.cgImage!
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -64,7 +71,7 @@ enum NativeSidebarContrastTests {
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         let expected = UIContrastTests.components(ink)
         let expectedIcon = UIContrastTests.components(iconInk)
-        let scale = Double(image.width) / view.bounds.width
+        let scale = Double(image.width) / width
         let iconEnd = Int(ceil(Double(iconWidth) * scale))
         let textStart = Int(ceil(Double(iconWidth + 8) * scale))
         var matching = 0, iconMatching = 0
@@ -74,8 +81,7 @@ enum NativeSidebarContrastTests {
             if x >= textStart && (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - expected[$0]) < 0.04 }) { matching += 1 }
             if x < iconEnd && (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - expectedIcon[$0]) < 0.04 }) { iconMatching += 1 }
         }
-        precondition(matching >= 20, "\(name): actual native sidebar palette ink is absent")
-        precondition(iconMatching >= 12, "\(name): actual native sidebar icon ink is absent")
+        return (matching, iconMatching)
     }
 
     @MainActor static func run(directory: URL) async throws {
@@ -116,7 +122,14 @@ enum NativeSidebarContrastTests {
                         let originalOutline = outline
                         for selected in [0, 1] {
                             state.selection = state.items[selected]
-                            await self.settle(controller.view) { outline.selectedRow == selected }
+                            // Rows select their page and draw the selected surface themselves; the
+                            // production lists no longer bind a native selection, so wait for the ink.
+                            await self.settle(controller.view) {
+                                guard let row = outline.view(atColumn: 0, row: selected, makeIfNecessary: true),
+                                      let bitmap = FixedScaleSnapshot.bitmap(of: row) else { return false }
+                                return self.inkCounts(bitmap, width: row.bounds.width, ink: theme.palette.accentForeground,
+                                                      iconInk: theme.palette.accentForeground, iconWidth: family == .main ? 16 : 18).text >= 20
+                            }
                             precondition(self.outlines(controller.view).first === originalOutline)
                             precondition(state.selection == state.items[selected])
                             for row in [0, 1] {
