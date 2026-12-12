@@ -10,12 +10,12 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
 
     func testSharedTableOffersRetryOnlyForResolvablePauses() {
         let retried: [PichiPublicationPauseReason] = [.userRequested, .profileTransition, .uncertainDelivery,
-                                                      .retryBudgetExhausted, .transportUnavailable]
+                                                      .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable]
         let kept: [PichiPublicationPauseReason] = [.authenticationRequired, .accountReview, .permissionReview,
-                                                   .receiptReview, .validationRejected, .sourceConflict,
-                                                   .retryAfterBeyondBudget, .storageUnavailable]
+                                                   .receiptReview, .validationRejected, .sourceConflict, .storageUnavailable]
         for reason in retried {
             XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), .retry, "\(reason)")
+            XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason, retry: .never)), "\(reason)")
         }
         for reason in kept {
             XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), "\(reason)")
@@ -31,27 +31,31 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
         }
     }
 
-    func testServerDelayOffersRetryOnlyInsideTheAutomaticWindow() {
-        let window = PichiPublicationRetryPolicy.maximumAutomaticDelay
-        let cases: [(Date?, PichiCloudPublicationRecordingAction?)] = [
-            (nil, .retry), (self.now.addingTimeInterval(-1), .retry), (self.now.addingTimeInterval(window), .retry),
-            (self.now.addingTimeInterval(window + 1), nil), (self.now.addingTimeInterval(7_200), nil),
+    func testRetryFollowsTheStoreGateOfPausesAndScheduledRetries() {
+        let cases: [(PichiPublicationExplicitRetryGate, PichiCloudPublicationRecordingAction?)] = [
+            (.never, nil), (.open, .retry), (.init(opensAt: self.now.addingTimeInterval(-1)), .retry),
+            (.init(opensAt: self.now), .retry), (.init(opensAt: self.now.addingTimeInterval(1)), nil),
         ]
-        for (notBefore, expected) in cases {
-            XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .serverRetryDelay(notBefore: notBefore), now: self.now),
-                           expected, String(describing: notBefore))
+        for (gate, expected) in cases {
+            for status: PichiCloudPublicationStatus in [.paused(.retryAfterBeyondBudget, retry: gate),
+                                                        .paused(.retryBudgetExhausted, retry: gate),
+                                                        .retryScheduled(self.now, retry: gate)] {
+                XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: status, now: self.now), expected, "\(status)")
+            }
         }
+        XCTAssertFalse(PichiPublicationExplicitRetryGate.open.admits(now: Date(timeIntervalSince1970: .nan)))
     }
 
     func testDesktopUsesTheSharedTableAndKeepsThePauseCopy() {
-        let statuses: [PichiCloudPublicationStatus] = [.queued, .paused(.transportUnavailable), .paused(.retryAfterBeyondBudget),
-                                                       .serverRetryDelay(notBefore: nil), .serverRetryDelay(notBefore: .distantFuture)]
+        let statuses: [PichiCloudPublicationStatus] = [.queued, .paused(.transportUnavailable),
+                                                       .paused(.retryAfterBeyondBudget, retry: .never),
+                                                       .paused(.retryAfterBeyondBudget, retry: .init(opensAt: .distantFuture))]
         for status in statuses {
             XCTAssertEqual(DesktopCloudPublicationPolicy.action(for: status), PichiCloudPublicationActionPolicy.action(for: status), "\(status)")
         }
         XCTAssertEqual(DesktopCloudPublicationPolicy.action(for: .paused(.transportUnavailable)), .retry)
-        XCTAssertNil(DesktopCloudPublicationPolicy.action(for: .paused(.retryAfterBeyondBudget)))
-        XCTAssertEqual(DesktopCloudPublicationCopy.status(.serverRetryDelay(notBefore: self.now)),
+        XCTAssertNil(DesktopCloudPublicationPolicy.action(for: .paused(.retryAfterBeyondBudget, retry: .never)))
+        XCTAssertEqual(DesktopCloudPublicationCopy.status(.paused(.retryAfterBeyondBudget, retry: .init(opensAt: self.now))),
                        DesktopCloudPublicationCopy.pause(.retryAfterBeyondBudget))
     }
 
@@ -64,7 +68,7 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
 
         let far = try await fixture.paused(retryAfter: .seconds(7_200), now: self.now)
         let farStatus = PichiCloudPublicationService.status(far)
-        XCTAssertEqual(farStatus, .serverRetryDelay(notBefore: self.now.addingTimeInterval(7_200)))
+        XCTAssertEqual(farStatus, .paused(.retryAfterBeyondBudget, retry: .init(opensAt: self.now.addingTimeInterval(7_200 - window))))
         XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: farStatus, now: self.now))
         try await fixture.assertRejected(far.sessionID, now: self.now)
         let opens = self.now.addingTimeInterval(7_200 - window)
@@ -75,16 +79,40 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
 
         let review = try await fixture.paused(retryAfter: .beyondAutomaticWindow, now: self.now)
         let reviewStatus = PichiCloudPublicationService.status(review)
-        XCTAssertEqual(reviewStatus, .paused(.retryAfterBeyondBudget))
+        XCTAssertEqual(reviewStatus, .paused(.retryAfterBeyondBudget, retry: .never))
         XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: reviewStatus, now: .distantFuture))
         try await fixture.assertRejected(review.sessionID, now: self.now.addingTimeInterval(86_400))
 
         let unbounded = try await fixture.paused(decision: .retry(afterSeconds: .infinity), now: self.now)
         let unboundedStatus = PichiCloudPublicationService.status(unbounded)
-        XCTAssertEqual(unboundedStatus, .serverRetryDelay(notBefore: nil))
+        XCTAssertEqual(unboundedStatus, .paused(.retryAfterBeyondBudget, retry: .open))
         XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: unboundedStatus, now: self.now), .retry)
         let queued = try await fixture.store.explicitRetry(id: unbounded.sessionID, now: self.now)
         XCTAssertEqual(PichiCloudPublicationService.status(queued), .queued)
+    }
+
+    /// The table and the store answer from one predicate for every retry-bearing record: a
+    /// spent attempt budget with a server deadline, and a scheduled retry after the clock
+    /// stepped back, hide Retry exactly while the store rejects it.
+    func testOfferedRetryMatchesStoreForSpentBudgetAndClockStepBack() async throws {
+        let fixture = try PublicationPolicyStoreFixture(name: "ActionPolicyBudget")
+        defer { fixture.remove() }
+        for delay: TimeInterval in [30, 7_200] {
+            let (fifth, failedAt) = try await fixture.failedFiveTimes(lastRetryAfter: delay, startingAt: self.now)
+            XCTAssertEqual(fifth.pauseReason, .retryBudgetExhausted)
+            let deadline = failedAt.addingTimeInterval(delay)
+            XCTAssertEqual(fifth.retryNotBefore, deadline)
+            for instant in [failedAt, failedAt.addingTimeInterval(delay / 2), deadline.addingTimeInterval(-1)] {
+                try await fixture.assertAgreement(fifth.sessionID, at: instant, admitted: false)
+            }
+            try await fixture.assertAgreement(fifth.sessionID, at: deadline, admitted: true)
+        }
+
+        let window = PichiPublicationRetryPolicy.maximumAutomaticDelay
+        let scheduled = try await fixture.scheduled(retryAfter: window, now: self.now)
+        XCTAssertEqual(scheduled.state, .retryScheduled)
+        try await fixture.assertAgreement(scheduled.sessionID, at: self.now.addingTimeInterval(-10), admitted: false)
+        try await fixture.assertAgreement(scheduled.sessionID, at: self.now, admitted: true)
     }
 }
 
@@ -122,6 +150,51 @@ struct PublicationPolicyStoreFixture {
         XCTAssertEqual(record.state, .paused)
         XCTAssertEqual(record.pauseReason, .retryAfterBeyondBudget)
         return record
+    }
+
+    /// Five failed attempts of an ordinary record; the fifth answer carries Retry-After.
+    func failedFiveTimes(lastRetryAfter delay: TimeInterval,
+                         startingAt start: Date) async throws -> (PichiPublicationOutboxRecord, Date) {
+        let source = try Self.source()
+        _ = try await self.store.capture(id: source.sessionID, automaticConsent: true)
+        _ = try await self.store.installSource(id: source.sessionID, source: source)
+        var record: PichiPublicationOutboxRecord?
+        var time = start
+        for attempt in 1...PichiPublicationRetryPolicy.maximumAutomaticAttempts {
+            time = start.addingTimeInterval(Double(attempt * 100))
+            _ = try await self.store.beginAttempt(id: source.sessionID, now: time)
+            let answer: PichiPublicationRetryAfter = .seconds(attempt == PichiPublicationRetryPolicy.maximumAutomaticAttempts ? delay : 1)
+            record = try await self.store.scheduleRetry(id: source.sessionID,
+                decision: PichiPublicationRetryPolicy.decision(afterAttempt: attempt, retryAfter: answer),
+                retryAfter: answer, now: time)
+        }
+        let failed = try XCTUnwrap(record)
+        XCTAssertEqual(failed.state, .paused)
+        return (failed, time)
+    }
+
+    /// One failed attempt answered with a Retry-After the worker waits for itself.
+    func scheduled(retryAfter delay: TimeInterval, now: Date) async throws -> PichiPublicationOutboxRecord {
+        let source = try Self.source()
+        _ = try await self.store.capture(id: source.sessionID, automaticConsent: true)
+        _ = try await self.store.installSource(id: source.sessionID, source: source)
+        _ = try await self.store.beginAttempt(id: source.sessionID, now: now)
+        return try await self.store.scheduleRetry(id: source.sessionID,
+            decision: PichiPublicationRetryPolicy.decision(afterAttempt: 1, retryAfter: .seconds(delay)),
+            retryAfter: .seconds(delay), now: now)
+    }
+
+    /// The projected status offers Retry at `instant` exactly when the store admits it then.
+    @MainActor func assertAgreement(_ id: MeetingSessionID, at instant: Date, admitted expected: Bool,
+                                    file: StaticString = #filePath, line: UInt = #line) async throws {
+        let stored = try await self.store.record(id: id)
+        let record = try XCTUnwrap(stored, file: file, line: line)
+        let offered = PichiCloudPublicationActionPolicy.action(for: PichiCloudPublicationService.status(record), now: instant) == .retry
+        let admitted: Bool
+        do { _ = try await self.store.explicitRetry(id: id, now: instant); admitted = true }
+        catch PichiPublicationOutboxFailure.invalidTransition { admitted = false }
+        XCTAssertEqual(admitted, expected, "Store admission at \(instant)", file: file, line: line)
+        XCTAssertEqual(offered, admitted, "Retry offered at \(instant) where the store answers \(admitted)", file: file, line: line)
     }
 
     func assertRejected(_ id: MeetingSessionID, now: Date, file: StaticString = #filePath, line: UInt = #line) async throws {

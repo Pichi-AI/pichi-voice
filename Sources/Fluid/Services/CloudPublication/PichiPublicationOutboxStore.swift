@@ -499,16 +499,7 @@ actor PichiPublicationOutboxStore {
     func explicitRetry(id: MeetingSessionID, now: Date = Date()) throws -> PichiPublicationOutboxRecord {
         try self.withDirectories { directories in
             var record = try self.required(id, directories)
-            guard record.automaticConsent,
-                  [.paused, .retryScheduled, .queued].contains(record.state),
-                  now.timeIntervalSince1970.isFinite, record.retryAfterRequiresReview != true,
-                  record.attemptCount < Self.maximumAttemptCount else { throw PichiPublicationOutboxFailure.invalidTransition }
-            guard record.transcriptBytes != nil || record.attemptCount == 0 else { throw PichiPublicationOutboxFailure.invalidTransition }
-            if let due = record.retryNotBefore, due > now,
-               (record.automaticAccountContext != true && record.attemptCount >= PichiPublicationRetryPolicy.maximumAutomaticAttempts)
-                || !PichiPublicationRetryPolicy.explicitRetryWindowIsOpen(notBefore: due, now: now) {
-                throw PichiPublicationOutboxFailure.invalidTransition
-            }
+            guard Self.explicitRetryGate(record).admits(now: now) else { throw PichiPublicationOutboxFailure.invalidTransition }
             if record.transcriptBytes == nil { record.state = .waitingForSource; record.nextAttemptAt = nil }
             else if let due = record.retryNotBefore, due > now { record.state = .retryScheduled; record.nextAttemptAt = due }
             else { record.state = .queued; record.nextAttemptAt = nil }
@@ -516,6 +507,19 @@ actor PichiPublicationOutboxStore {
             try self.commit(record, directories)
             return record
         }
+    }
+
+    /// The one answer to "is an explicit retry admitted for this record at this time". A server
+    /// deadline binds until it is within the automatic window, or until it passes once the
+    /// automatic attempt budget of an ordinary record is spent.
+    nonisolated static func explicitRetryGate(_ record: PichiPublicationOutboxRecord) -> PichiPublicationExplicitRetryGate {
+        guard record.automaticConsent, [.paused, .retryScheduled, .queued].contains(record.state),
+              record.retryAfterRequiresReview != true, record.attemptCount < Self.maximumAttemptCount,
+              record.transcriptBytes != nil || record.attemptCount == 0 else { return .never }
+        guard let due = record.retryNotBefore else { return .open }
+        let budgetSpent = record.automaticAccountContext != true
+            && record.attemptCount >= PichiPublicationRetryPolicy.maximumAutomaticAttempts
+        return .init(opensAt: budgetSpent ? due : due.addingTimeInterval(-PichiPublicationRetryPolicy.maximumAutomaticDelay))
     }
 
     private struct Directories { let root: Int32; let pending: Int32; let settled: Int32 }

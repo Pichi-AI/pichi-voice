@@ -103,12 +103,11 @@ nonisolated enum DesktopCloudPublicationCopy {
         case .waitingForSource: AppLocalization.text("cloud.status.waitingForSource", defaultValue: "Waiting for protected transcript")
         case .queued: AppLocalization.text("cloud.status.queued", defaultValue: "Queued for cloud upload")
         case .sending: AppLocalization.text("cloud.status.sending", defaultValue: "Uploading protected transcript")
-        case let .retryScheduled(date): self.retryScheduled(date)
+        case let .retryScheduled(date, _): self.retryScheduled(date)
         case .accepted, .acceptedNeedsReview: AppLocalization.text("cloud.status.accepted", defaultValue: "Cloud upload accepted")
         case .conflict: AppLocalization.text("cloud.status.conflict", defaultValue: "Cloud source conflict")
         case let .withheld(reason): self.withheld(reason)
-        case let .paused(reason): self.pause(reason)
-        case .serverRetryDelay: self.pause(.retryAfterBeyondBudget)
+        case let .paused(reason, _): self.pause(reason)
         }
     }
 }

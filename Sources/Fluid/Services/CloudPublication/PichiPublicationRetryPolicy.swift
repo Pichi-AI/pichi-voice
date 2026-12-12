@@ -14,6 +14,22 @@ nonisolated enum PichiPublicationRetryDecision: Equatable, Sendable {
     case pause(PichiPublicationRetryPause)
 }
 
+/// When the outbox store admits an explicit retry of one record: never, or from one instant on.
+/// The store guards explicitRetry with it and the shared action table offers Retry by it, so a
+/// button is never shown for a retry the store rejects at that time.
+nonisolated struct PichiPublicationExplicitRetryGate: Equatable, Sendable {
+    /// nil: no explicit retry at any time (review, a lost source or the attempt ceiling).
+    let opensAt: Date?
+
+    static let never = Self(opensAt: nil)
+    static let open = Self(opensAt: .distantPast)
+
+    func admits(now: Date) -> Bool {
+        guard let opensAt, now.timeIntervalSince1970.isFinite else { return false }
+        return now >= opensAt
+    }
+}
+
 /// No timers or hidden retries. The durable worker must persist the attempt count and
 /// obey this decision for the same operation. Cancellation never enters this policy.
 nonisolated enum PichiPublicationRetryPolicy {
@@ -46,13 +62,6 @@ nonisolated enum PichiPublicationRetryPolicy {
             return .retry(afterSeconds: max(backoff, value))
         case nil: return .retry(afterSeconds: backoff)
         }
-    }
-
-    /// An explicit retry waits for a server deadline no longer than automatic delivery may.
-    /// The outbox store admits explicit retries by this rule and both platforms offer Retry by it.
-    static func explicitRetryWindowIsOpen(notBefore: Date?, now: Date) -> Bool {
-        guard let notBefore, notBefore > now else { return true }
-        return notBefore.timeIntervalSince(now) <= self.maximumAutomaticDelay
     }
 
     static func parseRetryAfter(_ header: String?, now: Date) -> PichiPublicationRetryAfter? {

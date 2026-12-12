@@ -706,11 +706,10 @@ nonisolated enum MobileCloudCopy {
         case .withheld(let reason): return [text("status.withheld"), text("withheld." + reason.rawValue)]
         case .queued: return [text("status.queued")]
         case .sending: return [text("status.sending")]
-        case .retryScheduled(let date):
+        case .retryScheduled(let date, _):
             return [AppLocalization.format("cloud.status.retryScheduled",
                 date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
-        case .paused(let reason): return [pause(reason)]
-        case .serverRetryDelay: return [pause(.retryAfterBeyondBudget)]
+        case .paused(let reason, _): return [pause(reason)]
         case .accepted(let receipt): return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
         case .acceptedNeedsReview(let receipt, let reason):
             return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue), pause(reason)]
@@ -1096,10 +1095,12 @@ struct MobileCloudRecordingStatus: View {
                 } else {
                     cloudButton("action.send", action: .send(recordingID)) { try await service.send(recordingID) }
                 }
-            case .retryScheduled(let date):
-                cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                    .disabled(date > Date())
-            case .paused, .serverRetryDelay:
+            case .retryScheduled(let date, _):
+                if PichiCloudPublicationActionPolicy.action(for: status) == .retry {
+                    cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
+                        .disabled(date > Date())
+                }
+            case .paused:
                 if PichiCloudPublicationActionPolicy.action(for: status) == .retry {
                     cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
                 }
