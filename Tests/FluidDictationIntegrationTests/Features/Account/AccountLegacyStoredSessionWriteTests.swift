@@ -12,14 +12,16 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
 
     private var transport: StoredSessionTransport!
     private var store: StoredSessionStore!
+    private var restoration: AccountRestorationPolicy!
     private var service: AccountSessionService!
 
     override func setUp() async throws {
         self.transport = StoredSessionTransport()
         self.store = StoredSessionStore()
+        self.restoration = AccountRestorationPolicy()
         self.service = AccountSessionService(configuration: nil, browser: StoredSessionBrowser(),
             transport: StoredSessionOIDC(), credentials: StoredSessionGrants(), lifecycle: StoredSessionLifecycle(),
-            restoration: AccountRestorationPolicy(), legacyConfiguration: Self.configuration,
+            restoration: self.restoration, legacyConfiguration: Self.configuration,
             legacyTransport: self.transport, legacyCredentials: self.store)
         await self.service.signIn(email: "synthetic@example.invalid", password: "synthetic-only")
         XCTAssertEqual(self.service.state, .signedIn)
@@ -30,7 +32,7 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
 
     override func tearDown() async throws {
         await self.service?.shutdown()
-        self.service = nil; self.store = nil; self.transport = nil
+        self.service = nil; self.restoration = nil; self.store = nil; self.transport = nil
     }
 
     private func upload() async throws -> LegacyAccountHTTPResponse {
@@ -145,6 +147,95 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
         XCTAssertEqual(uploads, 1)
     }
 
+    /// The skip applies only when nothing waits to be saved. Changed data blocked by a
+    /// locked Keychain stays pending, so data that later returns to the stored value
+    /// must not be sent under the lock, and unlock saves the current data.
+    func testDataRevertedWhileAChangedSaveWaitsForUnlockIsNotSent() async throws {
+        await self.store.lockSaves(true)
+        await self.transport.renameWorkspace("Renamed")
+        do {
+            _ = try await self.upload()
+            XCTFail("A failed save of changed data must stop the request")
+        } catch is ProtectedDataAccessError {}
+
+        await self.transport.renameWorkspace("Demo")
+        do {
+            _ = try await self.upload()
+            XCTFail("A request must not pass the lock while changed data waits to be saved")
+        } catch is ProtectedDataAccessError {}
+        let uploads = await self.transport.uploads
+        XCTAssertEqual(uploads, 0)
+        XCTAssertTrue(self.service.isAwaitingProtectedData)
+
+        await self.store.lockSaves(false)
+        await self.service.restoreAfterProtectedDataAvailable()
+        let saved = await self.store.session
+        XCTAssertFalse(self.service.isAwaitingProtectedData)
+        XCTAssertEqual(saved?.snapshot.organizations.first?.workspaces.first?.name, "Demo",
+                       "Unlock saves the current data, not the earlier changed data")
+    }
+
+    /// A save that failed for another reason leaves its envelope pending without a wait for
+    /// unlock. The next request writes the current data instead of skipping, so the failed
+    /// envelope is not kept for a later protected-data recovery.
+    func testEnvelopeLeftPendingByAFailedSaveIsReplacedByTheNextRequest() async throws {
+        await self.store.rejectSaves(true)
+        await self.transport.renameWorkspace("Renamed")
+        do {
+            _ = try await self.upload()
+            XCTFail("A failed save of changed data must stop the request")
+        } catch AccountError.credentialsUnavailable {}
+        XCTAssertFalse(self.service.isAwaitingProtectedData)
+        XCTAssertEqual(self.service.state, .signedIn)
+
+        await self.store.rejectSaves(false)
+        await self.transport.renameWorkspace("Demo")
+        _ = try await self.upload()
+        let saves = await self.store.saveAttempts
+        XCTAssertEqual(saves, 3, "Data equal to the stored copy is still written while an envelope is pending")
+
+        // Had the pending envelope survived, this recovery would write the stale "Renamed"
+        // data, and with the network away no revalidation would correct it.
+        await self.transport.failNextRead(with: ProtectedDataAccessError.temporarilyUnavailable)
+        do {
+            _ = try await self.upload()
+            XCTFail("A protected-data failure must stop the request")
+        } catch is ProtectedDataAccessError {}
+        await self.transport.setOffline(true)
+        await self.service.restoreAfterProtectedDataAvailable()
+        let saved = await self.store.session
+        XCTAssertEqual(saved?.snapshot.organizations.first?.workspaces.first?.name, "Demo")
+    }
+
+    /// While the session waits for protected data, a request tries the save even for
+    /// unchanged data, so a successful save is what ends the wait.
+    func testWaitForProtectedDataEndsWithASaveNotASkip() async throws {
+        await self.transport.failNextRead(with: ProtectedDataAccessError.temporarilyUnavailable)
+        do {
+            _ = try await self.upload()
+            XCTFail("A protected-data failure must stop the request")
+        } catch is ProtectedDataAccessError {}
+        XCTAssertTrue(self.service.isAwaitingProtectedData)
+
+        let response = try await self.upload()
+        XCTAssertEqual(response.status, 202)
+        let saves = await self.store.saveAttempts
+        XCTAssertEqual(saves, 2, "Unchanged data is saved again while the session waits for protected data")
+        XCTAssertFalse(self.service.isAwaitingProtectedData, "The successful save ends the wait")
+    }
+
+    /// Restoration closed elsewhere (another instance sharing the policy signed out) is
+    /// reopened only by a real save, so unchanged data is written again in that state.
+    func testUnchangedSessionIsSavedAgainWhenRestorationWasClosed() async throws {
+        try self.restoration.inhibit()
+        XCTAssertFalse(self.restoration.isAllowed)
+
+        _ = try await self.upload()
+        let saves = await self.store.saveAttempts
+        XCTAssertEqual(saves, 2, "Unchanged data is saved while restoration is closed")
+        XCTAssertTrue(self.restoration.isAllowed, "The save permits restoration again")
+    }
+
     /// An upload that meets no network leaves the session waiting for server validation.
     private func dropConnectivityDuringUpload() async throws {
         await self.transport.setOffline(true)
@@ -178,6 +269,7 @@ private actor StoredSessionTransport: LegacyAccountTransporting {
     private var workspaceName = "Demo"
     private var cookie: LegacyAccountCookie?
     private var offline = false
+    private var nextReadFailure: (any Error)?
     private(set) var uploads = 0
 
     nonisolated static func snapshot(workspaceName: String) -> AccountSnapshot {
@@ -190,6 +282,7 @@ private actor StoredSessionTransport: LegacyAccountTransporting {
 
     func renameWorkspace(_ name: String) { self.workspaceName = name }
     func setOffline(_ offline: Bool) { self.offline = offline }
+    func failNextRead(with error: any Error) { self.nextReadFailure = error }
     func login(email: String, password: String, captchaToken: String?) -> AccountSnapshot {
         self.cookie = .init(value: "synthetic-cookie", receivedAt: Date(), expiresAt: Date().addingTimeInterval(3600))
         return Self.snapshot(workspaceName: self.workspaceName)
@@ -200,6 +293,7 @@ private actor StoredSessionTransport: LegacyAccountTransporting {
     }
     private func read() throws -> AccountSnapshot {
         if self.offline { throw LegacyAccountConnectivityFailure.unavailable }
+        if let failure = self.nextReadFailure { self.nextReadFailure = nil; throw failure }
         return Self.snapshot(workspaceName: self.workspaceName)
     }
     func switchOrganization(_ organizationID: String) -> AccountSnapshot { Self.snapshot(workspaceName: self.workspaceName) }
@@ -219,12 +313,15 @@ private actor StoredSessionStore: LegacyAccountSessionStoring {
     private(set) var session: LegacyAccountStoredSession?
     private(set) var saveAttempts = 0
     private var savesLocked = false
+    private var savesRejected = false
 
     func lockSaves(_ locked: Bool) { self.savesLocked = locked }
+    func rejectSaves(_ rejected: Bool) { self.savesRejected = rejected }
     func load() -> LegacyAccountStoredSession? { self.session }
     func save(_ session: LegacyAccountStoredSession) throws {
         self.saveAttempts += 1
         if self.savesLocked { throw ProtectedDataAccessError.temporarilyUnavailable }
+        if self.savesRejected { throw AccountError.credentialsUnavailable }
         self.session = session
     }
     func clear() { self.session = nil }
