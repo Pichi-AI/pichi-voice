@@ -69,7 +69,7 @@ struct FluidIntelligenceDemoView: View {
                 (value: $0, title: AppLocalization.text(Self.examples[$0].title))
             }, selection: self.$selected)
                 .disabled(self.busy)
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     self.textPanel("You say", text: Self.examples[self.selected].spoken, accented: false)
                     self.textPanel(self.result.isEmpty ? "Example result" : "Your result", text: self.result.isEmpty ? Self.examples[self.selected].expected : self.result, accented: true)

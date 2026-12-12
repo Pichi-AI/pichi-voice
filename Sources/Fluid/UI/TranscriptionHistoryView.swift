@@ -236,8 +236,8 @@ struct TranscriptionHistoryView: View {
 
     private var entryListView: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 6) {
+            FluidScrollView {
+                LazyVStack(spacing: 2) {
                     ForEach(self.filteredEntries) { entry in
                         self.entryRow(entry)
                             .id(entry.id)
@@ -407,11 +407,16 @@ struct TranscriptionHistoryView: View {
                 .accessibilityIdentifier("History.Pin.\(entry.id.uuidString)")
             }
         }
-        .padding(12)
-        .background(isSelected ? self.theme.palette.elevatedCardBackground : self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        // Pichi: a selected row sits on a validated palette surface, so its text keeps brand contrast.
+        .background(
+            isSelected ? self.theme.palette.elevatedCardBackground : .clear,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(isSelected ? self.theme.palette.accent.opacity(0.6) : self.theme.palette.cardBorder.opacity(0.25))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isSelected ? self.theme.palette.accent.opacity(0.6) : .clear)
         )
         .contextMenu { self.entryActions(entry) }
     }
@@ -573,7 +578,7 @@ struct TranscriptionHistoryView: View {
     // MARK: - Entry Detail View
 
     private func entryDetailView(_ entry: TranscriptionHistoryEntry) -> some View {
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -930,6 +935,7 @@ private struct TranscriptionFeedbackReportSheet: View {
                 .textCase(.uppercase)
 
             TextEditor(text: text)
+                .fluidSmallScrollbars()
                 .font(.fluidSystem(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(8)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The `fv-serve` command, kept apart from `main.swift` so the app's tests can run it directly.
+/// The `pichivoice` command, kept apart from `main.swift` so the app's tests can run it directly.
 /// It reads, prints and returns: no state is kept between calls and nothing is written.
 nonisolated enum FluidServeCommand {
     struct Result: Equatable {
@@ -13,14 +13,14 @@ nonisolated enum FluidServeCommand {
     }
 
     static let usage = """
-    fv-serve reads meetings from its enclosing application. It is read-only.
+    \(FluidServeMeetings.toolName) reads meetings from its enclosing application. It is read-only.
 
-      fv-serve meet list [--since 7d|24h|YYYY-MM-DD] [--limit N] [--json]
-      fv-serve meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
-      fv-serve meet summary <id|latest> [--style NAME]
-      fv-serve meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
-      fv-serve status [--json]
-      fv-serve skill          (prints the skill file for a coding agent)
+      \(FluidServeMeetings.toolName) meet list [--since 7d|24h|YYYY-MM-DD] [--limit N] [--json]
+      \(FluidServeMeetings.toolName) meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
+      \(FluidServeMeetings.toolName) meet summary <id|latest> [--style NAME]
+      \(FluidServeMeetings.toolName) meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
+      \(FluidServeMeetings.toolName) status [--json]
+      \(FluidServeMeetings.toolName) skill          (prints the skill file for a coding agent)
 
     An id is the first column of `meet list`; its first characters are enough.
     """

@@ -39,12 +39,14 @@ struct MainSidebarLabel: View {
 struct MainSidebarButtonStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     var isSelected = false
+    var highlightInset: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
         MainSidebarButtonSurface(
             label: configuration.label,
             isSelected: self.isSelected,
             isPressed: configuration.isPressed,
+            highlightInset: self.highlightInset,
             palette: self.theme.palette
         )
     }
@@ -54,16 +56,20 @@ private struct MainSidebarButtonSurface<Label: View>: View {
     let label: Label
     let isSelected: Bool
     let isPressed: Bool
+    let highlightInset: CGFloat
     let palette: AppTheme.Palette
     @State private var isHovered = false
 
     var body: some View {
         self.label
-            .background(MainSidebarRowSurface(
-                isSelected: self.isSelected,
-                isHighlighted: self.isPressed || self.isHovered,
-                palette: self.palette
-            ))
+            .background(
+                MainSidebarRowSurface(
+                    isSelected: self.isSelected,
+                    isHighlighted: self.isPressed || self.isHovered,
+                    palette: self.palette
+                )
+                .padding(self.highlightInset)
+            )
             .onHover { self.isHovered = $0 }
     }
 }

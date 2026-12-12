@@ -78,6 +78,8 @@ struct AppSearchResultsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .fluidSmallScrollbars()
+            .scrollContentBackground(.hidden)
             .accentColor(self.theme.palette.accent)
             .onChange(of: self.cursor) { _, target in
                 target.map { proxy.scrollTo($0) }

@@ -773,6 +773,9 @@ struct MeetingTranscriptionView: View {
             summaryASRService: self.asrService,
             onOpenIntegrations: self.openMeetingIntegrations,
             onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } },
+            calendarChoices: self.coordinator.calendarChoices,
+            onChooseCalendarEvent: { if self.privateState.accepts(projection) { self.chooseCalendarEvent(source: $0, event: $1) } },
+            onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
             resumingSummarySessionID: self.resumingSummarySessionID
         )
     }
@@ -1276,6 +1279,37 @@ struct MeetingTranscriptionView: View {
                 return nil
             } catch {
                 return self.privateState.accepts(stamp) ? error.localizedDescription : nil
+            }
+        }
+    }
+
+    /// Calendar choices change only the live recording, under the same profile check as a rename.
+    private func chooseCalendarEvent(source: MeetingSession, event: MeetingCalendarEvent) {
+        self.privateState.actionErrorMessage = nil
+        self.privateState.run { stamp in
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.chooseCalendarEvent(event, sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
+                guard self.privateState.accepts(stamp) else { return }
+                self.historySnapshot.applyCommitted(saved)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func declineCalendarEvent(source: MeetingSession) {
+        self.privateState.actionErrorMessage = nil
+        self.privateState.run { stamp in
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.declineCalendarEvent(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
+                guard self.privateState.accepts(stamp) else { return }
+                self.historySnapshot.applyCommitted(saved)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = error.localizedDescription
             }
         }
     }
@@ -2063,6 +2097,9 @@ struct MeetingTranscriptionCanvas: View {
     var summaryASRService: ASRService? = nil
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((MeetingSession, SessionSpeakerID?) -> Void)? = nil
+    var calendarChoices: [MeetingCalendarEvent] = []
+    var onChooseCalendarEvent: (MeetingSession, MeetingCalendarEvent) -> Void = { _, _ in }
+    var onDeclineCalendarEvent: (MeetingSession) -> Void = { _ in }
     var resumingSummarySessionID: MeetingSessionID? = nil
 
     @Environment(\.theme) private var theme
@@ -2076,15 +2113,12 @@ struct MeetingTranscriptionCanvas: View {
             case .recording, .stopping:
                 // The live transcript owns its scroller and fills the remaining height.
                 self.canvasContent
-                    .frame(maxWidth: 820)
-                    .padding(self.theme.metrics.spacing.lg * 2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(FluidPageLayout.inset)
             default:
-                ScrollView {
+                FluidScrollView {
                     self.canvasContent
-                        .frame(maxWidth: 720)
-                        .padding(self.theme.metrics.spacing.lg * 2)
-                        .frame(maxWidth: .infinity)
+                        .fluidPageContent()
                 }
             }
         }
@@ -2141,6 +2175,9 @@ struct MeetingTranscriptionCanvas: View {
                         notes: self.notes,
                         onStop: self.onStop,
                         onRename: isStopping ? nil : { self.onRenameSession(session, $0) },
+                        calendarChoices: isStopping ? [] : self.calendarChoices,
+                        onChooseCalendarEvent: { self.onChooseCalendarEvent(session, $0) },
+                        onDeclineCalendarEvent: { self.onDeclineCalendarEvent(session) },
                         errorMessage: isStopping ? nil : self.errorMessage,
                         notesTabSessionID: self.notesTabSessionID
                     )
@@ -2155,19 +2192,17 @@ struct MeetingTranscriptionCanvas: View {
                             account: AppServices.shared.accountSession,
                             profiles: .shared
                         )
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
-                        .padding(.top, self.theme.metrics.spacing.lg * 2)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, FluidPageLayout.inset)
+                        .padding(.top, FluidPageLayout.inset)
                         if let errorMessage, !errorMessage.isEmpty {
                             Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.warning)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 760, alignment: .leading)
-                                .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
-                                .padding(.top, self.theme.metrics.spacing.lg * 2)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-result-action-error")
                         }
                         if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel) {
@@ -2175,10 +2210,9 @@ struct MeetingTranscriptionCanvas: View {
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 760, alignment: .leading)
-                                .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
-                                .padding(.top, self.theme.metrics.spacing.lg * 2)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
                         MeetingResultCanvas(

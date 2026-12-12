@@ -37,6 +37,12 @@ extension ChatHistoryStore {
     }
 }
 SWIFT
+# Capability stores bind only real profile defaults; the guest-only adapter has none to bind.
+cat > "$task_test_dir/GuestProfileSelection.swift" <<'SWIFT'
+extension PrivateProfileDefaults {
+    var selectedProfile: PrivateProfileSnapshot { preconditionFailure("Unexpected profile binding") }
+}
+SWIFT
 # Include the actual voice continuation and notch submit methods to cover their await boundaries.
 python3 - "$task_test_dir/CommandUI.swift" <<'PYCODE'
 from pathlib import Path
@@ -65,7 +71,12 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Branding/BrandDistribution.swift \
+    Sources/Fluid/AppBundleMetadata.swift \
     Sources/Fluid/Services/CommandModeService.swift \
+    Sources/Fluid/Services/CommandImageAttachment.swift \
+    Sources/Fluid/Services/ModelImageSupport.swift \
+    Sources/Fluid/Services/ModelTemperatureSupport.swift \
+    "$task_test_dir/GuestProfileSelection.swift" \
     "$task_test_dir/ChatHistoryStore.swift" \
     "$task_test_dir/AppleIntelligenceCore.swift" \
     Sources/Fluid/Persistence/PersistedHistory.swift \

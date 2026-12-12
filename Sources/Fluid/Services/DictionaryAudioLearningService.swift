@@ -511,7 +511,7 @@ final class DictionaryAudioLearningService {
                     canPersist: { DictionaryMatcherExperiment.sharedFeaturesEnabled && request.pronunciationGeneration == DictionaryMatcherExperiment.generation }
                 )
                 // An edit can happen while awaiting the store actor. Roll back only this event.
-                if Task.isCancelled || request.expiresAt <= Date() || !request.isValid() ||
+                if Task.isCancelled || request.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate || !request.isValid() ||
                     request.pronunciationGeneration != DictionaryMatcherExperiment.generation ||
                     !(request.publishTarget == nil ? self.isCurrent(request.entry) : request.isCurrentBeforePreparation())
                 {
@@ -604,9 +604,9 @@ final class DictionaryAudioLearningService {
     }
 
     private func pruneExpired() {
-        let expired = self.queue.filter { $0.expiresAt <= Date() }
+        let expired = self.queue.filter { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
         if expired.contains(where: { $0.evidenceID == self.activeEvidenceID }) { self.task?.cancel() }
-        self.queue.removeAll { $0.expiresAt <= Date() }
+        self.queue.removeAll { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
         for request in expired where request.evidenceID != self.activeEvidenceID {
             self.reportFailure(request)
         }

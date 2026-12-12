@@ -116,7 +116,7 @@ struct StatsTodayHero: View {
                         .frame(width: geometry.size.width * self.progress)
                 }
             }
-            .frame(height: 14)
+            .frame(height: 6)
             .accessibilityLabel(AppLocalization.text("Today's word milestone"))
             .accessibilityValue(AppLocalization.format("%lld percent", Int(self.progress * 100)))
             Label("\(self.sessions.formatted()) dictations", systemImage: "waveform")

@@ -35,7 +35,7 @@ struct FeedbackView: View {
     }
 
     var body: some View {
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     Text(AppBrand.text("Make FluidVoice better."))
@@ -63,7 +63,7 @@ struct FeedbackView: View {
 
                 self.footer
             }
-            .fluidPageContent(width: .form, alignment: .center)
+            .fluidPageContent()
         }
         .background(self.theme.palette.contentBackground)
     }
@@ -135,6 +135,7 @@ struct FeedbackView: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: self.$model.message)
+                    .fluidSmallScrollbars()
                     .font(self.theme.typography.body)
                     .scrollContentBackground(.hidden)
                     .focused(self.$messageFocused)
@@ -203,8 +204,7 @@ struct FeedbackView: View {
                         .foregroundStyle(self.theme.palette.tertiaryText)
                 }
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            .fluidSwitch()
             if self.model.includeDetails {
                 Text(FeedbackSubmission.appDetails)
                     .font(self.theme.typography.codeCaption)

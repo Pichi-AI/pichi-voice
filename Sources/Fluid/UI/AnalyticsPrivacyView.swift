@@ -27,7 +27,7 @@ struct AnalyticsPrivacyView: View {
 
             Divider().opacity(0.4)
 
-            ScrollView {
+            FluidScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if !AnalyticsConfig.fromBundle().isConfigured {
                         self.sectionTitle("No analytics are sent")
@@ -39,7 +39,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.")
                     self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
                     self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
-                    self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
+                    self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly. With detailed analytics on, it is sent the next day together with that day's totals.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
                     self.sectionTitle("When detailed analytics is enabled")

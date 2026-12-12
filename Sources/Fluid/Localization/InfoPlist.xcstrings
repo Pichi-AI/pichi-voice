@@ -19,6 +19,23 @@
         }
       }
     },
+    "NSCalendarsFullAccessUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar access names meeting recordings and suggests attendee names on this Mac. The app never changes your calendar. Names it adds stay with the meeting and go only where you share that meeting, such as an AI provider you configure."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступ к календарю нужен, чтобы называть записи встреч и предлагать имена участников на этом Mac. Приложение никогда не изменяет календарь. Добавленные имена хранятся вместе со встречей и передаются только туда, куда вы отправляете эту встречу, например выбранному вами провайдеру ИИ."
+          }
+        }
+      }
+    },
     "NSMicrophoneUsageDescription": {
       "comment": "System permission purpose string. The OS identifies the app using its trusted bundle display name; keep this copy generic across brand packages.",
       "extractionState": "manual",

@@ -138,7 +138,7 @@ struct AISettingsView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        FluidScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 VoiceEngineSettingsView(
                     viewModel: self.voiceViewModel,

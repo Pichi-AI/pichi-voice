@@ -2,18 +2,16 @@ import Foundation
 
 /// Allowed analytics event names.
 nonisolated enum AnalyticsEvent: String {
+    /// Only queued by older versions; still read so their buffered rows keep the weekly hold.
     case activeUser = "active_user"
     case installationFirstLaunch = "installation_first_launch"
     case installationGuestStatusChanged = "installation_guest_status_changed"
-    case usageDailySummary = "usage_daily_summary"
-    case modelUsageDailySummary = "model_usage_daily_summary"
-    case insertionLatencyDailySummary = "insertion_latency_daily_summary"
+    case dailySummary = "daily_summary"
     case onboardingStarted = "onboarding_started"
     case onboardingStepViewed = "onboarding_step_viewed"
     case onboardingStepCompleted = "onboarding_step_completed"
     case onboardingCompleted = "onboarding_completed"
     case onboardingTryoutFinished = "onboarding_tryout_finished"
-    case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
 

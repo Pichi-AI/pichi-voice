@@ -1303,7 +1303,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                 .font(.fluidSystem(size: 10.5, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(self.session.variants, id: \.self) { variant in
                         CorrectionOverlayVariantChip(variant: variant) {

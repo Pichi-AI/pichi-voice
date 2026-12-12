@@ -83,7 +83,7 @@ final class PichiMainSidebarRowTests: XCTestCase {
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.cgImage, hex)
             let pixels = self.pixels(image)
-            // The selected surface fills the row with the accent, inside its 7-point corners.
+            // The selected surface fills the row with the accent, inside its 8-point corners.
             XCTAssertTrue(self.matches(pixels.at(x: 12, y: image.height / 2), theme.palette.accent), "\(hex): selected surface")
             // Title glyphs start after 10 points of padding, the 20-point icon and 8 points of spacing.
             let titleInk = pixels.count(fromX: 38 * 2) { self.matches($0, ink) }

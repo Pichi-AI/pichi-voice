@@ -22,7 +22,7 @@ struct DictationScreenContextSettings: View {
                 detail: self.supportedModelsDescription
             ) {
                 Toggle(AppLocalization.text("Use my active screen to improve dictation accuracy"), isOn: self.enabledBinding)
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
                     .labelsHidden()
                     .disabled(self.isBusy)
             }

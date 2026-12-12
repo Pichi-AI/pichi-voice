@@ -1,12 +1,12 @@
 import Darwin
 import Foundation
 
-/// Read-only view of saved meetings for the `fv-serve` command.
+/// Read-only view of saved meetings for the `pichivoice` command.
 ///
 /// Shares the persisted meeting and grounded-summary codecs with the application.
 /// The helper never prepares models, captures audio or writes application data.
 nonisolated enum FluidServeMeetings {
-    static let toolName = "fv-serve"
+    static let toolName = "pichivoice"
     static let accessDefaultsKey = "FluidServeMeetingAccessEnabled"
 
     struct Speaker: Decodable, Equatable {
@@ -199,12 +199,43 @@ nonisolated enum FluidServeMeetings {
     }
 
     /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
-    /// The argument domain of this process is never consulted.
+    /// Never uses `CFPreferencesCopyAppValue`, which also searches this process's argument domain.
     private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
-        if CFPreferencesAppValueIsForced(key as CFString, bundleIdentifier as CFString) {
-            return CFPreferencesCopyAppValue(key as CFString, bundleIdentifier as CFString)
+        let cfKey = key as CFString
+        let cfApp = bundleIdentifier as CFString
+        if CFPreferencesAppValueIsForced(cfKey, cfApp) {
+            // Managed values are not visible to CFPreferencesCopyValue for a user/host pair; only
+            // CopyAppValue walks that search path, and it also consults argv. Read the Managed
+            // Preferences files directly, and fail closed (nil) if the forced value cannot be found
+            // rather than returning a stale unmanaged domain value.
+            return self.managedPreferenceValue(key, bundleIdentifier: bundleIdentifier)
         }
-        return CFPreferencesCopyValue(key as CFString, bundleIdentifier as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    }
+
+    /// Configuration-profile / MDM values for this app. Per-user profiles are preferred over
+    /// computer-level ones. Supports both flat keys and the MCX `Forced` / `mcx_preference_settings` shape.
+    private static func managedPreferenceValue(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
+        let root = "/Library/Managed Preferences"
+        let candidates = [
+            "\(root)/\(NSUserName())/\(bundleIdentifier).plist",
+            "\(root)/\(bundleIdentifier).plist",
+        ]
+        for path in candidates {
+            guard let plist = NSDictionary(contentsOfFile: path) else { continue }
+            if let value = plist.object(forKey: key) {
+                return value as CFPropertyList
+            }
+            guard let forced = plist.object(forKey: "Forced") as? [[String: Any]] else { continue }
+            for entry in forced {
+                if let settings = entry["mcx_preference_settings"] as? [String: Any],
+                   let value = settings[key]
+                {
+                    return value as CFPropertyList
+                }
+            }
+        }
+        return nil
     }
 
     /// This Mac's time zone as the app sees it. A `TZ` variable in an agent's shell must not change

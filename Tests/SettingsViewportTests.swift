@@ -26,32 +26,24 @@ private struct SettingsViewportRoot: View {
     let coordinator: SettingsSearchScrollCoordinator
 
     var body: some View {
-        // ContentView.appBody: a fixed-width sidebar column, a hairline and the detail in one viewport.
+        // ContentView.appBody: a fixed-width sidebar column and the detail in its inset content
+        // panel, over one chrome surface. SettingsView puts its page in one FluidScrollView.
         HStack(spacing: 0) {
             Text("Sidebar")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .frame(width: MainSidebarLayout.expandedWidth)
-                .background(self.state.theme.palette.sidebarBackground, ignoresSafeAreaEdges: .bottom)
                 .clipped()
-            Rectangle()
-                .fill(self.state.theme.palette.separator.opacity(0.5))
-                .frame(width: 1)
-                .padding(.vertical, 8)
-            ZStack {
-                self.state.theme.palette.contentBackground.ignoresSafeArea()
-                Text("Preserved app content").opacity(0)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-                SettingsPersistentScrollView(
-                    theme: self.state.theme,
-                    colorScheme: self.state.scheme,
-                    searchScrollCoordinator: self.coordinator,
-                    searchScrollTarget: nil, searchScrollRequest: 0
-                ) {
-                    RealContent()
-                }
+            FluidScrollView {
+                RealContent()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mainWindowContentPanel()
         }
+        .background {
+            self.state.theme.palette.sidebarBackground
+                .ignoresSafeArea()
+        }
+        .appTheme(self.state.theme)
         .fluidViewport()
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -71,18 +63,38 @@ private struct SettingsViewportRoot: View {
         }
     }
 
-    @MainActor static func scroll(in view: NSView) -> NSScrollView? {
-        if let scroll = view as? NSScrollView, scroll.documentView is NSHostingView<AnyView> { return scroll }
-        return view.subviews.lazy.compactMap { self.scroll(in: $0) }.first
+    /// What AdaptiveAppTheme does to the window: no override while the system appearance
+    /// already matches the palette, otherwise the palette's native appearance.
+    @MainActor static func ownWindowAppearance(_ window: NSWindow, theme: AppTheme, logical: ColorScheme, system: ColorScheme) {
+        let native = theme.palette.nativeColorScheme(fallback: theme.variant ?? logical)
+        window.appearance = native == system ? nil : BrandAppearanceController.nativeAppearance(for: native)
     }
 
-    // Cache actual native track pixels from the attached production scroller.
+    /// The legacy style paints the track at rest, as for anyone who shows scroll bars
+    /// always. Overlay scrollers draw nothing until they scroll.
+    @MainActor static func showLegacyScroller(_ scroll: NSScrollView) {
+        scroll.scrollerStyle = .legacy
+        scroll.autohidesScrollers = false
+        scroll.verticalScroller?.isHidden = false
+        scroll.verticalScroller?.alphaValue = 1
+    }
+
+    // AppKit paints the attached production scroller's track in the scroller's own effective
+    // appearance. SwiftUI's scroller is overlay compatible and draws through layers that
+    // cacheDisplay does not capture offscreen, so AppKit's knob slot drawing is asked directly.
     // No visible/key window or custom drawing substitutes for AppKit painting.
     @MainActor static func track(_ scroller: NSScroller, phase: String, background: Color) throws -> [String: Any] {
-        guard let image = scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds) else {
+        guard let image = scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds),
+              let context = NSGraphicsContext(bitmapImageRep: image)
+        else {
             throw NSError(domain: "SettingsViewportTests", code: 1)
         }
-        scroller.cacheDisplay(in: scroller.bounds, to: image)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        scroller.effectiveAppearance.performAsCurrentDrawingAppearance {
+            scroller.drawKnobSlot(in: scroller.rect(for: .knobSlot), highlight: false)
+        }
+        NSGraphicsContext.restoreGraphicsState()
         let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PICHI_SETTINGS_VIEWPORT_OUTPUT_DIR"] ?? ".build/settings-viewport-tests")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appendingPathComponent("scroller-\(phase).png")
@@ -117,7 +129,11 @@ private struct SettingsViewportRoot: View {
                 "compositionSurfaceRGB": [Double(surface.redComponent), Double(surface.greenComponent), Double(surface.blueComponent)],
                 "trackMeanRGBLuminance": luminances.isEmpty ? -1.0 : luminances.reduce(0, +) / Double(luminances.count),
                 "effectiveAppearance": scroller.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])?.rawValue ?? "unknown",
-                "explicitAppearance": scroller.appearance?.name.rawValue ?? "inherited"]
+                "explicitAppearance": scroller.appearance?.name.rawValue ?? "inherited",
+                "scrollerClass": String(describing: type(of: scroller)), "scrollerStyle": scroller.scrollerStyle.rawValue,
+                "scrollerHidden": scroller.isHidden, "scrollerAlpha": Double(scroller.alphaValue),
+                "scrollerSize": [Double(scroller.bounds.width), Double(scroller.bounds.height)],
+                "knobProportion": Double(scroller.knobProportion), "usableParts": scroller.usableParts.rawValue]
     }
 
     @MainActor static func main() throws {
@@ -135,16 +151,19 @@ private struct SettingsViewportRoot: View {
         let coordinator = SettingsSearchScrollCoordinator()
         window.contentView = NSHostingView(rootView: SettingsViewportRoot(state: state, coordinator: coordinator))
         self.settle(window)
-        let scroll = self.scroll(in: window.contentView!)!
-        let document = scroll.documentView!
         let header = Probe.markers["header"]!
         let lower = Probe.markers["row2"]!
+        // The search coordinator scrolls the anchor's enclosing scroll view; measure the same one.
+        let scroll = header.enclosingScrollView!
+        let document = scroll.documentView!
         var states = [[String: Any]]()
         var failures = [String]()
         func record(_ phase: String, target: NSView = header) {
             let targetRect = target.convert(target.bounds, to: nil)
             let clearance = window.contentLayoutRect.maxY - targetRect.maxY
-            let expected = target === header ? 50.0 : 16.0
+            // The header sits at the panel margin plus page padding. A search match sits 16
+            // points below the top of the scroll view, which starts at the panel margin.
+            let expected = target === header ? MainWindowChrome.margin + FluidPageLayout.inset : MainWindowChrome.margin + 16
             if abs(clearance - expected) > 1 { failures.append("\(phase): clearance \(clearance), expected \(expected)") }
             if Probe.markers["header"] !== header || Probe.markers["row2"] !== lower || scroll.documentView !== document {
                 failures.append("\(phase): hosting or anchor identity changed")
@@ -200,20 +219,24 @@ private struct SettingsViewportRoot: View {
         ).encoded())
         let invertedLight = AppTheme.adaptive(accent: Color(hex: "#949494")!, colorScheme: .light, package: package)
         let invertedDark = AppTheme.adaptive(accent: Color(hex: "#949494")!, colorScheme: .dark, package: package)
-        let appearanceCases: [(String, ColorScheme, ColorScheme, ColorScheme, AppTheme)] = [
-            ("app-light-window-dark", .light, .dark, .dark, darkTheme),
-            ("app-dark-window-light", .dark, .light, .light, lightTheme),
-            ("system-flip-theme-light", .light, .light, .light, lightTheme),
-            ("live-theme-dark", .light, .light, .dark, darkTheme),
-            ("inverted-logical-light", .light, .light, .light, invertedLight),
-            ("inverted-logical-dark", .dark, .dark, .dark, invertedDark),
+        // The scroll view takes no appearance of its own. The window owns it as the app does,
+        // so each case names the system appearance and the palette the window follows.
+        let appearanceCases: [(String, ColorScheme, ColorScheme, AppTheme)] = [
+            ("app-light-theme-dark", .light, .dark, darkTheme),
+            ("app-dark-theme-light", .dark, .light, lightTheme),
+            ("system-flip-theme-light", .light, .light, lightTheme),
+            ("live-theme-dark", .light, .dark, darkTheme),
+            ("inverted-logical-light", .light, .light, invertedLight),
+            ("inverted-logical-dark", .dark, .dark, invertedDark),
         ]
+        self.showLegacyScroller(scroll)
         coordinator.requestScroll(to: .lower, requestID: 3)
         self.settle(window)
-        for (phase, appScheme, windowScheme, logicalScheme, theme) in appearanceCases {
+        for (phase, appScheme, logicalScheme, theme) in appearanceCases {
             let previousPosition = clip.bounds.origin
             application.appearance = NSAppearance(named: appScheme == .dark ? .darkAqua : .aqua)
-            window.appearance = NSAppearance(named: windowScheme == .dark ? .darkAqua : .aqua)
+            self.ownWindowAppearance(window, theme: theme, logical: logicalScheme, system: appScheme)
+            let windowScheme: ColorScheme = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
             state.scheme = logicalScheme
             state.themeOverride = theme
             self.settle(window)
@@ -254,8 +277,8 @@ private struct SettingsViewportRoot: View {
             if window.isVisible || window.isKeyWindow { failures.append("\(phase): window became visible or key") }
             appearanceStates.append(sample)
         }
-        // Cover makeNSView as well as live updateNSView. Deliberately retain an
-        // opposite native ancestor, as may occur before owned chrome refreshes.
+        // Cover a scroll view created under the palette's appearance as well as live updates,
+        // with the system appearance opposite to the palette.
         for (phase, scheme, theme): (String, ColorScheme, AppTheme) in [
             ("make-dark-under-aqua", .dark, darkTheme),
             ("make-light-under-dark-aqua", .light, lightTheme),
@@ -269,10 +292,13 @@ private struct SettingsViewportRoot: View {
             defer { initialWindow.close() }
             let opposite = NSAppearance(named: scheme == .dark ? .aqua : .darkAqua)!
             application.appearance = opposite
-            initialWindow.appearance = opposite
+            self.ownWindowAppearance(initialWindow, theme: theme, logical: scheme, system: scheme == .dark ? .light : .dark)
+            Probe.markers["header"] = nil
             initialWindow.contentView = NSHostingView(rootView: SettingsViewportRoot(state: initialState, coordinator: SettingsSearchScrollCoordinator()))
             self.settle(initialWindow)
-            let initialScroll = self.scroll(in: initialWindow.contentView!)!
+            let initialScroll = Probe.markers["header"]!.enclosingScrollView!
+            self.showLegacyScroller(initialScroll)
+            self.settle(initialWindow)
             let expectedName = scheme == .dark ? NSAppearance.Name.darkAqua : .aqua
             var sample = try self.track(initialScroll.verticalScroller!, phase: phase, background: theme.palette.contentBackground)
             sample["phase"] = phase
@@ -292,7 +318,7 @@ private struct SettingsViewportRoot: View {
             appearanceStates.append(sample)
         }
         let report: [String: Any] = ["states": states, "appearanceStates": appearanceStates,
-            "failures": failures, "scope": "Offscreen production hosting geometry and attached native scroller pixels, not app screenshot evidence"]
+            "failures": failures, "scope": "Offscreen production hosting geometry, scroller appearance and AppKit track pixels of the attached scroller, not app screenshot evidence"]
         print(String(decoding: try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
         assert(!NSApplication.shared.windows.contains(where: { $0.isVisible }))
     }

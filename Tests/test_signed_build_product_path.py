@@ -57,10 +57,14 @@ else:
     (framework / 'Resources').mkdir(parents=True, exist_ok=True)
     (framework / 'CTranscribe').write_bytes(b'synthetic framework')
     if os.environ.get('TEST_MISSING_HELPER') != '1':
-        helper = pathlib.Path(os.environ['TEST_BUILD_PRODUCT']) / 'Contents/Helpers/fv-serve'
+        helper = pathlib.Path(os.environ['TEST_BUILD_PRODUCT']) / 'Contents/Helpers/pichivoice'
         helper.parent.mkdir(parents=True, exist_ok=True)
         helper.write_bytes(b'synthetic embedded helper')
         helper.chmod(0o755)
+        alias = helper.parent / 'fv-serve'
+        if os.environ.get('TEST_MISSING_ALIAS') != '1' and not alias.is_symlink():
+            # The Xcode build links the command's former name to the renamed helper.
+            alias.symlink_to('pichivoice')
 """)
         self._executable("codesign", """#!/usr/bin/env python3
 import json, os, sys
@@ -88,7 +92,7 @@ elif '--entitlements' in sys.argv and os.environ.get('TEST_SIGNING_FAILURE') == 
             "FULL_PRODUCT_NAME": name,
         }}]
 
-    def _run(self, settings, product=None, profile="public", signing_failure="", missing_helper=False):
+    def _run(self, settings, product=None, profile="public", signing_failure="", missing_helper=False, missing_alias=False):
         environment = dict(os.environ)
         environment.update({
             "PATH": str(self.bin) + os.pathsep + environment["PATH"],
@@ -101,6 +105,7 @@ elif '--entitlements' in sys.argv and os.environ.get('TEST_SIGNING_FAILURE') == 
             "TEST_MKTEMP_LOG": str(self.mktemp_log),
             "TEST_SIGNING_FAILURE": signing_failure,
             "TEST_MISSING_HELPER": "1" if missing_helper else "0",
+            "TEST_MISSING_ALIAS": "1" if missing_alias else "0",
             "TMPDIR": str(self.temporary_files),
         })
         return subprocess.run(["bash", str(self.root / "build.sh"), profile],
@@ -127,7 +132,14 @@ elif '--entitlements' in sys.argv and os.environ.get('TEST_SIGNING_FAILURE') == 
     def test_missing_embedded_helper_is_rejected_before_final_verification(self):
         result = self._run(self._settings(), missing_helper=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("fv-serve is missing from the built app", result.stderr)
+        self.assertIn("pichivoice is missing from the built app", result.stderr)
+        signing = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertFalse(any("--verify" in call for call in signing))
+
+    def test_missing_former_command_alias_is_rejected_before_final_verification(self):
+        result = self._run(self._settings(), missing_alias=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("The fv-serve alias is missing from the built app", result.stderr)
         signing = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertFalse(any("--verify" in call for call in signing))
 

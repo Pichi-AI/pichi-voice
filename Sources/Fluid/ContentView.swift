@@ -296,8 +296,8 @@ struct ContentView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var accessibilityReduceTransparency
     @State private var hotkeyManager: GlobalHotkeyManager? = nil
     @State private var hotkeyManagerInitialized: Bool = false
     @State private var processingDictationLifecycleID: UInt64?
@@ -517,15 +517,17 @@ struct ContentView: View {
                     HStack(spacing: 0) {
                         self.sidebarContent
                             .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : MainSidebarLayout.expandedWidth)
-                            .background(self.theme.palette.sidebarBackground, ignoresSafeAreaEdges: .bottom)
                             .clipped()
-                        Rectangle()
-                            .fill(self.theme.palette.separator.opacity(0.5))
-                            .frame(width: 1 / self.displayScale)
-                            .padding(.vertical, 8)
-                            .accessibilityHidden(true)
                         self.detailView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .mainWindowContentPanel()
+                    }
+                    .background {
+                        // One surface under the sidebar and, via the safe area, the title-bar strip.
+                        // Pichi: the palette's sidebar surface replaces the wallpaper-tinted material,
+                        // because brand text roles are validated against palette surfaces only.
+                        self.theme.palette.sidebarBackground
+                            .ignoresSafeArea()
                     }
                 }
             }
@@ -537,6 +539,10 @@ struct ContentView: View {
             self.handleMenuBarNavigation(destination)
         }
         let sized = nav.fluidWindowSizing(self.windowSizing)
+            .background(MainWindowChromeConfigurator(
+                enabled: !self.settings.shouldShowOnboarding,
+                reduceTransparency: self.accessibilityReduceTransparency
+            ))
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
@@ -1639,17 +1645,32 @@ struct ContentView: View {
             .frame(maxHeight: .infinity)
             .clipped()
 
-            VStack(spacing: 4) {
-                self.helpEntryButton
-                self.settingsEntryButton
-            }
-            .padding(8)
-            .fixedSize(horizontal: false, vertical: true)
+            self.appSidebarFooter
         }
         .onChange(of: self.appSearch.groups) {
             self.appSearchCursor = nil
             self.appSearchExpanded = []
         }
+    }
+
+    private var appSidebarFooter: some View {
+        let outline = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(spacing: 4) {
+            self.helpEntryButton
+            self.settingsEntryButton
+        }
+        .padding(.vertical, 4)
+        // Pichi: card roles instead of primary-color tints, so the labels keep validated contrast.
+        .background {
+            outline.fill(self.theme.palette.cardBackground)
+        }
+        .overlay {
+            outline.strokeBorder(self.theme.palette.cardBorder, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(8)
+        .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : nil)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -1682,7 +1703,7 @@ struct ContentView: View {
     }
 
     private var appSidebarSections: some View {
-        ScrollView {
+        FluidScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 Section {
                     self.sidebarNavigationLink(.welcome, systemImage: "house.fill")
@@ -1725,6 +1746,7 @@ struct ContentView: View {
             .padding(.bottom, 8)
         }
         .scrollIndicators(self.isSidebarCollapsed ? .hidden : .automatic)
+        .scrollContentBackground(.hidden)
         .animation(nil, value: self.selectedSidebarItem)
     }
 
@@ -1808,7 +1830,7 @@ struct ContentView: View {
                 .padding(.bottom, 8)
             }
 
-            ScrollView {
+            FluidScrollView {
                 VStack(spacing: 4) {
                     ForEach(self.isSidebarCollapsed ? SettingsSection.allCases : self.filteredSettingsSections) { section in
                         let isSelected = self.settingsNavigation.selectedSection == section
@@ -1832,6 +1854,7 @@ struct ContentView: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(self.isSidebarCollapsed ? .hidden : .automatic)
+            .scrollContentBackground(.hidden)
             .animation(nil, value: self.settingsNavigation.selectedSection)
         }
     }
@@ -1886,7 +1909,7 @@ struct ContentView: View {
         } label: {
             MainSidebarLabel(title: AppLocalization.text("Settings"), systemImage: "gearshape", isCollapsed: self.isSidebarCollapsed)
         }
-        .buttonStyle(MainSidebarButtonStyle())
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help("Settings")
         .accessibilityLabel("Settings")
     }
@@ -1911,7 +1934,7 @@ struct ContentView: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(MainSidebarButtonStyle())
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help(AppBrand.text("Open FluidVoice Help"))
         .accessibilityLabel("Help")
         .accessibilityHint(AppBrand.text("What’s new, documentation, Fluid Intelligence demo, and replay onboarding"))
@@ -1963,9 +1986,6 @@ struct ContentView: View {
 
     private var detailView: some View {
         ZStack {
-            self.theme.palette.contentBackground
-                .ignoresSafeArea()
-
             // Preserve the app destination so Back never waits on expensive detail initialization.
             AppPageHost(
                 page: self.selectedSidebarItem ?? .welcome,
@@ -2236,8 +2256,7 @@ struct ContentView: View {
                     )
                 }
                 .toolbar(removing: .sidebarToggle)
-                .toolbarBackground(self.theme.palette.contentBackground, for: .windowToolbar)
-                .toolbarBackground(.visible, for: .windowToolbar)
+                .toolbarBackground(.hidden, for: .windowToolbar)
                 .onAppear { self.configureToolbarActions() }
                 .onChange(of: self.accessibilityReduceMotion) { _, _ in self.configureToolbarActions() }
         }
@@ -6781,37 +6800,43 @@ private struct MainWindowToolbar: ToolbarContent {
     let pageToolbarStore: FluidPageToolbarStore
 
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            UpdateAvailableToolbarButton()
+        self.blended {
+            ToolbarItemGroup(placement: .primaryAction) {
+                UpdateAvailableToolbarButton()
 
-            TodayStatsToolbarButton { self.actions.openStats() }
+                TodayStatsToolbarButton { self.actions.openStats() }
+                    .buttonStyle(.automatic)
+
+                ThemePreferenceToolbarButton()
+                    .buttonStyle(.automatic)
+
+                Button {
+                    self.actions.reportIssue()
+                } label: {
+                    Image(systemName: "ladybug.fill")
+                        .fluidToolbarIcon()
+                }
                 .buttonStyle(.automatic)
-
-            ThemePreferenceToolbarButton()
-                .buttonStyle(.automatic)
-
-            Button {
-                self.actions.reportIssue()
-            } label: {
-                Image(systemName: "ladybug.fill")
-                    .fluidToolbarIcon()
+                .help("Report an issue")
+                .accessibilityLabel("Report an issue")
             }
-            .buttonStyle(.automatic)
-            .help("Report an issue")
-            .accessibilityLabel("Report an issue")
         }
         if let pageWithActions {
-            // Pichi: page actions draw their own paired theme surface, so native glass stays hidden behind them.
-            if #available(macOS 26, *) {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    FluidPageToolbarActions(store: self.pageToolbarStore, page: pageWithActions)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
+            self.blended {
                 ToolbarItemGroup(placement: .primaryAction) {
                     FluidPageToolbarActions(store: self.pageToolbarStore, page: pageWithActions)
                 }
             }
+        }
+    }
+
+    /// The title bar is already the chrome. A shared glass pill would float a second container on it.
+    @ToolbarContentBuilder
+    private func blended(@ToolbarContentBuilder content: () -> some ToolbarContent) -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            content().sharedBackgroundVisibility(.hidden)
+        } else {
+            content()
         }
     }
 }

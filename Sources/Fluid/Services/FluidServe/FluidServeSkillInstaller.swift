@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Adds or removes the `fluidmeet` skill that tells Claude Code and Codex how to call `fv-serve`.
+/// Adds or removes the `fluidmeet` skill that tells Claude Code and Codex how to call `pichivoice`.
 /// It only ever touches the one file it wrote: a skill of the same name from somewhere else is left alone.
 nonisolated enum FluidServeSkillInstaller {
     static let skillName = FluidServeSkill.name
@@ -158,6 +158,33 @@ nonisolated enum FluidServeSkillInstaller {
             // Removal revokes the agent's discoverable SKILL.md. Keep the
             // parked data and directory for explicit owner-managed recovery.
         } catch { throw InstallError.foreignSkill(file.path) }
+    }
+
+    /// The command's name before it was renamed. The app still ships it as a symlink so old skills keep working.
+    static let legacyToolName = "fv-serve"
+
+    /// Rewrites skills that call this same app's command by its old name. A skill for another copy
+    /// of the app (a Dev build, a test host) is left for that copy or the user to update.
+    @discardableResult
+    static func migrateLegacySkills(toolPath: String, home: URL, fileManager: FileManager = .default) -> [Agent] {
+        let legacyPath = URL(fileURLWithPath: toolPath).deletingLastPathComponent()
+            .appendingPathComponent(self.legacyToolName, isDirectory: false).path
+        let legacyCall = FluidServeSkill.shellQuoted(legacyPath)
+        return Agent.allCases.filter { agent in
+            guard self.status(for: agent, toolPath: toolPath, home: home, fileManager: fileManager) == .needsUpdate,
+                  let existing = self.installedText(for: agent, home: home),
+                  existing.contains(legacyCall)
+            else { return false }
+            return (try? self.install(for: agent, toolPath: toolPath, home: home, fileManager: fileManager)) != nil
+        }
+    }
+
+    /// Pichi: the installed skill's text through the same bounded no-follow reader as `status`,
+    /// in place of the parent's `text(at:)`. Nil when there is none or it cannot be read safely.
+    private static func installedText(for agent: Agent, home: URL) -> String? {
+        guard let directory = try? self.directory(for: agent, home: home),
+              let file = try? directory.read("SKILL.md", maximumBytes: self.maximumSkillBytes) else { return nil }
+        return String(data: file.data, encoding: .utf8)
     }
 
     static func skillDocument(toolPath: String, ownerBundleIdentifier: String = AppBrand.bundleIdentifier, appName: String = AppBrand.appName) -> String {

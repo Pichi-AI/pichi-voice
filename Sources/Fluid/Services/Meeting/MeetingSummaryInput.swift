@@ -52,7 +52,7 @@ nonisolated enum MeetingSummaryInput {
     }
 
     /// The parent's notes section (#1432), kept here because this builder also serves the mobile app,
-    /// which has no fv-serve. Empty when there are no notes, so such a meeting keeps its input and fingerprint.
+    /// which has no pichivoice. Empty when there are no notes, so such a meeting keeps its input and fingerprint.
     static func notesSection(_ notes: String?) -> String {
         guard let notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
         return """

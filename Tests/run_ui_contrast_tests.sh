@@ -271,7 +271,9 @@ settings = snippet('Sources/Fluid/ContentView.swift',
 for family in [main, settings]:
     assert 'MainSidebarLabel(' in family and 'isSelected: isSelected' in family
     assert '.buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))' in family
-assert '.background(self.theme.palette.sidebarBackground, ignoresSafeAreaEdges: .bottom)' in content
+# The window chrome behind the sidebar and title bar is the palette's sidebar surface.
+assert 'self.theme.palette.sidebarBackground\n                            .ignoresSafeArea()' in content
+assert 'MainWindowChromeBackground(' not in content, 'Sidebar rows are validated on the palette surface'
 hover = snippet('Sources/Fluid/ContentView.swift',
     'extension View {\n    func sidebarOptionHover(', 'private struct AccessibilitySettingsFloatingGuideView:')
 with Path(sys.argv[1]).open('a') as output:
@@ -383,7 +385,7 @@ history = ink_snippet('Sources/Fluid/UI/TranscriptionHistoryView.swift',
 history = history.replace('self.$projection.searchQuery', 'self.$searchQuery').replace('self.projection.searchQuery', 'self.searchQuery')
 files = ink_snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
     '                HStack(spacing: self.theme.metrics.spacing.sm) {\n                    Image(systemName: "magnifyingglass")',
-    '\n            }\n            .frame(maxWidth: 720)')
+    '\n            }\n            .frame(maxWidth: .infinity, alignment: .leading)')
 # As above, this isolated render fixture supplies the production projection's binding.
 files = files.replace('self.$privateProjection.searchQuery', 'self.$searchQuery').replace('self.privateProjection.searchQuery', 'self.searchQuery')
 def chart_block(source, start, height, offset=0):
@@ -420,9 +422,10 @@ with Path(sys.argv[1]).open('a') as output:
 # producer. This path performs color checks only, with no NSApplication or window.
 speaker_source = Path('Sources/Fluid/UI/MeetingSpeakerPalette.swift').read_text()
 speaker_canvas = Path('Sources/Fluid/UI/MeetingSessionCanvases.swift').read_text()
-speaker_producer = snippet('Sources/Fluid/UI/MeetingSessionCanvases.swift',
-    '    private var speakerTints: [SessionSpeakerID: Color] {',
-    '    private var hasEchoSegments: Bool {')
+# The producer is this one declaration; neighbouring session state (audio availability) is not compiled.
+speaker_marker = '    private var speakerTints: [SessionSpeakerID: Color] {'
+assert speaker_canvas.count(speaker_marker) == 1, f'Expected one production label: {speaker_marker}'
+speaker_producer = declaration(speaker_canvas, speaker_marker)
 # Inventory every production call, not only the completed transcript producer.
 # A newly added consumer must be included in this compile projection explicitly.
 import re
@@ -583,10 +586,37 @@ participant_last_marker = participant_indent + participant_disabled
 assert participant_source.count(participant_last_marker) == 1
 participant_last = participant_source.index(participant_last_marker, participant_first) + len(participant_last_marker)
 participant_field = participant_source[participant_first:participant_last]
-# Keep the complete shipping edit value and sheet; only their external metadata is inert.
-meeting_models = Path('Sources/Fluid/Services/Meeting/MeetingModels.swift').read_text()
-edit_value = declaration(meeting_models, 'nonisolated struct MeetingSpeakerEdits:')
-Path(sys.argv[1]).with_name('ProductionParticipantSheet.swift').write_text(participant_source + '\n' + edit_value)
+# The real meeting models, with the shipping edit value, are compiled next to the complete sheet.
+# Sample playback stays out: its controller reaches the meeting store, the profile ciphers and the
+# audio session. The fixture passes no player, so the exact production progress class and a
+# shape-only controller are enough; the controller fails if anything tries to play.
+playback_path = 'Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift'
+playback_source = Path(playback_path).read_text()
+playback_progress_marker = '@MainActor\nfinal class MeetingPlaybackProgress: ObservableObject {'
+assert playback_source.count(playback_progress_marker) == 1, 'Expected one production playback progress class'
+playback_progress = declaration(playback_source, playback_progress_marker)
+for member in ('    @Published private(set) var activeSegmentID: MeetingTranscriptSegmentID?',
+               '    @Published private(set) var isLoading = false',
+               '    @Published private(set) var errorMessage: String?',
+               '    let progress = MeetingPlaybackProgress()',
+               '    func stop() {',
+               '    func toggle(session: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID]) {',
+               '    func toggle(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID) {'):
+    assert member in playback_source, f'Playback controller surface changed: {member.strip()}'
+if 'MeetingSegmentPlayback' in participant_source:
+    # The production default offers no player, which is the state the fixture renders.
+    assert 'audioPlayback: (player: MeetingSegmentPlayback, sessionID: MeetingSessionID)? = nil' in participant_source
+playback_controller = (
+    '@MainActor final class MeetingSegmentPlayback: ObservableObject {\n'
+    ' @Published private(set) var activeSegmentID: MeetingTranscriptSegmentID?\n'
+    ' @Published private(set) var isLoading = false\n'
+    ' @Published private(set) var errorMessage: String?\n'
+    ' let progress = MeetingPlaybackProgress()\n'
+    ' func stop() { preconditionFailure("Sample playback is excluded from appearance probes") }\n'
+    ' func toggle(session _: MeetingSession, segmentIDs _: [MeetingTranscriptSegmentID]) { self.stop() }\n'
+    ' func toggle(sessionID _: MeetingSessionID, segmentID _: MeetingTranscriptSegmentID) { self.stop() }\n}\n')
+Path(sys.argv[1]).with_name('ProductionParticipantSheet.swift').write_text(
+    participant_source + '\n' + playback_progress + '\n' + playback_controller)
 with Path(sys.argv[1]).open('a') as output:
     metadata = (' struct Speaker { let id: String; let displayName: String }\n'
                 ' @FocusState private var focusedField: String?\n'
@@ -606,7 +636,9 @@ Path(sys.argv[1]).with_name('ParticipantInputProductionSource.json').write_text(
     'source': participant_path, 'sourceSHA256': hashlib.sha256(participant_source.encode()).hexdigest(),
     'fieldSHA256': hashlib.sha256(participant_field.encode()).hexdigest(),
     'legacySourceRevision': participant_revision,
-    'adapters': ['invented participant ID/name', 'externally observed draft/saving state'],
+    'playbackSource': playback_path, 'playbackProgressSHA256': hashlib.sha256(playback_progress.encode()).hexdigest(),
+    'adapters': ['invented participant ID/name', 'externally observed draft/saving state',
+                 'shape-only sample playback controller: no player is passed and playing fails'],
     'visibleWindowOrPhysicalKeyboard': 'SKIP',
 }, indent=2) + '\n')
 
@@ -800,7 +832,17 @@ bundle = Path(sys.argv[1]).parent / 'OverlayCaptionFixture.app/Contents'
 PY
 
 python3 Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/ProfileTypes.swift"
+# The participant sheet compiles against the real meeting models. PICHI_MEETING_MODELS_STANDALONE
+# leaves out the call link reader, which needs the app's meeting detection code.
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
+    -D PICHI_MEETING_MODELS_STANDALONE \
+    Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarSpeakerNamer.swift \
+    Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingCanonicalEvidenceTypes.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift \
@@ -819,6 +861,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/Components/FluidDropdown.swift \
     Sources/Fluid/Theme/Components/FluidGlassControls.swift \
     Sources/Fluid/Theme/Components/ThemedCard.swift \
+    Sources/Fluid/Theme/Components/FluidScrollView.swift Sources/Fluid/Theme/Components/MainWindowChrome.swift \
     Sources/Fluid/UI/AISettingsComponents.swift \
     "$task_test_dir/ProductionLabels.swift" \
     Tests/UIContrastTests.swift Tests/AppSegmentedPickerTests.swift Tests/NativePaletteAppearanceTests.swift \

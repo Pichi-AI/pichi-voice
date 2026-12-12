@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Small always-on-top overlay shown automatically while a meeting is recording: live mic level and a
+/// Small always-on-top overlay shown automatically while a meeting is recording: live audio level and a
 /// stop button, visible even when FluidVoice is buried under the meeting app.
 @MainActor
 final class MeetingRecordingPillController: ObservableObject {
@@ -410,11 +410,6 @@ struct MeetingRecordingPillContent: View {
     @Environment(\.locale) private var locale
     @State private var isStopping = false
 
-    private var microphoneLevel: Float {
-        guard !self.mutePresentation.blocksMicrophone else { return 0 }
-        return self.coordinator.trackHealth[.microphone]?.level ?? 0
-    }
-
     private var mutePresentation: MeetingMicrophoneMutePresentation {
         Self.mutePresentation(
             capturesComputerAudio: self.coordinator.activeSession?.mode.capturesComputerAudio == true,
@@ -521,7 +516,13 @@ struct MeetingRecordingPillContent: View {
             self.microphoneIndicator
                 .disabled(self.isStopping || self.coordinator.isMicrophoneControlPending)
         } else {
-            MeetingRecordingLevelBars(level: self.microphoneLevel, animated: !self.reduceMotion)
+            // Writers publish health about every 250 ms; redraw on that beat so a silent source decays.
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                MeetingRecordingLevelBars(
+                    level: MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now),
+                    animated: !self.reduceMotion
+                )
+            }
         }
     }
 
@@ -651,7 +652,7 @@ private final class MeetingPillInteractionView: NSView {
     }
 }
 
-/// Five bars scaled by the published mic level; center-weighted so it reads as a waveform.
+/// Center-weighted bars scaled by the current meeting audio level.
 private struct MeetingRecordingLevelBars: View {
     let level: Float
     let animated: Bool

@@ -40,7 +40,10 @@ with Path(sys.argv[1]).open('a') as target:
     target.write('\nnonisolated enum MeetingProcessingPipeline { ' + versions[0] + ' }\n')
 PY_SUPPORT
 python3 -S -B Tests/Support/write_attribution_standalone_types.py "$task_test_dir/AttributionTypes.swift"
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
+    -D PICHI_MEETING_MODELS_STANDALONE \
     -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
@@ -52,6 +55,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \

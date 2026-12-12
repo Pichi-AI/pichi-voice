@@ -10,7 +10,7 @@ struct MainSidebarRowSurface: View {
     let palette: AppTheme.Palette
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         shape
             .fill(self.isSelected ? self.palette.accent : (self.isHighlighted ? self.palette.elevatedCardBackground : .clear))
             .overlay {

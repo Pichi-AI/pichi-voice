@@ -397,8 +397,7 @@ struct FileTranscriptionView: View {
                         Divider()
                         HStack(spacing: self.theme.metrics.spacing.md) {
                             Toggle("Label speakers", isOn: self.$settings.fileTranscriptionSpeakerLabelsEnabled)
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
+                                .fluidSwitch()
                                 .help("Identify who said what. Speaker models download on first use.")
                             Spacer(minLength: 0)
                             if self.settings.fileTranscriptionSpeakerLabelsEnabled {
@@ -538,9 +537,9 @@ struct FileTranscriptionView: View {
                 .padding(self.theme.metrics.spacing.md)
                 .fluidDropdownSurface()
             }
-            .frame(maxWidth: 720)
-            .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
-            .padding(.top, self.theme.metrics.spacing.lg * 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, FluidPageLayout.inset)
+            .padding(.top, FluidPageLayout.inset)
             .padding(.bottom, self.theme.metrics.spacing.md)
 
             FileTranscriptionHomeList(
@@ -639,7 +638,7 @@ struct FileTranscriptionView: View {
                     FileTranscriptTextView(entryID: entry.id, text: entry.text)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
+                    FluidScrollView {
                         LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                             if let notice = entry.speakerLabelingNotice {
                                 self.speakerNotice(notice)
@@ -679,10 +678,9 @@ struct FileTranscriptionView: View {
                     .id(entry.id)
                 }
             }
-            .frame(maxWidth: 760)
-            .padding(.horizontal, self.theme.metrics.spacing.lg)
-            .padding(.top, self.theme.metrics.spacing.lg)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, FluidPageLayout.inset)
+            .padding(.top, FluidPageLayout.inset)
         }
         .background(self.theme.palette.windowBackground)
     }

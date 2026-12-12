@@ -216,7 +216,7 @@ struct CommandSessionSidebar: View {
             }
         }
         return ScrollViewReader { proxy in
-            ScrollView {
+            FluidScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(items) { item in
                         switch item {

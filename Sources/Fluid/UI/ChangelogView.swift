@@ -17,7 +17,7 @@ struct ChangelogView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     if let errorMessage {
                         Label(AppLocalization.text(errorMessage), systemImage: "wifi.exclamationmark")
@@ -44,7 +44,7 @@ struct ChangelogView: View {
 
                     self.footer
                 }
-                .fluidPageContent(width: .form, alignment: .center)
+                .fluidPageContent()
             }
         }
         .fluidPageActions {

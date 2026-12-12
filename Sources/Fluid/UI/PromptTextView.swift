@@ -18,6 +18,7 @@ struct PromptTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
+        scrollView.useFluidScrollbarSize()
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 

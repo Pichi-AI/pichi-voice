@@ -35,7 +35,8 @@ enum AnalyticsConfigTests {
         try self.check(known.provider == "salutedevices" && known.model == "gigaam-v3-eou", "Retain approved public model metrics")
         let recorded = AnalyticsModelDescriptor(provider: "pichi", model: "gigaam-v3-eou")
         try self.check(recorded.provider == "pichi", "Rows recorded before the publisher credit keep their provider")
-        let payload: [String: Any] = ["event": "model_usage_daily_summary", "properties": [
+        // An approved event that carries top-level provider and model, as older queued rows do.
+        let payload: [String: Any] = ["event": "model_download_finished", "properties": [
             "distinct_id": "anonymous-test-install", "provider": "private bank", "model": "alice@example.com",
             "$set": ["name": "Alice"], "use_count": 2,
             "transcript": "private speech", "filename": "/private/audio.wav", "recording_url": "file:///private/audio.wav",
