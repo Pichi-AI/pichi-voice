@@ -18,8 +18,8 @@ nonisolated enum CommandModeSecretReads {
     /// Parameters whose values are paths or names the check substitutes before it looks for secrets.
     static let harmlessParameters: Set<String> = ["HOME", "PWD", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"]
 
-    /// Folded name fragments of secret locations. A fragment anywhere in a word asks, so an option
-    /// such as --file=.aws/credentials or -f.ssh/config is caught without parsing options.
+    /// Folded name fragments of secret locations, matched on path components (containsSecretFragment),
+    /// so an option such as --file=.aws/credentials or -f.ssh/config is caught without parsing options.
     static let secretFragments = [
         ".ssh", ".aws", ".gnupg", ".netrc", ".config", "keychain", ".env", ".git-credentials", ".docker", ".kube",
         ".azure", ".pgpass", ".npmrc", ".pypirc", ".password-store", "_history", ".pem", ".key", ".p12", ".pfx",
@@ -94,9 +94,25 @@ nonisolated enum CommandModeSecretReads {
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
+    /// Fragments match path components. One that starts with a dot names a hidden file or folder or
+    /// an extension: it asks when a component starts with it (.env.local, .ssh2) or holds it followed
+    /// by the end or a character that is not a letter (prod.env, server.pem.bak, -f.ssh). A home
+    /// folder such as d.volkov or j.pemberton therefore does not make every command ask. The other
+    /// fragments (keychain, _history, id_rsa) ask anywhere in a component.
     static func containsSecretFragment(_ text: String) -> Bool {
         let folded = self.folded(text)
-        return self.secretFragments.contains { folded.contains($0) }
+        return folded.split(separator: "/").contains { component in
+            self.secretFragments.contains { fragment in
+                guard fragment.hasPrefix(".") else { return component.contains(fragment) }
+                if component.hasPrefix(fragment) { return true }
+                var rest = component[...]
+                while let range = rest.range(of: fragment) {
+                    if range.upperBound == component.endIndex || !component[range.upperBound].isLetter { return true }
+                    rest = component[component.index(after: range.lowerBound)...]
+                }
+                return false
+            }
+        }
     }
 
     /// Thrown for a form whose result the check does not model.

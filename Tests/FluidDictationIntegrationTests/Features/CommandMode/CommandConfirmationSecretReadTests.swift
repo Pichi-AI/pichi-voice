@@ -230,4 +230,44 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertAsks(["ls", "cat A1B2.session"], in: "/Users/synthetic/.zsh_sessions")
         self.assertRuns(["cat history.md", "cat docs/profile.md", "cat ~/proj/zshrc-notes.txt", "cat *.historical.md"])
     }
+
+    /// Fragments match path components, so a home folder of a managed first-initial.last-name account
+    /// whose name only starts like a fragment keeps ordinary reads running, while the secret
+    /// locations under that home and real secret names still ask.
+    func testAHomeFolderThatOnlyResemblesASecretNameKeepsOrdinaryReadsRunning() {
+        for home in ["/Users/d.volkov", "/Users/j.pemberton", "/Users/m.keyes", "/Users/a.envoy", "/Users/c.configan"] {
+            let environment = ["HOME": home, "USER": "u", "LANG": "en_US.UTF-8"]
+            func asks(_ command: String, in workingDirectory: String? = nil) -> Bool {
+                CommandModeService.requiresConfirmation(command, workingDirectory: workingDirectory, environment: environment, homeDirectory: home)
+            }
+            for command in [
+                "ls -la", "date", "cat README.md", "cat ~/Documents/notes.txt", "ls -la ~/Downloads", "echo $HOME", "cat $HOME/notes.txt",
+                "cat *.md", "pwd",
+            ] {
+                XCTAssertFalse(asks(command), "Asked for confirmation: \(command.debugDescription) with home \(home)")
+                XCTAssertFalse(asks(command, in: home + "/proj"), "Asked for confirmation: \(command.debugDescription) in \(home)/proj")
+            }
+            for command in [
+                "cat ~/.ssh/config", "cat $HOME/.aws/credentials", "cat .env", "cat ~/.zshrc", "cat ~/Library/Keychains/login.keychain-db",
+                "cat server.pem", "cat /.vol/16777220/2", "cat ~/.s*/id*",
+            ] {
+                XCTAssertTrue(asks(command), "Ran without confirmation: \(command.debugDescription) with home \(home)")
+            }
+            XCTAssertTrue(asks("ls", in: home + "/.ssh"), "Ran without confirmation: ls in \(home)/.ssh")
+            XCTAssertFalse(asks("cat notes.txt", in: ""), "Asked for confirmation in the home folder \(home)")
+        }
+    }
+
+    /// The component rule still catches a secret name followed by another extension, a separator or
+    /// an option prefix, and lets a name that only continues a fragment with letters run.
+    func testFragmentsMatchWholeNamesAndExtensionsOnly() {
+        self.assertAsks([
+            "cat server.pem.bak", "cat prod.env.local", "cat app.key.old", "cat .envrc", "cat ~/.ssh2/id_rsa", "cat cert.p12_old",
+            "grep -f.ssh/config x", "grep --file=.aws/credentials x", "cat /.vol/1/2", "cat backup.ssh/config", "cat x/.env",
+        ])
+        self.assertRuns([
+            "cat notes/d.volkov.txt", "cat j.pemberton.md", "cat README.environment.md", "cat m.keyes.txt", "cat release.configuration.md",
+            "cat a.profiles.md",
+        ])
+    }
 }
