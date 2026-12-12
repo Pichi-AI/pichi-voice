@@ -81,6 +81,8 @@ final class MeetingMicrophoneMuteMonitorTests: XCTestCase {
         XCTAssertEqual(MeetingMuteUISemantics.zoom(title: nil, description: "Unmute my audio", help: "Noise removal is on. Mute my audio (shortcut)"), .unknown)
         XCTAssertEqual(MeetingMuteUISemantics.zoom(title: "Mute my audio", description: "Unmute my audio", help: nil), .unknown)
         XCTAssertEqual(MeetingMuteUISemantics.zoom(title: "Audio", description: nil, help: nil), .unknown)
+        XCTAssertEqual(MeetingMuteUISemantics.zoom(title: nil, description: "Выключить мой звук", help: nil), .unmuted)
+        XCTAssertEqual(MeetingMuteUISemantics.zoom(title: nil, description: "Включить мой звук", help: nil), .muted)
     }
 
     func testMeetSelectorsDoNotAcceptCameraOrAnotherParticipant() {

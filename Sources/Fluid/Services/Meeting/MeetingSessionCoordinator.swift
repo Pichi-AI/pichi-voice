@@ -936,6 +936,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.recordingASRArtifactFingerprint = recordingASRConfiguration.asrArtifactFingerprint
         session.retention.retainAudioUntil = self.settings.meetingAudioRetentionPolicy
             .retainUntil(startedAt: session.startedAt)
+        #if os(macOS)
+        session.communicationModuleID = session.capturedApplication.flatMap {
+            MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: $0.bundleIdentifier)
+        }
+        #endif
         self.activeSession = session
         self.state = .preparing(session.id)
         #if os(macOS)
@@ -3734,6 +3739,15 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.releaseActivityLease()
         MeetingTimelineTrace.shared?.record("meeting_stop_failed", fields: ["sessionID": session.id.uuidString])
         await MeetingTimelineTrace.shared?.finish()
+    }
+
+    func noteCommunicationModule(_ moduleID: String, for sessionID: MeetingSessionID) {
+        guard self.isRecording, var current = self.activeSession, current.id == sessionID,
+              current.communicationModuleID != moduleID else { return }
+        current.communicationModuleID = moduleID
+        current.updatedAt = Date()
+        self.activeSession = current
+        self.enqueuePersistence(current)
     }
 
     private func enqueuePersistence(_ session: MeetingSession) {

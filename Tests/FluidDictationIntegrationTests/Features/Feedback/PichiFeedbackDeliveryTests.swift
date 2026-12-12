@@ -9,6 +9,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         FeedbackSubmission(email: "user@example.com", message: "Example", category: .issue, appDetails: nil)
     }
 
+    private let analytics = AnalyticsConfig(postHogApiKey: "phc_feedback_fixture", postHogHost: "https://synthetic.invalid")
+    private let noAnalytics = AnalyticsConfig.from(info: [:])
+
     private func isolatedSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FeedbackReceiptProtocol.self]
@@ -19,12 +22,16 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
     func testDeliveryFollowsDistributionConfigurationAndEndpointWins() throws {
         var distribution = BrandDistribution.unconfigured
-        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .support)
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution, analytics: self.noAnalytics), .support)
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution, analytics: self.analytics), .analytics(self.analytics))
         distribution.feedbackEmail = "team@example.com"
-        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .email("team@example.com"))
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution, analytics: self.noAnalytics), .email("team@example.com"))
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution, analytics: self.analytics), .analytics(self.analytics),
+                       "A build with analytics sends feedback without a mail app")
         distribution.feedbackEndpoint = "https://example.invalid/feedback"
         try distribution.validate()
-        XCTAssertEqual(FeedbackDelivery(distribution: distribution), .endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback"))))
+        XCTAssertEqual(FeedbackDelivery(distribution: distribution, analytics: self.analytics),
+                       .endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback"))))
     }
 
     func testDistributionRejectsRecipientsThatCouldAddHeadersOrAddresses() throws {
@@ -37,8 +44,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             distribution.feedbackEmail = valid
             XCTAssertNoThrow(try distribution.validate(), valid)
         }
-        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "hello@pichi.ai")
-        XCTAssertEqual(FeedbackDelivery.configured, .email("hello@pichi.ai"))
+        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
+        XCTAssertEqual(FeedbackDelivery(distribution: AppBrand.distribution, analytics: self.noAnalytics),
+                       .email("pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com"))
     }
 
     func testDeliveryAcceptsOnlyWhatItCanHandle() {
@@ -53,6 +61,8 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             XCTAssertFalse(delivery.accepts(blank))
             XCTAssertFalse(delivery.accepts(tooLong))
         }
+        XCTAssertTrue(FeedbackDelivery.analytics(self.analytics).accepts(noReplyAddress), "PostHog needs no reply address")
+        XCTAssertFalse(FeedbackDelivery.analytics(self.analytics).accepts(blank))
         XCTAssertFalse(FeedbackDelivery.support.accepts(self.apiSubmission))
     }
 
@@ -75,7 +85,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
     // MARK: - Mail draft composition
 
     func testPackagedFormHandsUserDraftToMailWithoutPostingOrClaimingReceipt() async throws {
-        let delivery = FeedbackDelivery.configured
+        let delivery = FeedbackDelivery(distribution: AppBrand.distribution, analytics: self.noAnalytics)
         let session = self.isolatedSession()
         defer { session.invalidateAndCancel() }
         for details in [nil, "Test app and macOS versions"] as [String?] {
@@ -87,7 +97,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             }
             XCTAssertEqual(outcome, .handedToMail)
             XCTAssertEqual(drafts.count, 1)
-            XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
+            XCTAssertEqual(drafts.first?.0, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
             XCTAssertEqual(drafts.first?.1, "\(AppBrand.appName): \(AppLocalization.text(FeedbackCategory.idea.rawValue))")
             XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .english), "\(AppBrand.appName): Suggest an idea")
             XCTAssertEqual(drafts.first?.2, "Example report" + (details.map { "\n\n" + $0 } ?? ""))
@@ -258,6 +268,86 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(outcome, .received)
     }
 
+    // MARK: - PostHog delivery
+
+    private func batchSession(status: Int) -> URLSession {
+        PostHogBatchProtocol.reset(status: status)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PostHogBatchProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    func testAnalyticsDeliverySendsOnlyTheFormTextAsOneFeedbackEvent() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let submission = FeedbackSubmission(email: "", message: "  Example report  ", category: .issue,
+                                            appDetails: "Meeting platform: Zoom [zoom]")
+        let outcome = try await FeedbackDelivery.analytics(self.analytics).submit(submission, session: session) { _, _, _ in
+            XCTFail("PostHog delivery must not open mail")
+            return false
+        }
+
+        XCTAssertEqual(outcome, .received)
+        let request = try XCTUnwrap(PostHogBatchProtocol.requests.first)
+        XCTAssertEqual(PostHogBatchProtocol.requests.count, 1)
+        XCTAssertEqual(request.url?.absoluteString, "https://synthetic.invalid/batch")
+        XCTAssertEqual(request.body["api_key"] as? String, "phc_feedback_fixture")
+        let batch = try XCTUnwrap(request.body["batch"] as? [[String: Any]])
+        XCTAssertEqual(batch.count, 1)
+        XCTAssertEqual(batch.first?["event"] as? String, "feedback_submitted")
+        let properties = try XCTUnwrap(batch.first?["properties"] as? [String: Any])
+        XCTAssertEqual(properties["feedback_text"] as? String, "Example report\n\nMeeting platform: Zoom [zoom]")
+        XCTAssertEqual(properties["feedback_category"] as? String, FeedbackCategory.issue.rawValue)
+        XCTAssertEqual(properties["$process_person_profile"] as? Bool, false)
+        XCTAssertEqual(properties["$ip"] as? String, "")
+        XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(properties["distinct_id"] as? String)))
+        XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys.union([
+            "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
+        ]))
+    }
+
+    func testFeedbackEventDropsPropertiesOutsideItsAllowlist() throws {
+        var item = try FeedbackDelivery.analyticsItem(
+            for: FeedbackSubmission(email: "", message: "Example", category: .idea, appDetails: nil), appVersion: "0.5.2"
+        )
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: item.payload) as? [String: Any])
+        var properties = try XCTUnwrap(payload["properties"] as? [String: Any])
+        properties["email_id"] = "user@example.com"
+        properties["meeting_count"] = 3
+        payload["properties"] = properties
+        item = AnalyticsOutboxItem(id: item.id, payload: try JSONSerialization.data(withJSONObject: payload))
+
+        let request = try AnalyticsUploadTransport.request(items: [item], config: self.analytics)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let sent = try XCTUnwrap((body["batch"] as? [[String: Any]])?.first?["properties"] as? [String: Any])
+        XCTAssertNil(sent["email_id"])
+        XCTAssertNil(sent["meeting_count"], "Usage counters belong to detailed analytics, not to feedback")
+        XCTAssertEqual(sent["feedback_text"] as? String, "Example")
+        XCTAssertEqual(sent["app_version"] as? String, "0.5.2")
+    }
+
+    func testAnalyticsFormConfirmsAcceptedFeedbackAndKeepsTheDraftWhenRejected() async throws {
+        let session = self.batchSession(status: 400)
+        defer { session.invalidateAndCancel() }
+        let form = self.model(.analytics(self.analytics), session: session) { _, _, _ in
+            XCTFail("PostHog delivery must not open mail")
+            return false
+        }
+        XCTAssertFalse(form.showsEmailField)
+        XCTAssertNil(form.recipient)
+        form.message = "Example"
+        await form.submit()
+        XCTAssertFalse(form.sent)
+        XCTAssertEqual(form.error, FeedbackDelivery.Failure.messageRejected.localizedDescription)
+        XCTAssertEqual(form.message, "Example")
+
+        PostHogBatchProtocol.reset(status: 200)
+        await form.submit()
+        XCTAssertTrue(form.sent)
+        XCTAssertNil(form.error)
+        XCTAssertEqual(form.message, "")
+    }
+
     // MARK: - Form flow (what the send button drives)
 
     func testFormFlowMapsEveryOutcomeToWhatTheFormShows() async throws {
@@ -288,10 +378,79 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         FeedbackFormModel(delivery: delivery, session: session, composeEmail: composer)
     }
 
-    func testMailFormGatesShowRecipientBugLinkAndDraftButtonWithoutEmailField() {
+    // MARK: - Meeting platform
+
+    private let meetingPlatforms = [FeedbackMeetingPlatformOption(id: "zoom", name: "Zoom"),
+                                    FeedbackMeetingPlatformOption(id: "yandex-telemost", name: "Яндекс Телемост")]
+
+    private func meetingForm(recent: FeedbackMeetingContext?, drafts: @escaping (String) -> Void) -> FeedbackFormModel {
+        FeedbackFormModel(delivery: .email("team@example.com"), session: self.isolatedSession(), meetingPlatforms: self.meetingPlatforms,
+                          loadRecentMeeting: { recent }) { _, _, body in drafts(body); return true }
+    }
+
+    func testCorrectedMeetingPlatformReachesTheDraftWithWhatWasDetected() async {
+        var drafts: [String] = []
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { drafts.append($0) }
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .module("zoom"), "Today's recording preselects its detected call")
+        form.meetingPlatform = .module("yandex-telemost")
+        form.message = "Example"
+        await form.submit()
+        XCTAssertEqual(drafts, ["Example\n\nMeeting platform: Яндекс Телемост [yandex-telemost]\nDetected: zoom, app: zoom.us, mode: onlineCall"])
+    }
+
+    func testRecordingWithoutAListedCallPreselectsOtherAndKeepsTheCaptureSource() async {
+        for moduleID in [nil, "vk-teams"] as [String?] {
+            var drafts: [String] = []
+            let form = self.meetingForm(recent: .init(moduleID: moduleID, applicationName: "Google Chrome", mode: "onlineCall")) { drafts.append($0) }
+            await form.prefillMeetingPlatform()
+            XCTAssertEqual(form.meetingPlatform, .other, "A call outside the list cannot be shown as a listed one")
+            form.message = "Example"
+            await form.submit()
+            XCTAssertEqual(drafts, ["Example\n\nMeeting platform: other\nDetected: \(moduleID ?? "none"), app: Google Chrome, mode: onlineCall"])
+        }
+    }
+
+    func testFeedbackWithoutTodaysRecordingIsNotAboutAMeetingUntilChosen() async {
+        var drafts: [String] = []
+        let form = self.meetingForm(recent: nil) { drafts.append($0) }
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .notAboutMeeting)
+        form.message = "Example"
+        await form.submit()
+        form.meetingPlatform = .module("zoom")
+        await form.submit()
+        XCTAssertEqual(drafts, ["Example", "Example\n\nMeeting platform: Zoom [zoom]\nDetected: no recording today"])
+    }
+
+    func testPrefillKeepsAPlatformChosenWhileItLoads() async {
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { _ in }
+        form.meetingPlatform = .module("yandex-telemost")
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.meetingPlatform, .module("yandex-telemost"))
+        XCTAssertEqual(form.recentMeeting?.moduleID, "zoom", "The detected call still reaches the draft")
+    }
+
+    func testMeetingPlatformsOfferOnlyWorkingCallModules() {
+        let ids = FeedbackMeetingPlatformOption.available.map(\.id)
+        XCTAssertTrue(Set(["zoom", "google-meet", "yandex-telemost"]).isSubset(of: ids))
+        XCTAssertTrue(Set(["vk-teams", "trueconf", "linphone"]).isDisjoint(with: ids), "Research-only modules cannot observe a call")
+    }
+
+    func testAppDetailsNameTheSelectedModels() throws {
+        let name = "FeedbackAppDetailsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        self.addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = MeetingBackendID(rawValue: "synthetic-meeting-backend")
+        let details = FeedbackSubmission.appDetails(settings: settings)
+        XCTAssertTrue(details.hasSuffix("\nDictation model: \(SettingsStore.SpeechModel.parakeetTDTv2.rawValue)\nMeeting model: synthetic-meeting-backend"))
+    }
+
+    func testMailFormGatesShowRecipientAndDraftButtonWithoutEmailField() {
         let mail = self.model(.email("hello@pichi.ai")) { _, _, _ in true }
         XCTAssertFalse(mail.showsEmailField, "A mail draft needs no reply address field")
-        XCTAssertTrue(mail.showsBugReportLink)
         XCTAssertTrue(mail.sendsThroughMail)
         XCTAssertEqual(mail.recipient, "hello@pichi.ai")
         XCTAssertFalse(mail.canSend, "A blank message cannot be sent")
@@ -300,13 +459,11 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
         let endpoint = self.model(.endpoint(URL(string: "https://example.invalid/feedback")!)) { _, _, _ in true }
         XCTAssertTrue(endpoint.showsEmailField)
-        XCTAssertFalse(endpoint.showsBugReportLink)
         XCTAssertFalse(endpoint.sendsThroughMail)
         XCTAssertNil(endpoint.recipient)
 
         let support = self.model(.support) { _, _, _ in true }
         XCTAssertFalse(support.showsEmailField)
-        XCTAssertFalse(support.showsBugReportLink)
         support.message = "Example"
         XCTAssertFalse(support.canSend)
     }
@@ -381,22 +538,70 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertNil(form.error)
     }
 
-    func testFeedbackPageAndBugLinkRenderWithTheirDestinations() throws {
-        let destination = try XCTUnwrap(URL(string: "https://example.invalid/bugs/new"))
-        XCTAssertEqual(FeedbackBugReportLink().destination, AppBrand.issueReportURL)
-        XCTAssertEqual(FeedbackBugReportLink(destination: destination).destination, destination)
+    func testFeedbackPageRenders() {
         let page = NSHostingView(rootView: FeedbackView(model: self.model(.email("hello@pichi.ai")) { _, _, _ in true }).frame(width: 640, height: 900))
         XCTAssertGreaterThan(page.fittingSize.width, 0)
     }
 
-    func testHistoryReportOpensConfiguredBugFormWithoutPreparingAnExample() {
-        var opened: [URL] = []
+    func testHistoryReportOpensFeedbackFormWithoutPreparingAnExample() {
+        var openedFeedbackForm = 0
         TranscriptionFeedbackReporter.presentReport(
             openExample: { XCTFail("No dictation text should be prepared for an unconfigured collector") },
-            openIssuePage: { opened.append($0) }
+            openFeedbackForm: { openedFeedbackForm += 1 }
         )
-        XCTAssertEqual(opened, [AppBrand.issueReportURL])
+        XCTAssertEqual(openedFeedbackForm, 1)
     }
+}
+
+private final class PostHogBatchProtocol: URLProtocol {
+    struct Request {
+        let url: URL?
+        let body: [String: Any]
+    }
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var status = 200
+    private nonisolated(unsafe) static var recorded: [Request] = []
+
+    static var requests: [Request] { self.lock.withLock { self.recorded } }
+
+    static func reset(status: Int) {
+        self.lock.withLock {
+            self.status = status
+            self.recorded = []
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var data = self.request.httpBody ?? Data()
+        if data.isEmpty, let stream = self.request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+        }
+        let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let status = Self.lock.withLock {
+            Self.recorded.append(Request(url: self.request.url, body: body))
+            return Self.status
+        }
+        guard let url = self.request.url,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
+            self.client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        self.client?.urlProtocol(self, didLoad: Data(#"{"status":1}"#.utf8))
+        self.client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 private final class FeedbackReceiptProtocol: URLProtocol {

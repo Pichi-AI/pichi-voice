@@ -1587,7 +1587,7 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Detailed analytics requires an explicit preference. Existing saved choices
+    /// Detailed analytics is on until a choice is saved. Existing saved choices
     /// keep their legacy key; the basic daily activity policy remains separate.
     var shareDetailedAnalytics: Bool {
         get { Self.detailedAnalyticsEnabled(in: self.defaults) }
@@ -1610,7 +1610,7 @@ final class SettingsStore: ObservableObject {
     /// Allows preference tests to use an isolated suite without initializing the
     /// settings singleton, its Keychain migrations or login-item operations.
     static func detailedAnalyticsEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.bool(forKey: Keys.shareAnonymousAnalytics)
+        defaults.object(forKey: Keys.shareAnonymousAnalytics) as? Bool ?? true
     }
 
     var privateAIInterestCaptured: Bool {

@@ -1492,12 +1492,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 success.messageText = AppLocalization.text("Rollback Successful")
                 success.informativeText = AppBrand.format("Rolled back to %@. FluidVoice will relaunch shortly.", availableVersion)
                 success.alertStyle = .informational
-                success.addButton(withTitle: AppLocalization.text("Report Bug"))
                 success.addButton(withTitle: AppLocalization.text("OK"))
-                let response = success.runModal()
-                if response == .alertFirstButtonReturn {
-                    self.openIssueReportingPage()
-                }
+                success.runModal()
             } catch {
                 let fail = NSAlert()
                 fail.messageText = AppLocalization.text("Rollback Failed")
@@ -1507,10 +1503,6 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 fail.runModal()
             }
         }
-    }
-
-    private func openIssueReportingPage() {
-        NSWorkspace.shared.open(AppBrand.issueReportURL)
     }
 
     private func openPreviousBuildPicker() {

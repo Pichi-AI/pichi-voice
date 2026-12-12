@@ -45,7 +45,6 @@ struct FeedbackView: View {
                 } else {
                     self.categories
                     self.form
-                    if self.model.showsBugReportLink { FeedbackBugReportLink() }
                 }
 
                 self.footer
@@ -53,6 +52,7 @@ struct FeedbackView: View {
             .fluidPageContent(width: .form, alignment: .center)
         }
         .background(self.theme.palette.contentBackground)
+        .task { await self.model.prefillMeetingPlatform() }
     }
 
     // MARK: - Category
@@ -97,6 +97,7 @@ struct FeedbackView: View {
 
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     if self.model.showsEmailField { self.emailRow }
+                    self.meetingRow
                     self.detailsRow
                 }
             }
@@ -178,11 +179,34 @@ struct FeedbackView: View {
         }
     }
 
+    private var meetingRow: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Picker(selection: self.$model.meetingPlatform) {
+                Text("Not about a meeting").tag(FeedbackMeetingPlatform.notAboutMeeting)
+                ForEach(self.model.meetingPlatforms) { platform in
+                    Text(verbatim: platform.name).tag(FeedbackMeetingPlatform.module(platform.id))
+                }
+                Text("Other video call").tag(FeedbackMeetingPlatform.other)
+            } label: {
+                Text("Video call")
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.primaryText)
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            if self.model.recentMeeting != nil {
+                Text("Filled in from today’s recording. Change it if it’s wrong.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+            }
+        }
+    }
+
     private var detailsRow: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Toggle(isOn: self.$model.includeDetails) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Text("Include app and macOS versions")
+                    Text("Include app version, macOS and models")
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.primaryText)
                     Text("No recordings or logs.")
@@ -264,14 +288,9 @@ struct FeedbackView: View {
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(self.theme.palette.success)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text("Thank you. It’s in.")
-                    .font(self.theme.typography.title)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text("If we need more detail, we’ll reach you by email.")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
+            Text("Thank you. It’s in.")
+                .font(self.theme.typography.title)
+                .foregroundStyle(self.theme.palette.primaryText)
             Button("Send another") { self.model.sent = false }
                 .fluidGlassAction()
         }

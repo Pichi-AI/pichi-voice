@@ -80,14 +80,23 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
         let enabled: Bool
     }
 
+    static let menuMuteTitles: Set<String> = [
+        "mute audio", "mute my audio",
+        "выключить звук", "отключить звук", "выключить мой звук",
+    ]
+    static let menuUnmuteTitles: Set<String> = [
+        "unmute audio", "unmute my audio",
+        "включить звук", "включить мой звук",
+    ]
+    static let menuBarMeetingTitles: Set<String> = ["Meeting", "Собрание", "Конференция"]
+
     static func ownAudioMenuState(_ actions: [AudioMenuAction]) -> MeetingMicrophoneMuteState? {
         let own = actions.filter { $0.identifier == "onMuteAudio:" }
         guard own.count == 1, let action = own.first, action.role == "AXMenuItem", action.enabled else { return nil }
-        switch action.title {
-        case "Mute audio": return .unmuted
-        case "Unmute audio": return .muted
-        default: return nil
-        }
+        let title = action.title?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if Self.menuMuteTitles.contains(title) { return .unmuted }
+        if Self.menuUnmuteTitles.contains(title) { return .muted }
+        return nil
     }
 
     private func ownAudioMenuState(app: AXUIElement, call: AXUIElement,
@@ -97,8 +106,9 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
               let bar = try reader.value(app, kAXMenuBarAttribute as String),
               CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
         let menus = try reader.elements(bar as! AXUIElement).filter {
-            try reader.string($0, kAXRoleAttribute as String) == "AXMenuBarItem"
-                && reader.string($0, kAXTitleAttribute as String) == "Meeting"
+            guard try reader.string($0, kAXRoleAttribute as String) == "AXMenuBarItem" else { return false }
+            let title = try reader.string($0, kAXTitleAttribute as String) ?? ""
+            return Self.menuBarMeetingTitles.contains(title)
         }
         guard menus.count == 1, let meeting = menus.first else { return nil }
         var actions: [AudioMenuAction] = []
@@ -158,17 +168,31 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
         return first
     }
 
+    static let selfTileMutedTexts: Set<String> = [
+        "computer audio muted",
+        "звук компьютера отключён", "звук компьютера отключен",
+    ]
+    static let selfTileUnmutedTexts: Set<String> = [
+        "computer audio unmuted",
+        "звук компьютера включён", "звук компьютера включен",
+    ]
+    static let temporaryHUDTexts: Set<String> = [
+        "temporarily unmuted",
+        "временно включён", "временно включен",
+    ]
+
     /// Only status-only metadata is accepted. AXTitle and combined display-name text cannot
     /// identify a self tile, because a peer can choose an arbitrary display name.
     static func selfTileState(_ value: String?) -> MeetingMicrophoneMuteState? {
         guard let text = value?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased() else { return nil }
-        if text == "computer audio muted" { return .muted }
-        if text == "computer audio unmuted" { return .unmuted }
+        if Self.selfTileMutedTexts.contains(text) { return .muted }
+        if Self.selfTileUnmutedTexts.contains(text) { return .unmuted }
         return nil
     }
 
     static func isTemporaryHUDText(_ value: String?) -> Bool {
-        value?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased() == "temporarily unmuted"
+        let text = value?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased() ?? ""
+        return Self.temporaryHUDTexts.contains(text)
     }
 
     private static func isVideoRenderer(role: String?, description: String?) -> Bool {

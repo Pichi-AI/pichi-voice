@@ -25,13 +25,15 @@ A Mac distribution configured for Pichi analytics sends an event to PostHog at t
 The app also sends one daily activity
 signal to PostHog with a random local app profile ID, the app version and
 basic system information, buffered until the local week ends. An analytics-enabled app whose bundle version is marked beta also sends
-daily performance summaries. To share usage counts for dictation, files and live recording
-starts, setup progress, model usage and timing, enable **Share Detailed
+daily performance summaries. By default it also shares usage counts for dictation, files and live recording
+starts, setup progress, model usage and timing. To stop sharing them, turn off **Share Detailed
 Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal and any enabled beta signal continue.
 
 Usage analytics contains no audio, transcripts, prompts, file names, account
-IDs or meeting details. The in-app analytics privacy panel shows whether the
+IDs or meeting details.
+
+When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains only what the form shows: your text, the video call you selected and, if you turn that option on, app, macOS and model versions. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
 distribution sends analytics and identifies its configured destination.
 
 ## Meeting microphones

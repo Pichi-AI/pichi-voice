@@ -16,6 +16,7 @@ nonisolated enum AnalyticsEvent: String {
     case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
+    case feedbackSubmitted = "feedback_submitted"
 
     var isInstallationEvent: Bool {
         self == .installationFirstLaunch || self == .installationGuestStatusChanged

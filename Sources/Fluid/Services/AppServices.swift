@@ -477,6 +477,9 @@ final class AppServices: ObservableObject {
         detector.onSuggestDisablingAutoDetect = {
             MeetingAutoDetectDismissalAdvisor.shared.shouldSuggest = true
         }
+        detector.onRecordingCommunicationModuleIdentified = { [weak self] sessionID, moduleID in
+            self?._meetingSessionCoordinator?.noteCommunicationModule(moduleID, for: sessionID)
+        }
         detector.onEpisodeInvalidated = { episodeID in
             MeetingDetectionPromptController.shared.invalidateEpisode(episodeID)
         }

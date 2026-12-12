@@ -2151,6 +2151,44 @@ final class MeetingManualRecordingEndTests: XCTestCase {
         }
     }
 
+    func testEndWatchNamesTheNativeCallModuleOfTheRecording() {
+        let h = DetectorHarness()
+        var named: [(MeetingSessionID, String)] = []
+        h.detector.onRecordingCommunicationModuleIdentified = { named.append(($0, $1)) }
+        h.gate.isIdle = false
+        let zoom = self.session(bundle: "us.zoom.xos")
+        self.synchronize(h, zoom)
+        XCTAssertEqual(named.map(\.0), [zoom.id])
+        XCTAssertEqual(named.map(\.1), ["zoom"], "A native call app names its module when the recording starts")
+        named.removeAll()
+        self.synchronize(h, self.session(bundle: nil))
+        XCTAssertTrue(named.isEmpty, "A microphone-only recording names no call")
+    }
+
+    func testBrowserRecordingIsNamedOnlyByAConnectedCallInItsOwnBrowser() {
+        let h = DetectorHarness()
+        var named: [String] = []
+        h.detector.onRecordingCommunicationModuleIdentified = { _, moduleID in named.append(moduleID) }
+        h.detector.handleBackfill(([8, 9] as [Int32]).map { WorkspaceEvent(kind: .launched, bundleIdentifier: "com.google.Chrome", processID: $0) })
+        func report(_ state: CommunicationCallState, moduleID: String = "yandex-telemost", pid: Int32 = 8) {
+            h.detector.handleBrowserTabURL(.init(host: "telemost.yandex.ru", path: "/j/12345678", communicationCallState: state,
+                                                 communicationModuleID: moduleID), pid: pid, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+        }
+        report(.inCall)
+        report(.ended)
+        h.gate.isIdle = false
+        self.synchronize(h, self.session(bundle: "com.google.Chrome", pid: 8))
+        XCTAssertTrue(named.isEmpty, "A call that ended before the recording cannot name it")
+        report(.prejoin)
+        XCTAssertTrue(named.isEmpty, "A pre-join page is not a connected call")
+        report(.inCall, pid: 9)
+        XCTAssertTrue(named.isEmpty, "A call in another browser process cannot name this recording")
+        report(.inCall)
+        XCTAssertEqual(named, ["yandex-telemost"])
+        report(.inCall, moduleID: "google-meet")
+        XCTAssertEqual(named, ["yandex-telemost", "google-meet"], "Joining another call renames the recording's module")
+    }
+
     private func session(bundle: String? = "us.zoom.xos", pid: Int32? = 100) -> MeetingSession {
         var session = MeetingSession(
             configuration: MeetingCaptureConfiguration(

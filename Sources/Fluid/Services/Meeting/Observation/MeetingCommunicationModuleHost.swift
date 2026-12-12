@@ -76,6 +76,10 @@ nonisolated enum MeetingCommunicationModuleHost {
         return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, handler: handler)
     }
 
+    static func nativeModuleID(bundleIdentifier: String) -> String? {
+        self.snapshot.registrations.first { $0.module.descriptor.nativeBundleIdentifiers.contains(bundleIdentifier) }?.module.descriptor.id
+    }
+
     static func nativeTier(for bundleIdentifier: String) -> Bool? {
         let modules = self.snapshot.registry.candidates(bundleIdentifier: bundleIdentifier)
         if modules.contains(where: { $0.descriptor.nativeBundleIdentifiers.contains(bundleIdentifier) }) { return true }

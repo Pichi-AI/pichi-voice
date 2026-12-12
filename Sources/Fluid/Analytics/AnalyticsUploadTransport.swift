@@ -30,6 +30,10 @@ nonisolated enum AnalyticsUploadTransport {
         }
         return keys
     }()
+    /// The only event that carries free text: the message a person wrote and chose to send.
+    static let feedbackPropertyKeys: Set<String> = [
+        "distinct_id", "platform", "$os", "app_version", "feedback_category", "feedback_text",
+    ]
     static let redirectPolicy = AnalyticsRedirectPolicy()
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -58,6 +62,8 @@ nonisolated enum AnalyticsUploadTransport {
                 properties = storedProperties.filter {
                     ["distinct_id", "is_guest", "platform", "$os", "app_version", "schema_version"].contains($0.key)
                 }
+            } else if eventType == .feedbackSubmitted {
+                properties = storedProperties.filter { self.feedbackPropertyKeys.contains($0.key) }
             } else {
                 properties = storedProperties.filter { self.approvedPropertyKeys.contains($0.key) }
             }

@@ -8,7 +8,7 @@ nonisolated enum WebexCommunicationModule {
             connected: ["Leave meeting", "End meeting", "Leave call", "Завершить встречу", "Выйти из встречи", "End session", "Завершить совещание", "Покинуть совещание"],
             allowsConnectedPopUp: true,
             muted: ["Unmute microphone", "Unmute my microphone", "Включить микрофон"],
-            unmuted: ["Mute microphone", "Mute my microphone", "Отключить микрофон"],
+            unmuted: ["Mute microphone", "Mute my microphone", "Отключить микрофон", "Выключить микрофон"],
             ringing: ["Answer call", "Ответить"], held: ["Resume call", "Возобновить звонок"], chords: [.init()], allowsSubdomains: true), legacyWindowMatcher: { _ in true })
     }
 }
