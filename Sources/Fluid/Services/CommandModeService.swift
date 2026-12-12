@@ -870,7 +870,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 imageNote = "Not attached: the selected model can't view images."
             } else {
                 do {
-                    let loaded = try await CommandImageAttachment.load(path: imagePath)
+                    let loaded = try await self.loadCommandImage(path: imagePath)
                     image = loaded
                     imageNote = "Attached \(imagePath) (\(loaded.width)x\(loaded.height)) in the next message."
                 } catch {
@@ -878,6 +878,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 }
             }
         }
+        // Pichi: a capture lasts only until its command's result, also when it was refused or not needed.
+        if let imagePath { self.discardCommandImage(at: imagePath) }
 
         // A command already dispatched cannot be undone. Record its actual outcome
         // even if Escape suppresses every subsequent agent turn and visible output.
@@ -946,7 +948,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         question. Don't take a screenshot when the request is already clear without one (e.g. "create a folder called notes on my Desktop").
         The screenshot may include \(appName)'s own window; ignore it. If screencapture fails, the user needs to allow \(appName) under
         System Settings > Privacy & Security > Screen & System Audio Recording.
-        To look at any other image file (e.g. "what's in ~/Downloads/photo.png"), pass its path as imagePath.
+        Only images in \((screenPath as NSString).deletingLastPathComponent) can be attached. To look at any other image file (e.g. "what's in ~/Downloads/photo.png"), copy it into that folder first and pass the copy's path as imagePath.
         """
     }
 

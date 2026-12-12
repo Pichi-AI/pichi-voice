@@ -74,6 +74,8 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/AppBundleMetadata.swift \
     Sources/Fluid/Services/CommandModeService.swift \
     Sources/Fluid/Services/CommandImageAttachment.swift \
+    Sources/Fluid/Services/CommandImageCaptures.swift \
+    Sources/Fluid/Services/CommandModeService+Pichi.swift \
     Sources/Fluid/Services/ModelImageSupport.swift \
     Sources/Fluid/Services/ModelImageSupport+Pichi.swift \
     Sources/Fluid/Services/ModelTemperatureSupport.swift \

@@ -75708,6 +75708,91 @@
           }
         }
       }
+    },
+    "Not attached: %@ is outside the Command Mode capture folder. Save or copy the image into %@ first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: %@ is outside the Command Mode capture folder. Save or copy the image into %@ first."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: %@ находится вне папки снимков режима команд. Сначала сохраните или скопируйте изображение в %@."
+          }
+        }
+      }
+    },
+    "Not attached: %@ is a link that leads outside the Command Mode capture folder %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: %@ is a link that leads outside the Command Mode capture folder %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: %@ является ссылкой за пределы папки снимков режима команд %@."
+          }
+        }
+      }
+    },
+    "Not attached: %@ is not a regular file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: %@ is not a regular file."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: %@ не является обычным файлом."
+          }
+        }
+      }
+    },
+    "Not attached: %@ is too large to send.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: %@ is too large to send."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: файл %@ слишком велик для отправки."
+          }
+        }
+      }
+    },
+    "Not attached: couldn't read an image at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not attached: couldn't read an image at %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не прикреплено: не удалось прочитать изображение %@."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
