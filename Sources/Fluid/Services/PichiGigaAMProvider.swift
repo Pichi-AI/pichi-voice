@@ -87,7 +87,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     private let defaultCPUReason: GigaAMExecutionStatus.FallbackReason?
     private let importDescriptors: [GigaAMModelDescriptor]
     private let download: Download
-    private let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) -> Bool
+    private let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) throws -> Bool
 
     /// A cheap catalog scan cannot distinguish an old file from an explicitly selected import.
     /// Freeze the chosen descriptor, directory and write ownership before an async operation.
@@ -111,7 +111,9 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
          download: @escaping Download = { source, maximumBytes, progress in
              try await PichiGigaAMModelStore.downloadArtifact(source, maximumBytes: maximumBytes, progress: progress)
          },
-         isCompleteBackup: @escaping @Sendable (GigaAMModelDescriptor, URL) -> Bool = { (try? $0.verify(in: $1)) != nil }) {
+         isCompleteBackup: @escaping @Sendable (GigaAMModelDescriptor, URL) throws -> Bool = {
+             try PichiGigaAMModelStore.backupHolds($0, in: $1)
+         }) {
         self.overriddenDirectory = directory
         self.preferences = preferences
         self.environment = environment
@@ -334,13 +336,26 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         return Self.locate(descriptor, in: root)
     }
 
+    /// Whether a backup holds exactly `descriptor`'s files. False when a file is missing or
+    /// its size or digest differs; any other error (a read error, cancellation) is thrown,
+    /// because it says nothing about the copy.
+    static func backupHolds(_ descriptor: GigaAMModelDescriptor, in folder: URL) throws -> Bool {
+        do {
+            try descriptor.verify(in: folder)
+            return true
+        } catch GigaAMError.checksumMismatch, GigaAMError.incompatibleModel, CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return false
+        }
+    }
+
     /// Two complete backups, or one corrupt backup of full size, stay where they are, and
     /// hashing them again would read every copy in full on each preparation. Remember, across
     /// launches, the backups a finished restore could not use; any change to them clears it,
-    /// and nothing is deleted. A cancelled hash, a single complete copy that did not move, or
-    /// a restore that weighed no copy (a refused root, for example) is not remembered.
+    /// and nothing is deleted. A cancelled hash, a copy that could not be read, a single
+    /// complete copy that did not move, or a restore that weighed no copy (a refused root,
+    /// for example) is not remembered.
     private func restoreLegacyBackupUnlessFailedBefore(_ descriptor: GigaAMModelDescriptor, in root: URL,
-                                                       isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
+                                                       isComplete: (GigaAMModelDescriptor, URL) throws -> Bool) -> URL? {
         let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
         let key = target.standardizedFileURL.path
         var failed = self.preferences.dictionary(forKey: Self.failedBackupRestoreKey) as? [String: String] ?? [:]
@@ -351,14 +366,17 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         }
         let memory = "\(descriptor.fingerprint)\n\(state)"
         if failed[key] == memory { return nil }
-        var checkedCount = 0, completeCount = 0
+        var checkedCount = 0, completeCount = 0, unreadable = false
         let restored = Self.restoreLegacyBackup(descriptor, in: root) { descriptor, folder in
-            let complete = isComplete(descriptor, folder)
             checkedCount += 1
+            guard let complete = try? isComplete(descriptor, folder) else {
+                unreadable = true
+                return false
+            }
             if complete { completeCount += 1 }
             return complete
         }
-        guard restored == nil, !Task.isCancelled, checkedCount > 0, completeCount != 1 else {
+        guard restored == nil, !Task.isCancelled, !unreadable, checkedCount > 0, completeCount != 1 else {
             if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
             return restored
         }

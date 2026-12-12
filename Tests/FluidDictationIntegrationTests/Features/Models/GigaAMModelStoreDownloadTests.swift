@@ -369,6 +369,45 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(checks.values.count, 2, "A failure remembered for one fingerprint does not skip another")
     }
 
+    func testBackupThatCouldNotBeReadIsNotRememberedAsFailedRestore() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let model = backup.appendingPathComponent(fixture.importedDescriptor.modelFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: model.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: model.path) }
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        // The production check: the copy has the right size, but its bytes cannot be read.
+        let store = PichiGigaAMModelStore(directory: fixture.directory, downloadDescriptor: fixture.descriptor,
+                                         importDescriptors: [fixture.importedDescriptor], preferences: fixture.preferences,
+                                         environment: [:])
+        do { _ = try await store.ensureInstalled(); XCTFail("A copy that cannot be read is not restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A read error says nothing about the copy")
+        XCTAssertThrowsError(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: backup))
+
+        // A transient read error leaves the files as they were: the next preparation hashes and restores the copy.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: model.path)
+        let failing = PichiGigaAMModelStore(directory: fixture.directory, downloadDescriptor: fixture.descriptor,
+                                           importDescriptors: [fixture.importedDescriptor], preferences: fixture.preferences,
+                                           environment: [:], isCompleteBackup: { _, _ in throw POSIXError(.EIO) })
+        do { _ = try await failing.ensureInstalled(); XCTFail("A copy that cannot be read is not restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:])
+        let checks = MainThreadChecks()
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1)
+
+        // A copy that is not this model is a verdict, and so is a missing file.
+        let other = try fixture.writeImported(to: fixture.directory.appendingPathComponent("Other", isDirectory: true))
+        XCTAssertTrue(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: other.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        XCTAssertFalse(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+        try FileManager.default.removeItem(at: other.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        XCTAssertFalse(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
