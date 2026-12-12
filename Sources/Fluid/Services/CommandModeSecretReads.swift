@@ -1,0 +1,269 @@
+import Foundation
+
+/// Pichi: the output of every command that Command Mode runs without asking goes to the model
+/// provider. A command that only reads can still send a private key, a cloud credential or a token,
+/// so a read-only command asks as well when it may read a secret location or expand an environment
+/// variable outside a short list of harmless names. A notice after the run would come too late.
+///
+/// The check reads the command as zsh would after quote removal, tilde and parameter expansion,
+/// without touching the disk, and asks whenever it cannot prove that no secret is read:
+/// - a word, the working directory or an expanded value names a secret location in any letter
+///   case or Unicode form that the file system treats as the same name;
+/// - a glob may match a hidden name, the Keychains folder or a file with a secret extension;
+/// - a tilde or parameter form whose value it cannot know, or an expansion it does not model;
+/// - a recursive search or listing, which can enter a secret folder the command does not name.
+/// Symbolic and hard links that already lead into a secret folder under another name stay outside
+/// what a text check can see.
+nonisolated enum CommandModeSecretReads {
+    /// Parameters whose values are paths or names the check substitutes before it looks for secrets.
+    static let harmlessParameters: Set<String> = ["HOME", "PWD", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"]
+
+    /// Folded name fragments of secret locations. A fragment anywhere in a word asks, so an option
+    /// such as --file=.aws/credentials or -f.ssh/config is caught without parsing options.
+    static let secretFragments = [
+        ".ssh", ".aws", ".gnupg", ".netrc", ".config", "keychain", ".env", ".git-credentials", ".docker", ".kube",
+        ".azure", ".pgpass", ".npmrc", ".pypirc", ".password-store", "_history", ".pem", ".key", ".p12", ".pfx",
+        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".vol",
+    ]
+
+    /// Endings of secret file names that a glob without a leading dot can still match.
+    static let secretNameEndings = [
+        ".keychain", ".keychain-db", ".env", ".pem", ".key", ".p12", ".pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+    ]
+
+    /// A word after quote removal and expansion. A scalar counts as a pattern scalar only when zsh
+    /// would glob it: unquoted and not produced by an expansion.
+    struct Word {
+        var scalars: [Unicode.Scalar] = []
+        var isPattern: [Bool] = []
+        var started = false
+
+        var text: String {
+            String(String.UnicodeScalarView(self.scalars))
+        }
+
+        mutating func append(_ scalar: Unicode.Scalar, isPattern: Bool = false) {
+            self.scalars.append(scalar)
+            self.isPattern.append(isPattern)
+            self.started = true
+        }
+
+        mutating func append(literal text: String) {
+            for scalar in text.unicodeScalars {
+                self.append(scalar)
+            }
+            self.started = true
+        }
+    }
+
+    /// True when the command may read a secret or expand a variable that may hold one.
+    /// `workingDirectory` is the one the command will run in; TerminalService uses the home folder when it is empty.
+    static func mayReveal(
+        _ command: String,
+        workingDirectory: String?,
+        environment: [String: String],
+        homeDirectory: String
+    ) -> Bool {
+        let directory = workingDirectory.flatMap { $0.isEmpty ? nil : $0 } ?? homeDirectory
+        if self.containsSecretFragment(directory) { return true }
+        var values = environment.filter { self.harmlessParameters.contains($0.key) }
+        values["HOME"] = environment["HOME"] ?? homeDirectory
+        values["PWD"] = directory
+        guard let segments = try? self.segments(of: command, values: values) else { return true }
+        for segment in segments {
+            if segment.contains(where: self.mayNameSecret) { return true }
+            if let name = segment.first?.text, self.mayRecurse(name, arguments: segment.dropFirst()) { return true }
+        }
+        return false
+    }
+
+    /// Folds case, compatibility forms, width and diacritics: APFS opens .ſsh, .SSH and .conﬁg as
+    /// .ssh and .config (checked on macOS 26), and folding more than the file system only asks more.
+    static func folded(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    static func containsSecretFragment(_ text: String) -> Bool {
+        let folded = self.folded(text)
+        return self.secretFragments.contains { folded.contains($0) }
+    }
+
+    /// Thrown for a form whose result the check does not model.
+    struct UnmodeledForm: Error {}
+
+    /// Splits the command into segments of words with quotes removed and harmless parameters and
+    /// tildes expanded. Throws for any form whose result the check does not model.
+    static func segments(of command: String, values: [String: String]) throws -> [[Word]] {
+        let scalars = Array(command.unicodeScalars)
+        var segments: [[Word]] = [[]]
+        var word = Word()
+        var quote: Unicode.Scalar?
+        var index = 0
+        func finishWord() {
+            if word.started { segments[segments.count - 1].append(word) }
+            word = Word()
+        }
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if quote == "'" {
+                if scalar == "'" { quote = nil } else { word.append(scalar) }
+                index += 1
+                continue
+            }
+            if scalar == "$" {
+                guard let next = self.expandParameter(scalars, at: index, inDoubleQuotes: quote != nil, values: values, into: &word)
+                else { throw UnmodeledForm() }
+                index = next
+                continue
+            }
+            if quote == "\"" {
+                if scalar == "\"" {
+                    quote = nil
+                } else if scalar == "\\" || scalar == "`" {
+                    throw UnmodeledForm()
+                } else {
+                    word.append(scalar)
+                }
+                index += 1
+                continue
+            }
+            switch scalar {
+            case " ", "\t":
+                finishWord()
+            case ";", "|", "&", "\n", "\r":
+                finishWord()
+                segments.append([])
+            case "'", "\"":
+                quote = scalar
+                word.started = true
+            case "~" where !word.started:
+                guard let next = self.expandTilde(scalars, at: index, values: values, into: &word) else { throw UnmodeledForm() }
+                index = next
+                continue
+            case "*", "?", "[", "]":
+                word.append(scalar, isPattern: true)
+            // Brace expansion, EQUALS (=cmd), extended glob operators, a tilde inside a word and the
+            // characters the read-only classifier already refuses.
+            case "{", "}", "^", "#", "~", "\\", "`", "<", ">", "(", ")", "!":
+                throw UnmodeledForm()
+            case "=" where !word.started:
+                throw UnmodeledForm()
+            default:
+                word.append(scalar)
+            }
+            index += 1
+        }
+        guard quote == nil else { throw UnmodeledForm() }
+        finishWord()
+        return segments.filter { !$0.isEmpty }
+    }
+
+    /// Expands the '$' at `index` into `word` and returns the index after it, or nil when the value is unknown.
+    private static func expandParameter(
+        _ scalars: [Unicode.Scalar],
+        at index: Int,
+        inDoubleQuotes: Bool,
+        values: [String: String],
+        into word: inout Word
+    ) -> Int? {
+        let start = index + 1
+        guard start < scalars.count else {
+            word.append("$")
+            return start
+        }
+        let next = scalars[start]
+        if next == "'", !inDoubleQuotes {
+            // $'...' quotes like single quotes; without a backslash its text stays literal.
+            guard let close = scalars[(start + 1)...].firstIndex(of: "'"),
+                  !scalars[(start + 1)..<close].contains("\\") else { return nil }
+            for scalar in scalars[(start + 1)..<close] {
+                word.append(scalar)
+            }
+            word.started = true
+            return close + 1
+        }
+        if next == "_" || (next.isASCII && next.properties.isAlphabetic) {
+            var end = start
+            while end < scalars.count, self.continuesName(scalars[end]) {
+                end += 1
+            }
+            let name = String(String.UnicodeScalarView(scalars[start..<end]))
+            guard self.harmlessParameters.contains(name) else { return nil }
+            word.append(literal: values[name] ?? "")
+            return end
+        }
+        // Before a quote or a space zsh keeps the '$' itself; anything else selects an expansion.
+        guard next == "\"" || next == "'" || CharacterSet.whitespacesAndNewlines.contains(next) else { return nil }
+        word.append("$")
+        return start
+    }
+
+    /// The same name rule as the read-only classifier: in a UTF-8 locale non-ASCII letters continue a name.
+    private static func continuesName(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "_" || !scalar.isASCII || scalar.properties.isAlphabetic || ("0"..."9").contains(scalar)
+    }
+
+    /// Expands a leading '~' or '~+'. Other forms (~user, ~-, ~1, named directories) ask.
+    private static func expandTilde(
+        _ scalars: [Unicode.Scalar],
+        at index: Int,
+        values: [String: String],
+        into word: inout Word
+    ) -> Int? {
+        func endsPrefix(_ position: Int) -> Bool {
+            position >= scalars.count || "/ \t;|&\n\r".unicodeScalars.contains(scalars[position])
+        }
+        if endsPrefix(index + 1) {
+            word.append(literal: values["HOME"] ?? "")
+            return index + 1
+        }
+        if scalars[index + 1] == "+", endsPrefix(index + 2) {
+            word.append(literal: values["PWD"] ?? "")
+            return index + 2
+        }
+        return nil
+    }
+
+    /// True when the word names a secret location or is a glob that may match one. zsh does not let a
+    /// glob match a leading dot unless the pattern starts with one (checked with zsh 5.9).
+    static func mayNameSecret(_ word: Word) -> Bool {
+        if self.containsSecretFragment(word.text) { return true }
+        guard word.isPattern.contains(true) else { return false }
+        var components: [(text: String, trailingLiteral: String, isPattern: Bool)] = []
+        var current = Word()
+        for (scalar, isPattern) in zip(word.scalars + ["/"], word.isPattern + [false]) {
+            guard scalar == "/", !isPattern else {
+                current.append(scalar, isPattern: isPattern)
+                continue
+            }
+            let tail = current.isPattern.lastIndex(of: true).map { Array(current.scalars[($0 + 1)...]) } ?? current.scalars
+            components.append((current.text, String(String.UnicodeScalarView(tail)), current.isPattern.contains(true)))
+            current = Word()
+        }
+        for component in components where component.isPattern {
+            let pattern = self.folded(component.text)
+            if pattern.hasPrefix(".") || fnmatch(pattern, "keychains", FNM_CASEFOLD) == 0 { return true }
+        }
+        guard let last = components.last, last.isPattern else { return false }
+        let ending = self.folded(last.trailingLiteral)
+        return self.secretNameEndings.contains { $0.hasSuffix(ending) || ending.hasSuffix($0) }
+    }
+
+    /// grep -r and ls -R enter folders the command does not name, including hidden ones. For grep any
+    /// short option cluster with r, R or d and any long option starting with --r or --d may recurse
+    /// (long options may be abbreviated); for ls a cluster with R or a long option starting with --r.
+    static func mayRecurse(_ name: String, arguments: ArraySlice<Word>) -> Bool {
+        let options = arguments.map(\.text).filter { $0.hasPrefix("-") }
+        switch name {
+        case "grep":
+            return options.contains { option in
+                option.hasPrefix("--") ? option.hasPrefix("--r") || option.hasPrefix("--d") : option.contains { "rRd".contains($0) }
+            }
+        case "ls":
+            return options.contains { $0.hasPrefix("--") ? $0.hasPrefix("--r") : $0.contains("R") }
+        default:
+            return false
+        }
+    }
+}

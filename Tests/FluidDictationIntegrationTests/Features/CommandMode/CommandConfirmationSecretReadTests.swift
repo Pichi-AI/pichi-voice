@@ -1,0 +1,193 @@
+@testable import FluidVoice_Debug
+import XCTest
+
+/// Command Mode sends the output of a command it runs without asking to the model provider, so a
+/// read-only command asks when it may read a secret location or expand a variable that may hold a
+/// key (decision S-2). Every row runs against a fixed synthetic home and environment, so the
+/// verdicts do not depend on the machine that runs the tests.
+final class CommandConfirmationSecretReadTests: XCTestCase {
+    private static let home = "/Users/synthetic"
+    private static let environment = [
+        "HOME": home, "USER": "synthetic", "LOGNAME": "synthetic", "SHELL": "/bin/zsh", "LANG": "en_US.UTF-8",
+        "TMPDIR": "/var/folders/xy/T/", "PATH": "/usr/bin:/bin", "AWS_SECRET_ACCESS_KEY": "secret", "GITHUB_TOKEN": "secret",
+    ]
+
+    private func asks(_ command: String, in workingDirectory: String? = nil) -> Bool {
+        CommandModeService.requiresConfirmation(
+            command,
+            workingDirectory: workingDirectory,
+            environment: Self.environment,
+            homeDirectory: Self.home
+        )
+    }
+
+    private func assertAsks(_ commands: [String], in workingDirectory: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        for command in commands {
+            XCTAssertTrue(
+                self.asks(command, in: workingDirectory),
+                "Ran without confirmation: \(command.debugDescription) in \(workingDirectory ?? "home")",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    private func assertRuns(_ commands: [String], in workingDirectory: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        for command in commands {
+            XCTAssertFalse(
+                self.asks(command, in: workingDirectory),
+                "Asked for confirmation: \(command.debugDescription) in \(workingDirectory ?? "home")",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    func testReadingASecretLocationAsks() {
+        self.assertAsks([
+            "cat ~/.ssh/id_ed25519", "head ~/.ssh/config", "ls ~/.ssh", "stat ~/.aws", "cat $HOME/.aws/credentials",
+            "tail ~/.gnupg/pubring.kbx", "cat ~/.netrc", "cat ~/.config/gh/hosts.yml", "cat ~/.git-credentials",
+            "cat ~/Library/Keychains/login.keychain-db", "wc -c /Library/Keychains/System.keychain", "cat ~/.zsh_history",
+            "cat .env", "cat app/.env.local", "tail prod.env", "cat certs/server.pem", "cat app.key", "cat /Users/synthetic/.ssh/config",
+            "cat ../synthetic/.ssh/id_rsa", "cat id_ed25519", "cat ~/proj/README.md; cat ~/.aws/credentials",
+            "cat ~/proj/README.md | grep -f ~/.ssh/config", "cat /.vol/16777220/2",
+        ])
+    }
+
+    /// zsh removes quotes before cat opens the file, and APFS opens a name in any letter case and
+    /// in compatibility forms such as the long s and the fi ligature (checked on macOS 26).
+    func testQuotingCaseAndUnicodeFormsOfASecretLocationAsk() {
+        self.assertAsks([
+            "cat ~/\".ssh\"/config", "cat ~/.s\"s\"h/config", "cat ~/.s''sh/config", "cat ~/.s$'s'h/config", "cat '.ssh/config'",
+            "cat ~/.SSH/ID_ED25519", "cat $HOME/.Aws/credentials", "cat ~/.\u{17F}sh/config", "cat ~/.con\u{FB01}g/gh/hosts.yml",
+            "cat ~/Library/\u{212A}eychains/login.keychain-db", "cat ~/.\u{FF53}sh/config",
+        ])
+    }
+
+    /// An option can carry the path in the same word, so a secret name anywhere in a word asks.
+    func testOptionsThatEmbedASecretPathAsk() {
+        self.assertAsks(["grep -f.ssh/config x", "grep --file=.aws/credentials x", "grep -nf$HOME/.ssh/config x"])
+    }
+
+    /// zsh does not let a glob match a leading dot unless the pattern starts with one, so the check
+    /// asks for a hidden pattern, a pattern that can match the Keychains folder and a final pattern
+    /// that can match a file with a secret extension.
+    func testGlobsThatMayMatchASecretAsk() {
+        self.assertAsks([
+            "cat ~/.s*/id*", "cat ~/.*/credentials", "cat .[a-z]*/config", "cat .e*", "cat ~/L*/K*/*", "cat ~/Library/?eychains/*",
+            "cat ~/Library/[Kk]eychains/*", "cat */*/*.db", "cat **/*.txt", "cat *", "ls src/*", "cat *.pe?", "cat *m", "cat *.k*",
+            "cat config/*.env", "ls $HOME/[a-z]*", "cat *y",
+        ])
+    }
+
+    /// A value the check cannot know asks: other users' homes, the previous directory, the
+    /// directory stack, =command, brace expansion, extended glob operators and comments.
+    func testTildeAndExpansionFormsWithUnknownValuesAsk() {
+        self.assertAsks([
+            "cat ~root/.profile", "cat ~-/notes.txt", "cat ~1/notes.txt", "cat =ls", "cat ~/.{ssh,aws}/config", "cat {a,b}.txt",
+            "cat notes.txt~", "cat a#b", "cat ^x", "cat README.md # note", "cat ~\"/x\"", "cat \"\"~/x",
+        ])
+    }
+
+    /// Only a short list of parameters with harmless values may expand; the name runs over
+    /// underscores, so $USER_NAME is not $USER. Single quotes keep the text literal.
+    func testEnvironmentVariablesOutsideTheAllowListAsk() {
+        self.assertAsks([
+            "echo $AWS_SECRET_ACCESS_KEY", "echo \"$GITHUB_TOKEN\"", "echo x$GITHUB_TOKEN", "echo $PATH", "echo $USER_NAME",
+            "cat $TOKEN_FILE", "ls $OLDPWD", "echo $_", "echo $\"x\"$OPENAI_API_KEY",
+        ])
+        self.assertRuns([
+            "echo $HOME", "echo $USER", "echo $LOGNAME $SHELL $LANG", "ls $TMPDIR", "ls $PWD", "echo \"$HOME\"",
+            "echo '$AWS_SECRET_ACCESS_KEY'", "echo $'$GITHUB_TOKEN'", "echo $\"AWS\"", "grep -n 'TODO$' a.txt", "echo $ x",
+        ])
+    }
+
+    /// A recursive search or listing enters folders the command does not name, hidden ones included.
+    func testRecursiveSearchesAndListingsAsk() {
+        self.assertAsks([
+            "grep -r KEY .", "grep -rn TODO src", "grep -R x", "grep -nr x .", "grep -inR x .", "grep --recursive x .", "grep --rec x .",
+            "grep -d recurse x .", "grep --directories=recurse x .", "grep x . -r", "ls -R", "ls -laR ~/proj", "ls --recursive",
+        ])
+        self.assertRuns(["grep -n TODO src/a.swift", "grep -c x a.txt b.txt", "grep -h -e TODO a.txt", "ls -la", "ls -d src"])
+    }
+
+    /// The model chooses the working directory, and relative paths, $PWD and ~+ resolve against it.
+    func testWorkingDirectoryInsideASecretLocationAsks() {
+        self.assertAsks(["cat id_ed25519", "ls", "cat ~+/config", "pwd"], in: "/Users/synthetic/.ssh")
+        self.assertAsks(["cat credentials"], in: "~/.aws")
+        self.assertAsks(["cat hosts.yml"], in: "/Users/synthetic/.config/gh")
+        self.assertAsks(["cat login.keychain-db", "ls"], in: "/Users/synthetic/Library/Keychains")
+        self.assertRuns(["cat README.md", "ls -la", "cat ~+/Package.swift", "cat $PWD/Sources/main.swift"], in: "/Users/synthetic/proj")
+    }
+
+    /// The call site passes the model's working directory through requiresConfirmation, and an empty
+    /// working directory means the home folder, as in TerminalService.
+    func testEmptyWorkingDirectoryMeansTheHomeFolder() {
+        XCTAssertFalse(self.asks("cat notes.txt", in: ""))
+        XCTAssertFalse(self.asks("cat notes.txt", in: nil))
+        XCTAssertTrue(CommandModeService.requiresConfirmation("cat notes.txt", workingDirectory: "", environment: [:], homeDirectory: "/Users/synthetic/.ssh"))
+        XCTAssertTrue(CommandModeService.requiresConfirmation("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic/.aws"))
+        XCTAssertFalse(CommandModeService.requiresConfirmation("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic"))
+    }
+
+    func testOrdinaryReadsStillRunWithoutAsking() {
+        self.assertRuns([
+            "cat README.md", "cat ~/Documents/notes.txt", "ls -la ~/Downloads", "head -n 5 ~/proj/Package.swift", "cat *.md",
+            "ls *.swift", "wc -l src/*.swift", "ls ~/[a-z]*.txt", "cat a.txt | grep x | head -1", "ls && pwd", "mdfind -name report",
+            "date +%Y-%m-%d", "which git", "stat -f %z a.txt", "echo hello", "cat 'my notes.txt'", "cat \"$HOME/Documents/a b.txt\"",
+            "cat ~", "ls ~/", "cat ~+/a.txt",
+        ])
+    }
+
+    /// Each pair differs only in the secret part, so the secret check, not another rule of the
+    /// classifier, decides whether Command Mode asks.
+    func testOnlyTheSecretPartSeparatesAnAskingCommandFromAReadOnlyOne() {
+        let pairs: [(asks: String, runs: String)] = [
+            ("cat ~/.ssh/config", "cat ~/ssh/config"),
+            ("echo $GITHUB_TOKEN", "echo '$GITHUB_TOKEN'"),
+            ("grep -rn TODO src", "grep -n TODO src/a.swift"),
+            ("cat *", "cat *.md"),
+            ("cat .e*", "cat e*.md"),
+            ("cat ~/L*/K*/*", "cat ~/L*/D*/*.txt"),
+            ("cat ~root/x", "cat ~/x"),
+            ("cat prod.env", "cat prod.txt"),
+        ]
+        for pair in pairs {
+            XCTAssertTrue(self.asks(pair.asks), "Must ask: \(pair.asks.debugDescription), twin of \(pair.runs.debugDescription)")
+            XCTAssertFalse(self.asks(pair.runs), "Must run: \(pair.runs.debugDescription), twin of \(pair.asks.debugDescription)")
+        }
+    }
+
+    /// The defaults read the process environment and home folder, as the shell that runs the command does.
+    func testDefaultArgumentsUseTheProcessEnvironment() {
+        XCTAssertTrue(CommandModeService.requiresConfirmation("cat ~/.ssh/id_ed25519"))
+        XCTAssertTrue(CommandModeService.requiresConfirmation("cat id_ed25519", workingDirectory: "/Users/synthetic/.ssh"))
+        XCTAssertFalse(CommandModeService.requiresConfirmation("cat README.md", workingDirectory: "/Users/synthetic/proj"))
+    }
+
+    /// The secret check stands on its own: a form it does not model reveals a possible secret even
+    /// where the read-only classifier already asks for other reasons.
+    func testSecretCheckAsksForFormsItDoesNotModel() {
+        for command in [
+            "cat \"a\\b\"", "cat \"`id`\"", "cat 'open", "cat \"open", "cat $'a\\b'", "cat $'open", "cat $(id)", "cat $1",
+            "cat (x)", "cat <x", "cat !x", "cat $NOT_LISTED",
+        ] {
+            XCTAssertTrue(
+                CommandModeSecretReads.mayReveal(command, workingDirectory: nil, environment: Self.environment, homeDirectory: Self.home),
+                "The secret check let an unmodeled form run: \(command.debugDescription)"
+            )
+        }
+        XCTAssertFalse(CommandModeSecretReads.mayReveal("cat a.txt", workingDirectory: nil, environment: Self.environment, homeDirectory: Self.home))
+        XCTAssertFalse(CommandModeSecretReads.mayReveal("cat $", workingDirectory: nil, environment: Self.environment, homeDirectory: Self.home))
+    }
+
+    /// Words keep their quoting: a quoted glob character is literal, an expanded value never globs,
+    /// and segments split only at unquoted separators.
+    func testWordsKeepQuotingAndSegments() throws {
+        let values = ["HOME": "/h*"]
+        let segments = try CommandModeSecretReads.segments(of: "ls '*'x \"$HOME\"/a* ; cat 'a;b' | wc", values: values)
+        XCTAssertEqual(segments.map { $0.map(\.text) }, [["ls", "*x", "/h*/a*"], ["cat", "a;b"], ["wc"]])
+        XCTAssertEqual(segments[0][1].isPattern, [false, false])
+        XCTAssertEqual(segments[0][2].isPattern, [false, false, false, false, false, true])
+    }
+}

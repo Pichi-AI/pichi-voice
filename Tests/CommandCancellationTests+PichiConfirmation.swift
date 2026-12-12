@@ -41,17 +41,21 @@ extension CommandCancellationTests {
         "ls $HOME:F:PATH=0:h", "cat $PWD:F:PATH=0:t", "echo $HOME:F:PATH=0:h; ls", "ls \"$HOME:F:PATH=0:h\"",
         "ls $HOME:F,PATH=0,h", "ls $HOME:h:F:PATH=0:h", "echo $PWD:F:PATH=0:h\nls", "echo $HOME$PWD:F:PATH=0:h; ls",
         "echo $_:F:PATH=0:h; ls", "echo $HOMEé:F:PATH=0:h; ls", "ls $HOME:t", "ls $HOME*", "ls $HOME=x", "echo $HOME+1",
+        // A read-only command may still send a secret to the model provider (decision S-2): a recursive search, a glob
+        // that may match a secret file, a secret location and a variable outside the short harmless list ask.
+        "grep -rn TODO .", "grep -rn 'a b' .", "ls $HOME/[a-z]*", "cat ~/.aws/credentials", "echo $USER_NAME",
+        "echo $AWS_SECRET_ACCESS_KEY",
     ]
 
     static let readOnlyCommands = [
-        "ls", "ls -la ~/Downloads", "cat README.md", "head -n 5 a.txt", "tail -n 20 a.log", "grep -rn TODO .",
+        "ls", "ls -la ~/Downloads", "cat README.md", "head -n 5 a.txt", "tail -n 20 a.log", "grep -n TODO a.txt",
         "pwd", "which git", "stat -f %z a.txt", "wc -l a.txt", "mdfind -name report", "date", "date +%Y-%m-%d",
-        "echo hello", "echo $HOME", "ls *.swift", "grep -rn 'a b' .", "ls | wc -l", "cat a.txt | grep x | head -1",
+        "echo hello", "echo $HOME", "ls *.swift", "grep -n 'a b' a.txt", "ls | wc -l", "cat a.txt | grep x | head -1",
         "ls && pwd", "ls; pwd", "  ls -l  ",
         // Plain parameters are not expanded again, and a '$' before a quote, a space or the end is literal.
-        "ls $PWD", "ls $HOME/Documents", "echo $USER_NAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",
+        "ls $PWD", "ls $HOME/Documents", "echo $LOGNAME", "grep -n 'TODO$' a.txt", "grep x$ a.txt", "grep x$",
         // A bracket after a separator or a closing quote is a glob character class, not a subscript.
-        "ls $HOME/[a-z]*", "echo $HOME\"[1]\"",
+        "ls $HOME/[a-z]*.txt", "echo $HOME\"[1]\"",
         // A slash, a dot, a hyphen, a quote, another '$' or a command separator ends the expansion.
         "ls $HOME.bak", "ls $HOME-old", "echo $HOME$USER", "ls \"$HOME\"/x", "echo $HOME; ls", "echo $USER|cat",
     ]
@@ -103,6 +107,26 @@ extension CommandCancellationTests {
             await expansion.confirmAndExecute()
             self.check(TerminalService.executed == [command] && expansion.pendingCommand == nil,
                        "Confirmed expansion command did not run: \(command)")
+        }
+
+        // A listed reader still asks when it may send a secret to the model provider (decision S-2). Here only the
+        // model-chosen working directory differs, so the agent loop must pass it to the classifier.
+        for (directory, asks) in [("/Users/synthetic/.ssh", true), ("/Users/synthetic/proj", false)] {
+            let secret = self.fixture()
+            SettingsStore.shared.commandModeConfirmBeforeExecute = true
+            SettingsStore.shared.effectiveCommandModeProviderID = AppleIntelligenceAvailability.providerID
+            AppleIntelligenceCommandProvider.replies = [
+                ("Proposed", AppleIntelligenceCall(id: "secret", command: "cat config", workingDirectory: directory, purpose: nil)),
+                ("All done", nil),
+            ]
+            await VoiceCommandOwner(secret).processCommandWithVoice("voice request", lifecycleID: 7)
+            if asks {
+                self.check(secret.pendingCommand?.workingDirectory == directory && TerminalService.executed.isEmpty,
+                           "A read in a secret working directory ran without confirmation: \(directory)")
+            } else {
+                self.check(secret.pendingCommand == nil && TerminalService.executed == ["cat config"],
+                           "A read in an ordinary working directory asked for confirmation: \(directory)")
+            }
         }
 
         let readOnly = self.fixture()

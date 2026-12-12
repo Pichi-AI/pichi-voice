@@ -44,14 +44,14 @@ final class CommandConfirmationDollarExpansionTests: XCTestCase {
             "echo $HOME",
             "ls $PWD",
             "ls $HOME/Documents",
-            "echo $USER_NAME",
+            "echo $LOGNAME",
             "ls $HOME.bak",
             "ls $HOME-old",
             "echo $HOME$USER",
             "ls \"$HOME\"/x",
             "echo $HOME; ls",
             "echo $USER|cat",
-            "ls $HOME/[a-z]*",
+            "ls $HOME/[a-z]*.txt",
             "echo $HOME\"[1]\"",
         ])
     }
@@ -137,7 +137,7 @@ final class CommandConfirmationDollarExpansionTests: XCTestCase {
             ("ls -d $~PWD", "ls -d $PWD"),
             ("echo $HOME[1]", "echo $HOME\"[1]\""),
             ("ls $HOME:t", "ls $HOME/t"),
-            ("ls $HOME*", "ls $HOME/*"),
+            ("ls $HOME*.txt", "ls $HOME/*.txt"),
             ("echo $1", "echo $HOME"),
             ("echo $HOME$HOME[PATH=0]; ls", "echo $HOME$HOME; ls"),
         ]
