@@ -178,6 +178,7 @@ class NamePatternTests(unittest.TestCase):
                 f"synthetic-sensitive-policy-{UUID_A}.private-profile.{HASH_B}",
                 f"synthetic.context-profile.{UUID_A}.legacy-harness",
                 f"synthetic.context-profile.{UUID_A}.private-profile.{HASH_A}",
+                f"synthetic.context-profile.{UUID_A}.edit-mode-consent-{UUID_B}-A",
                 f"account.synthetic.{UUID_A}",
                 f"account.synthetic.{UUID_A}.{UUID_B}",
                 f"sensitive-dictionary-synthetic-{UUID_A}",
@@ -198,6 +199,8 @@ class NamePatternTests(unittest.TestCase):
                 "local.voice.unbundled", f"local.voice.unbundled.private-profile.{HASH_A[:63]}",
                 f"synthetic-private-settings-{UUID_A.lower()}", f"SyntheticStreamingPreference.{UUID_A}",
                 f"pichi-beta2-ai-synthetic-{UUID_A}", f"synthetic.file-operation.{UUID_A}.extra",
+                # Plain consent suites from runs before the namespace and from XCTest.
+                f"EditModeConsent-{UUID_A}-A",
                 f"account.synthetic.{UUID_A}/../com.apple.finder", f"account.synthetic.{UUID_A}..x",
                 f"x.account.synthetic.{UUID_A}", "synthetic-private-settings-"):
             with self.subTest(name=name):

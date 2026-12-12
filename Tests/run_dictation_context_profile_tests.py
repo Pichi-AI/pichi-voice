@@ -178,7 +178,11 @@ nonisolated enum PrivateAIIntegrationService { static func readsDictationContext
         }
         try await MeetingSessionStoreCheckpointTests.checkPrivateProfileOperationOwner(root: root, check: check)
         try await DictationContextProfileChecks.run(root: root, check: check)
-        try await EditModeConsentChecks.run(check: check)
+        // Names inside this run's namespace, so the helper removes these domains too.
+        let consentDomains = try await EditModeConsentChecks.run(
+            suitePrefix: SyntheticPreferences.suiteName("edit-mode-consent"), check: check)
+        check(!consentDomains.isEmpty && consentDomains.allSatisfy { $0.hasPrefix(SyntheticPreferences.namespace + ".") },
+              "Every Edit Mode consent domain is inside this run's preferences namespace")
         print("Context/profile lifetime: \\(count) assertions passed")
     }
 }
