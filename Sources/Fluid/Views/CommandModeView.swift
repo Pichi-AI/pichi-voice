@@ -71,7 +71,7 @@ struct CommandModeView: View {
     }
 
     private var attachmentBlockingReason: String? {
-        if self.selectedModelDoesAcceptImages == false { return "The selected model can't view images" }
+        if self.selectedModelDoesAcceptImages == false { return AppLocalization.text("The selected model can't view images") }
         return self.sessionBlockingReason
     }
 
@@ -527,7 +527,7 @@ struct CommandModeView: View {
                     }
                     .fluidGlassAction(circular: true, quiet: true)
                     .disabled(self.attachmentBlockingReason != nil || self.ownsASRRecording)
-                    .help(self.attachmentBlockingReason ?? "Attach an image, or drop one here")
+                    .help(self.attachmentBlockingReason ?? AppLocalization.text("Attach an image, or drop one here"))
                     .accessibilityLabel("Attach image")
                     Button(action: self.toggleRecording) {
                         Image(systemName: self.ownsASRRecording ? "mic.fill" : "mic")
@@ -720,7 +720,7 @@ struct CommandModeView: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = "Choose an image to send with your message"
+        panel.message = AppLocalization.text("Choose an image to send with your message")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         self.attachImage(at: url)
     }

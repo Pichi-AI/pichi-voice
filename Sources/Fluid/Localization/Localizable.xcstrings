@@ -75623,6 +75623,91 @@
           }
         }
       }
+    },
+    "Invalid local model image.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid local model image."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Некорректное изображение для локальной модели."
+          }
+        }
+      }
+    },
+    "Jot down notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jot down notes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывайте заметки"
+          }
+        }
+      }
+    },
+    "Meeting notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting notes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заметки встречи"
+          }
+        }
+      }
+    },
+    "Attached an image.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attached an image."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прикреплено изображение."
+          }
+        }
+      }
+    },
+    "%@ can't view images, so I can't see your screen with it. Pick a model that supports images in Command Mode to use screenshots.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't view images, so I can't see your screen with it. Pick a model that supports images in Command Mode to use screenshots."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не принимает изображения, поэтому с этой моделью я не вижу ваш экран. Чтобы пользоваться снимками экрана, выберите в режиме команд модель, которая принимает изображения."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

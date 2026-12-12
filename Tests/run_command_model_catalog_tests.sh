@@ -386,6 +386,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
     Sources/Fluid/Services/ModelImageSupport.swift \
+    Sources/Fluid/Services/ModelImageSupport+Pichi.swift \
     Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Sources/Fluid/Services/OllamaChatAdapter.swift \
     Sources/Fluid/Services/LLMClient.swift \

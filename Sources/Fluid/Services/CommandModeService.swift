@@ -420,7 +420,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || image != nil else { return }
-        let text = trimmed.isEmpty ? "Attached an image." : text
+        let text = trimmed.isEmpty ? AppLocalization.text("Attached an image.") : text
 
         AnalyticsService.shared.recordUsage(
             mode: .command,
@@ -923,7 +923,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     }
 
     private func noteImagesUnsupported(model: String) {
-        let notice = "\(model) can't view images, so I can't see your screen with it. Pick a model that supports images in Command Mode to use screenshots."
+        let notice = AppLocalization.format("%@ can't view images, so I can't see your screen with it. Pick a model that supports images in Command Mode to use screenshots.", model)
         self.conversationHistory.append(Message(role: .assistant, content: notice))
         if self.shouldSyncCommandNotchState {
             NotchContentState.shared.addCommandMessage(role: .status, content: notice)
@@ -1310,6 +1310,13 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         } catch let LLMError.httpError(status, body) where latestImageMessageID != nil && ModelImageSupport.isImageRejection(body) {
             // The rejection arrives before any streamed output, so retrying without the image cannot duplicate text.
             DebugLogger.shared.info("Command mode model \(model) rejected an image (HTTP \(status)); retrying without it", source: "CommandModeService")
+            imageSupport.record([model: false], baseURL: baseURL)
+            guard isOutputValid() else { throw CancellationError() }
+            self.noteImagesUnsupported(model: model)
+            return try await self.callLLM(isOutputValid: isOutputValid)
+        } catch let rejection as ModelImageRejection where latestImageMessageID != nil {
+            // Pichi: a registered cloud provider's reply is hidden, so LLMClient recognized this rejection.
+            DebugLogger.shared.info("Command mode model \(model) rejected an image (HTTP \(rejection.status)); retrying without it", source: "CommandModeService")
             imageSupport.record([model: false], baseURL: baseURL)
             guard isOutputValid() else { throw CancellationError() }
             self.noteImagesUnsupported(model: model)

@@ -762,8 +762,23 @@ final nonisolated class LLMClient: @unchecked Sendable {
 
     private func httpFailure(status: Int, body: (data: Data, complete: Bool), request: URLRequest) -> Error {
         let outward = LLMError.httpError(status, self.safeHTTPErrorBody(body.data, request: request))
-        guard status == 400, body.complete, Self.temperatureWasRejected(in: body.data) else { return outward }
-        return HTTPRejection(reason: .temperatureRejected, outwardError: outward)
+        if status == 400, body.complete, Self.temperatureWasRejected(in: body.data) {
+            return HTTPRejection(reason: .temperatureRejected, outwardError: outward)
+        }
+        // The outward error hides a registered cloud reply, so Command Mode cannot read an image
+        // rejection in it. Recognize one in the raw reply and carry only that fact.
+        if body.complete, CloudTextProvider.descriptor(forEndpoint: request.url?.absoluteString ?? "") != nil,
+           ModelImageRejection.isRejection(status: status, rawReply: String(decoding: body.data, as: UTF8.self)),
+           ModelImageRejection.sendsImage(Self.sentMessages(request)) {
+            return ModelImageRejection(status: status, outwardError: outward)
+        }
+        return outward
+    }
+
+    private static func sentMessages(_ request: URLRequest) -> [[String: Any]]? {
+        guard let body = request.httpBody,
+              let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        return root["messages"] as? [[String: Any]]
     }
 
     private static func temperatureWasRejected(in data: Data) -> Bool {

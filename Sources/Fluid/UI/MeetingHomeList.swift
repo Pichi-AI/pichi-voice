@@ -138,12 +138,12 @@ struct MeetingHomeList: View {
                     .keyboardShortcut("n", modifiers: .command)
 
                     Button(action: self.actions.openSettings) {
-                        Label("FluidMeet settings", systemImage: "gearshape")
+                        Label(AppBrand.text("FluidMeet settings"), systemImage: "gearshape")
                             .foregroundStyle(self.theme.palette.primaryText)
                     }
                     .labelStyle(.iconOnly)
                     .meetingGlassAction(circular: true)
-                    .help("FluidMeet settings")
+                    .help(AppBrand.text("FluidMeet settings"))
                     .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
                 }
             }
@@ -483,11 +483,7 @@ private struct MeetingHomeRow: View {
     }
 
     private static func durationText(_ duration: TimeInterval) -> String {
-        let totalMinutes = max(0, Int(duration / 60))
-        if totalMinutes >= 60 {
-            return AppLocalization.format("%lldh %lldm", totalMinutes / 60, totalMinutes % 60)
-        }
-        return AppLocalization.format("%lldm", max(1, totalMinutes))
+        MeetingHomeRowText.durationText(duration)
     }
 }
 
@@ -510,6 +506,16 @@ struct MeetingHomeRowText: Equatable {
 
     func accessibilityLabel(status: String, source: String) -> String {
         [self.title, status, source, self.location, self.notesMarker].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// Whole minutes in the interface language, at least one, with hours from an hour on.
+    /// The meeting list and the Dashboard show a meeting's length the same way.
+    static func durationText(_ duration: TimeInterval, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        let totalMinutes = max(0, Int(duration / 60))
+        if totalMinutes >= 60 {
+            return AppLocalization.format("%lldh %lldm", language: language, bundle: .main, arguments: [totalMinutes / 60, totalMinutes % 60])
+        }
+        return AppLocalization.format("%lldm", language: language, bundle: .main, arguments: [max(1, totalMinutes)])
     }
 }
 

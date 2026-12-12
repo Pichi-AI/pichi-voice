@@ -198,6 +198,21 @@ final class MeetingHomeListPichiTests: XCTestCase {
         XCTAssertNotEqual(russian, english.notesMarker, "The Russian row announces its notes in Russian")
     }
 
+    /// The meeting list and the Dashboard's recent meetings show a length in the interface language.
+    func testMeetingLengthUsesTheInterfaceLanguage() {
+        let cases: [(duration: TimeInterval, english: String, russian: String)] = [
+            (-5, "1m", "1 мин"),
+            (45, "1m", "1 мин"),
+            (59 * 60 + 59, "59m", "59 мин"),
+            (60 * 60, "1h 0m", "1 ч 0 мин"),
+            (2 * 3600 + 5 * 60 + 30, "2h 5m", "2 ч 5 мин"),
+        ]
+        for entry in cases {
+            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .english), entry.english)
+            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .russian), entry.russian)
+        }
+    }
+
     // MARK: - Helpers
 
     private static func invokeAll(_ actions: MeetingHomeActions, session: MeetingSession) {

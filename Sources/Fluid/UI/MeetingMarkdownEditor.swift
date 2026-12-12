@@ -6,7 +6,7 @@ struct MeetingMarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     /// Which meeting the text belongs to; a change resets undo even when two meetings' notes match.
     var documentID: MeetingSessionID?
-    var placeholder = "Jot down notes"
+    var placeholder = AppLocalization.text("Jot down notes")
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: self.$text)
@@ -40,7 +40,7 @@ struct MeetingMarkdownEditor: NSViewRepresentable {
         textView.textColor = .labelColor
         textView.defaultParagraphStyle = MeetingNotesTextView.baseParagraphStyle
         textView.placeholder = self.placeholder
-        textView.setAccessibilityLabel("Meeting notes")
+        textView.setAccessibilityLabel(AppLocalization.text("Meeting notes"))
         textView.delegate = context.coordinator
         context.coordinator.load(self.text, documentID: self.documentID, into: textView)
         return scrollView

@@ -314,9 +314,9 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: "person.2.wave.2").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.palette.accent)
                         Text("Your meetings, transcribed").font(self.theme.typography.bodyStrong)
-                        Text("Record a meeting in FluidMeet to see its transcript here.")
+                        Text(AppBrand.text("Record a meeting in FluidMeet to see its transcript here."))
                             .font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
-                        Button("Open FluidMeet") { self.openMeetings(.home) }
+                        Button(AppBrand.text("Open FluidMeet")) { self.openMeetings(.home) }
                             .buttonStyle(.borderless).foregroundStyle(self.theme.palette.accent)
                             .disabled(self.busy)
                     }
@@ -576,9 +576,9 @@ private struct DashboardRecentMeetingRow: View {
                     .foregroundStyle(self.theme.palette.accent)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(self.session.title).font(self.theme.typography.bodySmallStrong).lineLimit(1)
+                    Text(self.session.displayTitle).font(self.theme.typography.bodySmallStrong).lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(Duration.seconds(max(0, self.session.duration)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)))
+                        Text(MeetingHomeRowText.durationText(self.session.duration))
                         Text("·")
                         Text(self.session.startedAt, style: .date)
                     }
@@ -596,7 +596,7 @@ private struct DashboardRecentMeetingRow: View {
         .onHover { self.hovered = $0 }
         .help("Open meeting transcript")
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the meeting transcript in FluidMeet")
+        .accessibilityHint(AppBrand.text("Opens the meeting transcript in FluidMeet"))
     }
 }
 

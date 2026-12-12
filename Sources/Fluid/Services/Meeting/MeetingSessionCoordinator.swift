@@ -3438,7 +3438,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 try Task.checkCancellation()
-                try await self.store.save(session)
+                try await self.saveCarryingLiveNotes(&session)
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
