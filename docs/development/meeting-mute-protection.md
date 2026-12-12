@@ -50,7 +50,8 @@ This policy deliberately prioritizes continuity of the last observed state. A co
 
 ## Verification
 
-- `bash scripts/dev/test-meeting-microphone-privacy.sh`: optimized synthetic PCM checks for both policies, long observation gaps, explicit boundaries, bounded memory and joined stop.
+- `bash scripts/dev/test-meeting-microphone-privacy.sh`: optimized synthetic PCM checks of the latched policy, long hidden-control gaps, explicit boundaries, quota without an invented mute, bounded memory and joined stop.
+- `MeetingMicrophoneTapPrivacyClockTests`: the recording clock that gated capture needs, the ungated sample-count tap, the gated tap failing closed without a clock and the gate's 20 ms acquisition-time bound rejecting a stale sample-count timestamp.
 - `MeetingMicrophoneMuteMonitorTests`: retained states, exact rendered/HUD selectors, source pinning, temporary unmute and stale-frame fences.
 - `MeetingMicrophoneWriterPrivacyTests`: actual CAF/diagnostic output across hidden-control periods and explicit mute/unmute transitions.
 - `MeetingMicrophoneCaptureTests`: native tap continuity across 90 virtual minutes, independent acquisition anchors, format changes, bounded packets and joined stop.
