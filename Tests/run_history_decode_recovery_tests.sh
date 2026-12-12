@@ -18,6 +18,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Account/PrivateProfileDefaults.swift \
     Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     Sources/Fluid/Persistence/ChatHistoryStore.swift \
+    Sources/Fluid/Services/FileTranscriptModels.swift \
     Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift \
     Sources/Fluid/Persistence/PersistedHistory.swift \
     Tests/HistoryDecodeRecoveryTests.swift \

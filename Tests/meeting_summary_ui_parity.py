@@ -64,7 +64,7 @@ def main():
     assert ".onDisappear { self.controller.cancelModelOperation() }" in template
     assert 'Button("Cancel") { self.generation.cancel() }' in declaration(template, "private var actions:"), "A running summary job keeps its cancel button"
     assert "self.controller.download()" in declaration(template, "private var actions:")
-    assert "self.controller.deleteModel(asr: self.asrService ?? AppServices.shared.asr)" in template
+    assert "self.controller.deleteModel()" in template
     assert "self.$preferences.thinksFirst" in declaration(template, "private var thinkingRow:")
     for ui_source in (source, wrapper_source):
         assert ".font(.system" not in ui_source and ".font(.headline" not in ui_source, "Summary UI must use shared typography"
@@ -139,13 +139,11 @@ struct RecordedRequest { let kind: MeetingSummaryKind; let prompt: String; let p
     var isRunning = false
     var savedRevision = 0
     var requests: [RecordedRequest] = []
-    var receivedASR: ASRService?
     func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
         requests.append(.init(kind: kind, prompt: customPrompt, provider: route.providerID, model: route.modelID, thinking: nil))
     }
     func summarizeOnDevice(session: MeetingSession, kind: MeetingSummaryKind, model: PrivateAIRegisteredModel, customPrompt: String,
-                           thinking: Bool, asr: ASRService) {
-        receivedASR = asr
+                           thinking: Bool) {
         requests.append(.init(kind: kind, prompt: customPrompt, provider: "on-device", model: model.displayName, thinking: thinking))
     }
 }

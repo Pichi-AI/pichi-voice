@@ -215,12 +215,21 @@ struct FluidServeGroundedSummaryTests {
                 environment["TZ"] = zone
                 let printed = try run(["meet", "summary", "latest", "--style", "executive"], environment: environment)
                 check(printed.0 == 0 && printed.1.contains("Versioned \(language) synthetic template."), "Agent TZ must not hide an app-current template")
+                check(!printed.1.contains("Outdated:"), "Agent TZ must not mark an app-current template outdated")
             }
             check(try Data(contentsOf: manifestFile) == manifest, "Template reads never rewrite the source")
             session.languageCode = language == "ru" ? "fr" : "ru"
             try encoder.encode(session).write(to: manifestFile)
+            // Since #1356 a template from before a change is still served, marked outdated, as the app shows it.
+            // A stale grounded summary stays hidden: its citation check above is unchanged.
             let changed = try run(["meet", "summary", "latest", "--style", "executive"])
-            check(changed.0 == 1 && !changed.1.contains("Versioned \(language) synthetic template."), "Changed capture language requires template regeneration")
+            check(changed.0 == 0 && changed.2 == .exit && changed.1.contains("Versioned \(language) synthetic template.")
+                  && changed.1.contains("Outdated: the meeting changed after this summary was written."),
+                  "Changed capture language marks the template outdated")
+            check(try Data(contentsOf: templateFile) == (try JSONSerialization.data(withJSONObject: [
+                "transcriptHash": hash, "text": "Versioned \(language) synthetic template.", "providerID": "synthetic-provider",
+                "modelName": "synthetic-model", "promptVersion": MeetingSummaryInput.currentPromptVersion,
+            ] as [String: Any], options: .sortedKeys)), "Marking a template outdated leaves its saved output intact")
         }
         print("FluidServe grounded summary tests: \(checks) checks passed")
     }

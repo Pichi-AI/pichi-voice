@@ -75,7 +75,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
     Sources/Fluid/Theme/Components/ThemedCard.swift \
     Sources/Fluid/Theme/Components/WindowSizingComponents.swift \
-    Sources/Fluid/UI/AppNavigationState.swift \
+    Sources/Fluid/UI/AppNavigationState.swift Sources/Fluid/UI/MainSidebarRow.swift Sources/Fluid/UI/MainSidebarRow+Pichi.swift \
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift \
     "$task_test_dir/Doubles.swift" "$task_test_dir/Scroll.swift" \

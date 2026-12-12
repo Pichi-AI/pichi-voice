@@ -32,6 +32,10 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/AccountValues.swift" Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileDefaults.swift \
     Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
-    Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift Sources/Fluid/Persistence/PersistedHistory.swift \
-    Tests/Support/StandaloneFileHistoryProfile.swift Tests/FileTranscriptRenameTests.swift -o "$task_test_dir/tests"
+    Sources/Fluid/Services/FileTranscriptModels.swift \
+    Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift \
+    Sources/Fluid/Persistence/PersistedHistory.swift \
+    Tests/Support/StandaloneFileHistoryProfile.swift \
+    Tests/FileTranscriptRenameTests.swift \
+    -o "$task_test_dir/tests"
 "$task_test_dir/tests"

@@ -25,22 +25,45 @@ enum NativeSidebarContrastTests {
         }
     }
 
+    @MainActor final class RowFrames {
+        var frames: [Int: CGRect] = [:]
+    }
+
+    /// The production row label and style in the production sidebar column, as both row families build them.
     private struct Host: View {
         @ObservedObject var state: State
-        let family: Family
+        let frames: RowFrames
         var body: some View {
-            NavigationSplitView {
-                ProductionSidebarFixture(state: self.state, family: self.family)
-                    .navigationSplitViewColumnWidth(300)
-            } detail: { Text("Synthetic detail") }
+            HStack(spacing: 0) {
+                VStack(spacing: 4) {
+                    ForEach(self.state.items) { item in
+                        let isSelected = self.state.selection == item
+                        Button {
+                            self.state.selection = item
+                        } label: {
+                            MainSidebarLabel(title: item.title, systemImage: item.systemImage, isCollapsed: false, isSelected: isSelected)
+                        }
+                        .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sidebar")) } action: { self.frames.frames[item.id] = $0 }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(width: MainSidebarLayout.expandedWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(self.state.theme.palette.sidebarBackground)
+                .coordinateSpace(name: "sidebar")
+                Text("Synthetic detail").frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             .appTheme(self.state.theme)
             .preferredColorScheme(self.state.theme.palette.nativeColorScheme(fallback: self.state.theme.variant!))
         }
     }
 
-    private static func outlines(_ view: NSView) -> [NSOutlineView] {
-        if let outline = view as? NSOutlineView { return [outline] }
-        return view.subviews.flatMap(self.outlines)
+    /// One row of a full-window snapshot, cropped at the snapshot's fixed scale.
+    @MainActor private static func row(_ bitmap: NSBitmapImageRep, frame: CGRect) -> NSBitmapImageRep? {
+        let scale = CGFloat(FixedScaleSnapshot.scale)
+        let rect = CGRect(x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale).integral
+        return bitmap.cgImage?.cropping(to: rect).map(NSBitmapImageRep.init(cgImage:))
     }
 
     @MainActor private static func settle(_ host: NSView, until predicate: () -> Bool) async {
@@ -49,21 +72,21 @@ enum NativeSidebarContrastTests {
             if predicate() { return }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        preconditionFailure("Actual native sidebar rows did not materialize")
+        preconditionFailure("Actual sidebar rows did not materialize")
     }
 
-    @MainActor private static func pixels(_ view: NSView, name: String, ink: Color, iconInk: Color, iconWidth: CGFloat, directory: URL) throws {
+    @MainActor private static func pixels(_ bitmap: NSBitmapImageRep, name: String, ink: Color, iconInk: Color, directory: URL) throws {
         // Always 2x, like the thresholds below: a runner without a Retina display would otherwise draw icon
         // strokes one pixel wide and report the ink as absent.
-        let bitmap = FixedScaleSnapshot.bitmap(of: view)!
         try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent(name + ".png"))
-        let (matching, iconMatching) = self.inkCounts(bitmap, width: view.bounds.width, ink: ink, iconInk: iconInk, iconWidth: iconWidth)
+        let (matching, iconMatching) = self.inkCounts(bitmap, ink: ink, iconInk: iconInk)
         precondition(matching >= 20, "\(name): actual native sidebar palette ink is absent")
         precondition(iconMatching >= 12, "\(name): actual native sidebar icon ink is absent")
     }
 
-    /// Opaque pixels drawn in the text ink right of the icon, and in the icon ink within it.
-    @MainActor private static func inkCounts(_ bitmap: NSBitmapImageRep, width: CGFloat, ink: Color, iconInk: Color, iconWidth: CGFloat) -> (text: Int, icon: Int) {
+    /// Opaque pixels drawn in the text ink right of the icon, and in the icon ink within it. A row label has
+    /// 10 points of padding, a 20-point icon and 8 points of spacing before its title.
+    @MainActor private static func inkCounts(_ bitmap: NSBitmapImageRep, ink: Color, iconInk: Color) -> (text: Int, icon: Int) {
         let image = bitmap.cgImage!
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -71,9 +94,9 @@ enum NativeSidebarContrastTests {
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         let expected = UIContrastTests.components(ink)
         let expectedIcon = UIContrastTests.components(iconInk)
-        let scale = Double(image.width) / width
-        let iconEnd = Int(ceil(Double(iconWidth) * scale))
-        let textStart = Int(ceil(Double(iconWidth + 8) * scale))
+        let scale = Double(FixedScaleSnapshot.scale)
+        let iconEnd = Int(ceil(30 * scale))
+        let textStart = Int(ceil(38 * scale))
         var matching = 0, iconMatching = 0
         for offset in stride(from: 0, to: bytes.count, by: 4) {
             guard bytes[offset + 3] == 255 else { continue }
@@ -111,34 +134,32 @@ enum NativeSidebarContrastTests {
                 for russian in [false, true] {
                     for family: Family in [.main, .settings] {
                         let state = State(theme: theme, russian: russian, family: family)
-                        let controller = NSHostingController(rootView: Host(state: state, family: family))
+                        let frames = RowFrames()
+                        let controller = NSHostingController(rootView: Host(state: state, frames: frames))
                         let window = FixedScaleSnapshot.Window(contentRect: NSRect(x: 0, y: 0, width: 700, height: 350),
                                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
                         window.isReleasedWhenClosed = false
                         window.contentViewController = controller
                         defer { window.close() }
-                        await self.settle(controller.view) { self.outlines(controller.view).first?.numberOfRows == 2 }
-                        let outline = self.outlines(controller.view).first!
-                        let originalOutline = outline
+                        await self.settle(controller.view) { frames.frames.count == 2 }
                         for selected in [0, 1] {
                             state.selection = state.items[selected]
-                            // Rows select their page and draw the selected surface themselves; the
-                            // production lists no longer bind a native selection, so wait for the ink.
+                            // Rows select their page and draw the selected surface themselves, so wait for the ink.
                             await self.settle(controller.view) {
-                                guard let row = outline.view(atColumn: 0, row: selected, makeIfNecessary: true),
-                                      let bitmap = FixedScaleSnapshot.bitmap(of: row) else { return false }
-                                return self.inkCounts(bitmap, width: row.bounds.width, ink: theme.palette.accentForeground,
-                                                      iconInk: theme.palette.accentForeground, iconWidth: family == .main ? 16 : 18).text >= 20
+                                guard let bitmap = FixedScaleSnapshot.bitmap(of: controller.view),
+                                      let row = self.row(bitmap, frame: frames.frames[selected]!) else { return false }
+                                return self.inkCounts(row, ink: theme.palette.accentForeground, iconInk: theme.palette.accentForeground).text >= 20
                             }
-                            precondition(self.outlines(controller.view).first === originalOutline)
                             precondition(state.selection == state.items[selected])
+                            let bitmap = FixedScaleSnapshot.bitmap(of: controller.view)!
                             for row in [0, 1] {
-                                let view = outline.view(atColumn: 0, row: row, makeIfNecessary: true)!
+                                let frame = frames.frames[row]!
+                                precondition(abs(frame.width - (MainSidebarLayout.expandedWidth - 16)) < 0.5, "Rows fill the fixed sidebar column")
                                 let name = "native-sidebar-\(physical)-app-\(app)-\(design)-\(russian ? "ru" : "en")-\(family.rawValue)-selected\(selected)-row\(row)"
-                                try self.pixels(view, name: name,
+                                try self.pixels(self.row(bitmap, frame: frame)!, name: name,
                                     ink: row == selected ? theme.palette.accentForeground : theme.palette.primaryText,
                                     iconInk: row == selected ? theme.palette.accentForeground : theme.palette.secondaryText,
-                                    iconWidth: family == .main ? 16 : 18, directory: directory)
+                                    directory: directory)
                                 checks += 1
                             }
                             precondition(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == (physical == .dark ? .darkAqua : .aqua))
@@ -148,7 +169,7 @@ enum NativeSidebarContrastTests {
                 }
             }
         }
-        print("Native sidebar: \(checks) actual main/settings selected/unselected row ink checks; opposite app/window appearances, RU/EN and shared font designs")
+        print("Sidebar rows: \(checks) actual MainSidebarLabel selected/unselected row ink checks; opposite app/window appearances, RU/EN and shared font designs")
         let foregrounds = ["primaryText": "#767676", "secondaryText": "#949494", "tertiaryText": "#949494",
                            "warning": "#949494", "success": "#949494", "accentForeground": "#FFFFFF"]
         var marginalValues = Dictionary(uniqueKeysWithValues: BrandPalette.tokens.map { ($0, "#FFFFFF") })
@@ -159,14 +180,15 @@ enum NativeSidebarContrastTests {
         let marginal = try BrandPackage.decode(BrandPackage(profile: profile, theme: BrandTheme(light: marginalPalette, dark: marginalPalette)).encoded())
         let theme = AppTheme.adaptive(accent: Color(hex: "#767676")!, colorScheme: .light, package: marginal)
         let fills = UIContrastTests.components(theme.palette.elevatedCardBackground)
-        for (name, view) in [("footer-hover", AnyView(ProductionSidebarChromeFixture(isHovered: true, isPressed: false))),
-                             ("footer-pressed", AnyView(ProductionSidebarChromeFixture(isHovered: false, isPressed: true))),
-                             ("navigation-hover", AnyView(ProductionSidebarHoveredFixture()))] {
+        // Hovered and pressed rows share one surface; the search results keep their own hover modifier.
+        let row = MainSidebarLabel(title: "Marginal sidebar", systemImage: "gearshape", isCollapsed: false).frame(width: 160, height: 44)
+        for (name, view) in [("row-highlighted", AnyView(row.background(MainSidebarRowSurface(isSelected: false, isHighlighted: true, palette: theme.palette)))),
+                             ("search-result-hover", AnyView(ProductionSidebarHoveredFixture()))] {
             try UIContrastTests.verify(view, name: "sidebar-marginal-\(name)", theme: theme, scheme: .light,
                 textBackground: fills, directory: directory, expectedForeground: theme.palette.primaryText,
                 requiredContrast: 4.5, expectedSurface: theme.palette.elevatedCardBackground)
         }
-        print("Sidebar marginal palette: 3 actual source-bound hover/pressed rendering checks with validated opaque surfaces")
+        print("Sidebar marginal palette: 2 actual hover/pressed rendering checks with validated opaque surfaces")
         print("SKIP: native focus, pointer, AX interaction and visible sidebar material contrast require parent frozen-app screenshots")
     }
 }

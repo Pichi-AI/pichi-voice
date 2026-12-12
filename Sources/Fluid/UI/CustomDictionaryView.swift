@@ -27,11 +27,8 @@ struct CustomDictionaryView: View {
     }
 
     var formattingOnly = false
-    @State private var isWordDrawerPresented = true
-    @State private var wordSearch = ""
-    @State private var isDrawerActionsPresented = false
+    @State private var isAddingWord = false
     @State private var newWordFocusRequest = 0
-    @State private var drawerDeletion: SettingsStore.CustomDictionaryEntry?
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var appServices: AppServices
@@ -328,53 +325,18 @@ struct CustomDictionaryView: View {
             if self.formattingOnly {
                 self.punctuationDictionarySection
             } else {
-                HStack(spacing: 0) {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                            if let notice = self.pronunciationRevisionNotice {
-                                Text(notice)
-                                    .font(self.theme.typography.caption)
-                                    .foregroundStyle(self.theme.palette.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            self.trainReplacementSection
-                        }
-                        .fluidPageContent(width: .reading, alignment: .center)
+                ZStack {
+                    if self.isAddingWord {
+                        self.addWordPage
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else {
+                        self.dictionaryHome
+                            .transition(.move(edge: .leading).combined(with: .opacity))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    self.wordDrawer
-                        .frame(width: 240)
-                        .frame(maxHeight: .infinity)
-                        .transaction { $0.animation = nil }
-                        .frame(width: self.isWordDrawerPresented ? 240 : 0, alignment: .trailing)
-                        .clipped()
-                        .background {
-                            Rectangle()
-                                .fill(self.theme.palette.sidebarBackground)
-                                .ignoresSafeArea(.container, edges: [.top, .bottom])
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(self.theme.palette.separator)
-                                .frame(width: 1)
-                                .ignoresSafeArea(.container, edges: [.top, .bottom])
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .allowsHitTesting(self.isWordDrawerPresented)
-                        .disabled(!self.isWordDrawerPresented)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityHidden(!self.isWordDrawerPresented)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(self.drawerAnimation, value: self.isWordDrawerPresented)
+                .animation(self.pageAnimation, value: self.isAddingWord)
             }
-        }
-        .fluidPageActions(enabled: !self.formattingOnly) {
-            self.dictionaryDrawerToggle
         }
         .dismissTextFocusOnBackgroundTap()
         .sheet(item: self.$savedRecordingsEntry) { entry in
@@ -515,10 +477,10 @@ struct CustomDictionaryView: View {
             self.trainingRestart.cancel()
             self.isAutomaticTrainingEnabled = false
             self.editingEntry = nil
-            self.isDrawerActionsPresented = false
             self.isCustomWordsPresented = false
             self.isYourDictionaryPresented = false
             self.isPunctuationDictionaryPresented = false
+            self.isAddingWord = false
         }
         .onDisappear {
             if self.trainingSeedID != nil { self.isTrainingProcessing = false }
@@ -540,149 +502,29 @@ struct CustomDictionaryView: View {
 
     // MARK: - Page Header
 
-    private var drawerAnimation: Animation? {
+    private var pageAnimation: Animation? {
         self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
     }
 
-    private var dictionaryDrawerToggle: some View {
-        Button {
-            self.isDrawerActionsPresented = false
-            withAnimation(self.drawerAnimation) { self.isWordDrawerPresented.toggle() }
-        } label: {
-            Label("Your Dictionary", systemImage: self.isWordDrawerPresented ? "rectangle.righthalf.inset.filled" : "sidebar.right")
-                .foregroundStyle(self.isWordDrawerPresented ? self.theme.palette.accentText : self.theme.palette.primaryText)
-        }
-
-        .accessibilityLabel(AppLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
-        .help(AppLocalization.text(self.isWordDrawerPresented ? "Collapse your dictionary" : "Expand your dictionary"))
+    private var isTrainingBusy: Bool {
+        self.isTrainingStarting || self.isTrainingRecording || self.isTrainingProcessing || self.trainingSaveID != nil
     }
 
-    private var drawerEntries: [SettingsStore.CustomDictionaryEntry] {
-        self.entries.filter {
-            self.wordSearch.isEmpty || $0.replacement.localizedCaseInsensitiveContains(self.wordSearch)
-                || $0.triggers.contains { $0.localizedCaseInsensitiveContains(self.wordSearch) }
-        }
-    }
-
-    private var wordDrawer: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("Your dictionary").font(self.theme.typography.sectionTitle)
-                Spacer()
-                FluidGlassControlGroup {
-                    HStack(spacing: 8) {
-                        Button(action: self.openNewManualDictionaryEntry) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .fluidGlassAction(circular: true, quiet: true)
-                        .disabled(self.isManualEntryBlocked)
-                        .accessibilityLabel("Add word")
-                        .help(AppLocalization.text(self.isManualEntryBlocked ? "Finish the current word recording or save first" : "Add a word manually"))
-                        Button { self.isDrawerActionsPresented.toggle() } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 12, weight: .semibold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .fluidGlassAction(circular: true, quiet: true)
-                        .accessibilityLabel("Dictionary actions")
-                        .popover(isPresented: self.$isDrawerActionsPresented) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Button("Import…") {
-                                    self.isDrawerActionsPresented = false
-                                    self.importDictionary()
-                                }.fluidGlassAction()
-                                Button("Export…") {
-                                    self.isDrawerActionsPresented = false
-                                    self.exportDictionary()
-                                }.fluidGlassAction()
-                                Divider()
-                                Button("Custom Words (Advanced)…") {
-                                    self.isDrawerActionsPresented = false
-                                    self.presentCustomWords()
-                                }.fluidGlassAction()
-                            }
-                            .padding(16)
-                            .foregroundStyle(self.theme.palette.primaryText)
-                            .background(self.theme.palette.cardBackground)
-                        }
-                    }
-                }
-            }
-            Text("Saved replacements apply to dictation and finished meeting transcripts.")
-            Text(AppLocalization.text("Phrases already hidden by live privacy filtering cannot be matched by saved replacements."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                TextField("Search words", text: self.$wordSearch)
-                    .textFieldStyle(.plain)
-            }
-            .font(self.theme.typography.bodySmall)
-            .padding(10)
-            .background(self.theme.palette.contentBackground, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(self.theme.palette.cardBorder.opacity(0.4)))
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                    ForEach(self.drawerEntries) { entry in
-                        DictionaryDrawerEntryRow(
-                            entry: entry,
-                            audioSummary: self.savedVoiceSummaries[entry.id],
-                            isTestDisabled: self.asr.isRunning || self.isManualEntryBlocked,
-                            onTest: {
-                                guard !self.asr.isRunning, !self.isManualEntryBlocked else { return }
-                                self.wizardSavedWord = entry.replacement
-                                self.wizardStep = .saved
-                                self.isWordDrawerPresented = false
-                            },
-                            onEdit: { self.editingEntry = entry },
-                            onDelete: { self.drawerDeletion = entry },
-                            onRecordings: { self.savedRecordingsEntry = entry }
-                        )
-                        .contextMenu {
-                            Button("Edit…") { self.editingEntry = entry }
-                            Button("Record pronunciation") { self.recordMorePronunciations(for: entry) }
-                                .disabled(self.isManualEntryBlocked || !self.activePronunciationMatching)
-                            if (self.savedVoiceSummaries[entry.id]?.count ?? 0) > 0 {
-                                Button("Saved recordings") { self.savedRecordingsEntry = entry }
-                            }
-                            Button("Remove word", role: .destructive) { self.drawerDeletion = entry }
-                        }
-                        Divider().opacity(0.3)
-                    }
-                    if self.drawerEntries.isEmpty {
-                        Text(AppLocalization.text(self.wordSearch.isEmpty ? "Add a word to see it here." : "No matching words."))
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .padding(.vertical, self.theme.metrics.spacing.lg)
-                    }
-                }
-            }
-            Text(self.wordSearch.isEmpty ? AppLocalization.format("%lld saved words", self.entries.count) : AppLocalization.format("%lld of %lld words", self.drawerEntries.count, self.entries.count))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-        }
-        .padding(self.theme.metrics.spacing.lg)
-        .padding(.top, 8)
-        .alert("Remove word?", isPresented: Binding(
-            get: { self.drawerDeletion != nil },
-            set: { if !$0 { self.drawerDeletion = nil } }
-        )) {
-            Button("Cancel", role: .cancel) { self.drawerDeletion = nil }
-            Button("Remove", role: .destructive) {
-                if let entry = self.drawerDeletion { self.deleteEntry(entry) }
-                self.drawerDeletion = nil
-            }
-        } message: {
-            Text("This removes the saved corrections and pronunciation for this word.")
-        }
-        .popover(isPresented: self.$isCustomWordsPresented) {
+    private var dictionaryHome: some View {
+        DictionaryHomeList(
+            entries: self.entries,
+            notice: self.pronunciationRevisionNotice,
+            actions: DictionaryHomeActions(
+                addWord: self.openAddWord,
+                edit: { self.editingEntry = $0 },
+                delete: self.deleteEntry,
+                importDictionary: self.importDictionary,
+                exportDictionary: self.exportDictionary,
+                openCustomWords: self.presentCustomWords,
+                pichi: self.pichiRowActions
+            ),
+            isCustomWordsPresented: self.$isCustomWordsPresented
+        ) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                 Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
                     .onChange(of: self.vocabBoostingEnabled) { _, enabled in
@@ -694,6 +536,60 @@ struct CustomDictionaryView: View {
             .foregroundStyle(self.theme.palette.primaryText)
             .background(self.theme.palette.cardBackground)
         }
+    }
+
+    /// Pichi: voice details and actions on the parent's rows, only while the private profile is readable.
+    private var pichiRowActions: PichiDictionaryRowActions? {
+        guard self.isProfileVisible else { return nil }
+        return PichiDictionaryRowActions(
+            audioSummary: { self.savedVoiceSummaries[$0.id] },
+            isTestDisabled: self.asr.isRunning || self.isManualEntryBlocked,
+            canRecordPronunciation: !self.isManualEntryBlocked && self.activePronunciationMatching,
+            test: self.testSavedWord,
+            recordPronunciation: self.recordMorePronunciations,
+            openRecordings: { entry in
+                guard self.isProfileVisible else { return }
+                self.savedRecordingsEntry = entry
+            }
+        )
+    }
+
+    private func testSavedWord(_ entry: SettingsStore.CustomDictionaryEntry) {
+        guard self.isProfileVisible, !self.asr.isRunning, !self.isManualEntryBlocked else { return }
+        self.wizardSavedWord = entry.replacement
+        self.wizardStep = .saved
+        self.isAddingWord = true
+    }
+
+    private var addWordPage: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                Button(action: self.closeAddWord) {
+                    Label("Dictionary", systemImage: "chevron.left")
+                }
+                .fluidGlassAction()
+                .disabled(self.isTrainingBusy)
+                .help(self.isTrainingBusy ? "Pause learning before leaving" : "Back to your words")
+                self.trainReplacementSection
+            }
+            .fluidPageContent(width: .reading, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Resetting on open, not close, keeps the outgoing page unchanged while it slides away.
+    private func openAddWord() {
+        self.manualDraft = .init()
+        self.manualSourceWord = ""
+        self.startNewDictionaryWord()
+        self.isAddingWord = true
+    }
+
+    private func closeAddWord() {
+        guard !self.isTrainingBusy else { return }
+        self.trainingRestart.cancel()
+        self.isAutomaticTrainingEnabled = false
+        self.isAddingWord = false
     }
 
     private func settingsIconTile(systemName: String) -> some View {
@@ -2231,7 +2127,7 @@ struct CustomDictionaryView: View {
             intendedReplacement: target
         )
         self.wizardStep = .recording
-        self.isWordDrawerPresented = true
+        self.isAddingWord = true
         self.trainingSourceNotice = "No original pronunciation sample is linked to this selection. Record three new examples."
         if !self.activePronunciationMatching {
             self.trainingSourceNotice = "Pronunciation matching is off or unavailable. Add an exact spelling manually, or enable pronunciation matching."
@@ -2937,20 +2833,7 @@ struct CustomDictionaryView: View {
         }
     }
 
-    private func openNewManualDictionaryEntry() {
-        guard !self.isManualEntryBlocked else { return }
-        self.isDrawerActionsPresented = false
-        if self.wizardStep != .manual {
-            self.manualReturnStep = self.wizardStep
-            self.manualSourceWord = ""
-            self.manualDraft = .init()
-            self.wizardStep = .manual
-        }
-        self.manualEntryFocusRequest &+= 1
-    }
-
     private func startNewDictionaryWord() {
-        self.isDrawerActionsPresented = false
         self.resetTraining()
         self.wizardStep = .spelling
         self.newWordFocusRequest &+= 1
@@ -2963,6 +2846,7 @@ struct CustomDictionaryView: View {
         self.trainingReplacement = entry.replacement
         self.trainingVariants = entry.triggers
         self.wizardStep = .recording
+        self.isAddingWord = true
     }
 
     private func resetTraining(statusMessage: String = "Type the correct text.", keepingWord: Bool = false) {
@@ -4632,6 +4516,7 @@ struct EditDictionaryEntrySheet: View {
         .background(self.theme.palette.windowBackground)
         .appTheme(self.theme)
         .dismissTextFocusOnBackgroundTap()
+        .background(SheetOutsideClickDismisser(isEnabled: !self.isTestBusy) { self.dismiss() })
         .onChange(of: self.hasUnsavedChanges) { _, changed in
             if changed { self.isTestingWord = false }
         }
@@ -4659,6 +4544,60 @@ struct EditDictionaryEntrySheet: View {
         )
         self.onSave(updatedEntry)
         self.dismiss()
+    }
+}
+
+/// Native sheets swallow clicks on their parent window; treat such a click as Cancel.
+private struct SheetOutsideClickDismisser: NSViewRepresentable {
+    let isEnabled: Bool
+    let onOutsideClick: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.view = view
+        context.coordinator.install()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.isEnabled = self.isEnabled
+        context.coordinator.onOutsideClick = self.onOutsideClick
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: NSView?
+        var isEnabled = true
+        var onOutsideClick: () -> Void = {}
+        private var monitor: Any?
+
+        func install() {
+            self.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, self.isEnabled,
+                          let sheet = self.view?.window,
+                          let clicked = event.window,
+                          clicked !== sheet,
+                          clicked.attachedSheet === sheet
+                    else { return event }
+                    self.onOutsideClick()
+                    return nil
+                }
+            }
+        }
+
+        func remove() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            self.monitor = nil
+        }
     }
 }
 

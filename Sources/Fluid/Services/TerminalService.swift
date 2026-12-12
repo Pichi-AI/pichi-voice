@@ -3,7 +3,7 @@ import Foundation
 
 /// Simple terminal command execution service
 /// All responses are JSON-parsable for easy AI processing
-nonisolated final class TerminalService: Sendable {
+final nonisolated class TerminalService: Sendable {
     // MARK: - JSON Response Types
 
     struct CommandResult: Codable, Sendable {
@@ -64,7 +64,9 @@ nonisolated final class TerminalService: Sendable {
 
     // MARK: - Execution
 
-    /// Execute a terminal command and return JSON-parsable result
+    /// Execute a terminal command and return JSON-parsable result.
+    /// `@concurrent` keeps it off the caller's actor; command-mode callers are on the main actor.
+    @concurrent
     func execute(
         command: String,
         workingDirectory: String? = nil,

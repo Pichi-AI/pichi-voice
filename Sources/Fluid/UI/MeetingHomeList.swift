@@ -335,6 +335,7 @@ private struct MeetingHomeRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel(self.text.accessibilityLabel(status: self.statusText, source: self.sourceName))
             .editableTitle(self.text.title, id: self.text.editableTitleID, enabled: self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
@@ -377,6 +378,11 @@ private struct MeetingHomeRow: View {
                     Text("·").foregroundStyle(self.theme.palette.tertiaryText)
                 }
                 Text(part)
+            }
+            if self.session.notes != nil {
+                Image(systemName: "note.text")
+                    .padding(.leading, self.theme.metrics.spacing.xs)
+                    .help("Has notes")
             }
         }
         .font(self.theme.typography.caption)
@@ -491,16 +497,19 @@ struct MeetingHomeRowText: Equatable {
     let title: String
     let location: String?
     let editableTitleID: String
+    /// Announces the row's notes icon, which the button's own label hides.
+    let notesMarker: String?
 
     init(session: MeetingSession, language: PichiInterfaceLanguage = AppLocalization.language) {
         self.title = session.displayTitle(language: language)
         self.location = session.savedLocationLabel(language: language)
         let profileID = session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID
         self.editableTitleID = "\(profileID):\(session.id)"
+        self.notesMarker = session.notes == nil ? nil : AppLocalization.text("Has notes", language: language, bundle: .main)
     }
 
     func accessibilityLabel(status: String, source: String) -> String {
-        [self.title, status, source, self.location].compactMap { $0 }.joined(separator: ", ")
+        [self.title, status, source, self.location, self.notesMarker].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

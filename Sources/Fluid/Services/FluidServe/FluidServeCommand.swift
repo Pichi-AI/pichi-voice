@@ -177,12 +177,14 @@ nonisolated enum FluidServeCommand {
             if let from, let to, from > to { throw UsageError(message: "--from must be earlier than --to.") }
             if options.flags.contains("--json") {
                 var object = try self.summaryObject(entry, fileManager: fileManager)
+                object["notes"] = FluidServeMeetings.notes(of: entry.meeting) ?? NSNull()
                 object["turns"] = try FluidServeMeetings.jsonTurns(for: entry.meeting, from: from, to: to)
                 return try Result(output: self.json(object), exitCode: 0)
             }
             let transcript = FluidServeMeetings.transcript(for: entry.meeting, from: from, to: to)
             return Result(
                 output: FluidServeMeetings.header(for: entry, timeZone: timeZone) + "\n----------\n"
+                    + FluidServeMeetings.notesBlock(for: entry.meeting)
                     + (transcript.isEmpty ? "No turns in that time range." : transcript),
                 exitCode: 0
             )
@@ -260,6 +262,7 @@ nonisolated enum FluidServeCommand {
             "speakers": meeting.activeSpeakers.map(\.displayName),
             "summaries": summaries.map(\.style),
             "outdatedSummaries": summaries.filter(\.isOutdated).map(\.style),
+            "hasNotes": FluidServeMeetings.notes(of: meeting) != nil,
         ]
     }
 

@@ -26,17 +26,19 @@ def snippet(file, start, end):
     first = text.index(start)
     return text[first:text.index(end, first)]
 
-delete = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
-                 '                        Button(role: .destructive) {\n                            guard self.privateProjection.isCurrent else { return }\n                            self.privateProjection.pendingDeleteEntry = entry\n                        } label: {',
-                 '                        Spacer(minLength: 0)')
+# The library redesign moved Delete into a native menu item (the ellipsis Menu in transcriptActions
+# and the row menu in FileTranscriptionHomeList). The system draws that item, so the themed
+# destructive-role Button this harness used to render no longer exists and its check is dropped.
 badge = snippet('Sources/Fluid/UI/AISettingsView+SpeechRecognition.swift',
                 '                        Text("Active")', '                    } else {')
-choose = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
-                 '                    Button { self.privateProjection.showingFilePicker = true } label: {',
-                 '                }\n                .frame(maxWidth: .infinity)')
-copy = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
-               '                        Button { self.copyToClipboard(entry.text) } label: {',
-               '                        Menu {')
+# The file picker became a plain drop zone and Copy became a secondary glass action, so the prominent
+# (accent fallback) controls of this screen are now Transcribe and the speaker sheet Save action.
+transcribe = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
+                     '                                Button {\n                                    self.privateProjection.performTranscription { await self.transcribeFile() }\n                                } label: {',
+                     '\n                                .disabled(self.transcriptionService.isTranscribing || self.conflictingActivity != nil)')
+save_speakers = snippet('Sources/Fluid/UI/FileTranscriptSpeakersSheet.swift',
+                        '                Button("Save") { self.onSave(self.drafts) }',
+                        '\n                    .keyboardShortcut(.defaultAction)')
 explore = snippet('Sources/Fluid/UI/ReleaseHighlightsView.swift',
                   '                    Button(AppLocalization.text(feature.action), systemImage: destination == .releasePage',
                   '                }\n            }\n        }')
@@ -93,32 +95,30 @@ warning = warning_method[warning_method.index('        HStack(spacing: 10) {'):w
 words = snippet('Sources/Fluid/UI/StatsShareCard.swift',
     '            Text(self.content.totalWords.formatted())', '            Text("words dictated")')
 def fallback(control):
-    assert control.count('.fluidGlassAction(prominent: true)') == 1
-    return control.replace('.fluidGlassAction(prominent: true)', '.buttonStyle(AccentButtonStyle())')
+    prominent_modifiers = ['.fluidGlassAction(prominent: true)', '.meetingGlassAction(prominent: true)']
+    assert sum(control.count(modifier) for modifier in prominent_modifiers) == 1
+    for modifier in prominent_modifiers:
+        control = control.replace(modifier, '.buttonStyle(AccentButtonStyle())')
+    return control
 # The shipping updater now uses the same native glass primary action as these
 # controls. Use its exact documented fallback for raster-only evidence too.
-choose, copy, explore, updates = map(fallback, [choose, copy, explore, updates])
+transcribe, save_speakers, explore, updates = map(fallback, [transcribe, save_speakers, explore, updates])
 Path(sys.argv[1]).write_text('import SwiftUI\n'
     '@MainActor final class ProductionFileControlProjection: ObservableObject {\n'
-    '    @Published var pendingDeleteEntry: String?\n'
-    '    @Published var showingFilePicker = false\n'
-    '    var isCurrent: Bool { true }\n}\n'
-    'struct DeleteRoleFixture: View {\n'
-    '    @Environment(\\.theme) private var theme\n'
-    '    let entry = "synthetic"\n'
-    '    @StateObject private var privateProjection = ProductionFileControlProjection()\n'
-    '    var body: some View {\n' + delete + '\n    }\n}\n'
+    '    func performTranscription(_ work: @escaping () async -> Void) {}\n}\n'
     'struct ActiveBadgeFixture: View {\n'
     '    @Environment(\\.theme) private var theme\n'
     '    var body: some View {\n' + badge + '\n    }\n}\n'
-    'struct ChooseFileActionFixture: View {\n'
+    'struct TranscribeFileActionFixture: View {\n'
     '    @StateObject private var privateProjection = ProductionFileControlProjection()\n'
-    '    var body: some View {\n' + choose + '\n    }\n}\n'
-    'struct CopyTranscriptActionFixture: View {\n'
-    '    private struct Entry { let text = "synthetic" }\n'
-    '    private let entry = Entry()\n'
-    '    private func copyToClipboard(_ text: String) {}\n'
-    '    var body: some View {\n' + copy + '\n    }\n}\n'
+    '    private struct Service { let isTranscribing = false }\n'
+    '    private let transcriptionService = Service()\n'
+    '    private func transcribeFile() async {}\n'
+    '    var body: some View {\n' + transcribe + '\n    }\n}\n'
+    'struct SaveSpeakerNamesActionFixture: View {\n'
+    '    private let drafts: [String: String] = [:]\n'
+    '    private func onSave(_ drafts: [String: String]) {}\n'
+    '    var body: some View {\n' + save_speakers + '\n    }\n}\n'
     'struct ExploreReleaseActionFixture: View {\n'
     '    private enum Destination { case releasePage, history }; private let destination = Destination.history; private struct Feature { let action = "Open release history" }\n'
     '    private let feature = Feature()\n'
@@ -203,13 +203,18 @@ menu_reference = menu_reference.replace('@Environment(\\.accessibilityReduceTran
 menu_reference = menu_reference.replace('FluidGlassMenuActionStyle', 'ProductionMenuReferenceStyle')
 menu_reference = menu_reference.replace('.glassEffect(.regular, in: .capsule)', '.background(Color.clear)', 1)
 export_source = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
-    '                        Menu {\n                            ForEach(ExportFormat.allCases',
-    '                        Button(role: .destructive) {\n                            guard self.privateProjection.isCurrent else { return }\n                            self.privateProjection.pendingDeleteEntry = entry\n                        } label: {')
+    '                Menu {\n                    ForEach(ExportFormat.allCases',
+    '                Menu {\n                    Button("Delete transcript…"')
 assert export_source.count('.fluidGlassMenuAction()') == 1
 assert 'ForEach(ExportFormat.allCases, id: \\.self)' in export_source
-assert 'self.privateProjection.exportDocument = try TranscriptionDocument(entry: entry, format: format)' in export_source
-label_start = export_source.index('                            Label("Export",')
-export_label = export_source[label_start:export_source.index('\n                        }', label_start)]
+# The menu now hands the chosen format to exportTranscript(_:format:), which builds the document.
+assert 'self.exportTranscript(entry, format: format)' in export_source
+export_method = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
+    '    private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {',
+    '    // MARK: - Transcript Document')
+assert 'self.privateProjection.exportDocument = try TranscriptionDocument(entry: entry, format: format)' in export_method
+label_start = export_source.index('                    Label("Export",')
+export_label = export_source[label_start:export_source.index('\n                }', label_start)]
 stats_share = snippet('Sources/Fluid/UI/StatsView.swift',
     '            Button { self.showShareSheet = true } label: {',
     '        }\n        .sheet(isPresented: self.$showShareSheet)')
@@ -255,53 +260,22 @@ quiet = quiet.replace('    func makeBody(configuration: Configuration) -> some V
     '    @ViewBuilder\n    func makeBody(configuration: Configuration) -> some View {', 1)
 with Path(sys.argv[1]).open('a') as output:
     output.write(quiet)
-# Keep the two native sidebar labels bound to the real common helper, their
-# different icon constructors and the production hover/selected surface.
+# The sidebar rows compile Sources/Fluid/UI/MainSidebarRow.swift whole (see the swiftc list).
+# Bind both production row families to that label and style, and keep the search results'
+# production hover surface from ContentView.
 content = Path('Sources/Fluid/ContentView.swift').read_text()
-assert content.count('private func sidebarLabel<Icon: View>') == 1
-helper = snippet('Sources/Fluid/ContentView.swift',
-    '    private func sidebarLabel<Icon: View>', '    private func sidebarNavigationLink(')
 main = snippet('Sources/Fluid/ContentView.swift',
     '    private func sidebarNavigationLink(', '    private func configureToolbarActions()')
-# Rows select their page themselves; the production lists no longer bind a native selection.
 settings = snippet('Sources/Fluid/ContentView.swift',
-    '                    Button {\n                        self.selectSettingsSection(section)', '                }\n            }\n            .listStyle(.sidebar)')
-assert 'self.sidebarLabel(section.title, isSelected: isSelected)' in settings
-assert 'self.sidebarLabel(item.title, isSelected: isSelected)' in main
-assert 'Color.primary' not in helper and 'Color.secondary' not in helper
-cache = snippet('Sources/Fluid/ContentView.swift',
-    '@MainActor\nprivate enum SidebarSymbolCache {', 'private struct SidebarChromeButtonStyle:')
+    '                        Button {\n                            self.selectSettingsSection(section)', '                .padding(.horizontal, 8)')
+for family in [main, settings]:
+    assert 'MainSidebarLabel(' in family and 'isSelected: isSelected' in family
+    assert '.buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))' in family
+assert '.background(self.theme.palette.sidebarBackground, ignoresSafeAreaEdges: .bottom)' in content
 hover = snippet('Sources/Fluid/ContentView.swift',
     'extension View {\n    func sidebarOptionHover(', 'private struct AccessibilitySettingsFloatingGuideView:')
 with Path(sys.argv[1]).open('a') as output:
-    output.write(cache + '\n' + hover)
-    output.write('struct ProductionSidebarFixture: View {\n'
-        ' @ObservedObject var state: NativeSidebarContrastTests.State\n'
-        ' @Environment(\\.theme) private var theme\n'
-        ' let family: NativeSidebarContrastTests.Family\n'
-        ' private var selectedSidebarItem: SidebarItem? {\n'
-        '  get { self.state.selection }\n  nonmutating set { self.state.selection = newValue }\n }\n'
-        ' private func selectSettingsSection(_ section: SidebarItem) { self.state.selection = section }\n'
-        ' private var accessibilityReduceMotion: Bool { true }\n'
-        ' var body: some View {\n'
-        '  List {\n'
-        '   ForEach(self.state.items) { section in\n'
-        '    let isSelected = self.state.selection == section\n'
-        '    if self.family == .main { self.sidebarNavigationLink(section, systemImage: section.systemImage) }\n'
-        '    else {\n' + settings + '\n    }\n'
-        '   }\n  }.listStyle(.sidebar).accentColor(self.theme.palette.accent)\n'
-        ' }\n' + helper + '\n' + main + '\n}\n')
-    chrome = snippet('Sources/Fluid/ContentView.swift',
-        'private struct SidebarChromeButtonStyle: ButtonStyle {', 'extension View {\n    func sidebarOptionHover(')
-    chrome = chrome.replace('private struct SidebarChromeButtonStyle: ButtonStyle {',
-        'struct ProductionSidebarChromeFixture: View {', 1)
-    chrome = chrome.replace('    let reduceMotion: Bool', '    let reduceMotion = true', 1)
-    chrome = chrome.replace('    func makeBody(configuration: Configuration) -> some View {',
-        '    let isPressed: Bool\n'
-        '    struct Configuration { let isPressed: Bool; var label: some View { Text("Marginal sidebar").frame(width: 160, height: 44) } }\n'
-        '    var body: some View { self.makeBody(configuration: Configuration(isPressed: self.isPressed)) }\n'
-        '    @ViewBuilder\n    func makeBody(configuration: Configuration) -> some View {', 1)
-    output.write(chrome)
+    output.write(hover)
     hover_fixture = hover[hover.index('private struct SidebarOptionHoverModifier:'):]
     hover_fixture = hover_fixture.replace('private struct SidebarOptionHoverModifier: ViewModifier {',
         'struct ProductionSidebarHoveredFixture: View {', 1)
@@ -319,7 +293,7 @@ dashboard_file = 'Sources/Fluid/UI/DashboardView.swift'
 dashboard = Path(dashboard_file).read_text()
 quick = snippet(dashboard_file, '    private func quickActions(horizontal: Bool)',
                 '    private var intelligenceInvitation:')
-key = snippet(dashboard_file, '    @ViewBuilder\n    private var shortcutKey:',
+key = snippet(dashboard_file, '    private var shortcutKey: some View {',
               '\n}\n\nprivate struct DashboardRecentRow:')
 row = snippet(dashboard_file, 'private struct DashboardQuickAction: View {',
               'private struct DashboardSetupCard:')
@@ -408,8 +382,8 @@ history = ink_snippet('Sources/Fluid/UI/TranscriptionHistoryView.swift',
 # The production projection owns search state; this render-only fixture supplies a Binding.
 history = history.replace('self.$projection.searchQuery', 'self.$searchQuery').replace('self.projection.searchQuery', 'self.searchQuery')
 files = ink_snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
-    '            HStack(spacing: self.theme.metrics.spacing.sm) {\n                Image(systemName: "magnifyingglass")',
-    '            Divider()')
+    '                HStack(spacing: self.theme.metrics.spacing.sm) {\n                    Image(systemName: "magnifyingglass")',
+    '\n            }\n            .frame(maxWidth: 720)')
 # As above, this isolated render fixture supplies the production projection's binding.
 files = files.replace('self.$privateProjection.searchQuery', 'self.$searchQuery').replace('self.privateProjection.searchQuery', 'self.searchQuery')
 def chart_block(source, start, height, offset=0):
@@ -470,13 +444,14 @@ if 'MeetingSpeakerPalette.labelColor(' in live_source:
     expected_speaker_calls['Sources/Fluid/UI/MeetingLiveTranscriptViews.swift'] = ['labelColor']
     for participant, owner in (('self.paragraph.participant?.participantIndex', live_views_source),
                                ('self.row.participant?.participantIndex', live_source)):
-        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in owner
+        # The call may wrap its arguments across lines; the participant index argument is what matters.
+        assert re.search(r'MeetingSpeakerPalette\.labelColor\(\s*forSpeakerIndex: ' + re.escape(participant) + ',', owner), participant
 mobile_source = Path('Sources/Mobile/MobileMeetingRoot.swift').read_text()
 if 'MeetingSpeakerPalette.labelColor(' in mobile_source:
     expected_speaker_calls['Sources/Mobile/MobileMeetingRoot.swift'] = ['tintIndices', 'labelColor', 'labelColor']
     assert 'MeetingSpeakerPalette.tintIndices(for: session.speakers)' in mobile_source
     for participant in ('colorIndex', 'presentation.participantIndex'):
-        assert f'MeetingSpeakerPalette.labelColor(forSpeakerIndex: {participant},' in mobile_source
+        assert re.search(r'MeetingSpeakerPalette\.labelColor\(\s*forSpeakerIndex: ' + re.escape(participant) + ',', mobile_source), participant
 assert speaker_calls == expected_speaker_calls, f'Uncovered production speaker palette caller: {speaker_calls}'
 for marker in ('    private var fill: Color {', '    private var isMicrophone: Bool {'):
     assert live_source.count(marker) == 1, f'Expected one production label: {marker}'
@@ -493,8 +468,9 @@ assert 'MeetingSpeakerPalette.tintIndices(for: self.session.speakers)' in speake
 assert 'activeSpeakers' not in speaker_producer
 assert '.foregroundStyle(tint)' in assignment
 # Owner status copy may vary; participant colors still cannot branch on owner identity.
-owner_status_label = 'Text(AppLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :'
-assert assignment.count('speaker.isLocalUser ?') == assignment.count(owner_status_label)
+# The status call may wrap after its opening parenthesis.
+owner_status_label = re.compile(r'Text\(AppLocalization\.text\(\s*speaker\.isLocalUser \? "Your microphone voice is kept separate" :')
+assert assignment.count('speaker.isLocalUser ?') == len(owner_status_label.findall(assignment))
 with Path(sys.argv[1]).open('a') as output:
     # Reuse the complete participant sheet's inert Identifiable metadata.
     output.write(speaker_source)
@@ -544,7 +520,8 @@ dictionary_chrome = input_part(input_paths[2], 'private struct DictionaryInputCh
 dictionary_preview = input_part(input_paths[2], 'private struct DictionaryReplacementPreview: View {', '// MARK: - Edit Entry Sheet')
 dictionary_parser = input_part(input_paths[2], 'enum CustomDictionaryManualEntry {', 'nonisolated enum DictionaryPronunciationRevisionPolicy {')
 # The edit sheet checks duplicate triggers through the dictionary's immutable index.
-trigger_index = 'nonisolated struct DictionaryTriggerIndex: Sendable {'
+# Match with or without a Sendable conformance, which the index declaration has carried at times.
+trigger_index = 'nonisolated struct DictionaryTriggerIndex'
 if trigger_index in input_sources[input_paths[2]]:
     dictionary_triggers = input_part(input_paths[2], trigger_index, 'enum CustomDictionaryManualEntry {')
 else:
@@ -709,7 +686,9 @@ else:
     theme_button = content_source[content_source.index('    private var themePreferenceButton:'):content_source.index('    private func nextThemePreference(')]
 assert '.buttonStyle(.automatic)' in main_toolbar
 labels = {}
-for name, symbol in [('Sidebar', 'sidebar.left'), ('Issue', 'ladybug.fill')]:
+# The sidebar toggle left the window toolbar for the sidebar itself (a MainSidebarLabel, covered by
+# the sidebar checks), so only the report-issue label remains here.
+for name, symbol in [('Issue', 'ladybug.fill')]:
     match = re.search(r'Image\(systemName: "' + re.escape(symbol) + r'"\)\s*\.fluidToolbarIcon\(\)', main_toolbar)
     assert match, 'Expected unchanged native toolbar label'
     labels[name] = match.group()
@@ -843,7 +822,8 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/UI/AISettingsComponents.swift \
     "$task_test_dir/ProductionLabels.swift" \
     Tests/UIContrastTests.swift Tests/AppSegmentedPickerTests.swift Tests/NativePaletteAppearanceTests.swift \
-    Tests/NativeSidebarContrastTests.swift Tests/Support/FixedScaleSnapshot.swift Tests/DashboardShortcutSurfaceTests.swift \
+    Tests/NativeSidebarContrastTests.swift Sources/Fluid/UI/MainSidebarRow.swift Sources/Fluid/UI/MainSidebarRow+Pichi.swift \
+    Tests/Support/FixedScaleSnapshot.swift Tests/DashboardShortcutSurfaceTests.swift \
     Sources/Fluid/UI/StatsActivityPeriod.swift Sources/Fluid/UI/StatsChartInteraction.swift \
     Tests/MeetingSpeakerPaletteContrastTests.swift Tests/NativeInkTransitionTests.swift Tests/ToolbarInkTests.swift Tests/SecondaryGlassInkTests.swift Tests/ParticipantInputContrastTests.swift Tests/NativeInputPresentationContrastTests.swift \
     "$task_test_dir/ProductionParticipantSheet.swift" \

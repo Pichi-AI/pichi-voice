@@ -94,11 +94,6 @@ extension AppBrand {
 }
 ''')
 settings = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
-getter_start = settings.index('    var loadedProviderAPIKeys:')
-getter_end = settings.index('\n', getter_start)
-key_start = settings.index('    func getAPIKey(for providerID: String)')
-key_end = settings.index('\n    }', key_start) + len('\n    }')
-(out / 'AdmissionCredentials.swift').write_text('extension SettingsStore {\n' + settings[getter_start:getter_end] + '\n' + settings[key_start:key_end] + '\n}\n')
 def declaration(text, marker):
     start = text.index(marker)
     brace = text.index('{', start)
@@ -107,6 +102,11 @@ def declaration(text, marker):
         depth += (text[end] == '{') - (text[end] == '}')
         end += 1
     return text[start:end]
+# The getter's body may span several lines, so take its whole braced declaration.
+getter = declaration(settings, '    var loadedProviderAPIKeys:')
+key_start = settings.index('    func getAPIKey(for providerID: String)')
+key_end = settings.index('\n    }', key_start) + len('\n    }')
+(out / 'AdmissionCredentials.swift').write_text('extension SettingsStore {\n' + getter + '\n' + settings[key_start:key_end] + '\n}\n')
 backend_key = next(line for line in settings.splitlines()
     if line.strip().startswith('static let privateAIBackendPreferenceDefaultsKey ='))
 update_keys = declaration(settings, '    enum UpdateKeys {')
@@ -134,7 +134,12 @@ language_input = ('nonisolated enum MeetingSummaryInput {\n'
 (out / 'AdmissionRoute.swift').write_text('import Combine\nimport CryptoKit\nimport Foundation\n' + selection + route + kind + language_input + remote)
 # Exercise the current production prompt even when admission uses an earlier
 # resolver as its negative control. This fixture performs no HTTP or inference.
-current_prompt = declaration(Path('Sources/Fluid/Services/Meeting/MeetingSummaryProvider.swift').read_text(), '    static func prompt(for kind:')
+provider_source = Path('Sources/Fluid/Services/Meeting/MeetingSummaryProvider.swift').read_text()
+current_prompt = declaration(provider_source, '    static func prompt(for kind:')
+# The prompt includes the parent's notes rule (#1432), a plain string the projection keeps verbatim.
+notes_start = provider_source.index('    private static let notesRule = """')
+notes_end = provider_source.index('\n    """\n', notes_start) + len('\n    """\n')
+current_prompt = provider_source[notes_start:notes_end] + current_prompt
 (out / 'LanguageProjectionTests.swift').write_text('import Foundation\n' + kind + language_input
     + '\nnonisolated enum MeetingSummaryRemotePromptProjection {\n' + current_prompt + '\n}\n' + '''
 @main enum LanguageProjectionTests {

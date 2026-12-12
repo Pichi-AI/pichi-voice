@@ -216,6 +216,49 @@ final class MeetingSummaryInputTests: XCTestCase {
         XCTAssertTrue(reopened.output.isEmpty)
     }
 
+    func testMeetingWithoutNotesKeepsTodaysInputAndFingerprint() {
+        var session = self.session(origin: 0, segmentStart: 0, segmentEnd: 1, gapStart: 2, gapEnd: 3)
+        let before = MeetingSummaryInput.transcript(for: session)
+        let fingerprint = MeetingSummaryInput.contentFingerprint(for: session)
+        XCTAssertTrue(before.contains("----------\n**Speaker 1**: hello"), "The header is followed directly by the turns")
+
+        session.notes = " \n\t "
+        XCTAssertEqual(MeetingSummaryInput.transcript(for: session), before)
+        XCTAssertEqual(MeetingSummaryInput.contentFingerprint(for: session), fingerprint)
+    }
+
+    func testNotesAreAddedBetweenHeaderAndTranscriptAndChangeTheFingerprint() {
+        var session = self.session(origin: 0, segmentStart: 0, segmentEnd: 1, gapStart: 2, gapEnd: 3)
+        let original = MeetingSummaryInput.contentFingerprint(for: session)
+        session.notes = "## Budget\n- [ ] Ask Sam"
+        let input = MeetingSummaryInput.transcript(for: session)
+        XCTAssertTrue(input.contains("----------\nNotes written by the user"))
+        XCTAssertTrue(input.contains("<notes>\n## Budget\n- [ ] Ask Sam\n</notes>\n----------\n**Speaker 1**: hello"))
+        XCTAssertNotEqual(MeetingSummaryInput.contentFingerprint(for: session), original)
+    }
+
+    func testNotesNormalizeBlankToNil() {
+        XCTAssertNil(MeetingSession.normalizedNotes(" \n\t "))
+        XCTAssertEqual(MeetingSession.normalizedNotes("  keep inner\nspacing  \n"), "  keep inner\nspacing")
+        XCTAssertEqual(MeetingSession.normalizedNotes("a\n\n\nb"), "a\n\n\nb")
+    }
+
+    func testNotesRoundTripAndManifestWithoutNotesKeyDecodes() throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var session = self.session(origin: 0, segmentStart: 0, segmentEnd: 1, gapStart: 2, gapEnd: 3)
+        session.notes = "x"
+        let data = try encoder.encode(session)
+        XCTAssertEqual(try decoder.decode(MeetingSession.self, from: data).notes, "x")
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil(object.removeValue(forKey: "notes"))
+        let decoded = try decoder.decode(MeetingSession.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(decoded.notes)
+    }
+
     private func session(
         origin: TimeInterval,
         segmentStart: TimeInterval,
@@ -316,7 +359,7 @@ final class MeetingSummaryActivityTests: XCTestCase {
     }
 
     func testSummaryClosesAdmissionAndJoinsOptionalWorkBeforeAcquiringAudio() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         let activity = Activity()
         let draining = expectation(description: "Optional work cancellation is joining")
         var resume: CheckedContinuation<Void, Never>?
@@ -340,7 +383,7 @@ final class MeetingSummaryActivityTests: XCTestCase {
     }
 
     func testOptionalPreemptionCannotCancelOrUnlockOrdinaryProcessing() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         let activity = Activity()
         let ordinary = try XCTUnwrap(gate.beginProcessing())
         var optionalWasCancelled = false
@@ -359,9 +402,8 @@ final class MeetingSummaryActivityTests: XCTestCase {
         XCTAssertEqual(activity.handbacks, 1)
     }
 
-    func testProcessingBlocksSummaryWithoutTouchingAudioAndStaleReleaseCannotUnlock() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
+    func testProcessingBlocksSummaryAndStaleReleaseCannotUnlock() async throws {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         var published: [Bool] = []
         let observation = gate.$isProcessing.removeDuplicates().sink { published.append($0) }
         defer { observation.cancel() }
@@ -374,42 +416,37 @@ final class MeetingSummaryActivityTests: XCTestCase {
         gate.endProcessing(first)
         XCTAssertTrue(gate.isProcessing)
         do {
-            try await gate.withSummary(activity: activity) { XCTFail("Must not begin") }
+            try await gate.withSummary { XCTFail("Must not begin") }
             XCTFail("Second processing token must still block")
         } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
-        XCTAssertEqual(activity.handoffs, 0)
-        XCTAssertNil(activity.active)
+        XCTAssertFalse(gate.isSummarizing)
         gate.endProcessing(second)
         XCTAssertFalse(gate.isProcessing)
         XCTAssertEqual(published, [false, true, false])
-        try await gate.withSummary(activity: activity) {}
-        XCTAssertEqual(activity.handbacks, 1)
+        var ran = false
+        try await gate.withSummary { ran = true }
+        XCTAssertTrue(ran)
     }
 
-    func testSummaryBlocksProcessingAndDictationThroughHandback() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
+    func testOnDeviceSummaryBlocksLocalLLMWorkButLeavesDictationAudioFree() async throws {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
+        let asr = ASRService()
         let selectionLock = try XCTUnwrap(gate.lockSelection())
         XCTAssertNil(gate.lockSelection(), "A second summary cannot replace the selected meeting's lock")
         gate.unlockSelection(UUID())
         XCTAssertEqual(gate.selectionLock, selectionLock, "An unrelated completion cannot unlock selection")
-        activity.onHandback = {
-            XCTAssertEqual(gate.selectionLock, selectionLock, "Selection stays locked until model restoration drains")
-            XCTAssertNil(gate.beginProcessing())
+        try await gate.withSummary {
+            XCTAssertTrue(gate.isSummarizing)
+            XCTAssertNil(gate.beginProcessing(), "Local LLM cleanup must wait for the summary")
+            let dictation = try asr.acquireExclusiveActivity(.dictation)
+            asr.releaseExclusiveActivity(dictation)
             do {
-                _ = try activity.acquireExclusiveActivity(.dictation)
-                XCTFail("Handback must retain audio ownership")
-            } catch { XCTAssertTrue(error is ASRActivityError) }
-        }
-        try await gate.withSummary(activity: activity) {
-            XCTAssertNil(gate.beginProcessing())
-            XCTAssertThrowsError(try activity.acquireExclusiveActivity(.dictation))
-            do {
-                try await gate.withSummary(activity: activity) { XCTFail("Must not overlap") }
+                try await gate.withSummary { XCTFail("Must not overlap") }
                 XCTFail("Second summary must fail")
             } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
         }
-        XCTAssertNil(activity.active)
+        XCTAssertFalse(gate.isSummarizing)
+        XCTAssertNil(asr.activeExclusiveActivity)
         gate.unlockSelection(selectionLock)
         XCTAssertNil(gate.selectionLock)
         let nextLock = try XCTUnwrap(gate.lockSelection())
@@ -417,50 +454,76 @@ final class MeetingSummaryActivityTests: XCTestCase {
         XCTAssertEqual(gate.selectionLock, nextLock, "A late old completion cannot unlock a new summary")
         gate.unlockSelection(nextLock)
         XCTAssertNotNil(gate.beginProcessing())
-        XCTAssertNoThrow(try activity.acquireExclusiveActivity(.dictation))
+    }
+
+    func testRunningDictationDoesNotBlockOnDeviceSummary() async throws {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
+        let asr = ASRService()
+        let dictation = try asr.acquireExclusiveActivity(.dictation)
+        defer { asr.releaseExclusiveActivity(dictation) }
+        var ran = false
+        try await gate.withSummary { ran = true }
+        XCTAssertTrue(ran)
+        XCTAssertEqual(asr.activeExclusiveActivity, .dictation)
+    }
+
+    func testActiveMeetingRejectsOnDeviceSummary() async {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { true })
+        do {
+            try await gate.withSummary { XCTFail("Must not start during a meeting") }
+            XCTFail("Expected the meeting to block the summary")
+        } catch { XCTAssertTrue(error is ASRActivityError) }
+        XCTAssertFalse(gate.isSummarizing)
+        XCTAssertNotNil(gate.beginProcessing())
+    }
+
+    func testRunningSummaryRejectsNewMeetingCapture() async {
+        let arbiter = AudioActivityArbiter(
+            asrServiceProvider: { throw MeetingCoordinatorError.dictationActive },
+            isSummaryRunning: { true }
+        )
+        do {
+            _ = try await arbiter.acquireMeetingCapture()
+            XCTFail("Expected the summary to block meeting capture")
+        } catch {
+            guard case MeetingCoordinatorError.summaryInProgress = error else {
+                return XCTFail("Unexpected error \(error)")
+            }
+        }
     }
 
     func testRemoteSummaryLeavesDictationAndProcessingAvailable() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
+        let asr = ASRService()
         try await gate.withRemoteSummary {
             let processing = try XCTUnwrap(gate.beginProcessing(), "Dictation must be able to finish during a cloud summary")
             gate.endProcessing(processing)
-            XCTAssertNoThrow(try activity.acquireExclusiveActivity(.dictation))
+            let dictation = try asr.acquireExclusiveActivity(.dictation)
+            asr.releaseExclusiveActivity(dictation)
             do {
                 try await gate.withRemoteSummary { XCTFail("Must not overlap") }
                 XCTFail("Second summary must fail")
             } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
         }
-        XCTAssertEqual(activity.handoffs, 0)
         try await gate.withRemoteSummary {}
     }
 
-    func testFailureDrainsHandbackBeforeReleasingAdmission() async {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
-        activity.onHandback = { XCTAssertNil(gate.beginProcessing()) }
+    func testFailureReleasesSummaryAdmission() async {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         do {
-            try await gate.withSummary(activity: activity) { throw MeetingModelResidencyError.staleGrant }
+            try await gate.withSummary { throw MeetingModelResidencyError.staleGrant }
             XCTFail("Expected failure")
         } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
-        XCTAssertEqual(activity.handbacks, 1)
-        XCTAssertNil(activity.active)
+        XCTAssertFalse(gate.isSummarizing)
         XCTAssertNotNil(gate.beginProcessing())
     }
 
-    func testCancellationUsesUncancelledJoinedHandback() async {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
+    func testCancellationReleasesSummaryAdmission() async {
+        let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         let selectionLock = gate.lockSelection()
-        activity.onHandback = {
-            XCTAssertNotNil(gate.selectionLock, "Cancel retains the meeting selection while work drains")
-            XCTAssertFalse(Task.isCancelled)
-            XCTAssertNil(gate.beginProcessing())
-        }
         let task = Task {
             defer { if let selectionLock { gate.unlockSelection(selectionLock) } }
-            try await gate.withSummary(activity: activity) {
+            try await gate.withSummary {
                 withUnsafeCurrentTask { $0?.cancel() }
                 try Task.checkCancellation()
             }
@@ -469,69 +532,24 @@ final class MeetingSummaryActivityTests: XCTestCase {
             try await task.value
             XCTFail("Expected cancellation")
         } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(activity.handbacks, 1)
         XCTAssertNil(gate.selectionLock, "Cancellation eventually unlocks meeting selection")
-        XCTAssertNil(activity.active)
-        XCTAssertNotNil(gate.beginProcessing())
-    }
-
-    func testPreparationFailureDrainsPartialHandoffWithoutRunningSummary() async {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
-        activity.preparationError = MeetingModelResidencyError.busy
-        activity.onHandback = {
-            XCTAssertNil(gate.beginProcessing())
-            XCTAssertFalse(Task.isCancelled)
-        }
-        do {
-            try await gate.withSummary(activity: activity) { XCTFail("Preparation failed") }
-            XCTFail("Expected failure")
-        } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
-        XCTAssertEqual(activity.handoffs, 1)
-        XCTAssertEqual(activity.handbacks, 1)
-        XCTAssertNil(activity.active)
-        XCTAssertNotNil(gate.beginProcessing())
-    }
-
-    func testRealASRLeaseRejectsSummaryWhileDictationOwnsAudio() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
-        let asr = ASRService()
-        let dictation = try asr.acquireExclusiveActivity(.dictation)
-        defer { asr.releaseExclusiveActivity(dictation) }
-        do {
-            try await gate.withSummary(activity: asr) { XCTFail("Must not start") }
-            XCTFail("Expected existing dictation to block summary")
-        } catch { XCTAssertTrue(error is ASRActivityError) }
-        XCTAssertEqual(asr.activeExclusiveActivity, .dictation)
+        XCTAssertFalse(gate.isSummarizing)
         XCTAssertNotNil(gate.beginProcessing())
     }
 
     func testRealASRMeetingLeaseBlocksEveryCompetingAudioActivity() throws {
         let asr = ASRService()
-        let summary = try asr.acquireExclusiveActivity(.meeting)
+        let meeting = try asr.acquireExclusiveActivity(.meeting)
         let activities: [ASRExclusiveActivity] = [.dictation, .meeting, .fileTranscription, .localAPI, .modelMaintenance]
         for activity in activities {
             XCTAssertThrowsError(try asr.acquireExclusiveActivity(activity))
         }
         asr.releaseExclusiveActivity(ASRActivityLease(id: UUID(), activity: .meeting))
         XCTAssertEqual(asr.activeExclusiveActivity, .meeting)
-        asr.releaseExclusiveActivity(summary)
+        asr.releaseExclusiveActivity(meeting)
         XCTAssertNil(asr.activeExclusiveActivity)
         let dictation = try asr.acquireExclusiveActivity(.dictation)
         asr.releaseExclusiveActivity(dictation)
-    }
-
-    func testActiveDictationRejectsSummaryWithoutReleasingItsLease() async throws {
-        let gate = MeetingSummaryActivityCoordinator()
-        let activity = Activity()
-        let dictation = try activity.acquireExclusiveActivity(.dictation)
-        do {
-            try await gate.withSummary(activity: activity) { XCTFail("Must not start") }
-            XCTFail("Expected activity rejection")
-        } catch { XCTAssertTrue(error is ASRActivityError) }
-        XCTAssertEqual(activity.active, dictation)
-        XCTAssertEqual(activity.handbacks, 0)
-        XCTAssertNotNil(gate.beginProcessing())
     }
 
     func testALargeSummaryModelComesWithAWarningOnASixteenGBMacOnly() {

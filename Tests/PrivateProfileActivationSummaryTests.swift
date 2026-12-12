@@ -103,7 +103,7 @@
 
     @MainActor static func allActions(_ controller: SummaryAdmissionProbe) {
         controller.download()
-        controller.deleteModel(asr: ASRService())
+        controller.deleteModel()
     }
     @MainActor static func startJob(_ job: SummaryJobAdmissionProbe) {
         job.start(session: MeetingSession(), kind: .executive, customPrompt: "") { _, _ in }
@@ -142,7 +142,7 @@
         startJob(job)
         check(current.admittedEffects == 2 && job.admittedEffects == 1, "Existing busy and running admission remains in force")
         current.busy = false; current.model = nil
-        current.download(); current.deleteModel(asr: ASRService())
+        current.download(); current.deleteModel()
         check(current.admittedEffects == 2, "Missing local model still rejects local model operations")
     }
 }

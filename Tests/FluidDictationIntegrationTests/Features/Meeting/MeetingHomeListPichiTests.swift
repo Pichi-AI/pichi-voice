@@ -180,6 +180,24 @@ final class MeetingHomeListPichiTests: XCTestCase {
         XCTAssertNil(MeetingHomeRowText(session: session, language: .english).location)
     }
 
+    /// The parent's notes icon (#1432) hides from accessibility, so the row's label announces it last.
+    func testRowsAnnounceNotesAfterTheirOtherDetails() {
+        var session = Self.session()
+        session.profileOwnership = Self.accountOwnership
+        XCTAssertNil(MeetingHomeRowText(session: session, language: .english).notesMarker)
+
+        session.notes = "Agenda"
+        XCTAssertEqual(MeetingHomeRowText(session: session, language: .english).accessibilityLabel(status: "Completed", source: "Zoom"),
+                       "Zoom call, Completed, Zoom, Has notes")
+        session.location = Self.location()
+        let english = MeetingHomeRowText(session: session, language: .english)
+        XCTAssertEqual(english.accessibilityLabel(status: "Completed", source: "Zoom"),
+                       "Zoom call, Completed, Zoom, 10 Example Street, Sample City, Has notes")
+        let russian = MeetingHomeRowText(session: session, language: .russian).notesMarker
+        XCTAssertNotNil(russian)
+        XCTAssertNotEqual(russian, english.notesMarker, "The Russian row announces its notes in Russian")
+    }
+
     // MARK: - Helpers
 
     private static func invokeAll(_ actions: MeetingHomeActions, session: MeetingSession) {

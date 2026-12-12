@@ -18,20 +18,6 @@ nonisolated final class DebugLogger: Sendable {
 }
 
 nonisolated struct ASRWordTiming: Sendable { let text: String; let start: Double; let end: Double }
-nonisolated struct SpeakerTranscriptSegment: Codable, Equatable, Sendable { let text: String }
-nonisolated struct SpeakerTranscriptGap: Codable, Equatable, Sendable { let text: String }
-nonisolated struct TranscriptionResult: Sendable {
-    let id: UUID
-    let text: String
-    let confidence: Float
-    let duration: TimeInterval
-    let processingTime: TimeInterval
-    let fileName: String
-    let timestamp: Date
-    let speakerSegments: [SpeakerTranscriptSegment]
-    let speakerLabelingNotice: String?
-    let speakerLabelingGaps: [SpeakerTranscriptGap]
-}
 
 nonisolated enum ParakeetSpeechModelCatalog {
     // Synthetic family policy for store-lifetime probes; actual catalog policy has native coverage.

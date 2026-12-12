@@ -26,12 +26,17 @@ private struct SettingsViewportRoot: View {
     let coordinator: SettingsSearchScrollCoordinator
 
     var body: some View {
-        NavigationSplitView {
-            Text("Sidebar").fluidViewport()
-                .frame(minWidth: 264, maxWidth: 360)
-                .navigationSplitViewColumnWidth(min: 264, ideal: 300, max: 360)
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
+        // ContentView.appBody: a fixed-width sidebar column, a hairline and the detail in one viewport.
+        HStack(spacing: 0) {
+            Text("Sidebar")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(width: MainSidebarLayout.expandedWidth)
+                .background(self.state.theme.palette.sidebarBackground, ignoresSafeAreaEdges: .bottom)
+                .clipped()
+            Rectangle()
+                .fill(self.state.theme.palette.separator.opacity(0.5))
+                .frame(width: 1)
+                .padding(.vertical, 8)
             ZStack {
                 self.state.theme.palette.contentBackground.ignoresSafeArea()
                 Text("Preserved app content").opacity(0)
@@ -45,13 +50,10 @@ private struct SettingsViewportRoot: View {
                     RealContent()
                 }
             }
-            .navigationTitle("General").fluidViewport()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationSplitViewStyle(.balanced).fluidViewport()
+        .fluidViewport()
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button("Sidebar", systemImage: "sidebar.left") {}
-            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Theme", systemImage: "sun.max") {}
                 Button("Report", systemImage: "ladybug") {}

@@ -79,7 +79,6 @@
         owner.generate()
         check(owner.generation.requests.last?.thinking == false && owner.generation.requests.last?.prompt == rawPrompt
             && owner.generation.requests.last?.model == "Synthetic on-device model", "Original on-device action keeps thinking, custom instructions and the registry model")
-        check(owner.generation.receivedASR === owner.asrService, "Owner-provided ASR is used for on-device residency")
         owner.isQuiescent = false
         let activeBefore = owner.generation.requests.count
         owner.generate()

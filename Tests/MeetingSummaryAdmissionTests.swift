@@ -89,7 +89,7 @@ nonisolated final class DebugLogger: @unchecked Sendable {
             self.dispatchCount += 1
         }
         func summarizeOnDevice(session _: Session, kind _: MeetingSummaryKind, model _: OnDeviceModel, customPrompt _: String,
-                               thinking _: Bool, asr _: ASRService) {
+                               thinking _: Bool) {
             fatalError("Template credential admission cannot invoke a private runtime")
         }
     }
@@ -586,8 +586,8 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
         await self.load(service)
         self.check(settings.loadedProviderAPIKeys == ["custom:api-local": "replacement-local-key"]
             && AdmissionURLProtocol.requestCount == admittedRequests
-            && MeetingSummaryActivityCoordinator.shared.activeCount == 1,
-            "Credential refresh changes only future API admissions while the current operation owns processing")
+            && MeetingSummaryActivityCoordinator.shared.activeCount == 0,
+            "Credential refresh changes only future API admissions; since #1407 only Private AI cleanup holds summary processing")
         AdmissionURLProtocol.releaseResponse()
         let admittedResult = try await admittedTask.value
         let admittedBody = try JSONSerialization.jsonObject(with: admittedResult.body) as? [String: String]

@@ -9,11 +9,15 @@ struct MeetingRecordingCanvas: View {
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
     let isStopping: Bool
+    let notes: MeetingNotesModel
     let onStop: () -> Void
     var onRename: ((String) -> Void)? = nil
     var errorMessage: String? = nil
+    /// The meeting last left on the Notes tab, so the next canvas for it can open on Notes too.
+    var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
 
     @Environment(\.theme) private var theme
+    @State private var liveSection: MeetingDocumentSection = .captions
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
@@ -89,6 +93,7 @@ struct MeetingRecordingCanvas: View {
             }
 
             if self.session.isLocalContentConcealed {
+                // Pichi: a concealed recording shows neither its captions nor its notes on this Mac.
                 MeetingLocalContentConcealmentView()
                     .frame(maxHeight: .infinity, alignment: .topLeading)
             } else {
@@ -99,7 +104,18 @@ struct MeetingRecordingCanvas: View {
                         isSubtle: true
                     )
                 }
-                MeetingLiveTranscriptCard(snapshot: self.liveTranscript, pendingSpeech: self.pendingSpeech)
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                    MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes])
+                    if self.liveSection == .notes {
+                        MeetingNotesPane(notes: self.notes, minHeight: 72, fillsHeight: true)
+                            .accessibilityIdentifier("meeting-recording-notes")
+                    } else {
+                        MeetingLiveTranscriptCard(snapshot: self.liveTranscript, pendingSpeech: self.pendingSpeech)
+                    }
+                }
+                // Only this area gives up height in short windows, so the header and Stop stay on screen.
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+                .clipped()
             }
 
             Divider()
@@ -119,6 +135,12 @@ struct MeetingRecordingCanvas: View {
                     }
                 }
             }
+        }
+        .onAppear {
+            if self.notesTabSessionID.wrappedValue == self.session.id { self.liveSection = .notes }
+        }
+        .onChange(of: self.liveSection) { _, section in
+            self.notesTabSessionID.wrappedValue = section == .notes ? self.session.id : nil
         }
     }
 
@@ -246,13 +268,14 @@ private struct MeetingLiveTranscriptCard: View {
 
     private var scrollingBubbleList: some View {
         MeetingLiveTranscriptScrollList(snapshot: self.snapshot, pending: self.pendingSpeech, documentStyle: true)
-            .frame(minHeight: 120, maxHeight: .infinity)
+            .frame(minHeight: 0, maxHeight: .infinity)
     }
 }
 
 struct MeetingProcessingCanvas: View {
     let session: MeetingSession
     let stage: MeetingProcessingStage
+    let notes: MeetingNotesModel
 
     @Environment(\.theme) private var theme
 
@@ -321,6 +344,12 @@ struct MeetingProcessingCanvas: View {
                 }
             }
             .padding(.vertical, self.theme.metrics.spacing.sm)
+
+            // Pichi: a concealed meeting keeps its notes off screen, like its title and transcript.
+            if !self.session.isLocalContentConcealed {
+                MeetingNotesSection(notes: self.notes)
+                    .accessibilityIdentifier("meeting-processing-notes")
+            }
             if let savedTranscript = MeetingRecoveryTranscript(session: self.session) {
                 savedTranscript
             }
@@ -369,6 +398,68 @@ struct MeetingProcessingCanvas: View {
         case .finalizing: AppLocalization.text("Putting the transcript and speaker labels together.")
         case .completed: AppLocalization.text("Your transcript is ready.")
         }
+    }
+}
+
+/// The notes editor and its save error. Without `fillsHeight` it has a fixed height, so inside a
+/// ScrollView it scrolls internally instead of growing the page.
+private struct MeetingNotesPane: View {
+    @ObservedObject var notes: MeetingNotesModel
+    let minHeight: CGFloat
+    var fillsHeight = false
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            MeetingMarkdownEditor(text: self.$notes.text, documentID: self.notes.sessionID)
+                .frame(minHeight: self.minHeight, idealHeight: self.minHeight, maxHeight: self.fillsHeight ? .infinity : self.minHeight)
+            if let saveError = self.notes.saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A labelled, fixed-height notes editor for canvases that scroll.
+private struct MeetingNotesSection: View {
+    let notes: MeetingNotesModel
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Text("Notes")
+                .font(self.theme.typography.captionStrong)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+            MeetingNotesPane(notes: self.notes, minHeight: 200)
+        }
+    }
+}
+
+/// Observes the notes so typing re-renders only this button, not the whole result canvas.
+private struct MeetingDocumentCopyButton: View {
+    @ObservedObject var notes: MeetingNotesModel
+    let copiesNotes: Bool
+    let canCopyTranscript: Bool
+    let copied: Bool
+    let action: () -> Void
+
+    var body: some View {
+        // Pichi: whole phrases, so each language can inflect the noun.
+        let copyTitle = AppLocalization.text(self.copiesNotes ? "Copy notes" : "Copy transcript")
+        let copiedTitle = AppLocalization.text(self.copiesNotes ? "Notes copied" : "Transcript copied")
+        Button(action: self.action) {
+            MeetingDocumentActionLabel(title: self.copied ? AppLocalization.text("Copied") : AppLocalization.text("Copy"), symbol: self.copied ? "checkmark" : "doc.on.doc")
+        }
+        .meetingGlassAction()
+        .disabled(self.copiesNotes ? MeetingSession.normalizedNotes(self.notes.text) == nil : !self.canCopyTranscript)
+        .help(copyTitle)
+        .accessibilityLabel(self.copied ? copiedTitle : copyTitle)
     }
 }
 
@@ -435,6 +526,7 @@ struct MeetingResultCanvas: View {
     let session: MeetingSession
     let isQuiescent: Bool
     let canUndo: Bool
+    let notes: MeetingNotesModel
     @State private var showsProbableEchoes = false
     @StateObject private var playback = MeetingSegmentPlayback()
     let onCopyTranscript: (MeetingSession, Bool) -> Void
@@ -454,6 +546,7 @@ struct MeetingResultCanvas: View {
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((SessionSpeakerID?) -> Void)? = nil
     var resumesSummary = false
+    var resumesNotes = false
 
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -554,10 +647,14 @@ struct MeetingResultCanvas: View {
                     MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }))
                 }
 
-                if self.visibleDocumentSection == .summary {
+                switch self.visibleDocumentSection {
+                case .summary:
                     MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
-                } else {
+                case .notes:
+                    MeetingNotesPane(notes: self.notes, minHeight: 320)
+                        .accessibilityIdentifier("meeting-result-notes")
+                case .transcript, .captions:
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
                             text: "Some audio may have an echo.",
@@ -620,6 +717,7 @@ struct MeetingResultCanvas: View {
                 }
             }
             .frame(maxWidth: 760, alignment: .leading)
+            .padding(self.theme.metrics.spacing.lg * 2)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         // Separate the document and modifier chains to bound SwiftUI type checking.
@@ -661,7 +759,12 @@ struct MeetingResultCanvas: View {
             }
             .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
             .onChange(of: self.isQuiescent) { _, value in if !value { self.playback.stop() } }
-            .onChange(of: self.documentSection) { _, _ in self.playback.stop() }
+            .onChange(of: self.documentSection) { _, _ in
+                self.playback.stop()
+                self.copied = false
+                // A summary generated right after typing must see the last keystrokes.
+                self.notes.flush()
+            }
             .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
             .onChange(of: readingInput) { _, _ in self.playback.stop() }
             .loadMeetingTranscript(self.session, source: readingInput, into: self.$readingProjection)
@@ -712,7 +815,7 @@ struct MeetingResultCanvas: View {
         // Prevents an echo toggle left on for one meeting from leaking into the next.
         .onChange(of: self.session.id, initial: true) { _, _ in
             self.documentSection = Self.visibleDocumentSection(
-                selected: self.resumesSummary ? .summary : .transcript,
+                selected: self.resumesSummary ? .summary : self.resumesNotes ? .notes : .transcript,
                 sessionID: self.session.id,
                 activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id
             )
@@ -827,7 +930,7 @@ struct MeetingResultCanvas: View {
     static func speakerAccuracyNote(speakerCount: Int) -> String? {
         guard speakerCount > 0 else { return nil }
         guard speakerCount > self.reliableSpeakerLimit else {
-            return AppLocalization.text("Speaker labels are automatic. Name speakers above; double-click a paragraph to edit its text.")
+            return AppLocalization.text("Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text.")
         }
         return AppLocalization.format("%lld speakers found. Above %lld, labels are less reliable: one person may show up twice, or two people as one.", speakerCount, self.reliableSpeakerLimit)
     }
@@ -887,17 +990,23 @@ struct MeetingResultCanvas: View {
     }
 
     @ViewBuilder private func transcriptActions(hasText: Bool) -> some View {
-        Button {
-            self.onCopyTranscript(self.session, self.showsProbableEchoes)
+        // Copy follows the open tab, so the Notes tab needs no second Copy button.
+        let copiesNotes = self.documentSection == .notes
+        MeetingDocumentCopyButton(
+            notes: self.notes,
+            copiesNotes: copiesNotes,
+            canCopyTranscript: hasText && self.documentSection == .transcript,
+            copied: self.copied
+        ) {
+            if copiesNotes {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(self.notes.text, forType: .string)
+            } else {
+                self.onCopyTranscript(self.session, self.showsProbableEchoes)
+            }
             self.copied = true
             self.copyRevision += 1
-        } label: {
-            MeetingDocumentActionLabel(title: self.copied ? AppLocalization.text("Copied") : AppLocalization.text("Copy"), symbol: self.copied ? "checkmark" : "doc.on.doc")
         }
-        .meetingGlassAction()
-        .disabled(!hasText || self.documentSection != .transcript)
-        .help("Copy transcript")
-        .accessibilityLabel(self.copied ? AppLocalization.text("Transcript copied") : AppLocalization.text("Copy transcript"))
         Menu {
             Menu("Export", systemImage: "square.and.arrow.up") {
                 Button("Text…") { self.onExportTranscript(self.session, .text, self.showsProbableEchoes) }
@@ -1082,6 +1191,7 @@ struct MeetingFailureCanvas: View {
     let onRevealAudio: (MeetingSession) -> Void
     let onRecordAgain: (MeetingSession) -> Void
     let onClose: (() -> Void)?
+    let notes: MeetingNotesModel
 
     @Environment(\.theme) private var theme
 
@@ -1169,6 +1279,11 @@ struct MeetingFailureCanvas: View {
                     HStack(spacing: self.theme.metrics.spacing.sm) { self.recoveryActions }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.recoveryActions }
                 }
+            }
+            // Pichi: a concealed meeting keeps its notes off screen, like its saved transcript.
+            if let session, !session.isLocalContentConcealed {
+                MeetingNotesSection(notes: self.notes)
+                    .accessibilityIdentifier("meeting-failure-notes")
             }
             if let savedTranscript {
                 savedTranscript
@@ -1471,10 +1586,6 @@ private struct MeetingTranscriptSegmentRow: View {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     if self.showsSpeakerLabel { self.speakerLabel }
                     Spacer(minLength: self.theme.metrics.spacing.md)
-                    Button(AppLocalization.text("action.edit", defaultValue: "Edit"), systemImage: "pencil") { self.beginEditing() }
-                        .fluidGlassAction()
-                        .disabled(!self.isQuiescent || self.isEditingText)
-                        .help("Edit text, or double-click this paragraph")
                     if self.isUnknownSpeaker {
                         Menu {
                             ForEach(self.reassignTargets) { target in
@@ -1493,6 +1604,12 @@ private struct MeetingTranscriptSegmentRow: View {
                         .help("Tag this unknown paragraph with a speaker")
                         .accessibilityLabel("Assign speaker to unknown paragraph")
                     }
+                    // Pichi: the verb key, since "Edit" alone is translated as a noun.
+                    Button(AppLocalization.text("action.edit", defaultValue: "Edit"), systemImage: "pencil", action: self.beginEditing)
+                        .fluidGlassAction()
+                        .disabled(!self.isQuiescent || self.isEditingText)
+                        .help("Edit this paragraph's text")
+                        .accessibilityLabel(AppLocalization.format("Edit text for %@'s paragraph", self.speakerName))
                     Button {
                         if self.isAudioExpanded { self.playback.stop() } else { self.onPlayAudio() }
                     } label: {

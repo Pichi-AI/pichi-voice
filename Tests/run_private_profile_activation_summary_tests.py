@@ -60,7 +60,7 @@ def main():
     prefixes = []
     for marker, first_effect in [
         ("    func download()", "        self.downloading = true"),
-        ("    func deleteModel(asr:", "        self.generation = UUID()"),
+        ("    func deleteModel()", "        self.generation = UUID()"),
     ]:
         body = declaration(summary, marker)
         prefix = body[:body.index(first_effect)]

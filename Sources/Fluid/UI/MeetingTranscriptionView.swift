@@ -322,6 +322,7 @@ struct MeetingTranscriptionView: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var cachedSystemDefaultMicrophoneUID: String?
     /// Which tab the settings sheet opens on; set just before it is shown.
@@ -345,17 +346,25 @@ struct MeetingTranscriptionView: View {
     @ObservedObject var historySnapshot: MeetingHistorySnapshot
     /// `route` keeps the open meeting in `privateState`, which clears it with the other private payloads.
     @State private var isNewRecordingRoute = false
+    @Binding private var requestedRoute: MeetingRoute?
+    /// Held without observing: only the editor and Copy button re-render as notes change, not this page.
+    @State private var notes: MeetingNotesModel
+    @State private var notesTabSessionID: MeetingSessionID?
 
     init(
         coordinator: MeetingSessionCoordinator,
         asrService: ASRService,
         historySnapshot: MeetingHistorySnapshot,
+        requestedRoute: Binding<MeetingRoute?> = .constant(nil),
         resumingSummarySessionID: MeetingSessionID? = nil,
         onOpenVoiceEngine: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.asrService = asrService
         self.historySnapshot = historySnapshot
+        // Pichi: each notes save names the profile that owned the meeting when the notes were typed.
+        self._notes = State(initialValue: .meetingView(coordinator: coordinator, historySnapshot: historySnapshot))
+        self._requestedRoute = requestedRoute
         self.resumingSummarySessionID = resumingSummarySessionID
         self.onOpenVoiceEngine = onOpenVoiceEngine
         if let resumingSummarySessionID, coordinator.state != .completed(resumingSummarySessionID) {
@@ -430,21 +439,25 @@ struct MeetingTranscriptionView: View {
 
     private func meetingLayout(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> some View {
         let screen = self.screen
-        return VStack(spacing: 0) {
-            if case .canvas = screen {
-                self.meetingHeader(projection: projection, screen: screen)
-                    .padding(.horizontal, FluidPageLayout.inset)
-                    .padding(.vertical, 12)
-                Divider()
-            }
-
+        let isShowingHome = if case .home = screen { true } else { false }
+        return ZStack {
             switch screen {
             case .home:
                 self.homeList
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             case let .canvas(state):
-                self.canvas(for: state)
+                VStack(spacing: 0) {
+                    self.meetingHeader(projection: projection, screen: screen)
+                        .padding(.horizontal, FluidPageLayout.inset)
+                        .padding(.vertical, 12)
+                    Divider()
+                    self.canvas(for: state)
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(self.pageAnimation, value: isShowingHome)
         .opacity(self.profileService.isPrivateDataVisible ? 1 : 0)
         .allowsHitTesting(self.profileService.isPrivateDataVisible)
         .disabled(!self.profileService.isPrivateDataVisible)
@@ -467,6 +480,23 @@ struct MeetingTranscriptionView: View {
                 }
             }
             .task { await self.prepareMeetingPresentation() }
+            .task(id: self.requestedRoute) {
+                guard let requestedRoute = self.requestedRoute else { return }
+                self.requestedRoute = nil
+                // A route requested while the profile is hidden is dropped, like other page actions.
+                guard self.privateState.capture() != nil else { return }
+                switch requestedRoute {
+                case .home:
+                    guard self.summaryActivity.selectionLock == nil else { return }
+                    if case .completed = self.coordinator.state {
+                        guard self.startNewMeeting() else { return }
+                    }
+                    self.privateState.actionErrorMessage = nil
+                    self.route = .home
+                case .newRecording: self.openRecordingView()
+                case let .meeting(id): self.openMeeting(id)
+                }
+            }
             .onChange(of: self.settings.selectedSpeechModel) { _, _ in
                 guard self.privateState.capture() != nil else { return }
                 if self.settings.meetingRecordingDefaults.languageCode == nil, self.coordinator.isQuiescent {
@@ -515,6 +545,25 @@ struct MeetingTranscriptionView: View {
                 if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
                     self.privateState.run { _ in await self.loadMeetingHistory() }
                 }
+            }
+            .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
+                if let session = self.notesSession {
+                    self.notes.show(session)
+                } else {
+                    self.notes.flush()
+                    // Only the hand-off from recording to its result opens on Notes, not later visits.
+                    self.notesTabSessionID = nil
+                }
+            }
+            .onAppear {
+                self.appServices.meetingNotes = self.notes
+                // Pichi: notes typed just before a profile switch are saved for the profile that owns them.
+                self.profileService.register(self.notes)
+            }
+            .onDisappear {
+                self.notes.flush()
+                // A newer meeting view may already have registered its own model.
+                if self.appServices.meetingNotes === self.notes { self.appServices.meetingNotes = nil }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 self.refreshMeetingPresentationOnActivation()
@@ -610,6 +659,23 @@ struct MeetingTranscriptionView: View {
         MeetingScreen(route: self.route, canvasState: self.canvasState)
     }
 
+    /// The meeting whose notes are on screen, if any. A concealed meeting's notes stay off screen.
+    private var notesSession: MeetingSession? {
+        guard case let .canvas(state) = self.screen else { return nil }
+        switch state {
+        case let .recording(session, _, _), let .stopping(session, _, _), let .processing(session, _), let .result(session):
+            return session.isLocalContentConcealed ? nil : session
+        case let .failed(session, _):
+            return session?.isLocalContentConcealed == false ? session : nil
+        case .setup:
+            return nil
+        }
+    }
+
+    private var pageAnimation: Animation? {
+        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+    }
+
     private var homeList: some View {
         MeetingHomeList(
             sessions: self.profileService.isPrivateDataVisible ? self.historySnapshot.sessions : [],
@@ -670,6 +736,8 @@ struct MeetingTranscriptionView: View {
             microphones: self.microphones,
             readiness: self.readiness,
             errorMessage: self.privateState.actionErrorMessage,
+            notes: self.notes,
+            notesTabSessionID: self.$notesTabSessionID,
             onStart: { if self.privateState.accepts(projection) { self.startRecording() } },
             onStop: { self.stopAndTranscribe(expectedSessionID: activeSessionID) },
             onRetrySession: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0.id, languageCode: MeetingRetranscriptionLanguage.failedAttemptLanguage(for: $0)) } },
@@ -1050,6 +1118,7 @@ struct MeetingTranscriptionView: View {
             defer { self.isStarting = false }
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.startRecording(configuration: configuration)
                 guard self.privateState.accepts(stamp) else { return }
                 // A restore or another window's settings change supersedes this older start.
@@ -1101,6 +1170,7 @@ struct MeetingTranscriptionView: View {
         guard let expectedSessionID, self.coordinator.activeSession?.id == expectedSessionID else { return }
         let stamp = self.privateState.capture()
         guard !self.isStopping else { return }
+        self.notes.flush()
         self.isStopping = true
         self.privateState.actionErrorMessage = nil
         // Stop is an explicit "show me my meeting"; an open meeting must not hijack the outcome.
@@ -1127,6 +1197,7 @@ struct MeetingTranscriptionView: View {
             defer { self.isRetrying = false }
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 if restarting {
                     _ = try await self.coordinator.restartProcessing(sessionID: id)
                 } else {
@@ -1145,6 +1216,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 self.historySnapshot.applyCommitted(saved)
@@ -1160,6 +1232,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
@@ -1178,6 +1251,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.nameUnknownSegment(
                     sessionID: source.id,
                     segmentID: segmentID,
@@ -1195,6 +1269,7 @@ struct MeetingTranscriptionView: View {
     private func editTranscriptSegment(source: MeetingSession, segmentID: MeetingTranscriptSegmentID, text: String, revision: Int) async -> String? {
         await self.privateState.result { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.editTranscriptText(sessionID: source.id, segmentID: segmentID, text: text, expectedRevision: revision, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1209,6 +1284,7 @@ struct MeetingTranscriptionView: View {
         await self.privateState.result { stamp in
             self.privateState.actionErrorMessage = nil
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1223,6 +1299,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 self.historySnapshot.applyCommitted(saved)
@@ -1237,6 +1314,7 @@ struct MeetingTranscriptionView: View {
         await self.privateState.result { stamp in
             self.privateState.actionErrorMessage = nil
             do {
+                await self.notes.flushAndWait()
                 let saved = try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
@@ -1254,6 +1332,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 try await self.coordinator.deleteSession(id: source.id, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return }
                 if self.route == .meeting(source.id) { self.route = .home }
@@ -1272,6 +1351,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.deleteAudio(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
@@ -1291,6 +1371,7 @@ struct MeetingTranscriptionView: View {
         Task {
             guard self.privateState.accepts(stamp) else { return }
             do {
+                await self.notes.flushAndWait()
                 _ = try await self.coordinator.recordAgain(from: session.id, configuration: configuration)
                 guard self.privateState.accepts(stamp) else { return }
                 self.route = .home
@@ -1767,6 +1848,21 @@ enum MeetingTranscriptExportFormat {
     }
 }
 
+/// What `MeetingNotesModel.show` needs to see: a new meeting, or an update to the shown one.
+private struct MeetingNotesSessionKey: Equatable {
+    let id: MeetingSessionID
+    let notes: String?
+    let state: MeetingSessionState
+    let updatedAt: Date
+
+    init(_ session: MeetingSession) {
+        self.id = session.id
+        self.notes = session.notes
+        self.state = session.state
+        self.updatedAt = session.updatedAt
+    }
+}
+
 enum MeetingTranscriptionCanvasState {
     case setup(isStarting: Bool, recentSession: MeetingSession?)
     case recording(
@@ -1941,6 +2037,8 @@ struct MeetingTranscriptionCanvas: View {
     let microphones: [MeetingMicrophoneOption]
     let readiness: MeetingSetupReadiness
     let errorMessage: String?
+    let notes: MeetingNotesModel
+    var notesTabSessionID: Binding<MeetingSessionID?> = .constant(nil)
     let onStart: () -> Void
     let onStop: () -> Void
     let onRetrySession: (MeetingSession) -> Void
@@ -1969,23 +2067,19 @@ struct MeetingTranscriptionCanvas: View {
 
     @Environment(\.theme) private var theme
 
-    /// Recording renders outside the ScrollView so the live captions card can fill the height;
-    /// its transcript list is its own scroller, and nested scrolling would fight it.
-    private var fillsCanvasHeight: Bool {
-        switch self.state {
-        case .recording, .stopping, .result: true
-        default: false
-        }
-    }
-
     var body: some View {
         Group {
-            if self.fillsCanvasHeight {
+            switch self.state {
+            // A concealed result shows only the concealment notice, which scrolls with the default inset.
+            case .result where self.concealedSettledSession == nil:
+                self.canvasContent
+            case .recording, .stopping:
+                // The live transcript owns its scroller and fills the remaining height.
                 self.canvasContent
                     .frame(maxWidth: 820)
                     .padding(self.theme.metrics.spacing.lg * 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
+            default:
                 ScrollView {
                     self.canvasContent
                         .frame(maxWidth: 720)
@@ -2033,45 +2127,46 @@ struct MeetingTranscriptionCanvas: View {
                         onRepairSetup: self.onRepairSetup,
                         onEditSetup: self.onEditSetup ?? self.onRepairSetup
                     )
-                case let .recording(session, trackHealth, liveTranscript):
+                // One branch for both, so Stop keeps the canvas (and its open Notes tab) instead of replacing it.
+                case let .recording(session, trackHealth, liveTranscript), let .stopping(session, trackHealth, liveTranscript):
+                    let isStopping = if case .stopping = self.state { true } else { false }
                     MeetingRecordingCanvas(
                         session: session,
                         trackHealth: trackHealth,
                         liveTranscript: liveTranscript,
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
-                        onToggleMicrophone: self.onToggleMicrophone,
-                        isStopping: false,
+                        onToggleMicrophone: isStopping ? nil : self.onToggleMicrophone,
+                        isStopping: isStopping,
+                        notes: self.notes,
                         onStop: self.onStop,
-                        onRename: { self.onRenameSession(session, $0) },
-                        errorMessage: self.errorMessage
-                    )
-                case let .stopping(session, trackHealth, liveTranscript):
-                    MeetingRecordingCanvas(
-                        session: session,
-                        trackHealth: trackHealth,
-                        liveTranscript: liveTranscript,
-                        pendingSpeech: self.pendingSpeech,
-                        microphoneMuteState: self.microphoneMuteState,
-                        isStopping: true,
-                        onStop: self.onStop
+                        onRename: isStopping ? nil : { self.onRenameSession(session, $0) },
+                        errorMessage: isStopping ? nil : self.errorMessage,
+                        notesTabSessionID: self.notesTabSessionID
                     )
                 case let .processing(session, stage):
-                    MeetingProcessingCanvas(session: session, stage: stage)
+                    MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes)
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                        // The result canvas pads itself, so notices above it take the action error's inset.
                         DesktopCloudRecordingStatusView(
                             sessionID: session.id,
                             publication: AppServices.shared.cloudPublication,
                             account: AppServices.shared.accountSession,
                             profiles: .shared
                         )
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
+                        .padding(.top, self.theme.metrics.spacing.lg * 2)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         if let errorMessage, !errorMessage.isEmpty {
                             Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.warning)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: 760, alignment: .leading)
+                                .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
+                                .padding(.top, self.theme.metrics.spacing.lg * 2)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .accessibilityIdentifier("meeting-result-action-error")
                         }
@@ -2080,12 +2175,17 @@ struct MeetingTranscriptionCanvas: View {
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 760, alignment: .leading)
+                                .padding(.horizontal, self.theme.metrics.spacing.lg * 2)
+                                .padding(.top, self.theme.metrics.spacing.lg * 2)
+                                .frame(maxWidth: .infinity, alignment: .center)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,
                             canUndo: self.canUndoCorrection(session.id),
+                            notes: self.notes,
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -2108,7 +2208,8 @@ struct MeetingTranscriptionCanvas: View {
                             onSetLocalUserSpeaker: self.onSetLocalUserSpeaker.map { callback in
                                 { speakerID in callback(session, speakerID) }
                             },
-                            resumesSummary: session.id == self.resumingSummarySessionID
+                            resumesSummary: session.id == self.resumingSummarySessionID,
+                            resumesNotes: session.id == self.notesTabSessionID.wrappedValue
                         )
                     }
                 case let .failed(session, message):
@@ -2120,7 +2221,8 @@ struct MeetingTranscriptionCanvas: View {
                         onRestartSession: self.onRestartSession,
                         onRevealAudio: self.onRevealAudio,
                         onRecordAgain: self.onRecordAgain,
-                        onClose: self.onCloseSelection
+                        onClose: self.onCloseSelection,
+                        notes: self.notes
                     )
                 }
             }

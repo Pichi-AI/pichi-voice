@@ -343,6 +343,9 @@ struct StartReadiness {
     init() { setupDraft.mode = .onlineCall; setupDraft.chooseApplication(applications[0].identity) }
     func waitForStart() async { while coordinator.continuation == nil { await Task.yield() } }
     func finish() async { coordinator.finish(); while isStarting { await Task.yield() } }
+    // The extracted start saves the open meeting's notes first (#1432); nothing is typed here.
+    final class NotesFlush { func flushAndWait() async {} }
+    let notes = NotesFlush()
 ''' + recording_start + r'''
     func start() { startRecording() }
 }

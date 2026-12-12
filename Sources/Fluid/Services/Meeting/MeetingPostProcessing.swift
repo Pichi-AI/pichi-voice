@@ -142,7 +142,7 @@ nonisolated enum MeetingPostProcessingError: LocalizedError {
     case inputTooLarge, notReady, invalidOutput, checkpointFailed
     var errorDescription: String? {
         switch self {
-        case .inputTooLarge: return AppLocalization.text("The transcript exceeds this summary model's input limit.")
+        case .inputTooLarge: return AppLocalization.text("This meeting's transcript and notes exceed this summary model's input limit.")
         case .notReady: return AppLocalization.text("The meeting summary model is not installed or ready.")
         case .invalidOutput: return AppLocalization.text("The summary model returned an invalid result.")
         case .checkpointFailed: return AppLocalization.text("Could not save the transcript checkpoint. Summary generation was skipped.")

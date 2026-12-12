@@ -87,8 +87,10 @@ def main():
     delivery = typing[delivery_start:typing.index("    func typeOutputPlanInstantly(", delivery_start + 1)]
     assert delivery.index("let profile = PrivateProfileStorage.current") < delivery.index("await ")
     assert "callerIsOutputValid() && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork" in delivery
-    assert "self.verifyPasteLanded(text, before: verificationBefore, profile: profile," in delivery
-    assert "verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence)" in delivery
+    # SwiftFormat puts each argument on its own line, so compare the call with whitespace collapsed.
+    compact_delivery = " ".join(delivery.split())
+    assert "self.verifyPasteLanded( text, before: verificationBefore, profile: profile," in compact_delivery
+    assert "verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence )" in compact_delivery
     evidence_closure = declaration(delivery, "        let evidence = PasteRecoveryEvidence { recovery in")
     if args.unguarded_verifier == "post":
         fence = "guard !Task.isCancelled, owner.isCurrent, isOutputValid(), PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }"

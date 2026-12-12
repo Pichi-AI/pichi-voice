@@ -58,6 +58,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/StandaloneSupport.swift" \
     "$task_test_dir/FileTranscriptionHistoryStore.swift" \
     "$task_test_dir/PageVisibilityEnvironment.swift" "$task_test_dir/SidebarItem.swift" \
+    Sources/Fluid/Services/FileTranscriptModels.swift \
     Sources/Fluid/Persistence/PersistedHistory.swift \
     Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     Sources/Fluid/UI/FileTranscriptRelativeDateLabel.swift \

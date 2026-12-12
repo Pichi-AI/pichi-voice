@@ -117,7 +117,7 @@ struct MeetingSummaryView: View {
         .onDisappear { self.controller.cancelModelOperation() }
         .alert("Delete summary model?", isPresented: self.$confirmDeletion) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { self.controller.deleteModel(asr: self.asrService ?? AppServices.shared.asr) }
+            Button("Delete", role: .destructive) { self.controller.deleteModel() }
         } message: {
             Text(AppLocalization.format("Remove the %@download from this Mac. Your meetings and saved summaries stay. You can download it again anytime.", self.downloadSize.map { "\($0) " } ?? ""))
         }
@@ -418,8 +418,7 @@ struct MeetingSummaryView: View {
                 kind: kind,
                 model: model,
                 customPrompt: customPrompt,
-                thinking: thinking,
-                asr: self.asrService ?? AppServices.shared.asr
+                thinking: thinking
             )
             return
         }

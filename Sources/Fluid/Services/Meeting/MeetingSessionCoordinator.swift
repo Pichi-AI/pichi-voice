@@ -51,13 +51,28 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
     private weak var activeASRService: (any ASRActivityLeasing)?
     private var releaseTask: Task<Void, Never>?
     private var releaseTaskLease: MeetingAudioActivityLease?
+    private let isSummaryRunning: @MainActor () -> Bool
 
+    #if os(macOS)
+    init(
+        asrServiceProvider: @escaping @MainActor () throws -> any ASRActivityLeasing,
+        isSummaryRunning: @escaping @MainActor () -> Bool = { MeetingSummaryActivityCoordinator.shared.isSummarizing }
+    ) {
+        self.asrServiceProvider = asrServiceProvider
+        self.isSummaryRunning = isSummaryRunning
+    }
+    #else
+    /// Pichi: the mobile app shares this file but has no on-device meeting summaries to wait for.
     init(asrServiceProvider: @escaping @MainActor () throws -> any ASRActivityLeasing) {
         self.asrServiceProvider = asrServiceProvider
+        self.isSummaryRunning = { false }
     }
+    #endif
 
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease {
         guard self.meetingLease == nil else { throw MeetingCoordinatorError.recordingAlreadyActive }
+        // A summary holds model residency, which this meeting's processing will need.
+        guard !self.isSummaryRunning() else { throw MeetingCoordinatorError.summaryInProgress }
         let asrService = try self.asrServiceProvider()
         let sharedLease = try await asrService.acquireForegroundActivity(.meeting)
         let lease = MeetingAudioActivityLease(id: UUID())
@@ -112,6 +127,7 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
 }
 
 @MainActor
+// swiftlint:disable:next type_body_length
 final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var state: MeetingCoordinatorState = .idle
     @Published private(set) var activeSession: MeetingSession?
@@ -1245,6 +1261,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.degradeReason = hasOtherDegradedTrack ? .sticky : (self.degradeReason ?? .startupWriterFailure)
             }
             session.updatedAt = Date()
+            self.carryLiveNotes(into: &session)
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
             self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
@@ -1322,6 +1339,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if let latestSession = self.activeSession, latestSession.id == session.id {
                 session.events = latestSession.events
+                session.notes = latestSession.notes
             }
             let hadRetainedPCM = self.retainedPCMDelivery != nil
             await self.finishMemoryCheckpointDrain(sessionID: session.id)
@@ -1339,7 +1357,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.state = .failed
             session.failures.append(failure)
             session.updatedAt = Date()
-            try? await self.store.save(session)
+            await self.flushQueuedPersistence()
+            try? await self.saveCarryingLiveNotes(&session)
             self.activeSession = hasRecoverableAudio ? session : nil
             self.trackHealth = hasRecoverableAudio
                 ? Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
@@ -2867,6 +2886,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.state = .processing
         session.processingAttempts.append(Self.pendingProcessingAttempt())
         session.updatedAt = Date()
+        self.carryLiveNotes(into: &session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         try? await self.store.save(session)
@@ -3525,7 +3545,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
-                try await self.store.save(session)
+                try await self.saveCarryingLiveNotes(&session)
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -3574,7 +3594,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 session.state = hadVisibleTranscript ? .completed : .interrupted
                 session.updatedAt = Date()
                 await self.flushQueuedPersistence()
-                try? await self.store.save(session)
+                try? await self.saveCarryingLiveNotes(&session)
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
                 throw error
@@ -3604,7 +3624,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
-            try? await self.store.save(session)
+            try? await self.saveCarryingLiveNotes(&session)
             self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
             await self.releaseActivityLease()
             if keepPartial { diagnosticOutcome = "partial"; return session }
@@ -3968,7 +3988,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         session.updatedAt = Date()
         await self.flushQueuedPersistence()
-        try? await self.store.save(session)
+        try? await self.saveCarryingLiveNotes(&session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         self.state = .interrupted(session.id)
@@ -4283,6 +4303,61 @@ private extension MeetingSessionCoordinator {
     }
 }
 
+// MARK: - Notes
+
+extension MeetingSessionCoordinator {
+    /// Skips the mutation gate while capture or processing owns the session, so autosave doesn't wait behind
+    /// other edits. Callers retry on activityInProgress.
+    /// Pichi: like the other edits, notes typed for a meeting shown in one profile never reach another
+    /// profile's meeting with the same ID (`expectedOwnership`).
+    @discardableResult
+    func updateNotes(sessionID: MeetingSessionID, to text: String, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        let notes = MeetingSession.normalizedNotes(text)
+        // A passive recovery offer has no in-flight save to carry the notes, so it takes the gated path.
+        if var session = self.activeSession, session.id == sessionID,
+           self.captureGeneration != nil || self.operationGeneration != nil
+        {
+            try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+            guard session.notes != notes else { return session }
+            session.notes = notes
+            session.updatedAt = Date()
+            self.activeSession = session
+            // Otherwise the next start, stop, processing or failure save carries these notes (carryLiveNotes).
+            if self.isRecording { self.enqueuePersistence(session) }
+            return session
+        }
+        guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
+        self.isMutatingSession = true
+        defer { self.releaseMutationGate() }
+
+        await self.ensureRestored()
+        await self.flushQueuedPersistence()
+        var target = try await self.resolveSession(sessionID)
+        try self.assertSafeToMutate(sessionID: sessionID)
+        try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
+        guard target.notes != notes else { return target }
+        target.notes = notes
+        target.updatedAt = Date()
+        try await self.store.save(target)
+        self.refreshSlots(with: target)
+        return target
+    }
+
+    /// Start, stop and processing finish from an earlier snapshot; notes typed meanwhile live only on activeSession.
+    private func carryLiveNotes(into session: inout MeetingSession) {
+        guard let live = self.activeSession, live.id == session.id else { return }
+        session.notes = live.notes
+    }
+
+    /// Re-saves until no edit landed during the await, so the stored copy ends with the latest notes.
+    private func saveCarryingLiveNotes(_ session: inout MeetingSession) async throws {
+        repeat {
+            self.carryLiveNotes(into: &session)
+            try await self.store.save(session)
+        } while self.activeSession?.id == session.id && self.activeSession?.notes != session.notes
+    }
+}
+
 enum MeetingCoordinatorError: LocalizedError {
     case featureDisabled
     case recordingAlreadyActive
@@ -4294,6 +4369,7 @@ enum MeetingCoordinatorError: LocalizedError {
     case maintenanceInProgress
     case unsupportedRetranscriptionLanguage
     case retainedTranscriptionDeferred
+    case summaryInProgress
 
     var errorDescription: String? {
         switch self {
@@ -4317,6 +4393,8 @@ enum MeetingCoordinatorError: LocalizedError {
             return String(localized: "Choose a language the meeting transcription model supports.")
         case .retainedTranscriptionDeferred:
             return AppLocalization.text("Transcription was interrupted. Captured audio is ready to retry.")
+        case .summaryInProgress:
+            return AppLocalization.text("Wait for the meeting summary to finish, then try again.")
         }
     }
 }

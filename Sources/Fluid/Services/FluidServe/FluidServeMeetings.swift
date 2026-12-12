@@ -66,6 +66,7 @@ nonisolated enum FluidServeMeetings {
             }
         }
         var transcriptSegments: [Segment] { self.source.transcriptSegments.map { .init(source: $0) } }
+        var notes: String? { self.source.notes }
 
         /// Turns the reader prints: echoes of the other side dropped, oldest first. Equal native
         /// bounds keep source order, matching the shared exporter's chronological projection.
@@ -282,7 +283,7 @@ nonisolated enum FluidServeMeetings {
     }
 
     /// Saved summaries the app itself shows for this meeting: any written by a known provider.
-    /// One from before a transcript edit or a speaker rename is marked outdated.
+    /// One from before a transcript, speaker or notes edit is marked outdated.
     static func savedSummaries(for entry: Entry, fileManager: FileManager = .default) -> [SavedSummary] {
         (try? self.checkedSavedSummaries(for: entry)) ?? []
     }
@@ -349,6 +350,18 @@ nonisolated enum FluidServeMeetings {
         return summaries
     }
 
+    /// Shared by the app and fv-serve so both build the same summary input. Empty when there are no notes.
+    /// Pichi: the text lives in MeetingSummaryInput, which the mobile app shares.
+    static func summaryNotesSection(_ notes: String?) -> String {
+        MeetingSummaryInput.notesSection(notes)
+    }
+
+    /// The exact text the app summarizes. Pichi builds it once in MeetingSummaryInput for the app
+    /// and fv-serve alike, in this Mac's time zone, so this only names it for the reader.
+    static func summaryInput(for meeting: Meeting, timeZone: TimeZone = FluidServeMeetings.systemTimeZone()) -> String {
+        MeetingSummaryInput.transcript(for: meeting.source, timeZone: timeZone)
+    }
+
     // MARK: - Rendering
 
     /// Reuses the full meeting's reading-owner projection for JSON, search and single lines.
@@ -396,6 +409,18 @@ nonisolated enum FluidServeMeetings {
 
     static func line(for segment: Segment, in meeting: Meeting) -> String {
         "[\(self.timestampText(segment.start.seconds))] \(self.speakerLabel(for: segment, in: meeting)): \(segment.text)"
+    }
+
+    /// The meeting's notes, or nil when there are none or they are blank.
+    static func notes(of meeting: Meeting) -> String? {
+        guard let notes = meeting.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return notes
+    }
+
+    /// Notes for `meet show`, between the header and the transcript; empty when there are none.
+    static func notesBlock(for meeting: Meeting) -> String {
+        guard let notes = self.notes(of: meeting) else { return "" }
+        return "Notes written by the user:\n\(notes)\n----------\n"
     }
 
     /// The shared readable projection groups timed fragments without discarding their evidence.

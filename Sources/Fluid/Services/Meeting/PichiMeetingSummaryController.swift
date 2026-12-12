@@ -374,3 +374,23 @@ extension MeetingSummaryRoute {
         return configuration
     }
 }
+
+extension MeetingSummaryActivityCoordinator {
+    /// A grounded summary on a loopback server keeps the meeting audio lease and exclusive residency
+    /// (generateWithProvenance above), inside the parent's on-device summary admission (#1407).
+    func withSummary<T>(activity: any ASRActivityLeasing, work: () async throws -> T) async throws -> T {
+        try await self.withSummary { () async throws -> T in
+            let lease = try await activity.acquireForegroundActivity(.meeting)
+            do {
+                try await activity.prepareMeetingAudioHandoff(lease)
+                try Task.checkCancellation()
+                let value = try await work()
+                await Task { await activity.completeMeetingAudioHandback(lease) }.value
+                return value
+            } catch {
+                await Task { await activity.completeMeetingAudioHandback(lease) }.value
+                throw error
+            }
+        }
+    }
+}
