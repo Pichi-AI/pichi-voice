@@ -9,14 +9,11 @@ final class MobileCloudActionPolicyTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testMobileOffersTheSharedRetryTable() {
-        for reason: PichiPublicationPauseReason in [.userRequested, .profileTransition, .uncertainDelivery,
-                                                    .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable] {
-            XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), .retry, "\(reason)")
+        let retried: Set<PichiPublicationPauseReason> = [.userRequested, .profileTransition, .uncertainDelivery,
+                                                         .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable]
+        for reason in PichiPublicationPauseReason.allCases {
+            XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), retried.contains(reason) ? .retry : nil, "\(reason)")
             XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason, retry: .never)), "\(reason)")
-        }
-        for reason: PichiPublicationPauseReason in [.authenticationRequired, .accountReview, .permissionReview, .receiptReview,
-                                                    .validationRejected, .sourceConflict, .storageUnavailable] {
-            XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), "\(reason)")
         }
         let opening = PichiPublicationExplicitRetryGate(opensAt: self.now)
         XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(.retryAfterBeyondBudget, retry: opening), now: self.now), .retry)

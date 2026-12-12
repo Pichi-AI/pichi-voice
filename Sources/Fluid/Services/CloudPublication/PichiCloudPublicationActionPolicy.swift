@@ -10,15 +10,21 @@ nonisolated enum PichiCloudPublicationActionPolicy {
         switch status {
         case .queued: .send
         case let .retryScheduled(_, gate): gate.admits(now: now) ? .retry : nil
-        case let .paused(reason, gate):
-            switch reason {
-            case .userRequested, .profileTransition, .uncertainDelivery,
-                 .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable: gate.admits(now: now) ? .retry : nil
-            // Review pauses and storage are not retried.
-            default: nil
-            }
+        case let .paused(reason, gate): Self.retries(reason) && gate.admits(now: now) ? .retry : nil
         case .accepted, .acceptedNeedsReview: .reconcile
         case .localOnly, .waitingForSource, .withheld, .sending, .conflict: nil
+        }
+    }
+
+    /// Every pause reason is decided here on purpose, with no default: a new reason does not
+    /// compile until someone decides whether pressing Retry may resolve it.
+    static func retries(_ reason: PichiPublicationPauseReason) -> Bool {
+        switch reason {
+        case .userRequested, .profileTransition, .uncertainDelivery,
+             .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable: true
+        // Reviews, a rejected or conflicting source and storage need more than another attempt.
+        case .authenticationRequired, .accountReview, .permissionReview, .receiptReview,
+             .validationRejected, .sourceConflict, .storageUnavailable: false
         }
     }
 }

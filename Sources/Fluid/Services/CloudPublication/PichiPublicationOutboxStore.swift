@@ -11,7 +11,7 @@ nonisolated enum PichiPublicationDeliveryState: String, Codable, Sendable {
     case waitingForSource, queued, sending, retryScheduled, paused, acceptedCleanupPending, accepted, withheld, conflict
 }
 
-nonisolated enum PichiPublicationPauseReason: String, Codable, Sendable {
+nonisolated enum PichiPublicationPauseReason: String, CaseIterable, Codable, Sendable {
     case userRequested, profileTransition, uncertainDelivery, authenticationRequired
     case accountReview, permissionReview, receiptReview, validationRejected, sourceConflict
     case retryBudgetExhausted, retryAfterBeyondBudget, transportUnavailable, storageUnavailable

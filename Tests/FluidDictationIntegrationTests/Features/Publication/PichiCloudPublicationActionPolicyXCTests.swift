@@ -9,16 +9,10 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testSharedTableOffersRetryOnlyForResolvablePauses() {
-        let retried: [PichiPublicationPauseReason] = [.userRequested, .profileTransition, .uncertainDelivery,
-                                                      .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable]
-        let kept: [PichiPublicationPauseReason] = [.authenticationRequired, .accountReview, .permissionReview,
-                                                   .receiptReview, .validationRejected, .sourceConflict, .storageUnavailable]
-        for reason in retried {
-            XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), .retry, "\(reason)")
+        for reason in PichiPublicationPauseReason.allCases {
+            XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .paused(reason)),
+                           Self.retriesByDecision(reason) ? .retry : nil, "\(reason)")
             XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason, retry: .never)), "\(reason)")
-        }
-        for reason in kept {
-            XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: .paused(reason)), "\(reason)")
         }
         let receipt = PichiPublicationReceipt(schemaVersion: 1, importID: "synthetic-import",
             recordingID: "synthetic-recording", uploadState: .accepted, analysisState: .queued)
@@ -28,6 +22,17 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
         XCTAssertEqual(PichiCloudPublicationActionPolicy.action(for: .acceptedNeedsReview(receipt, .transportUnavailable)), .reconcile)
         for status: PichiCloudPublicationStatus in [.localOnly, .waitingForSource, .withheld(.emptyTranscript), .sending, .conflict] {
             XCTAssertNil(PichiCloudPublicationActionPolicy.action(for: status), "\(status)")
+        }
+    }
+
+    /// The decision recorded for every pause reason. No default: a new reason fails to compile
+    /// here as in the table until it is decided.
+    private static func retriesByDecision(_ reason: PichiPublicationPauseReason) -> Bool {
+        switch reason {
+        case .userRequested, .profileTransition, .uncertainDelivery,
+             .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable: true
+        case .authenticationRequired, .accountReview, .permissionReview, .receiptReview,
+             .validationRejected, .sourceConflict, .storageUnavailable: false
         }
     }
 
