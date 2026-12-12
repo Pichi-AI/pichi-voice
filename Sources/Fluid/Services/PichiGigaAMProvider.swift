@@ -364,7 +364,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
             return nil
         }
-        let memory = "\(descriptor.fingerprint)\n\(state)"
+        let memory = "\(Self.failedBackupRestoreRules)\n\(descriptor.fingerprint)\n\(state)"
         if failed[key] == memory { return nil }
         var checkedCount = 0, completeCount = 0, unreadable = false
         let restored = Self.restoreLegacyBackup(descriptor, in: root) { descriptor, folder in
@@ -386,6 +386,10 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     }
 
     private static let failedBackupRestoreKey = "pichiGigaAMFailedBackupRestores"
+    /// Stored with each remembered failure. Change it whenever the restore or the backup check
+    /// changes what a copy is weighed by: a failure remembered under other rules is weighed again.
+    /// The first rules, which also remembered read errors, stored no revision.
+    private static let failedBackupRestoreRules = "restore-rules-2"
 
     /// Own stage folders. Backups of earlier builds are restored or kept, never swept.
     private static let stagePrefixes = [".download-", ".import-"]

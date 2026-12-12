@@ -408,6 +408,32 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertFalse(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
     }
 
+    func testFailedRestoreRememberedUnderEarlierRulesIsWeighedAgain() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: backup.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        let key = try XCTUnwrap(fixture.failedBackupRestores.keys.first)
+        XCTAssertEqual(checks.values.count, 1)
+
+        // The same copy, remembered as the first build that kept failed restores wrote it: fingerprint and file state only.
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        let state = try XCTUnwrap(PichiStagedModelDirectory.legacyBackupState(
+            in: fixture.directory, prefix: ".backup-", to: target, files: fixture.importedDescriptor.artifacts.map(\.path)))
+        fixture.preferences.set([key: "\(fixture.importedDescriptor.fingerprint)\n\(state)"], forKey: "pichiGigaAMFailedBackupRestores")
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "A failure remembered under other restore rules is not trusted")
+
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "The failure is remembered again under the current rules")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
