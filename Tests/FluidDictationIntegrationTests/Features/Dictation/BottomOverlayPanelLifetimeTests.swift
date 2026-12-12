@@ -18,6 +18,21 @@ final class BottomOverlayPanelLifetimeTests: XCTestCase {
         }
     }
 
+    /// Runs the main run loop until `condition` holds, for up to five seconds, and returns
+    /// whether it held. Each turn runs in its own autorelease pool, as each event of the app's
+    /// own loop does. While an async test is suspended, AppKit and SwiftUI run loop callouts
+    /// can autorelease objects into a pool that XCTest drains only after the test returns, so
+    /// a release check there can fail although nothing owns the object any more.
+    @discardableResult
+    private func runMainLoop(until condition: () -> Bool) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !autoreleasepool(invoking: condition) {
+            guard Date() < deadline else { return false }
+            autoreleasepool { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005)) }
+        }
+        return true
+    }
+
     /// The views that report each selector's frame and window, from left to right.
     private static func selectorAnchors(in root: NSView) -> [NSView] {
         var anchors: [NSView] = []
@@ -105,7 +120,9 @@ final class BottomOverlayPanelLifetimeTests: XCTestCase {
         _ = await controller.hideAndWait()
     }
 
-    func testDroppedPanelIsReleasedAfterItsSelectorsReportedIt() async throws {
+    /// Synchronous on purpose: the overlay is shown, hidden and dropped inside autorelease
+    /// pools that the test drains, so the release check does not depend on a pool outside it.
+    func testDroppedPanelIsReleasedAfterItsSelectorsReportedIt() {
         let settings = SettingsStore.shared
         let previousSize = settings.overlaySize
         let controller = BottomOverlayWindowController.shared
@@ -113,24 +130,39 @@ final class BottomOverlayPanelLifetimeTests: XCTestCase {
             controller.prepare()
             settings.overlaySize = previousSize
         }
-        // Medium shows the mode, prompt and actions selectors, whose anchors report their window.
-        settings.overlaySize = .medium
-        controller.prepare()
-        await Task.yield()
-        controller.show(audioPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
-        _ = await controller.hideAndWait()
-
         weak var panel: NSWindow?
         weak var hostingView: NSView?
         autoreleasepool {
+            // Medium shows the prompt selector and the actions button, whose anchors report their window.
+            settings.overlaySize = .medium
+            controller.prepare()
+        }
+        // One pass of the run loop, so work queued by the size change runs before the show.
+        autoreleasepool { _ = RunLoop.main.run(mode: .default, before: Date()) }
+        autoreleasepool {
+            controller.show(audioPublisher: Just(CGFloat.zero).eraseToAnyPublisher(), mode: .dictation)
             hostingView = controller.contentViewForTests
             panel = hostingView?.window
         }
         XCTAssertNotNil(panel, "The shown overlay must have a panel to drop")
+        let reported = self.runMainLoop {
+            guard let hostingView, let panel else { return false }
+            return Self.selectorAnchors(in: hostingView).filter { $0.window === panel && !$0.bounds.isEmpty }.count == 2
+        }
+        XCTAssertTrue(reported, "The selectors must report the shown panel before it is dropped")
 
-        controller.destroyWindowForTests()
-        // AppKit can hold the panel in the autorelease pool of this job until it suspends.
-        try await self.eventually { panel == nil && hostingView == nil }
+        // Hide as a finished dictation does, until the hide has ended the presentation.
+        let hidden = self.expectation(description: "The overlay hides")
+        Task {
+            _ = await controller.hideAndWait()
+            hidden.fulfill()
+        }
+        autoreleasepool { self.wait(for: [hidden], timeout: 5) }
+        let ended = self.runMainLoop { !NotchContentState.shared.isBottomOverlayPresented }
+        XCTAssertTrue(ended, "The hide must end the presentation")
+
+        autoreleasepool { controller.destroyWindowForTests() }
+        self.runMainLoop { panel == nil && hostingView == nil }
         XCTAssertNil(panel, "The overlay view must not keep its own panel alive")
         XCTAssertNil(hostingView, "A dropped panel must not leave its SwiftUI graph running")
     }
