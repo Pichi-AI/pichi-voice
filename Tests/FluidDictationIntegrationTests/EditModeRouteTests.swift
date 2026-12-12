@@ -230,7 +230,13 @@ final class EditModeRouteTests: XCTestCase {
 /// Reused by the bounded real-source probe and native XCTest. No AX/OCR, model,
 /// permission prompt, account service or real profile content is accessed.
 @MainActor enum EditModeConsentChecks {
-    static func run(check: @escaping (Bool, String) -> Void) async throws {
+    /// Returns every preferences domain the checks use: a new domain belongs in
+    /// `domains` too. The two plain suites are named `<suitePrefix>-<test ID>-A`
+    /// and `-B`; the standalone probe passes a prefix inside its synthetic
+    /// preferences namespace, so its helper removes them after the run.
+    @discardableResult
+    static func run(suitePrefix: String = "EditModeConsent",
+                    check: @escaping (Bool, String) -> Void) async throws -> [String] {
         let originalProfile = PrivateProfileStorage.current
         let testID = UUID().uuidString
         let identity = AccountIdentity(issuer: "https://synthetic.invalid/consent", subject: testID, internalUserID: testID)
@@ -238,8 +244,8 @@ final class EditModeRouteTests: XCTestCase {
         let a = try PrivateProfileStorage.proposed(context: context, generation: UUID())
         let otherContext = AccountContext(identity: identity, organizationID: "synthetic-org", workspaceID: "B", generation: UUID())
         let b = try PrivateProfileStorage.proposed(context: otherContext, generation: UUID())
-        let suiteA = "EditModeConsent-\(testID)-A"
-        let suiteB = "EditModeConsent-\(testID)-B"
+        let suiteA = "\(suitePrefix)-\(testID)-A"
+        let suiteB = "\(suitePrefix)-\(testID)-B"
         let domains = [AppBrand.storageNamespace + ".private-profile." + a.id,
                        AppBrand.storageNamespace + ".private-profile." + b.id, suiteA, suiteB]
         defer {
@@ -346,6 +352,7 @@ final class EditModeRouteTests: XCTestCase {
         PrivateProfileStorage.select(a)
         check(root.editModeReadsScreen && root.editModeScreenContextRevision == aRevision,
               "Returning to a profile preserves only that profile's consent")
+        return domains
     }
 }
 

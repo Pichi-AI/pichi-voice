@@ -85,6 +85,9 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Privacy/SensitiveBusinessGroupCatalog.swift \
     Sources/Fluid/Services/Privacy/SensitiveTopicClassifier.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift \
-    "$task_test_dir/EvidenceTypes.swift" Tests/MeetingPrivacyContextTests.swift Tests/TranscriptSensitiveDictionaryTests.swift \
+    "$task_test_dir/EvidenceTypes.swift" Tests/Support/SyntheticPreferences.swift \
+    Tests/MeetingPrivacyContextTests.swift Tests/TranscriptSensitiveDictionaryTests.swift \
     -o "$task_test_dir/privacy-context-tests"
-"$task_test_dir/privacy-context-tests"
+# The helper removes every preference domain of the run after the tests exit, also on failure.
+python3 -S Tests/Support/synthetic_preferences.py --namespace sensitive-dictionary-synthetic- -- \
+    "$task_test_dir/privacy-context-tests"

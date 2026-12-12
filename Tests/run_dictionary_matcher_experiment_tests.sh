@@ -27,7 +27,9 @@ xcrun swiftc -D DICTIONARY_EXPERIMENT_STANDALONE -O -parse-as-library \
     "$task_repo_dir/Sources/Fluid/Services/DictionaryNegativeExamples.swift" \
     "$task_repo_dir/Sources/Fluid/Services/DictionaryAudioInspection.swift" \
     "$task_repo_dir/Sources/Fluid/Services/DictionaryLearningEvidence.swift" \
+    "$task_repo_dir/Tests/Support/SyntheticPreferences.swift" \
     "$task_repo_dir/Tests/Standalone/DictionaryMatcherExperimentTests.swift" \
     -o "$task_test_dir/tests"
-PICHI_DICTIONARY_TEST_PROFILE_MANIFEST="$task_test_dir/domains.json" "$task_test_dir/tests" "$@"
-python3 -S "$task_repo_dir/Tests/Support/remove_empty_synthetic_preferences.py" "$task_test_dir/domains.json"
+# The helper removes every preference domain of the run after the tests exit, also on failure.
+python3 -S "$task_repo_dir/Tests/Support/synthetic_preferences.py" --manifest "$task_test_dir/domains.json" -- \
+    "$task_test_dir/tests" "$@"

@@ -8,11 +8,6 @@ mkdir -p "$task_evidence_base"
 task_evidence_dir=$(mktemp -d "$task_evidence_base/run.XXXXXX")
 echo "Evidence: $task_evidence_dir"
 cleanup() {
-    if [ -f "$task_test_dir/owned-domains.json" ]; then
-        python3 -S Tests/Support/cleanup_file_operation_preferences.py \
-            --manifest "$task_test_dir/owned-domains.json" \
-            --evidence "$task_evidence_dir/preferences-cleanup"
-    fi
     rm -rf "$task_test_dir"
 }
 trap cleanup EXIT
@@ -68,7 +63,11 @@ xcrun swiftc -target x86_64-apple-macosx15.0 -parse-as-library -swift-version 5 
     Tests/FileOperationIsolationTests.swift -o "$task_test_dir/tests" > "$task_evidence_dir/compile.log" 2>&1 || {
         cat "$task_evidence_dir/compile.log"; exit 1;
     }
-"$task_test_dir/tests" "$task_test_dir/fixtures" "$task_test_dir/owned-domains.json" > "$task_evidence_dir/run.log" 2>&1 || {
+# The tests list every preference domain they create in owned-domains.json; the helper removes
+# them after the tests exit, also on failure.
+python3 -S Tests/Support/synthetic_preferences.py --manifest "$task_test_dir/owned-domains.json" -- \
+    "$task_test_dir/tests" "$task_test_dir/fixtures" "$task_test_dir/owned-domains.json" \
+    > "$task_evidence_dir/run.log" 2>&1 || {
     cat "$task_evidence_dir/run.log"; exit 1;
 }
 cat "$task_evidence_dir/run.log"
