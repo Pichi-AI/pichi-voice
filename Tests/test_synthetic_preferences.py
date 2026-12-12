@@ -42,14 +42,16 @@ HASH_B = "0123456789abcdef" * 4
 
 # Simulates cfprefsd for one folder and logs each call. With mode "all" both verbs
 # write a pending empty plist at once, as on macOS. Mode "read" models a delete that
-# does not flush, so the pending write lands after the unlink.
+# does not flush, so the pending write lands after the unlink. Mode "hang" never answers.
 FAKE_DEFAULTS = r'''
-import json, os, sys
+import json, os, sys, time
 folder, pending_path, mode, empty, verb, name = sys.argv[1:7]
 with open(pending_path) as handle:
     pending = json.load(handle)
 with open(pending_path + ".calls", "a") as handle:
     handle.write(verb + " " + name + "\n")
+if mode == "hang":
+    time.sleep(30)
 path = os.path.join(folder, name + ".plist")
 existed = os.path.lexists(path) or name in pending
 
@@ -101,6 +103,8 @@ with open(pending_path, "w") as handle:
 if spec.get("ready"):
     open(spec["ready"], "w").close()
 time.sleep(spec.get("sleep", 0))
+if spec.get("signal"):
+    os.kill(os.getpid(), spec["signal"])
 sys.exit(spec.get("exit", 0))
 '''
 
@@ -322,6 +326,45 @@ class RunTests(SandboxTestCase):
         self.assertRegex(stderr, r"sensitive-dictionary-synthetic-" + helper.UUID_PATTERN
                          + r"\.persistence\.plist is still in ")
 
+    def test_a_hanging_defaults_is_cut_short_and_every_domain_is_still_tried(self):
+        started = time.monotonic()
+        with mock.patch.object(helper, "DEFAULTS_TIMEOUT_SECONDS", 0.5):
+            status, stderr = self.run_helper(self.box.probe(suffixes=["one", "two"], exit=3),
+                                             base="account.synthetic.", mode="hang")
+        self.assertEqual(status, 3, stderr)  # the probe's own status, not the cleanup's
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual([call.split()[0] for call in self.box.calls()], ["delete", "delete", "read", "read"])
+        self.assertEqual(stderr.count("could not run defaults"), 4)
+        # Nothing read the domains back, so neither counts as removed: cfprefsd may still write them.
+        self.assertIn("checked 2 domain(s), removed 0 file(s), 2 problem(s)", stderr)
+        self.assertEqual(stderr.count("could not be checked: defaults did not read it back"), 2)
+        self.box.settle()
+        self.assertEqual(len(self.box.names()), 2)
+
+    def test_a_missing_defaults_fails_a_passing_probe(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = helper.run(self.box.probe(suffixes=["one"]), namespace_base="account.synthetic.",
+                                folder=self.box.folder, defaults_command=[str(self.box.root / "no-such-defaults")])
+        self.assertEqual(status, 1, stderr.getvalue())
+        self.assertEqual(stderr.getvalue().count("could not run defaults"), 2)
+        self.assertIn("removed 0 file(s), 1 problem(s)", stderr.getvalue())
+
+    def test_an_unexpected_cleanup_error_keeps_the_probe_status(self):
+        for exit_status, expected in ((3, 3), (0, 1)):
+            with self.subTest(exit=exit_status), \
+                    mock.patch.object(helper, "cleanup", side_effect=RuntimeError("boom")):
+                status, stderr = self.run_helper(self.box.probe(suffixes=["one"], exit=exit_status),
+                                                 base="account.synthetic.")
+                self.assertEqual(status, expected, stderr)
+                self.assertIn("cleanup stopped early: RuntimeError('boom')", stderr)
+
+    def test_a_probe_killed_by_a_signal_reports_128_plus_its_number(self):
+        status, stderr = self.run_helper(self.box.probe(suffixes=["one"], signal=int(signal.SIGKILL)),
+                                         base="account.synthetic.")
+        self.assertEqual(status, 128 + signal.SIGKILL, stderr)
+        self.assertIn("checked 1 domain(s), removed 1 file(s), 0 problem(s)", stderr)
+
     def test_a_termination_signal_still_cleans(self):
         ready = self.box.root / "ready"
         driver = self.box.root / "driver.py"
@@ -376,12 +419,12 @@ class OneTimeCleanupTests(SandboxTestCase):
         os.utime(path, (moment, moment))
         return path
 
-    def run_cleaner(self, *argv, lock=None):
+    def run_cleaner(self, *argv, lock=None, defaults=None):
         stdout, stderr = io.StringIO(), io.StringIO()
         lock = lock or self.box.root / "missing.lock"
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             status = cleaner.main(["--lock", str(lock), *argv], folder=self.box.folder,
-                                  defaults_command=self.box.defaults(), now=self.NOW)
+                                  defaults_command=defaults or self.box.defaults(), now=self.NOW)
         return status, stdout.getvalue(), stderr.getvalue()
 
     def populate(self):
@@ -414,6 +457,14 @@ class OneTimeCleanupTests(SandboxTestCase):
         self.box.settle()
         self.assertEqual(self.box.names(), sorted(path.name for path in [young, *kept]))
         self.assertEqual(kept[1].read_bytes(), b"x")
+
+    def test_delete_reports_domains_it_could_not_check(self):
+        self.populate()
+        status, stdout, stderr = self.run_cleaner("--delete", defaults=[str(self.box.root / "no-such-defaults")])
+        self.assertEqual(status, 1)
+        self.assertIn("Removed 0 of 4 files.", stdout)
+        self.assertEqual(stderr.count("Not removed: "), 4)
+        self.assertEqual(stderr.count("could not be checked: defaults did not read it back"), 4)
 
     def test_delete_waits_for_a_regression_run(self):
         self.populate()

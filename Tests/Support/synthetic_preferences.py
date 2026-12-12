@@ -16,7 +16,10 @@ with `defaults delete`, unlinks the file, and forces a `defaults read` to check
 that nothing comes back.
 
 A domain the probe never wrote creates no file, and a written domain is already
-on disk when the probe exits, so a folder scan finds every domain of the run.
+on disk when the probe exits, even one it removed just before (2026-12-10: three
+probes that set a value, removed the domain and exited at once each left the
+written plist at exit, and its empty replacement 15 seconds later), so a folder
+scan finds every domain of the run.
 
 The probe owns two kinds of domains:
 
@@ -52,6 +55,7 @@ import uuid
 NAMESPACE_VARIABLE = "PICHI_SYNTHETIC_PREFERENCES_NAMESPACE"
 MANIFEST_VARIABLE = "PICHI_SYNTHETIC_PREFERENCES_MANIFEST"
 DEFAULTS_COMMAND = ("defaults",)
+DEFAULTS_TIMEOUT_SECONDS = 30
 
 UUID_PATTERN = r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
 HASH_PATTERN = r"[0-9a-f]{64}"
@@ -137,11 +141,17 @@ def manifest_domains(manifest: Path) -> list[str]:
     return names
 
 
-def run_defaults(defaults_command, verb: str, name: str) -> None:
+def run_defaults(defaults_command, verb: str, name: str) -> bool:
+    """Runs `defaults VERB NAME`. False when it could not start or did not finish in time."""
     # The status is ignored: both verbs fail for a domain that no longer exists,
     # which is the outcome this helper wants. Output is discarded, not read.
-    subprocess.run([*defaults_command, verb, name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, check=False, timeout=30)
+    try:
+        subprocess.run([*defaults_command, verb, name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False, timeout=DEFAULTS_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"synthetic_preferences: could not run defaults {verb} {name}: {error}", file=sys.stderr)
+        return False
+    return True
 
 
 def single_file(path: Path):
@@ -169,17 +179,30 @@ def remove_domains(names, folder: Path, defaults_command=DEFAULTS_COMMAND):
         if state is False:
             refused.append(name)
         elif state:
-            path.unlink()
-            removed.append(name)
+            try:
+                path.unlink()
+            except OSError as error:
+                # The read-back below finds the file and reports the domain as left.
+                print(f"synthetic_preferences: could not remove {path}: {error}", file=sys.stderr)
+            else:
+                removed.append(name)
     left = []
     for name in names:
         if name in refused:
             continue
-        # A write cfprefsd still held for this domain would land now.
-        run_defaults(defaults_command, "read", name)
-        if os.path.lexists(folder / (name + PLIST_SUFFIX)):
+        # A write cfprefsd still held for this domain would land now. Without that
+        # read nothing shows the domain is gone, so it counts as left.
+        flushed = run_defaults(defaults_command, "read", name)
+        if not flushed or os.path.lexists(folder / (name + PLIST_SUFFIX)):
             left.append(name)
     return [name for name in removed if name not in left], refused, left
+
+
+def describe_left(folder: Path, name: str) -> str:
+    """Why remove_domains counts a domain as left."""
+    if os.path.lexists(folder / (name + PLIST_SUFFIX)):
+        return f"{name}{PLIST_SUFFIX} is still in {folder} after removal"
+    return f"{name} could not be checked: defaults did not read it back"
 
 
 def cleanup(folder: Path, namespace=None, manifest=None, defaults_command=DEFAULTS_COMMAND) -> list[str]:
@@ -197,7 +220,7 @@ def cleanup(folder: Path, namespace=None, manifest=None, defaults_command=DEFAUL
     problems += [f"refused to remove {name}: "
                  + ("not a single regular file" if is_owned_name(name) else "not a synthetic domain name")
                  for name in refused]
-    problems += [f"{name}{PLIST_SUFFIX} is still in {folder} after removal" for name in left]
+    problems += [describe_left(folder, name) for name in left]
     print(f"synthetic_preferences: checked {len(set(names))} domain(s), removed {len(removed)} file(s), "
           f"{len(problems)} problem(s)", file=sys.stderr)
     return problems
@@ -249,12 +272,18 @@ def run(command, namespace_base=None, manifest=None, timeout=None, folder=None,
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait()
-            problems = cleanup(folder, namespace, manifest, defaults_command)
+            try:
+                problems = cleanup(folder, namespace, manifest, defaults_command)
+            except Exception as error:  # report it without hiding the probe's status
+                problems = [f"cleanup stopped early: {error!r}"]
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
     for problem in problems:
         print(f"synthetic_preferences: {problem}", file=sys.stderr)
+    if status < 0:
+        # Popen reports a probe killed by a signal as minus its number; shells use 128 + n.
+        status = 128 - status
     if status != 0:
         return status
     return 1 if problems else 0

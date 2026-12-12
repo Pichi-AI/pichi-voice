@@ -131,7 +131,7 @@ def main(argv=None, folder=None, defaults_command=helper.DEFAULTS_COMMAND, now=N
     for name in refused:
         print(f"Refused to remove {name}: not a single regular file", file=sys.stderr)
     for name in left:
-        print(f"Still present after removal: {name}", file=sys.stderr)
+        print(f"Not removed: {helper.describe_left(folder, name)}", file=sys.stderr)
     print(f"Removed {len(removed)} of {len(eligible)} files.")
     return 1 if refused or left else 0
 
