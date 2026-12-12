@@ -57,6 +57,35 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
     }
 
+    /// The real panel on screen: a recording whose gate opens two seconds later is shown, nothing
+    /// changes it, and the panel's own timed wake offers the Retry, which the store then admits.
+    func testShownPanelOffersRetryWhenItsGateOpens() async throws {
+        let flow = try await CloudRetryFlow.start(name: "DesktopCloudRetryPanel")
+        addTeardownBlock { @MainActor in
+            await flow.stop()
+            flow.remove()
+        }
+        let id = try await flow.failedDelivery(retryAfter: "3602")
+        let status = try await flow.service.status(for: id)
+        guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
+            return XCTFail("Unexpected status \(status)")
+        }
+        let panels = CloudRetryPanelWindow(flow: flow, id: id)
+        defer { panels.close() }
+        try await flow.wait { panels.panelHeight > 0 && panels.panelHeight == panels.referenceHeight }
+
+        try await flow.wait { panels.panelHeight > panels.referenceHeight }
+        XCTAssertGreaterThanOrEqual(Date(), opensAt, "The action appears only once the gate opens")
+        XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the panel")
+        try await panels.pressAction()
+        try await flow.wait {
+            if case .retryScheduled = try await flow.service.status(for: id) { return true }
+            return false
+        }
+        let posts = await flow.http.posts
+        XCTAssertEqual(posts, 1, "The admitted retry waits for the server deadline")
+    }
+
     /// The panel evaluates its actions at its wall clock, the instant the store checks, even after
     /// it last evaluated them at a later instant. A system clock change makes it evaluate again.
     func testShownPanelEvaluatesActionsAtItsWallClock() async throws {

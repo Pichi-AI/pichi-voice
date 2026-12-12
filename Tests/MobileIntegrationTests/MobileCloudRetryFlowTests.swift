@@ -68,6 +68,36 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
     }
 
+    /// The real row on screen: a recording whose gate opens two seconds later is shown, nothing
+    /// changes it, and the row's own timed wake adds the Retry control once the gate opens.
+    func testShownRowOffersRetryWhenItsGateOpens() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let flow = try await CloudRetryFlow.start(name: "MobileCloudRetryRow")
+        let interaction = MobileCloudInteraction(session: flow.account, profiles: flow.profiles)
+        addTeardownBlock { @MainActor in
+            interaction.invalidate()
+            await interaction.waitUntilFinished()
+            await flow.stop()
+            flow.remove()
+        }
+        let id = try await flow.failedDelivery(retryAfter: "3602")
+        let status = try await flow.service.status(for: id)
+        guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
+            return XCTFail("Unexpected status \(status)")
+        }
+        let rows = try CloudRetryRowWindow(flow: flow, interaction: interaction, id: id)
+        defer { rows.close() }
+
+        try await flow.wait { rows.rowHeight > 0 && rows.rowHeight == rows.referenceHeight }
+        try await flow.wait { rows.rowHeight > rows.referenceHeight }
+        XCTAssertGreaterThanOrEqual(Date(), opensAt, "The control appears only once the gate opens")
+        XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the row")
+        XCTAssertEqual(MobileCloudRecordingControl.control(for: status, legacySend: false), .retry(waitsUntil: nil))
+        #endif
+    }
+
     /// The row evaluates its actions at its wall clock, the instant the store checks, even after it
     /// last evaluated them at a later instant. A system clock change makes it evaluate again.
     func testShownRowEvaluatesActionsAtItsWallClock() async throws {
