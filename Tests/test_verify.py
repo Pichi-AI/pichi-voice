@@ -1700,6 +1700,61 @@ class ChangedLineGateTests(unittest.TestCase):
         self.assertIn("no changed executable lines under Sources/ (1200 changed lines of merged history in 5 files were not gated)",
                       "\n".join(self.summary(receipt)))
 
+    ENGINE = "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift"
+    HARDWARE = {"status": "measured", "threshold": 80, "executable": 67, "covered": 67, "percent": 100.0, "passed": True, "changedFiles": 17,
+                "notMeasured": [], "files": [], "filesOmitted": 0, "mergedHistoryLines": 1488,
+                "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 1488}], "mergedHistoryFilesOmitted": 38, "hardwareBoundLines": 31,
+                "hardwareBoundTypes": [{"path": ENGINE, "type": "ScreenCaptureMeetingRuntime", "lines": 8, "ranges": [[1960, 1963], [2032, 2034], [2346, 2346]],
+                                        "reason": "Needs Screen Recording."},
+                                       {"path": ENGINE, "type": "VoiceProcessingMeetingRuntime", "lines": 23, "ranges": [[4991, 4991], [5290, 5292]],
+                                        "rangesOmitted": 4, "reason": "Needs the voice-processing microphone."}],
+                "hardwareBoundNotApplied": [{"path": ENGINE, "type": "InRoomMicrophoneCaptureRuntime",
+                                             "why": "in Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)"}]}
+
+    def test_hardware_bound_lines_are_named_in_the_headline_and_each_type_and_refused_entry_in_the_log(self):
+        receipt, _ = self.record(self.HARDWARE)
+        self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))
+        text = self.summary(receipt)
+        self.assertIn("  changed lines: 67 of 67 changed executable lines covered (100.0%), threshold 80%: met (31 changed executable lines in 2 "
+                      "hardware-bound types were not gated and no test executes them) (1488 changed lines of merged history in 39 files were not gated)", text)
+        start = text.index(next(line for line in text if line.startswith("  changed lines")))
+        self.assertEqual(text[start + 1:start + 4], [
+            f"    hardware-bound, not gated: {self.ENGINE} ScreenCaptureMeetingRuntime (8 lines: 1960-1963, 2032-2034, 2346)",
+            f"    hardware-bound, not gated: {self.ENGINE} VoiceProcessingMeetingRuntime (23 lines: 4991, 5290-5292 and 4 more ranges)",
+            f"    hardware-bound entry not applied, its lines are gated: {self.ENGINE} InRoomMicrophoneCaptureRuntime: in "
+            "Tests/changed-line-hardware-bound.json at the base main but not at HEAD (removed in this change, or the branch is behind the base)"])
+        registry_row = {"path": "Tests/changed-line-hardware-bound.json", "type": None, "why": "the copy at HEAD cannot be read, so no entry applies: x"}
+        lines = VERIFY.changed_line_lines({**self.BELOW, "hardwareBoundNotApplied": [registry_row]})
+        self.assertIn("    hardware-bound entry not applied, its lines are gated: Tests/changed-line-hardware-bound.json: the copy at HEAD cannot be read, "
+                      "so no entry applies: x", lines)
+
+    def test_when_every_gated_line_is_hardware_bound_the_headline_says_nothing_is_left_to_gate(self):
+        one = {**self.HARDWARE, "executable": 0, "covered": 0, "percent": None, "changedFiles": 1, "mergedHistoryLines": 0, "mergedHistoryFiles": [],
+               "mergedHistoryFilesOmitted": 0, "hardwareBoundLines": 1, "hardwareBoundNotApplied": [],
+               "hardwareBoundTypes": [{"path": self.ENGINE, "type": "T", "lines": 1, "ranges": [[9, 9]], "reason": "r"}]}
+        expected = "no changed executable lines left to gate under Sources/ (1 changed executable line in 1 hardware-bound type was not gated and no test executes it)"
+        self.assertEqual(VERIFY.changed_line_headline(one), expected)
+        self.assertEqual(VERIFY.changed_line_headline({**one, "changedFiles": 2, "notMeasured": ["Sources/Mobile/M.swift"]}), expected)
+        receipt, _ = self.record(one)
+        self.assertEqual(receipt.value["result"], "passed")
+        self.assertIn(f"    hardware-bound, not gated: {self.ENGINE} T (1 line: 9)", self.summary(receipt))
+
+    def test_the_hardware_note_does_not_change_whether_the_gate_fails(self):
+        notes = {key: self.HARDWARE[key] for key in ("hardwareBoundLines", "hardwareBoundTypes", "hardwareBoundNotApplied")}
+        receipt, _ = self.record({**self.BELOW, **notes})
+        self.assertEqual(receipt.value["result"], "failed")
+        self.assertIn("7 of 10 changed executable lines covered (70.0%), threshold 80%: not met (31 changed executable lines in 2 hardware-bound types",
+                      receipt.value["steps"][0]["note"])
+        for entry in (self.BELOW, {**self.BELOW, "passed": True}, self.HARDWARE, {"status": "incomplete", "threshold": 80}):
+            self.assertEqual(VERIFY.changed_line_gate_failed(entry), VERIFY.changed_line_gate_failed({**entry, **notes}), entry)
+
+    def test_an_entry_without_the_hardware_keys_renders_as_before(self):
+        self.assertEqual(VERIFY.hardware_bound_note(self.BELOW), "")
+        lines = VERIFY.changed_line_lines(self.BELOW)
+        self.assertFalse(any("hardware" in line for line in lines), lines)
+        lines = VERIFY.changed_line_lines({**self.BELOW, "hardwareBoundLines": None, "hardwareBoundTypes": None, "hardwareBoundNotApplied": None})
+        self.assertEqual(lines, VERIFY.changed_line_lines(self.BELOW))
+
     def test_without_a_threshold_nothing_fails_not_even_an_incomplete_measurement(self):
         receipt, _ = self.record({**self.BELOW, "threshold": None, "passed": None})
         self.assertEqual((receipt.value["result"], receipt.value["steps"]), ("passed", []))
