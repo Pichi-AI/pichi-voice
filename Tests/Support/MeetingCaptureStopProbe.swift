@@ -74,7 +74,8 @@ actor MeetingIOSCaptureStopProbe {
         let writer: MeetingCaptureStopWriterProbe?
         let memoryConsumer: MeetingCaptureStopConsumerProbe?
         var track: MeetingAudioTrack
-        // No live deferral reaches this probe, so its finalizer failures stay Stop failures.
+        // No live deferral event reaches this probe. A finalizer failure at Stop is itself the
+        // deferral when a file holds the recording, and a Stop failure without one.
         let continuity = MeetingCaptureContinuityState()
     }
     private var active: Capture?
@@ -267,20 +268,26 @@ extension MeetingCapturePCMTransportTests {
                 let modelTailReleasedAt = Date()
                 await consumerGate.release()
                 var boundaries: [Date] = []
+                // A live consumer failure at Stop is recoverable wherever a file holds the recording.
+                let recoverable = failure == "consumer" && platform != "ios-memory"
                 for task in [first, second] {
                     do {
                         let result = try await task.value
                         // 9751bfd2: a desktop streaming-consumer failure is a recoverable processing event; the recording
-                        // already closed, so only a runtime failure (or an iOS finalizer failure) remains a Stop failure.
-                        // This probe proves only that such a Stop no longer fails. Its continuity is not connected to the
-                        // tee, so it cannot observe that the deferral is recorded; `transcriptionDeferred` stays unchecked.
-                        try require(failure == "none" || (platform == "desktop" && failure == "consumer"),
-                            "A runtime or finalizer failure must remain terminal")
+                        // already closed, so only a runtime failure (or a finalizer failure without a file) remains a Stop
+                        // failure. iOS with a file does the same and reports the deferral in its Stop receipt. The desktop
+                        // continuity is not connected to the tee here, so its `transcriptionDeferred` stays unchecked.
+                        try require(failure == "none" || recoverable,
+                            "A runtime failure, or a finalizer failure without a file, must remain terminal")
+                        if platform != "desktop" {
+                            try require(result.transcriptionDeferred == recoverable,
+                                "An iOS finalizer failure with a file is reported as a live-text deferral")
+                        }
                         if platform == "desktop" { try require(result.stoppedHostTime != nil, "Desktop Stop records the joined host-clock boundary") }
                         boundaries.append(result.stoppedAt)
                     } catch let MeetingCaptureError.captureStopFailed(_, partialResult: result) {
-                        try require(failure != "none" && !(platform == "desktop" && failure == "consumer"),
-                            "A canceled waiter cannot fail otherwise valid owned Stop, nor can a desktop processing failure")
+                        try require(failure != "none" && !recoverable,
+                            "A canceled waiter cannot fail otherwise valid owned Stop, nor can a recoverable live failure")
                         if platform == "desktop" { try require(result.stoppedHostTime != nil, "Desktop partial Stop keeps its host-clock boundary") }
                         boundaries.append(result.stoppedAt)
                     }

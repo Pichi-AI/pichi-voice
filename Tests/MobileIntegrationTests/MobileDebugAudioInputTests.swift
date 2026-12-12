@@ -103,6 +103,23 @@ private final nonisolated class DebugAudioRejectingProbe: MeetingMemoryAudioCons
     }
 }
 
+/// Takes every packet and fails only when Stop finishes it, as the shared streaming consumer does
+/// when a queued window or its final step fails after the audio runtime has already joined.
+private final nonisolated class DebugAudioFinishFailingProbe: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var acceptedFrames = 0
+    private var finishes = 0
+    var snapshot: (acceptedFrames: Int, finishes: Int) { self.lock.withLock { (self.acceptedFrames, self.finishes) } }
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        self.lock.withLock { self.acceptedFrames += CMSampleBufferGetNumSamples(sampleBuffer) }
+        return true
+    }
+    func finish() async throws {
+        self.lock.withLock { self.finishes += 1 }
+        throw DebugAudioSyntheticFailure.liveRejected
+    }
+}
+
 private final nonisolated class DebugAudioEventProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var kinds: [MeetingInterruptionKind] = []
@@ -472,6 +489,89 @@ final class MobileDebugAudioInputTests: XCTestCase {
         }
     }
 
+    /// A live failure that first shows up when Stop finishes the consumer, with no packet left to
+    /// reject, is a live-text deferral when a file holds the recording, as on macOS: Stop succeeds
+    /// with the deferral receipt and the finalized file. Without a file it stays a Stop failure.
+    func testCaptureOwnerTreatsALiveFailureAtStopAsADeferralOnlyWithAFile() async throws {
+        try await self.withInput(seconds: 1, speed: 4) { input in
+            let retainedProbe = DebugAudioFinishFailingProbe()
+            let retained = try await self.captureWithLive(input, consumer: retainedProbe, storage: .retainedFiles) { _, played in
+                played >= 0.6
+            }
+            XCTAssertEqual(retained.events.interruptions, [], "Live recognition took every packet during the recording")
+            let result = try retained.result.get()
+            XCTAssertTrue(result.transcriptionDeferred, "The failure at Stop defers live text to the saved audio")
+            XCTAssertEqual(result.tracks.first?.chunks.first?.finalizationState, .finalized)
+            XCTAssertGreaterThanOrEqual(retained.savedFrames, 9_600, "The file holds the recording")
+            XCTAssertEqual(retainedProbe.snapshot.finishes, 1, "Stop joins the live consumer once")
+
+            let strictProbe = DebugAudioFinishFailingProbe()
+            let strict = try await self.captureWithLive(input, consumer: strictProbe, storage: .memoryOnly) { _, played in
+                played >= 0.6
+            }
+            XCTAssertThrowsError(try strict.result.get(), "Without a file the live result is the only copy") { error in
+                guard case let .captureStopFailed(_, partialResult)? = error as? MeetingCaptureError else {
+                    return XCTFail("Unexpected Stop error \(error)")
+                }
+                XCTAssertFalse(partialResult.transcriptionDeferred)
+            }
+            XCTAssertEqual(strictProbe.snapshot.finishes, 1)
+            XCTAssertEqual(strict.savedFrames, 0)
+        }
+    }
+
+    /// The recording screen's service flow when live recognition fails only as Stop finishes it.
+    /// With a file, Stop succeeds, records the deferral, joins the live attempt and takes one pass
+    /// over the saved audio, as on macOS. Without a file Stop still fails.
+    func testLiveFailureAtStopFallsBackToTheSavedAudioOnlyWithAFile() async throws {
+        for storage in [MeetingAudioStorageMode.retainedFiles, .memoryOnly] {
+            try await self.withInput(seconds: 1, speed: 4) { input in
+                let suite = "LiveFailureAtStop.\(UUID().uuidString)"
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let settings = SettingsStore(defaults: defaults)
+                settings.selectedSpeechModel = .parakeetTDTv2
+                settings.meetingTranscriptionBackendID = .productionDefault
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("LiveFailureAtStop-\(UUID())")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let probe = DebugAudioFinishFailingProbe()
+                let processing = DebugAudioProcessing()
+                let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in probe })
+                let coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: root), capture: capture,
+                    processing: processing, audioArbiter: DebugAudioArbiter(), settings: settings,
+                    registeredModelsExistOnDisk: { _ in true })
+                var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live failure at Stop",
+                    microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage,
+                    speakerProcessingMode: storage == .retainedFiles ? .streaming : .afterRecording)
+                configuration.languageCode = "en"
+                let session = try await coordinator.startRecording(configuration: configuration)
+                for _ in 0..<500 where probe.snapshot.acceptedFrames < 9_600 { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertGreaterThanOrEqual(probe.snapshot.acceptedFrames, 9_600, "\(storage)")
+                XCTAssertEqual(coordinator.state, .recording(session.id), "Nothing failed during the recording")
+                if storage == .memoryOnly {
+                    do {
+                        _ = try await coordinator.stopAndTranscribe()
+                        XCTFail("Without a file the failed live result has no other copy, so Stop fails")
+                    } catch {}
+                    XCTAssertEqual(processing.processCount, 0)
+                    XCTAssertEqual(coordinator.activeSession?.events.contains { $0.kind == .liveTranscriptionDeferred } ?? false, false)
+                    await coordinator.shutdownForTermination()
+                    return
+                }
+                let result = try await coordinator.stopAndTranscribe()
+                XCTAssertEqual(probe.snapshot.finishes, 1, "Stop joins the live consumer once")
+                XCTAssertEqual(processing.cancelCount, 1, "The live attempt is joined before the saved-audio pass")
+                XCTAssertEqual(processing.processCount, 1, "Stop processes the saved audio exactly once")
+                XCTAssertEqual(result.state, .completed)
+                XCTAssertEqual(result.transcriptIsComplete, true, "The saved audio covers what live text missed")
+                XCTAssertEqual(result.events.filter { $0.kind == .liveTranscriptionDeferred }.count, 1)
+                XCTAssertEqual(result.events.filter { $0.kind == .captureStoppedUnexpectedly }.count, 0)
+                XCTAssertEqual(result.audioTracks.first?.chunks.first?.finalizationState, .finalized)
+                await coordinator.shutdownForTermination()
+            }
+        }
+    }
+
     private struct RejectingLiveCapture {
         let probe: DebugAudioRejectingProbe
         let events: DebugAudioEventProbe
@@ -481,12 +581,26 @@ final class MobileDebugAudioInputTests: XCTestCase {
 
     private func captureWithRejectingLive(_ input: IOSMeetingDebugFileInput, storage: MeetingAudioStorageMode,
                                           shutdown: Bool = false) async throws -> RejectingLiveCapture {
+        let probe = DebugAudioRejectingProbe(acceptedPackets: 2)
+        // Wait for the rejection, then for capture to report audio well past it.
+        let capture = try await self.captureWithLive(input, consumer: probe, storage: storage, shutdown: shutdown) { events, played in
+            events.interruptions.contains(where: { $0 == .liveTranscriptionDeferred || $0 == .captureStoppedUnexpectedly })
+                && (storage != .retainedFiles || played >= 0.6)
+        }
+        return RejectingLiveCapture(probe: probe, events: capture.events, result: capture.result, savedFrames: capture.savedFrames)
+    }
+
+    /// Runs the capture owner with DEBUG file input and `consumer` as live recognition until
+    /// `ready` holds for the events and the seconds of audio capture reported, then stops it.
+    private func captureWithLive(_ input: IOSMeetingDebugFileInput, consumer: any MeetingMemoryAudioConsuming,
+                                 storage: MeetingAudioStorageMode, shutdown: Bool = false,
+                                 ready: (DebugAudioEventProbe, Double) -> Bool)
+        async throws -> (events: DebugAudioEventProbe, result: Result<MeetingCaptureStopResult, Error>, savedFrames: Int) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let probe = DebugAudioRejectingProbe(acceptedPackets: 2)
         let events = DebugAudioEventProbe()
-        let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in probe })
+        let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in consumer })
         let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live rejection",
             microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage, speakerProcessingMode: .streaming)
         let timebase = MeetingTimebaseMetadata(startedHostTime: mach_absolute_time(), machTimebaseNumerator: 1,
@@ -495,9 +609,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         let origin = AVAudioTime.seconds(forHostTime: timebase.startedHostTime)
         _ = try await capture.start(session: session, configuration: configuration,
             sessionDirectory: dir, eventHandler: { events.record($0) })
-        // Wait for the rejection, then for capture to report audio well past it.
-        for _ in 0..<500 where !events.interruptions.contains(where: { $0 == .liveTranscriptionDeferred || $0 == .captureStoppedUnexpectedly })
-            || (storage == .retainedFiles && (events.lastPresentationSeconds ?? 0) - origin < 0.6) {
+        for _ in 0..<500 where !ready(events, (events.lastPresentationSeconds ?? origin) - origin) {
             try await Task.sleep(for: .milliseconds(10))
         }
         let result: Result<MeetingCaptureStopResult, Error>
@@ -512,7 +624,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         for file in files where file.pathExtension == "caf" {
             savedFrames += Int((try? AVAudioFile(forReading: file).length) ?? 0)
         }
-        return RejectingLiveCapture(probe: probe, events: events, result: result, savedFrames: savedFrames)
+        return (events, result, savedFrames)
     }
 
     private nonisolated static func sample(second: Int) throws -> CMSampleBuffer {

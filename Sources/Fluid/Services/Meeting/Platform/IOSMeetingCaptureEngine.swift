@@ -208,10 +208,11 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             }
             var consumerFailure: Error?
             do { try await active.memoryConsumer?.finish() } catch { consumerFailure = error }
-            // After a live deferral the files hold the whole recording, as on macOS. The live
-            // consumer's own failure is that deferral, already reported, not a Stop failure.
-            let deferred = active.writer != nil && active.continuity.transcriptionDeferred
-            if let consumerFailure, !deferred { failure = failure ?? consumerFailure }
+            // With a file, the files hold the whole recording, as on macOS. A live consumer
+            // failure, reported while recording or first at this finish, is a live-text
+            // deferral for the saved-audio pass, not a Stop failure. Without a file it is one.
+            let deferred = active.writer != nil && (active.continuity.transcriptionDeferred || consumerFailure != nil)
+            if let consumerFailure, active.writer == nil { failure = failure ?? consumerFailure }
             let result = MeetingCaptureStopResult(tracks: [track], stoppedAt: stoppedAt, transcriptionDeferred: deferred)
             if let failure { throw MeetingCaptureError.captureStopFailed(failure.localizedDescription, partialResult: result) }
             return result
