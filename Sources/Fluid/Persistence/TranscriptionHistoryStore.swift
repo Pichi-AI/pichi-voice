@@ -722,6 +722,8 @@ final class TranscriptionHistoryStore: ObservableObject {
         // representation only after claiming the exact reserved WAV, without inventing text.
         let entry = existing ?? TranscriptionHistoryEntry(
             id: admission.entryID,
+            // The guard above admits a missing entry only together with a recovery timestamp.
+            // swiftlint:disable:next force_unwrapping
             timestamp: audioRecoveryTimestamp!,
             rawText: "",
             processedText: "",
