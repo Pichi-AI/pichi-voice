@@ -145,12 +145,8 @@ nonisolated struct ASRWordTiming: Codable {
     let end: TimeInterval
     let timingProvenance: ASRWordTimingProvenance?
 
-    init(
-        text: String,
-        start: TimeInterval,
-        end: TimeInterval,
-        timingProvenance: ASRWordTimingProvenance? = nil
-    ) {
+    init(text: String, start: TimeInterval, end: TimeInterval,
+         timingProvenance: ASRWordTimingProvenance? = nil) {
         self.text = text
         self.start = start
         self.end = end

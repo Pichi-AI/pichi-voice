@@ -50,44 +50,23 @@ final nonisolated class DictationAudioSaveAdmission: @unchecked Sendable {
     fileprivate let store: DictationAudioHistoryStore
     fileprivate let history: TranscriptionHistoryWriteAdmission?
     fileprivate let profile: PrivateProfileSnapshot
-    fileprivate init(
-        store: DictationAudioHistoryStore,
-        entryID: UUID,
-        fileName: String,
-        history: TranscriptionHistoryWriteAdmission?,
-        profile: PrivateProfileSnapshot
-    ) {
+    fileprivate init(store: DictationAudioHistoryStore, entryID: UUID, fileName: String,
+                     history: TranscriptionHistoryWriteAdmission?, profile: PrivateProfileSnapshot) {
         self.store = store; self.entryID = entryID; self.fileName = fileName
         self.history = history; self.profile = profile
     }
-
     func save(snapshot: DictationAudioSnapshot, model: String?) throws -> DictationAudioMetadata {
         try self.store.save(snapshot: snapshot, model: model, admission: self)
     }
-
-    func complete() {
-        self.store.complete(self)
-    }
-
-    func abortIfUnstarted() {
-        self.store.abortIfUnstarted(self)
-    }
-
-    func discardUnattached() {
-        self.store.discardUnattached(self)
-    }
-
-    func waitUntilCompleted() async {
-        await self.store.waitUntilCompleted(self)
-    }
+    func complete() { self.store.complete(self) }
+    func abortIfUnstarted() { self.store.abortIfUnstarted(self) }
+    func discardUnattached() { self.store.discardUnattached(self) }
+    func waitUntilCompleted() async { await self.store.waitUntilCompleted(self) }
 }
 
 final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
     private static let cache = PrivateProfileStoreCache<DictationAudioHistoryStore>()
-    static var shared: DictationAudioHistoryStore {
-        scoped(to: PrivateProfileStorage.current)
-    }
-
+    static var shared: DictationAudioHistoryStore { scoped(to: PrivateProfileStorage.current) }
     static func scoped(to profile: PrivateProfileSnapshot) -> DictationAudioHistoryStore {
         self.cache.value(for: profile) { profile in DictationAudioHistoryStore(rootDirectory: profile.rootDirectory, profile: profile) }
     }
@@ -160,13 +139,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
             let name = self.audioFileName(entryID: entryID, timestamp: timestamp)
             // A reservation owns a unique path even when caller-supplied entry prefixes collide.
             let fileName = history == nil ? name : String(name.dropLast(4)) + "_" + UUID().uuidString + ".wav"
-            let admission = DictationAudioSaveAdmission(
-                store: self,
-                entryID: entryID,
-                fileName: fileName,
-                history: history,
-                profile: profile
-            )
+            let admission = DictationAudioSaveAdmission(store: self, entryID: entryID,
+                fileName: fileName, history: history, profile: profile)
             self.pendingSaves[admission.id] = PendingSave(admission: admission)
             self.pendingSaveFileNames.insert(admission.fileName)
             return admission
@@ -177,12 +151,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
         guard PrivateProfileStorage.acceptsNewWork, self.profile.map(PrivateProfileStorage.isReadable) != false else {
             throw CancellationError()
         }
-        let admission = try self.reserve(
-            entryID: entryID,
-            timestamp: timestamp,
-            history: nil,
-            profile: self.profile ?? PrivateProfileStorage.current
-        )
+        let admission = try self.reserve(entryID: entryID, timestamp: timestamp, history: nil,
+            profile: self.profile ?? PrivateProfileStorage.current)
         return try admission.save(snapshot: snapshot, model: model)
     }
 
@@ -204,14 +174,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
             try self.fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = Self.wavData(from: snapshot)
             try data.write(to: directory.appendingPathComponent(admission.fileName), options: .atomic)
-            let metadata = DictationAudioMetadata(
-                fileName: admission.fileName,
-                durationMilliseconds: snapshot.durationMilliseconds,
-                byteCount: data.count,
-                sampleRate: snapshot.sampleRate,
-                channels: snapshot.channels,
-                model: model
-            )
+            let metadata = DictationAudioMetadata(fileName: admission.fileName, durationMilliseconds: snapshot.durationMilliseconds,
+                byteCount: data.count, sampleRate: snapshot.sampleRate, channels: snapshot.channels, model: model)
             self.pendingSaveLock.withLock {
                 guard var pending = self.pendingSaves[admission.id] else { return }
                 pending.isWriting = false; pending.didWrite = true; pending.metadata = metadata
@@ -231,11 +195,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
     }
 
     /// Claims metadata once while the reserved WAV still has pending-save protection.
-    func claimMetadata(
-        _ metadata: DictationAudioMetadata,
-        from audio: DictationAudioSaveAdmission,
-        history: TranscriptionHistoryWriteAdmission
-    ) -> Bool {
+    func claimMetadata(_ metadata: DictationAudioMetadata, from audio: DictationAudioSaveAdmission,
+                       history: TranscriptionHistoryWriteAdmission) -> Bool {
         self.pendingSaveLock.withLock {
             guard audio.store === self, audio.history === history, audio.entryID == history.entryID,
                   metadata.fileName == audio.fileName, history.isActiveForCurrentOwner,
@@ -252,10 +213,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
                   pending.didWrite, !pending.isWriting, !pending.metadataAttached else { return }
             // This exact random reservation path was written by this capability. Never
             // resolve a current-profile root or delete a different reservation's file.
-            try? self.fileManager.removeItem(
-                at: self.rootDirectory.appendingPathComponent(self.audioFolder)
-                    .appendingPathComponent(admission.fileName)
-            )
+            try? self.fileManager.removeItem(at: self.rootDirectory.appendingPathComponent(self.audioFolder)
+                .appendingPathComponent(admission.fileName))
         }
     }
 
@@ -279,22 +238,16 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
     private func removePending(_ admission: DictationAudioSaveAdmission) {
         guard let pending = self.pendingSaves.removeValue(forKey: admission.id) else { return }
         if pending.admission.history != nil, pending.didWrite, !pending.metadataAttached {
-            try? self.fileManager.removeItem(
-                at: self.rootDirectory.appendingPathComponent(self.audioFolder)
-                    .appendingPathComponent(admission.fileName)
-            )
+            try? self.fileManager.removeItem(at: self.rootDirectory.appendingPathComponent(self.audioFolder)
+                .appendingPathComponent(admission.fileName))
         }
         if !self.pendingSaves.values.contains(where: { $0.admission.fileName == admission.fileName }) {
             self.pendingSaveFileNames.remove(admission.fileName)
         }
-        for waiter in pending.waiters {
-            waiter.resume()
-        }
+        for waiter in pending.waiters { waiter.resume() }
         if self.pendingSaves.isEmpty {
             let waiters = self.transitionWaiters; self.transitionWaiters.removeAll()
-            for waiter in waiters {
-                waiter.resume()
-            }
+            for waiter in waiters { waiter.resume() }
         }
     }
 

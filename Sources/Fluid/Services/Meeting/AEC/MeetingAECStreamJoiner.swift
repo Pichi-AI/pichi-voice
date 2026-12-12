@@ -208,10 +208,8 @@ nonisolated struct MeetingAECStreamJoiner {
                 return .failure(.timestampMovedBackward)
             }
             if block.clockPacket == nil {
-                let expectedPTS = CMTimeAdd(
-                    anchorPTS,
-                    CMTime(value: CMTimeValue(track.cumulativeSamples), timescale: 48_000)
-                )
+                let expectedPTS = CMTimeAdd(anchorPTS,
+                    CMTime(value: CMTimeValue(track.cumulativeSamples), timescale: 48_000))
                 let residualTime = CMTimeSubtract(block.presentationTime, expectedPTS)
                 guard residualTime.isValid, residualTime.isNumeric else { return .failure(.invalidTimestamp) }
                 let residualSamples = CMTimeGetSeconds(residualTime) * Double(MeetingAECConstants.sampleRateHz)

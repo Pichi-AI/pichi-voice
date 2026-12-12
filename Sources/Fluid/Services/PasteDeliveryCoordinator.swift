@@ -939,8 +939,7 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
 
     private func temporaryTextWasRead(sessionID: String, generation: UInt64, readAt: TimeInterval) {
         if let lease = self.lease, lease.sessionID == sessionID,
-           lease.generation == generation, lease.readAt == nil
-        {
+           lease.generation == generation, lease.readAt == nil {
             self.lease?.readAt = readAt
             self.lease?.settlementTask?.cancel()
             DebugLogger.$pipelineID.withValue(lease.pipelineID) {
@@ -948,8 +947,7 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
                 self.scheduleSettlement(sessionID: sessionID, generation: generation, delayNanoseconds: self.settlementDelayNanoseconds)
             }
         } else if let recovery = self.recoveryLease, recovery.sessionID == sessionID,
-                  recovery.generation == generation, recovery.readAt == nil
-        {
+                  recovery.generation == generation, recovery.readAt == nil {
             self.recoveryLease?.readAt = readAt
             DebugLogger.$pipelineID.withValue(recovery.pipelineID) {
                 self.recordRead(recovery, readAt: readAt)

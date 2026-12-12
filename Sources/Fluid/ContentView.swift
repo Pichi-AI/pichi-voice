@@ -478,8 +478,7 @@ struct ContentView: View {
     }
 
     func prepareStoppedOverlayForTesting(route: DictationOutputRoute = .normal, isCancelled: Bool = false)
-        -> (didRequestHide: Bool, onFinalTranscriptionStarted: (@MainActor () -> Void)?)
-    {
+        -> (didRequestHide: Bool, onFinalTranscriptionStarted: (@MainActor () -> Void)?) {
         self.prepareOverlayForASRStop(
             shouldHideOverlayOnStop: route.hidesOverlayOnStop(isCancelled: isCancelled),
             lifecycleID: self.overlayLifecycleID
@@ -572,8 +571,8 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
                     if self.settings.fluidMeetEnabled {
-                        self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
-                    }
+                    self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
+                }
                 } else if !self.settings.fluidMeetEnabled, self.selectedSidebarItem == .meetingTranscription {
                     self.selectedSidebarItem = .welcome
                 }
@@ -593,17 +592,13 @@ struct ContentView: View {
             }
             // Local UI diagnostics, same defaults gate as GlobalHotkeyManager+DebugTrigger.
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.toggleSidebar"))) { _ in
-                guard GlobalHotkeyManager.debugTriggerAllowed(
-                    diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
-                    flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")
-                ) else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.toggleSidebar()
             }
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.openSettings"))) { _ in
-                guard GlobalHotkeyManager.debugTriggerAllowed(
-                    diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
-                    flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")
-                ) else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.menuBarManager.openPreferencesFromUI()
             }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
@@ -3388,8 +3383,7 @@ struct ContentView: View {
         if privateOutput?.isVisible == true, self.privateOutputOperations.isCurrent {
             self.completeDictationStopSnapshot(&stopSnapshot)
             if let contextCapture, self.overlayLifecycleID == expectedOverlayLifecycleID,
-               self.cancelledOutputLifecycleID != expectedOverlayLifecycleID, !Task.isCancelled
-            {
+               self.cancelledOutputLifecycleID != expectedOverlayLifecycleID, !Task.isCancelled {
                 await self.attachDictationContext(contextCapture, profile: contextProfile, to: &stopSnapshot)
             }
         }
@@ -3870,12 +3864,8 @@ struct ContentView: View {
                     learningRecording: dictionaryLearningRecording,
                     historyCorrection: privateOutput.flatMap { output in
                         output.admission.flatMap { admission in
-                            DictationHistoryCorrectionSession(
-                                history: output.history,
-                                entryID: admission.entryID,
-                                deliveredText: finalOutputPlan.plainText,
-                                profile: output.profile
-                            )
+                            DictationHistoryCorrectionSession(history: output.history, entryID: admission.entryID,
+                                deliveredText: finalOutputPlan.plainText, profile: output.profile)
                         }
                     },
                     dictionaryReplacements: dictionaryReplacementTrace?.replacements ?? [],
@@ -3887,11 +3877,8 @@ struct ContentView: View {
 
         if !shouldTypeExternally {
             let copied = try? await self.privateOutputOperations.perform {
-                await PasteDeliveryCoordinator.shared.copyBackup(
-                    finalText,
-                    enabled: shouldCopyToClipboard,
-                    isOutputValid: { privateOutput?.isVisible == true && self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
-                )
+                await PasteDeliveryCoordinator.shared.copyBackup(finalText, enabled: shouldCopyToClipboard,
+                    isOutputValid: { privateOutput?.isVisible == true && self.cancelledOutputLifecycleID != expectedOverlayLifecycleID })
             }
             guard copied != nil else { return }
         }
@@ -3997,8 +3984,7 @@ struct ContentView: View {
             afterNanoseconds: Self.aiProcessingStatusDelayNanoseconds
         ) {
             guard privateOperations.isCurrent,
-                  self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID
-            else {
+                  self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else {
                 self.appBench("processing_ui_skipped status=Refining reason=stale_lifecycle")
                 return
             }
@@ -5695,8 +5681,7 @@ struct ContentView: View {
             self.cancelledOutputLifecycleID = lifecycleID
             handled = true
         } else if self.privateCaptureStopID == nil,
-                  let captureID = PrivateProfileService.shared.captureStopHandlerID
-        {
+                  let captureID = PrivateProfileService.shared.captureStopHandlerID {
             // A command, rewrite or enrollment controller owns this capture. Keep Escape
             // bound to that exact owner instead of silently discarding its Stop request.
             self.isSavingCancelledRecording = true

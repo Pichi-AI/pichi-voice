@@ -23,14 +23,8 @@ final class DictionaryInspectionPlayback: NSObject, ObservableObject, AVAudioPla
         self.play(id: id) { try await DictionaryAudioInspector.shared.wav(audio, cut: cut) }
     }
 
-    func playSavedSample(
-        _ capture: PronunciationEnrollmentCapture,
-        entryID: UUID,
-        profileLabel: String,
-        store: PronunciationDictionaryStore,
-        id: String,
-        isCurrent: @escaping @MainActor () -> Bool
-    ) {
+    func playSavedSample(_ capture: PronunciationEnrollmentCapture, entryID: UUID, profileLabel: String,
+                         store: PronunciationDictionaryStore, id: String, isCurrent: @escaping @MainActor () -> Bool) {
         self.play(id: id, isCurrent: isCurrent) {
             let samples = try await store.savedAudioSamples(for: capture, dictionaryEntryID: entryID, expectedProfileLabel: profileLabel)
             try Task.checkCancellation()
@@ -38,11 +32,8 @@ final class DictionaryInspectionPlayback: NSObject, ObservableObject, AVAudioPla
         }
     }
 
-    private func play(
-        id: String,
-        isCurrent: @escaping @MainActor () -> Bool = { true },
-        load: @escaping @MainActor () async throws -> Data
-    ) {
+    private func play(id: String, isCurrent: @escaping @MainActor () -> Bool = { true },
+                      load: @escaping @MainActor () async throws -> Data) {
         let wasPlaying = self.playing == id
         self.stop()
         guard !wasPlaying else { return }

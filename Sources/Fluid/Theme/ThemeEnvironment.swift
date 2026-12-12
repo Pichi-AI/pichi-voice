@@ -18,9 +18,9 @@ extension View {
     /// Applies an app theme to the view hierarchy.
     @ViewBuilder func appTheme(_ theme: AppTheme) -> some View {
         let themed = self.font(theme.typography.inheritedFont)
-            .foregroundStyle(theme.palette.primaryText)
-            .environment(\.theme, theme)
-            .buttonStyle(FluidOutlinedButtonStyle())
+        .foregroundStyle(theme.palette.primaryText)
+        .environment(\.theme, theme)
+        .buttonStyle(FluidOutlinedButtonStyle())
         if let variant = theme.variant {
             themed.environment(\.colorScheme, theme.palette.nativeColorScheme(fallback: variant))
         } else {
@@ -52,11 +52,9 @@ struct AdaptiveAppTheme<Content: View>: View {
         let activeScheme = preferredScheme ?? self.colorScheme
         #endif
         let activeAccent = self.settings.customAccentColorHex.flatMap(Color.init(hex:))
-            ?? (
-                self.settings.accentColorOption == .brand
-                    ? (Color(hex: activeScheme == .dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? self.accent)
-                    : self.accent
-            )
+            ?? (self.settings.accentColorOption == .brand
+                ? (Color(hex: activeScheme == .dark ? AppBrand.profile.accentDark : AppBrand.profile.accentLight) ?? self.accent)
+                : self.accent)
         let theme = AppTheme.adaptive(accent: activeAccent, colorScheme: activeScheme)
 
         self.content
@@ -69,19 +67,17 @@ struct AdaptiveAppTheme<Content: View>: View {
             // the palette. Pinning the same scheme here creates a second owner
             // during hot changes: application first, then the old window override.
             // Imported inverted palettes still need an owned window override.
-            .preferredColorScheme(
-                theme.palette.nativeColorScheme(fallback: activeScheme) == self.applicationAppearance.colorScheme
-                    ? nil : theme.palette.nativeColorScheme(fallback: activeScheme)
-            )
+            .preferredColorScheme(theme.palette.nativeColorScheme(fallback: activeScheme) == self.applicationAppearance.colorScheme
+                ? nil : theme.palette.nativeColorScheme(fallback: activeScheme))
             // Keep the branded bar surface, but let native toolbar glass supply
             // its own appearance to its labels. A separate bar color-scheme
             // preference can pin ink while the glass still uses another scheme.
             .toolbarBackground(theme.palette.toolbarBackground, for: .windowToolbar)
             .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
-        #else
+            #else
             .preferredColorScheme(preferredScheme)
             .toolbarColorScheme(theme.palette.nativeColorScheme(fallback: activeScheme), for: .navigationBar)
-        #endif
+            #endif
     }
 }
 

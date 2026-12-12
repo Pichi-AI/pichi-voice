@@ -18,18 +18,16 @@ nonisolated enum MeetingAppRegistry {
     /// current "new Teams" bundle since both ship in the wild.
     static var nativeBundleIdentifiers: Set<String> {
         #if os(macOS)
-        return Set(
-            MeetingCommunicationModuleHost.snapshot.registry.modules.filter { $0.descriptor.validation != .researchOnly }
-                .flatMap { $0.descriptor.nativeBundleIdentifiers }
-        )
+        return Set(MeetingCommunicationModuleHost.snapshot.registry.modules.filter { $0.descriptor.validation != .researchOnly }
+            .flatMap { $0.descriptor.nativeBundleIdentifiers })
         #else
         return [
-            "us.zoom.xos",
-            "com.microsoft.teams2",
-            "com.microsoft.teams",
-            "com.cisco.webexmeetingsapp",
-            "Cisco-Systems.Spark",
-        ]
+        "us.zoom.xos",
+        "com.microsoft.teams2",
+        "com.microsoft.teams",
+        "com.cisco.webexmeetingsapp",
+        "Cisco-Systems.Spark",
+    ]
         #endif
     }
 

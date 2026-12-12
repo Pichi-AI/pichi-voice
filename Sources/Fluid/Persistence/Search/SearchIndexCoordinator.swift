@@ -201,18 +201,14 @@ final class SearchIndexCoordinator {
         self.historyWaiters.removeAll()
         let workers = self.states.values.compactMap(\.worker)
         let debounces = Array(self.debounceTasks.values)
-        for debounce in debounces {
-            debounce.cancel()
-        }
+        for debounce in debounces { debounce.cancel() }
         for state in self.states.values {
             state.debounce?.cancel()
             state.debounce = nil
             state.latest = nil
             self.finishWaiters(state, through: .max, result: .failure(CancellationError()))
         }
-        for debounce in debounces {
-            await debounce.value
-        }
+        for debounce in debounces { await debounce.value }
         if let historyLoad { await historyLoad.value }
         for worker in workers {
             await worker.value

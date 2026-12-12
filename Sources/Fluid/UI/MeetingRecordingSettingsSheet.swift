@@ -228,7 +228,7 @@ struct MeetingRecordingSettingsSheet: View {
     private var recordingSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             DocumentationButton(topic: .meetingAudio)
-                .buttonStyle(.link)
+            .buttonStyle(.link)
             FluidManagementGroup(title: AppLocalization.text("Audio sources")) {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(
@@ -336,22 +336,15 @@ struct MeetingRecordingSettingsSheet: View {
             }
 
             let processingMode = self.settings.meetingSpeakerProcessingMode(for: self.draft.mode)
-            if let store = PichiMeetingProviderFactory.speakerModelStore(
-                for: self.settings.selectedSpeechModel.rawValue,
-                speakerProcessingMode: processingMode
-            ) {
-                MeetingModelSettingsSection(
-                    store: store,
-                    processingMode: processingMode,
-                    onModelImported: self.onModelImported
-                )
+            if let store = PichiMeetingProviderFactory.speakerModelStore(for: self.settings.selectedSpeechModel.rawValue,
+                speakerProcessingMode: processingMode) {
+                MeetingModelSettingsSection(store: store, processingMode: processingMode,
+                    onModelImported: self.onModelImported)
             }
 
             FluidManagementGroup(title: AppLocalization.text("My voice")) {
-                MeetingOwnerVoiceSettingsContent(
-                    audioArbiter: self.appServices.meetingAudioActivityArbiter,
-                    microphone: self.microphones.first { $0.id == self.draft.selectedMicrophoneID }?.identity
-                )
+                MeetingOwnerVoiceSettingsContent(audioArbiter: self.appServices.meetingAudioActivityArbiter,
+                    microphone: self.microphones.first { $0.id == self.draft.selectedMicrophoneID }?.identity)
             }
 
             if self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction {

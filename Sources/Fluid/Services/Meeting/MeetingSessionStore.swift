@@ -33,10 +33,7 @@ nonisolated protocol MeetingSessionStoring: Sendable {
 
 /// Test/custom stores retain their existing behavior unless they provide the lighter reads.
 nonisolated extension MeetingSessionStoring {
-    func prepareAutomaticCapture() async throws -> Bool {
-        false
-    }
-
+    func prepareAutomaticCapture() async throws -> Bool { false }
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
         let protectedPublication = try await self.prepareAutomaticCapture()
         return .init(requiresEncryptedPersistence: protectedPublication, requiresPIIRedaction: protectedPublication)
@@ -58,23 +55,17 @@ nonisolated extension MeetingSessionStoring {
         // A custom facade must promise source identity, rather than split unrelated lookups.
         throw CocoaError(.featureUnsupported)
     }
-
-    func captureOwnership(for id: MeetingSessionID) async throws -> MeetingProfileOwnership? {
-        nil
-    }
-
+    func captureOwnership(for id: MeetingSessionID) async throws -> MeetingProfileOwnership? { nil }
     func cancelCaptureAdmission(for id: MeetingSessionID) async {}
     func captureOwnership(for id: MeetingSessionID, configuration: MeetingCaptureConfiguration) async throws -> MeetingProfileOwnership? {
         guard configuration.requiresEncryptedPersistence != true else { throw CocoaError(.featureUnsupported) }
         return try await self.captureOwnership(for: id)
     }
-
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
         guard let session = try await self.load(id: id) else { return }
         guard session.profileOwnership == expectedOwnership else { throw CocoaError(.fileWriteNoPermission) }
         try await self.delete(id: id)
     }
-
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership, validating: @Sendable (MeetingSession) throws -> Void) async throws {
         // A custom store must provide an atomic implementation, not a load/await/delete approximation.
         throw CocoaError(.featureUnsupported)
@@ -127,12 +118,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }()
     #endif
 
-    init(
-        rootDirectory: URL? = nil,
-        fileManager: FileManager = .default,
-        encryptionCipher: MeetingRecordingCipher? = nil,
-        automaticTitleOwnership: MeetingProfileOwnership = .guest
-    ) {
+    init(rootDirectory: URL? = nil, fileManager: FileManager = .default,
+         encryptionCipher: MeetingRecordingCipher? = nil,
+         automaticTitleOwnership: MeetingProfileOwnership = .guest) {
         self.automaticTitleOwnership = automaticTitleOwnership
         self.encryptionCipher = encryptionCipher
         self.fileSystem = MeetingSessionFileSystem(manager: fileManager)
@@ -197,11 +185,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 let url = directory.appendingPathComponent(file)
                 let properties = try self.fileSystem.manager.attributesOfItem(atPath: url.path)
                 if properties[.type] as? FileAttributeType == .typeDirectory { continue }
-                let prefix = try self.readEncryptionProbeFile(
-                    url,
-                    maximumBytes: MeetingRecordingCipher.envelopePrefixBytes,
-                    prefixOnly: true
-                )
+                let prefix = try self.readEncryptionProbeFile(url,
+                    maximumBytes: MeetingRecordingCipher.envelopePrefixBytes, prefixOnly: true)
                 if MeetingRecordingCipher.isEncryptedEnvelope(prefix) { return true }
             }
         }
@@ -343,10 +328,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return named
         } catch {
             // A cosmetic title upgrade must not remove otherwise readable history.
-            DebugLogger.shared.warning(
-                "Could not update automatic meeting title: \(error.localizedDescription)",
-                source: "MeetingSessionStore"
-            )
+            DebugLogger.shared.warning("Could not update automatic meeting title: \(error.localizedDescription)",
+                source: "MeetingSessionStore")
             return session
         }
     }
@@ -457,11 +440,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     /// Validation and removal execute in one actor turn with no suspension, so an
     /// admitted save cannot overwrite the source between comparison and deletion.
-    func delete(
-        id: MeetingSessionID,
-        expectedOwnership: MeetingProfileOwnership,
-        validating: @Sendable (MeetingSession) throws -> Void
-    ) async throws {
+    func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership,
+                validating: @Sendable (MeetingSession) throws -> Void) async throws {
         try Task.checkCancellation()
         if let session = try self.load(id: id) {
             guard expectedOwnership.matchesPersistedOwner(session.profileOwnership) else { throw CocoaError(.fileWriteNoPermission) }
@@ -509,8 +489,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         if encrypted {
             guard let cipher = self.encryptionCipher else { throw MeetingRecordingCipher.Failure.unavailableKey }
             guard session.audioStorageMode == .memoryOnly,
-                  session.profileOwnership?.profileID == cipher.profileID
-            else {
+                  session.profileOwnership?.profileID == cipher.profileID else {
                 throw MeetingRecordingCipher.Failure.invalidConfiguration
             }
         }
@@ -522,12 +501,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var data = try self.encoder.encode(session)
         if encrypted {
             guard let cipher = self.encryptionCipher else { throw MeetingRecordingCipher.Failure.unavailableKey }
-            data = try cipher.seal(
-                data,
-                sessionID: session.id,
-                artifactKind: .sessionManifest,
-                maximumPlaintextBytes: MeetingRecordingCipher.maximumManifestBytes
-            )
+            data = try cipher.seal(data, sessionID: session.id, artifactKind: .sessionManifest,
+                maximumPlaintextBytes: MeetingRecordingCipher.maximumManifestBytes)
         }
         // Ciphertext is complete before Foundation can create an atomic temporary file.
         try self.atomicPrivateWrite(data, to: self.sessionManifestURL(for: session.id))
@@ -555,12 +530,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 envelope.append(next)
             }
             guard envelope.count <= maximum else { throw MeetingRecordingCipher.Failure.limitExceeded }
-            data = try cipher.open(
-                envelope,
-                sessionID: id,
-                artifactKind: .sessionManifest,
-                maximumPlaintextBytes: MeetingRecordingCipher.maximumManifestBytes
-            )
+            data = try cipher.open(envelope, sessionID: id, artifactKind: .sessionManifest,
+                maximumPlaintextBytes: MeetingRecordingCipher.maximumManifestBytes)
         } else {
             data = try Data(contentsOf: url, options: .mappedIfSafe)
         }
@@ -570,8 +541,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         if isEnvelope {
             guard session.requiresEncryptedPersistence == true,
                   session.audioStorageMode == .memoryOnly,
-                  session.profileOwnership?.profileID == self.encryptionCipher?.profileID
-            else {
+                  session.profileOwnership?.profileID == self.encryptionCipher?.profileID else {
                 throw MeetingRecordingCipher.Failure.invalidConfiguration
             }
             self.encryptedSessionIDs.insert(id)
@@ -729,16 +699,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 let capsules = (try? MeetingAudioFilePCMChunkSink.readRecoveryCapsules(in: sessionDirectory, trackID: nil, kind: kind)) ?? []
                 let identities = Set(capsules.map(\.trackID))
                 if identities.count == 1, let capsule = capsules.first {
-                    recoveredTrack = .init(
-                        id: capsule.trackID,
-                        kind: kind,
-                        sourceIdentifier: "recovered-capture",
+                    recoveredTrack = .init(id: capsule.trackID, kind: kind, sourceIdentifier: "recovered-capture",
                         sourceDisplayName: kind == .microphone ? AppLocalization.text("Microphone") : AppLocalization.text("System audio"),
-                        format: nil,
-                        timebase: session.timebase,
-                        health: .waiting,
-                        chunks: []
-                    )
+                        format: nil, timebase: session.timebase, health: .waiting, chunks: [])
                 }
             }
             guard var track = header ?? session.audioTracks.first(where: { $0.kind == kind }) ?? recoveredTrack, track.kind == kind else { continue }
@@ -750,16 +713,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
             // The per-chunk journal survives a missing or stale index. Capture partials remain
             // owned recovery inputs until independently verified, never deleted as index debris.
-            for chunk in (try? ledger.readCaptures(trackID: track.id, kind: kind)) ?? [] {
-                byID[chunk.id] = chunk
-            }
+            for chunk in (try? ledger.readCaptures(trackID: track.id, kind: kind)) ?? [] { byID[chunk.id] = chunk }
             for capsule in (try? MeetingAudioFilePCMChunkSink.readRecoveryCapsules(in: sessionDirectory, trackID: track.id, kind: kind)) ?? [] {
                 let chunk = capsule.chunk
                 if byID[chunk.id]?.finalizationState != .finalized { byID[chunk.id] = chunk }
                 var eras = track.captureEras ?? []
-                for era in capsule.captureEras ?? [] where !eras.contains(where: { $0.startSeconds == era.startSeconds }) {
-                    eras.append(era)
-                }
+                for era in capsule.captureEras ?? [] where !eras.contains(where: { $0.startSeconds == era.startSeconds }) { eras.append(era) }
                 if !eras.isEmpty { track.captureEras = eras.sorted { $0.startSeconds < $1.startSeconds } }
             }
             track.chunks = byID.values.map { input -> MeetingAudioChunk in
@@ -768,17 +727,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     do {
                         let recovered = try MeetingAudioFilePCMChunkSink.recoverClosedCapture(chunk, in: sessionDirectory)
                         chunk.finalizationState = .finalized; chunk.sha256 = recovered.sha256; chunk.byteCount = recovered.byteCount
-                        chunk.captureAnalysisAsset = .init(
-                            role: .captureAnalysis,
-                            encoding: .linearPCMFloat32CAFV1,
-                            presence: .ready,
-                            relativeFilePath: recovered.relativeFilePath,
-                            byteCount: recovered.byteCount,
-                            sha256: recovered.sha256,
-                            sampleRate: recovered.sampleRate,
-                            channelCount: recovered.channelCount,
-                            frameCount: recovered.frameCount
-                        )
+                        chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1,
+                            presence: .ready, relativeFilePath: recovered.relativeFilePath, byteCount: recovered.byteCount,
+                            sha256: recovered.sha256, sampleRate: recovered.sampleRate,
+                            channelCount: recovered.channelCount, frameCount: recovered.frameCount)
                         try? ledger.writeCapture(.init(trackID: track.id, kind: kind, chunk: chunk))
                     } catch let error as MeetingPCMSinkError where error.isPermanentRecoveryRejection {
                         // Metadata that can never be recovered must not leave the chunk writing
@@ -976,15 +928,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
             ofItemAtPath: destination.path
         )
         if MeetingRecordingCipher.isEncryptedEnvelope(data)
-            || (self.encryptionCipher != nil && destination.lastPathComponent == "index.json")
-        {
+            || (self.encryptionCipher != nil && destination.lastPathComponent == "index.json") {
             let file = try FileHandle(forWritingTo: destination)
             defer { try? file.close() }
             try file.synchronize()
-            let directory = Darwin.open(
-                destination.deletingLastPathComponent().path,
-                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            )
+            let directory = Darwin.open(destination.deletingLastPathComponent().path,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard directory >= 0 else { throw CocoaError(.fileWriteUnknown) }
             defer { Darwin.close(directory) }
             guard fsync(directory) == 0 else { throw CocoaError(.fileWriteUnknown) }

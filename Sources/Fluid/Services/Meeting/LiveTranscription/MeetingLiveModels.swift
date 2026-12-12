@@ -103,8 +103,7 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Equatable {
             guard !copy.finalizedTurnIDs.contains(partial.id) else { return copy }
             if partial.stableUTF16Count == nil, let previous = copy.partials[speaker], previous.id == partial.id {
                 partial.stableUTF16Count = MeetingSpeechHypothesisStability.stableUTF16Count(
-                    previous: previous.text, current: partial.text
-                )
+                    previous: previous.text, current: partial.text)
             }
             copy.partials[speaker] = partial
         } else {
@@ -123,11 +122,9 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Equatable {
 
     /// A checkpoint commits one source. An unrelated source's preview cannot restore
     /// the committing source's older hypothesis while the reading projection awaits.
-    func preservingConcurrentPartials(
-        from current: Self,
-        since previous: [MeetingLiveSpeaker: MeetingLivePartial],
-        committing source: MeetingLiveSpeaker?
-    ) -> Self {
+    func preservingConcurrentPartials(from current: Self,
+                                      since previous: [MeetingLiveSpeaker: MeetingLivePartial],
+                                      committing source: MeetingLiveSpeaker?) -> Self {
         var result = self
         for key in [MeetingLiveSpeaker.you, .them] {
             if key != source || current.partials[key] != previous[key] {
@@ -154,10 +151,8 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Equatable {
         if self.utterances.count == earlier.utterances.count {
             if zip(self.utterances, earlier.utterances).contains(where: { $0.id != $1.id || $0.text != $1.text }) { return true }
         } else {
-            let earlierText = Dictionary(
-                earlier.utterances.map { ($0.id, $0.text) },
-                uniquingKeysWith: { _, latest in latest }
-            )
+            let earlierText = Dictionary(earlier.utterances.map { ($0.id, $0.text) },
+                                         uniquingKeysWith: { _, latest in latest })
             if self.utterances.contains(where: { earlierText[$0.id] != $0.text }) { return true }
         }
         return self.partials.contains { speaker, partial in earlier.partials[speaker]?.text != partial.text }
@@ -210,29 +205,16 @@ nonisolated enum MeetingLiveBubbleComposer {
 
     static func rows(for snapshot: MeetingLiveTranscriptSnapshot) -> [Row] {
         var rows = snapshot.utterances.map {
-            Row(
-                id: $0.id,
-                speaker: $0.speaker,
-                text: $0.text,
-                isPartial: false,
-                showsLabel: false,
-                participant: $0.participant,
-                start: $0.start
-            )
+            Row(id: $0.id, speaker: $0.speaker, text: $0.text, isPartial: false,
+                showsLabel: false, participant: $0.participant, start: $0.start)
         }
         let activePartials = [MeetingLiveSpeaker.you, .them]
             .compactMap { speaker in snapshot.partials[speaker].map { (speaker, $0) } }
             .filter { pair in !snapshot.utterances.contains { $0.id == pair.1.id } }
             .sorted { $0.1.start < $1.1.start }
         for (speaker, partial) in activePartials {
-            rows.append(Row(
-                id: partial.id,
-                speaker: speaker,
-                text: partial.text,
-                isPartial: true,
-                showsLabel: false,
-                start: partial.start
-            ))
+            rows.append(Row(id: partial.id, speaker: speaker, text: partial.text, isPartial: true,
+                            showsLabel: false, start: partial.start))
         }
 
         // A capture source can contain several voices. Only explicit participant evidence
@@ -388,12 +370,8 @@ nonisolated enum MeetingLiveSampleCopy {
         } else if !duration.isValid || !duration.isNumeric || duration <= .zero {
             duration = CMTime(value: CMTimeValue(frameCount), timescale: CMTimeScale(copiedBuffer.format.sampleRate.rounded()))
         }
-        return Sample(
-            buffer: copiedBuffer,
-            pts: pts,
-            duration: duration,
-            clockPacket: clockPacket
-        )
+        return Sample(buffer: copiedBuffer, pts: pts, duration: duration,
+                      clockPacket: clockPacket)
     }
 
     private static func downmixLayoutlessMultichannel(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {

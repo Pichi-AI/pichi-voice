@@ -276,13 +276,8 @@ nonisolated enum DictionaryLearningAlignmentResolver {
         var anchored: Range<Int>? = best
         guard !raw.isEmpty else { throw DictionaryLearningAlignmentError.ambiguousSource }
         for start in raw.indices {
-            let left = self.contextMatches(
-                raw: raw,
-                delivered: delivered,
-                rawPosition: start - 1,
-                deliveredPosition: selected.lowerBound - 1,
-                direction: -1
-            )
+            let left = self.contextMatches(raw: raw, delivered: delivered, rawPosition: start - 1,
+                                           deliveredPosition: selected.lowerBound - 1, direction: -1)
             guard left > 0 || (selected.lowerBound == 0 && start == 0) else { continue }
             for end in (start + 1)...min(raw.count, start + self.contextTokenLimit) {
                 let right = self.contextMatches(
@@ -412,12 +407,8 @@ nonisolated enum DictionaryLearningAlignmentResolver {
         else { return [] }
         return [.init(
             extractorVersion: best.feature.extractorVersion,
-            frames: .init(
-                offset: max(0, offset),
-                frameDuration: source.frameDuration,
-                hiddenSize: source.hiddenSize,
-                values: Array(source.values[(lower * source.hiddenSize)..<(upper * source.hiddenSize)])
-            )
+            frames: .init(offset: max(0, offset), frameDuration: source.frameDuration, hiddenSize: source.hiddenSize,
+                          values: Array(source.values[(lower * source.hiddenSize)..<(upper * source.hiddenSize)]))
         )]
     }
 }

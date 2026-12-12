@@ -208,10 +208,7 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     fileprivate init(store: FileTranscriptionHistoryStore, preferences: PrivateProfileFileHistoryWrite) {
         self.store = store; self.preferences = preferences
     }
-
-    func finish() {
-        self.store.finish(self)
-    }
+    func finish() { self.store.finish(self) }
 }
 
 // MARK: - File Transcription History Store
@@ -235,14 +232,8 @@ final class FileTranscriptionHistoryStore: ObservableObject {
     private var retainedEntries: [FileTranscriptionEntry] = []
     private var admissions: [UUID: FileTranscriptionHistoryWriteAdmission] = [:]
     private var joinWaiters: [CheckedContinuation<Void, Never>] = []
-    var admittedWriteCount: Int {
-        self.admissions.count
-    }
-
-    private var canAccess: Bool {
-        !self.retiring && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
-    }
-
+    var admittedWriteCount: Int { self.admissions.count }
+    private var canAccess: Bool { !self.retiring && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
     private let maxEntries = 50
 
     private enum Keys {
@@ -322,9 +313,7 @@ final class FileTranscriptionHistoryStore: ObservableObject {
 
     private func signalAdmissionChange() {
         let waiters = self.joinWaiters; self.joinWaiters = []
-        for waiter in waiters {
-            waiter.resume()
-        }
+        for waiter in waiters { waiter.resume() }
     }
 
     fileprivate func finish(_ admission: FileTranscriptionHistoryWriteAdmission) {

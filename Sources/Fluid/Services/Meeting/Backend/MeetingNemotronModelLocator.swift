@@ -18,21 +18,12 @@ nonisolated enum MeetingNemotronModelProfile: String, CaseIterable {
     static let runtimeRevision = "82eb4c1e0ab67e1c7d8de5092aa42a8f74cbd7b8"
     static let silenceEmbeddingFileName = "learnable_sil_emb.bin"
 
-    var isExperimental: Bool {
-        self != .fast32SplitW8A8
-    }
-
+    var isExperimental: Bool { self != .fast32SplitW8A8 }
     /// The selected composite profile includes the optional owner verifier only when its
     /// fingerprint and resource preparation include voice matching. The registered continuous
     /// profile's exact recipe fixes whether verification runs live or after model cleanup.
-    var supportsOwnerVoiceVerification: Bool {
-        self == .fast32SplitW8A8 || self == .experimentalFast128FP16CPU
-    }
-
-    var computePreference: ComputePreference {
-        self.isExperimental ? .cpuOnly : .devicePreferred
-    }
-
+    var supportsOwnerVoiceVerification: Bool { self == .fast32SplitW8A8 || self == .experimentalFast128FP16CPU }
+    var computePreference: ComputePreference { self.isExperimental ? .cpuOnly : .devicePreferred }
     var presetName: String {
         switch self {
         case .fast32SplitW8A8: return "fast32-split-w8a8"
@@ -40,7 +31,6 @@ nonisolated enum MeetingNemotronModelProfile: String, CaseIterable {
         case .experimentalFast128FP16CPU: return "fast128"
         }
     }
-
     var compiledModelFileName: String {
         switch self {
         case .fast32SplitW8A8: return "Nemotron3Diarizer_s32_split_w8a8.mlmodelc"
@@ -48,33 +38,24 @@ nonisolated enum MeetingNemotronModelProfile: String, CaseIterable {
         case .experimentalFast128FP16CPU: return "Nemotron3Diarizer_fast128.mlmodelc"
         }
     }
-
-    var projectionFileName: String? {
-        self == .fast32SplitW8A8 ? "pre_encode_proj_t.bin" : nil
-    }
-
+    var projectionFileName: String? { self == .fast32SplitW8A8 ? "pre_encode_proj_t.bin" : nil }
     var remoteModelPath: String {
         (self == .fast32SplitW8A8 ? "split/" : "monolithic/v2/") + self.compiledModelFileName
     }
-
     var cacheVersion: String {
         self == .fast32SplitW8A8 ? "v2-fast32-w8a8" : "v3-" + self.rawValue
     }
-
     var packageFileName: String {
         (self == .fast32SplitW8A8 ? "fast32-w8a8" : self.rawValue) + ".nemotronbundle"
     }
-
     var hostFileNames: [String] {
         [Self.silenceEmbeddingFileName] + (self.projectionFileName.map { [$0] } ?? [])
     }
-
     /// Order retains the production download contract. Paths stay under the pinned repo.
     var remoteFilePaths: [String] {
         ["analytics/coremldata.bin", "coremldata.bin", "model.mil", "weights/weight.bin"]
             .map { self.remoteModelPath + "/" + $0 } + self.hostFileNames
     }
-
     var expectedFiles: [String: String] {
         let modelFiles: [String: String]
         switch self {
@@ -107,7 +88,6 @@ nonisolated enum MeetingNemotronModelProfile: String, CaseIterable {
         }
         return files
     }
-
     var implementationFingerprint: String {
         let weight = self.expectedFiles[self.compiledModelFileName + "/weights/weight.bin"]!
         let config = self == .experimentalFast128FP16CPU ? "128-4-40-264" : "32-4-40-264"
@@ -147,14 +127,8 @@ nonisolated struct MeetingNemotronModelArtifact: Equatable {
     let entryMetadataSHA256: String
     let profile: MeetingNemotronModelProfile
 
-    init(
-        packageURL: URL,
-        totalByteCount: Int64,
-        fileCount: Int,
-        manifestSHA256: String,
-        entryMetadataSHA256: String,
-        profile: MeetingNemotronModelProfile = .fast32SplitW8A8
-    ) {
+    init(packageURL: URL, totalByteCount: Int64, fileCount: Int, manifestSHA256: String,
+         entryMetadataSHA256: String, profile: MeetingNemotronModelProfile = .fast32SplitW8A8) {
         self.packageURL = packageURL
         self.totalByteCount = totalByteCount
         self.fileCount = fileCount
@@ -206,9 +180,7 @@ nonisolated protocol MeetingNemotronModelLocating: Sendable {
 
 extension MeetingNemotronModelLocating {
     /// Existing injected/legacy locators retain the original optional owner stage.
-    nonisolated var supportsOwnerVoiceVerification: Bool {
-        true
-    }
+    nonisolated var supportsOwnerVoiceVerification: Bool { true }
 }
 
 nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
@@ -369,14 +341,12 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
                 modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0
             ))
             if (isCompiledBundle && relativePath == profile.compiledModelFileName + "/model.mil")
-                || (!isCompiledBundle && entry.lastPathComponent == "Manifest.json")
-            {
+                || (!isCompiledBundle && entry.lastPathComponent == "Manifest.json") {
                 hasManifest = true
                 manifestSHA256 = try Self.sha256Hex(contentsOf: entry)
             }
             if (isCompiledBundle && relativePath == profile.compiledModelFileName + "/coremldata.bin")
-                || (!isCompiledBundle && entry.lastPathComponent == "model.mlmodel")
-            {
+                || (!isCompiledBundle && entry.lastPathComponent == "model.mlmodel") {
                 hasModel = true
             }
         }

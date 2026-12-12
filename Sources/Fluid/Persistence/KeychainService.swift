@@ -35,18 +35,11 @@ final class KeychainService: @unchecked Sendable {
     nonisolated deinit {}
 
     private static let profiles = PrivateProfileStoreCache<KeychainService>()
-    static var shared: KeychainService {
-        self.bound(to: PrivateProfileStorage.current)
-    }
-
+    static var shared: KeychainService { self.bound(to: PrivateProfileStorage.current) }
     static func bound(to snapshot: PrivateProfileSnapshot) -> KeychainService {
         self.profiles.value(for: snapshot) { profile in
-            KeychainService(
-                service: profile.credentialService,
-                account: AppBrand.keychainAccount,
-                migratesLegacyEntries: profile.isGuest,
-                profile: profile
-            )
+            KeychainService(service: profile.credentialService, account: AppBrand.keychainAccount,
+                migratesLegacyEntries: profile.isGuest, profile: profile)
         }
     }
 
@@ -87,12 +80,8 @@ final class KeychainService: @unchecked Sendable {
     private let worker = DispatchQueue(label: "provider-credential-storage", qos: .utility)
     private let testingBackend: TestingBackend?
 
-    init(
-        service: String,
-        account: String,
-        migratesLegacyEntries: Bool = false,
-        profile: PrivateProfileSnapshot? = nil
-    ) {
+    init(service: String, account: String, migratesLegacyEntries: Bool = false,
+         profile: PrivateProfileSnapshot? = nil) {
         self.service = service
         self.account = account
         self.migratesLegacyEntries = migratesLegacyEntries
@@ -158,9 +147,7 @@ final class KeychainService: @unchecked Sendable {
             self.readinessState = .unavailable
             return waiters
         }
-        for waiter in waiters {
-            waiter.resume()
-        }
+        for waiter in waiters { waiter.resume() }
     }
 
     var readiness: Readiness {
@@ -251,15 +238,9 @@ final class KeychainService: @unchecked Sendable {
                 let proposed = self.canonicalizedKeys(values, mapping: canonicalProviderIDs)
                 let known = self.canonicalizedKeys(knownValues, mapping: canonicalProviderIDs)
                 var affected = Set(providerIDs.map { self.canonicalProviderID($0, mapping: canonicalProviderIDs) })
-                for id in known.keys where proposed[id] == nil {
-                    affected.insert(id); current.removeValue(forKey: id)
-                }
-                for (id, value) in proposed where known[id] != value {
-                    affected.insert(id); current[id] = value
-                }
-                for id in providerIDs {
-                    current.removeValue(forKey: self.canonicalProviderID(id, mapping: canonicalProviderIDs))
-                }
+                for id in known.keys where proposed[id] == nil { affected.insert(id); current.removeValue(forKey: id) }
+                for (id, value) in proposed where known[id] != value { affected.insert(id); current[id] = value }
+                for id in providerIDs { current.removeValue(forKey: self.canonicalProviderID(id, mapping: canonicalProviderIDs)) }
                 // Explicit edit/removal retires all older secure entries for its
                 // affected providers before committing intent to the aggregate.
                 let legacy = try self.legacyProviderEntries()

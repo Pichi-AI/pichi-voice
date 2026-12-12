@@ -59,12 +59,8 @@ final class AppleSpeechProvider: TranscriptionProvider {
             return Array(self.recognitionOperations.values)
         }
         guard let operations else { return }
-        for operation in operations {
-            operation.cancel()
-        }
-        for operation in operations {
-            await operation.waitUntilFinished()
-        }
+        for operation in operations { operation.cancel() }
+        for operation in operations { await operation.waitUntilFinished() }
         self.dictationCaptureLock.withLock {
             guard self.dictationCaptureConfiguration?.leaseID == leaseID else { return }
             self.dictationCaptureConfiguration = nil

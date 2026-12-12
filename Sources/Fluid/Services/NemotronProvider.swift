@@ -101,7 +101,6 @@ final class NemotronProvider: TranscriptionProvider {
     }
 
     // MARK: - Runtime state
-
     private var componentProfilingSessionActive = false
     private var maxTranscriptionSamples: Int = 240_000
     private let minimumFinalChunkSamples: Int = 16_000

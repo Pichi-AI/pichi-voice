@@ -47,7 +47,6 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
         let bytes: Int
         var consumed = false
     }
-
     private var pendingLive: [PendingLive] = []
     private var pendingLiveBytes = 0
     private var readyLiveTokens = Set<UInt64>()
@@ -232,15 +231,8 @@ final nonisolated class MeetingAECOutputCommitter: @unchecked Sendable {
         let bytes = frames * Int(channels) * MemoryLayout<Float>.stride
         let retained = self.lock.withLock { () -> Bool in
             guard self.pendingLive.count < 512, bytes >= 0, bytes <= 2 * 1024 * 1024 - self.pendingLiveBytes else { return false }
-            self.pendingLive.append(.init(
-                id: id,
-                sample: sampleBox,
-                token: action.token,
-                epoch: action.epoch,
-                protection: protection,
-                reportsProtection: reportsProtectionChange,
-                bytes: bytes
-            ))
+            self.pendingLive.append(.init(id: id, sample: sampleBox, token: action.token, epoch: action.epoch,
+                protection: protection, reportsProtection: reportsProtectionChange, bytes: bytes))
             self.pendingLiveBytes += bytes
             return true
         }

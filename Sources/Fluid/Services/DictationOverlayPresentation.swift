@@ -8,9 +8,7 @@ nonisolated struct DictationOverlayPresentation: Equatable {
     var hasAppOverride: Bool
     var shortLabel: String? = nil
 
-    static var pending: Self {
-        Self(label: AppLocalization.text("Dictation"), builtInLabel: nil, hasAppOverride: false)
-    }
+    static var pending: Self { Self(label: AppLocalization.text("Dictation"), builtInLabel: nil, hasAppOverride: false) }
 
     func selectorLabel(stoppedLabel: String?) -> String {
         stoppedLabel ?? self.shortLabel ?? self.builtInLabel ?? self.label

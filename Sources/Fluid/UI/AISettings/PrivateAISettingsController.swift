@@ -69,17 +69,11 @@ final class PrivateAISettingsController: ObservableObject {
 
     private final class WeakOwner {
         weak var value: PrivateAISettingsController?
-        init(_ value: PrivateAISettingsController) {
-            self.value = value
-        }
+        init(_ value: PrivateAISettingsController) { self.value = value }
     }
-
     private static var profileOwners: [WeakOwner] = []
     /// A read-only lifetime diagnostic: live owners plus registrations not yet pruned.
-    static var profileOwnerRegistrationCount: Int {
-        self.profileOwners.count
-    }
-
+    static var profileOwnerRegistrationCount: Int { self.profileOwners.count }
     private var privateTasks: [UUID: Task<Void, Never>] = [:]
     private var profileObserver: NSObjectProtocol?
 
@@ -87,12 +81,8 @@ final class PrivateAISettingsController: ObservableObject {
         let owners = self.profileOwners.compactMap(\.value)
         self.profileOwners.removeAll { $0.value == nil }
         let tasks = owners.flatMap { Array($0.privateTasks.values) }
-        for task in tasks {
-            task.cancel()
-        }
-        for task in tasks {
-            await task.value
-        }
+        for task in tasks { task.cancel() }
+        for task in tasks { await task.value }
     }
 
     private func startProfileTask(_ operation: @escaping @MainActor () async -> Void) {

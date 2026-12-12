@@ -7,11 +7,8 @@ struct MeetingModelSettingsSection: View {
     @ObservedObject private var store: MeetingDiarizationModelStore
     @State private var showingDetails = false
 
-    init(
-        store: MeetingDiarizationModelStore,
-        processingMode: MeetingSpeakerProcessingMode,
-        onModelImported: @escaping @MainActor () -> Void
-    ) {
+    init(store: MeetingDiarizationModelStore, processingMode: MeetingSpeakerProcessingMode,
+         onModelImported: @escaping @MainActor () -> Void) {
         self._store = ObservedObject(wrappedValue: store)
         self.processingMode = processingMode
         self.onModelImported = onModelImported
@@ -87,14 +84,11 @@ struct MeetingModelSettingsSection: View {
                     .monospacedDigit()
             }
         case .ready:
-            Label(
-                self.processingMode == .streaming
-                    ? AppLocalization.text("Ready · runs during recording")
-                    : AppLocalization.text("Ready · runs after recording"),
-                systemImage: "checkmark.circle.fill"
-            )
-            .font(self.theme.typography.caption)
-            .foregroundStyle(self.theme.palette.success)
+            Label(self.processingMode == .streaming
+                ? AppLocalization.text("Ready · runs during recording")
+                : AppLocalization.text("Ready · runs after recording"), systemImage: "checkmark.circle.fill")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.success)
         case let .failed(message):
             Text(message)
                 .font(self.theme.typography.caption)

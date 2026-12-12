@@ -86,10 +86,8 @@ extension VoiceEngineSettingsView {
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
-                                        AppLocalization.text(
-                                            self.viewModel.installations.isChecking ? "Checking downloaded models…"
-                                                : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")
-                                        ),
+                                        AppLocalization.text(self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
                                     .font(self.theme.typography.bodySmall)
@@ -982,11 +980,8 @@ extension VoiceEngineSettingsView {
     // MARK: - Speech Model Logo View
 
     private func speechModelLogoView(for model: SettingsStore.SpeechModel, size: CGFloat = 28) -> some View {
-        SpeechModelProviderMark(
-            presentation: model.provider.presentation,
-            providerColor: Color(hex: model.brandColorHex),
-            size: size
-        )
+        SpeechModelProviderMark(presentation: model.provider.presentation,
+            providerColor: Color(hex: model.brandColorHex), size: size)
     }
 
     private var unratedModelLabel: some View {

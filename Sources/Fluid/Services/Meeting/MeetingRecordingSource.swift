@@ -13,16 +13,11 @@ nonisolated enum MeetingRecordingSource: Equatable {
             self = .systemAudio
         } else if defaults.isConfigured, let bundleIdentifier = defaults.applicationBundleIdentifier {
             if defaults.applicationCapturesAllInstances == true {
-                self = .allInstances(
-                    bundleIdentifier: bundleIdentifier,
-                    displayName: defaults.applicationDisplayName ?? bundleIdentifier
-                )
+                self = .allInstances(bundleIdentifier: bundleIdentifier,
+                    displayName: defaults.applicationDisplayName ?? bundleIdentifier)
             } else {
-                self = .application(
-                    bundleIdentifier: bundleIdentifier,
-                    processID: nil,
-                    displayName: defaults.applicationDisplayName ?? bundleIdentifier
-                )
+                self = .application(bundleIdentifier: bundleIdentifier, processID: nil,
+                    displayName: defaults.applicationDisplayName ?? bundleIdentifier)
             }
         } else {
             self = .automatic

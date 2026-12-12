@@ -420,9 +420,7 @@ final class PasteRecoveryPresentationPolicy {
         return self.generation
     }
 
-    func isCurrent(_ id: UInt64) -> Bool {
-        self.generation == id
-    }
+    func isCurrent(_ id: UInt64) -> Bool { self.generation == id }
 
     func claim(_ id: UInt64, alertsEnabled: Bool, isBusy: Bool, userActed: Bool) -> Bool {
         guard alertsEnabled, !isBusy, !userActed, self.isCurrent(id), self.presentedGeneration != id else { return false }

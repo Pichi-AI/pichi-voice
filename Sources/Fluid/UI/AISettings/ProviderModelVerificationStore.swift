@@ -39,9 +39,7 @@ final class ProviderModelVerificationStore {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func clearInMemory() {
-        self.successes.removeAll()
-    }
+    func clearInMemory() { self.successes.removeAll() }
 
     func contains(_ identity: String) -> Bool {
         self.profileIsCurrent && self.successes[identity] != nil

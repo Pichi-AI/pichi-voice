@@ -54,9 +54,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
     @Published private(set) var isCancellingModelImport = false
     @Published private(set) var isRestoringDefaultModelSource = false
     private var modelImportTask: Task<Void, Never>?
-    var isImportingModel: Bool {
-        self.importingModel != nil
-    }
+    var isImportingModel: Bool { self.importingModel != nil }
 
     @Published var selectedSpeechProvider: SettingsStore.SpeechModel.Provider
     @Published var previewSpeechModel: SettingsStore.SpeechModel

@@ -653,11 +653,8 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
 
         if self.privacyGate != nil {
             let hostTime = time.isHostTimeValid ? time.hostTime : nil
-            if !MeetingMicrophonePrivacyTiming.acceptsTap(
-                hostTime: hostTime,
-                windowHostTime: self.windowHostTime,
-                accumulatedFrameCount: self.accumulated.count
-            ) {
+            if !MeetingMicrophonePrivacyTiming.acceptsTap(hostTime: hostTime,
+                windowHostTime: self.windowHostTime, accumulatedFrameCount: self.accumulated.count) {
                 self.accumulated.removeAll(keepingCapacity: true)
                 self.windowHostTime = nil
                 self.windowHostTimeValid = false
@@ -735,26 +732,16 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
         }
         if let privacyGate = self.privacyGate {
             guard let acquisitionHostTime else { return }
-            self.enqueuePrivacySample(
-                sampleBuffer,
-                synthesized: synthesized,
-                resynced: resynced,
-                acquisitionHostTime: acquisitionHostTime,
-                gate: privacyGate
-            )
+            self.enqueuePrivacySample(sampleBuffer, synthesized: synthesized, resynced: resynced,
+                                      acquisitionHostTime: acquisitionHostTime, gate: privacyGate)
         } else {
             self.onSampleMetadata(sampleBuffer, synthesized, resynced)
             self.onSample(sampleBuffer)
         }
     }
 
-    private func enqueuePrivacySample(
-        _ sampleBuffer: CMSampleBuffer,
-        synthesized: Bool,
-        resynced: Bool,
-        acquisitionHostTime: UInt64,
-        gate: MeetingMicrophonePrivacyGate
-    ) {
+    private func enqueuePrivacySample(_ sampleBuffer: CMSampleBuffer, synthesized: Bool, resynced: Bool,
+        acquisitionHostTime: UInt64, gate: MeetingMicrophonePrivacyGate) {
         // A malformed or unexpectedly large block must not defeat the eight-slot handoff bound.
         guard let block = CMSampleBufferGetDataBuffer(sampleBuffer),
               CMBlockBufferGetDataLength(block) <= 131_072 else { return }
@@ -763,12 +750,8 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             self.privacyStateLock.unlock(); return
         }
         self.privacyHandoffGroup.enter()
-        let sample = PrivacySample(
-            sampleBuffer,
-            synthesized: synthesized,
-            resynced: resynced,
-            acquisitionHostTime: acquisitionHostTime
-        )
+        let sample = PrivacySample(sampleBuffer, synthesized: synthesized, resynced: resynced,
+                                   acquisitionHostTime: acquisitionHostTime)
         self.privacyQueue.async { [self, sample] in
             defer { self.privacySlots.signal(); self.privacyHandoffGroup.leave() }
             guard self.privacyStateLock.withLock({ !self.privacyDeliveryStopped }) else { return }
@@ -859,14 +842,9 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
         // The rest of calibration, resampling and accumulation runs on the bounded serial queue.
         let samples = Self.downmixToMono(buffer)
         guard !samples.isEmpty, samples.allSatisfy(\.isFinite),
-              let format = AVAudioFormat(
-                  commonFormat: .pcmFormatFloat32,
-                  sampleRate: buffer.format.sampleRate,
-                  channels: 1,
-                  interleaved: false
-              ),
-              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength)
-        else {
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate,
+                  channels: 1, interleaved: false),
+              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength) else {
             self.privacySlots.signal(); self.privacyHandoffGroup.leave()
             self.dropMasterPacket(packet, resetTimeline: true); return
         }
@@ -897,9 +875,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             var published = false
             if boxed.resetTimeline {
                 do {
-                    for pending in try sourceClock.finish() {
-                        published = self.consumeOwnedMasterPacket(pending) || published
-                    }
+                    for pending in try sourceClock.finish() { published = self.consumeOwnedMasterPacket(pending) || published }
                     try self.flushMasterConverter()
                 } catch {
                     // The predecessor's tail could not be finalized: an unmeasured loss, not a failure.
@@ -910,20 +886,14 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             }
             let emitted: [CMSampleBuffer]
             do {
-                emitted = try sourceClock.offer(
-                    boxed.sample,
-                    producerGeneration: self.masterGeneration,
-                    acquisitionStart: boxed.acquiredAt,
-                    sourceFrameStart: boxed.sourceFrame
-                )
+                emitted = try sourceClock.offer(boxed.sample, producerGeneration: self.masterGeneration,
+                    acquisitionStart: boxed.acquiredAt, sourceFrameStart: boxed.sourceFrame)
             } catch {
                 // The clock keeps the proven predecessor unless this stamp contradicts it.
                 self.dropMasterPacket(sample: boxed.sample, retired: sourceClock.takeRetired())
                 return
             }
-            for packet in emitted {
-                published = self.consumeOwnedMasterPacket(packet) || published
-            }
+            for packet in emitted { published = self.consumeOwnedMasterPacket(packet) || published }
             // A packet that only became pending is not yet audio: it may still be retired.
             if published { _ = self.privacyStateLock.withLock { self.timingLoss.resume() } }
             if MeetingLiveAudioShedMeter.exceedsTimingLossEpisode(sourceClock.implausibleTiming.runSeconds) {
@@ -1007,8 +977,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
               let format = try? MeetingPCMFormatResolver.resolve(description),
               let copied = MeetingLiveSampleCopy.copy(sample) else { throw MeetingCapturePCMError.invalidBuffer }
         if self.masterConverter != nil, self.masterEpoch != packet.producerEpoch || self.masterFormat != format
-            || packet.mapping.spans.first?.discontinuityBefore == true
-        {
+            || packet.mapping.spans.first?.discontinuityBefore == true {
             try self.flushMasterConverter()
         }
         if self.masterConverter == nil { self.masterConverter = try MeetingCapturePCMConverter(targetSampleRate: 48_000) }
@@ -1020,8 +989,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
 
     private func accumulateMasterClockOutput(_ sample: CMSampleBuffer) throws {
         guard let packet = MeetingCaptureClockMetadata.read(from: sample),
-              let copied = MeetingLiveSampleCopy.copy(sample), let values = copied.buffer.floatChannelData?[0]
-        else {
+              let copied = MeetingLiveSampleCopy.copy(sample), let values = copied.buffer.floatChannelData?[0] else {
             throw MeetingCapturePCMError.invalidBuffer
         }
         self.masterMapping = try self.masterMapping.appending(packet.mapping)
@@ -1045,10 +1013,8 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             }
             output.update(from: input, count: frames)
         }
-        guard let raw = meetingMicrophoneSynthesizeSampleBuffer(
-            from: pcm,
-            presentationTime: CMTime(value: start.value, timescale: start.timescale)
-        ) else { throw MeetingCapturePCMError.invalidBuffer }
+        guard let raw = meetingMicrophoneSynthesizeSampleBuffer(from: pcm,
+            presentationTime: CMTime(value: start.value, timescale: start.timescale)) else { throw MeetingCapturePCMError.invalidBuffer }
         let sample = try context.timedCopy(raw, mapping: mapping, producerEpoch: epoch)
         if frames == self.masterSamples.count {
             self.masterSamples.removeAll(keepingCapacity: true)
@@ -1144,9 +1110,7 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
         if buffer.format.isInterleaved {
             for frame in 0..<frameCount {
                 var sum: Double = 0
-                for channel in 0..<channels {
-                    sum += Double(channelData[0][frame * channels + channel])
-                }
+                for channel in 0..<channels { sum += Double(channelData[0][frame * channels + channel]) }
                 mono[frame] = Float(sum / Double(channels))
             }
             return mono

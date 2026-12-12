@@ -806,15 +806,10 @@ final class TypingService {
     /// Bounded off-main read-back records readable-owner diagnostics even with alerts off.
     /// Only a certain miss from the current delivery may produce a recovery card.
     @MainActor @discardableResult
-    private func verifyPasteLanded(
-        _ text: String,
-        before: PasteVerifier.Snapshot,
-        profile: PrivateProfileSnapshot,
-        verificationID: UInt64,
-        postedAt: TimeInterval,
-        isOutputValid: @escaping @MainActor () -> Bool,
-        evidence: PasteRecoveryEvidence
-    ) -> Task<Void, Never>? {
+    private func verifyPasteLanded(_ text: String, before: PasteVerifier.Snapshot,
+                                   profile: PrivateProfileSnapshot,
+                                   verificationID: UInt64, postedAt: TimeInterval,
+                                   isOutputValid: @escaping @MainActor () -> Bool, evidence: PasteRecoveryEvidence) -> Task<Void, Never>? {
         guard !Task.isCancelled, isOutputValid(), PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return nil }
         let pipelineID = DebugLogger.pipelineID
         // Register before queueing so retirement also closes a verifier that has not started.

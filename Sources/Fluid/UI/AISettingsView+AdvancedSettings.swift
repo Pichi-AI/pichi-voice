@@ -281,11 +281,9 @@ extension AIEnhancementSettingsView {
             if !assignments.isReady {
                 self.promptConfigChip(
                     systemImage: "exclamationmark.triangle.fill",
-                    text: AppLocalization.text(
-                        assignments.modelPicker?.providerName.isEmpty == false
-                            ? "Needs setup"
-                            : "No valid provider configured"
-                    ),
+                    text: AppLocalization.text(assignments.modelPicker?.providerName.isEmpty == false
+                        ? "Needs setup"
+                        : "No valid provider configured"),
                     tone: .orange
                 )
             }

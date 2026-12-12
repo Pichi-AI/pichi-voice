@@ -99,13 +99,11 @@ final class MeetingDiarizationModelStore: ObservableObject {
         self.init(
             supportsOwnerVoiceVerification: profile.supportsOwnerVoiceVerification,
             canDownload: { MeetingNemotronModelLocator(profile: profile).resolvedPackageURL().standardizedFileURL
-                == MeetingNemotronModelLocator.defaultPackageURL(profile: profile).standardizedFileURL
-            },
+                == MeetingNemotronModelLocator.defaultPackageURL(profile: profile).standardizedFileURL },
             validate: {
                 let package = MeetingNemotronModelLocator(profile: profile).resolvedPackageURL()
                 _ = try MeetingModelInstaller.validatedSilenceEmbedding(
-                    at: MeetingModelInstaller.silenceEmbeddingURL(besides: package)
-                )
+                    at: MeetingModelInstaller.silenceEmbeddingURL(besides: package))
                 return try MeetingModelInstaller.validate(package, profile: profile)
             },
             stagedInstall: { progress, publication in
@@ -247,11 +245,8 @@ final class MeetingDiarizationModelStore: ObservableObject {
     nonisolated static func downloadAndInstall(
         profile: MeetingNemotronModelProfile, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> MeetingNemotronModelArtifact {
-        try await self.downloadAndInstall(
-            to: MeetingNemotronModelLocator.defaultPackageURL(profile: profile),
-            profile: profile,
-            progress: progress
-        )
+        try await self.downloadAndInstall(to: MeetingNemotronModelLocator.defaultPackageURL(profile: profile),
+                                         profile: profile, progress: progress)
     }
 
     /// The existing install operation can target an explicitly owned store. Test and
@@ -261,12 +256,8 @@ final class MeetingDiarizationModelStore: ObservableObject {
         to destination: URL, profile: MeetingNemotronModelProfile = .fast32SplitW8A8,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> MeetingNemotronModelArtifact {
-        try await self.downloadAndInstallStaged(
-            to: destination,
-            profile: profile,
-            progress: progress,
-            publication: .alreadyAdmitted
-        )
+        try await self.downloadAndInstallStaged(to: destination, profile: profile, progress: progress,
+                                                publication: .alreadyAdmitted)
     }
 
     /// The same download with admission held only for publication. `publication` is required: a
@@ -274,23 +265,16 @@ final class MeetingDiarizationModelStore: ObservableObject {
     nonisolated static func downloadAndInstallStaged(
         progress: @escaping @Sendable (Double) -> Void, publication: MeetingModelPublicationGate
     ) async throws -> MeetingNemotronModelArtifact {
-        try await self.downloadAndInstallStaged(
-            to: MeetingNemotronModelLocator.defaultPackageURL(),
-            progress: progress,
-            publication: publication
-        )
+        try await self.downloadAndInstallStaged(to: MeetingNemotronModelLocator.defaultPackageURL(),
+                                                progress: progress, publication: publication)
     }
 
     nonisolated static func downloadAndInstallStaged(
         profile: MeetingNemotronModelProfile, progress: @escaping @Sendable (Double) -> Void,
         publication: MeetingModelPublicationGate
     ) async throws -> MeetingNemotronModelArtifact {
-        try await self.downloadAndInstallStaged(
-            to: MeetingNemotronModelLocator.defaultPackageURL(profile: profile),
-            profile: profile,
-            progress: progress,
-            publication: publication
-        )
+        try await self.downloadAndInstallStaged(to: MeetingNemotronModelLocator.defaultPackageURL(profile: profile),
+                                                profile: profile, progress: progress, publication: publication)
     }
 
     nonisolated static func downloadAndInstallStaged(

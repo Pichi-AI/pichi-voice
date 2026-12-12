@@ -131,9 +131,7 @@ private final class FluidRecordInvitationLayerView: NSView {
 
     func stopAnimations() {
         self.glow.removeAllAnimations()
-        for dot in self.dots {
-            dot.removeAllAnimations()
-        }
+        for dot in self.dots { dot.removeAllAnimations() }
     }
 
     override func layout() {
@@ -322,11 +320,9 @@ struct FluidGlassSecondaryActionStyle: PrimitiveButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let foreground = self.tone.map { self.theme.palette.readableText($0) } ?? Color.primary
-        return FluidGlassProminentActionStyle.pairedLabelButton(
-            role: configuration.role,
-            foreground: foreground,
-            action: configuration.trigger
-        ) { configuration.label }
+        return FluidGlassProminentActionStyle.pairedLabelButton(role: configuration.role,
+                                                               foreground: foreground,
+                                                               action: configuration.trigger) { configuration.label }
             .buttonStyle(.glass)
             .tint(.clear)
     }
@@ -344,22 +340,17 @@ struct FluidGlassProminentActionStyle: PrimitiveButtonStyle {
         // Inactive native glass removes its accent fill. Its neutral material
         // needs system ink, including when a brand palette inverts the app surfaces.
         let foreground = self.appearsActive ? self.theme.palette.foreground(on: self.tone ?? self.theme.palette.accent) : Color.primary
-        return Self.pairedLabelButton(
-            role: configuration.role,
-            foreground: foreground,
-            action: configuration.trigger
-        ) { configuration.label }
+        return Self.pairedLabelButton(role: configuration.role,
+                                      foreground: foreground,
+                                      action: configuration.trigger) { configuration.label }
             .buttonStyle(.glassProminent)
     }
 
     /// One production construction point keeps the explicit label foreground
     /// below a renderer's inherited defaults. Tests exercise this exact Button.
-    static func pairedLabelButton<Label: View>(
-        role: ButtonRole?,
-        foreground: Color,
-        action: @escaping @MainActor () -> Void,
-        @ViewBuilder label: () -> Label
-    ) -> some View {
+    static func pairedLabelButton<Label: View>(role: ButtonRole?, foreground: Color,
+                                              action: @escaping @MainActor () -> Void,
+                                              @ViewBuilder label: () -> Label) -> some View {
         Button(role: role, action: action) {
             label().foregroundStyle(foreground)
         }

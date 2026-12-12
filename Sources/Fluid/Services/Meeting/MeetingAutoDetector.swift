@@ -723,10 +723,8 @@ final class MeetingAutoDetector {
                 self.records[pid]?.communicationCallStateSources = [source]
                 self.records[pid]?.communicationCallStateReadAt = now
             } else if record?.communicationCallStateSources.contains(source) == false
-                || (
-                    record?.communicationCallState == .ended && url.callState != .ended
-                        && Self.isLater(record?.audioEvidenceAt, than: record?.communicationCallStateReadAt)
-                )
+                || (record?.communicationCallState == .ended && url.callState != .ended
+                    && Self.isLater(record?.audioEvidenceAt, than: record?.communicationCallStateReadAt))
             {
                 // Another page or meeting: the phase read from the earlier one says nothing about it.
                 // A recurring link reuses its address: new audio on a page that no longer shows
@@ -1195,8 +1193,7 @@ final class MeetingAutoDetector {
             watched.appGoneAt = nil
             var moments: [Date] = []
             if record.communicationCallState == .onHold || record.communicationCallState == .prejoin
-                || record.communicationCallState == .ringing
-            {
+                || record.communicationCallState == .ringing {
                 let shouldWithdraw = watched.asked
                 watched.asked = false
                 self.watchedRecording = watched

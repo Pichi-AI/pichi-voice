@@ -226,17 +226,9 @@ extension PrivateAIProviderFeatureProviding {
         CPUArchitecture.isAppleSilicon ? .mlx : .llama
     }
 
-    var supportsBoost: Bool {
-        true
-    }
-
-    var supportsPrefixCache: Bool {
-        true
-    }
-
-    var includesUpcomingModels: Bool {
-        true
-    }
+    var supportsBoost: Bool { true }
+    var supportsPrefixCache: Bool { true }
+    var includesUpcomingModels: Bool { true }
 
     func recommendedModelID() async -> String {
         let recommendation = await PrivateAIHardwareRecommendation.current()

@@ -66,7 +66,6 @@ final class MeetingModelResidencyCoordinator {
         let adopt: () -> MeetingIdlePreparedResourceClaim?
         let retire: () async -> Void
     }
-
     private var idlePreparation: IdlePreparation?
     private var idleDrain: Task<Void, Never>?
     private var priorityAdmissions = 0
@@ -251,8 +250,7 @@ final class MeetingModelResidencyCoordinator {
         defer { priorityAdmissions -= 1 }
         var prepared: MeetingIdlePreparedResourceClaim?
         if let identity = idleResourceIdentity, let idle = idlePreparation, idle.identity == identity,
-           attempt == nil, operations.isEmpty, idleDrain == nil
-        {
+           attempt == nil, operations.isEmpty, idleDrain == nil {
             // Transfer and close ordinary admission in this same actor turn. There is no
             // suspended gap in which Settings/dictation can retire an adopted resource.
             if let claim = idle.adopt() {

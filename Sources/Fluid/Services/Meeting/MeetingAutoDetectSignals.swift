@@ -176,8 +176,7 @@ extension BrowserTabURL {
         guard self.callState != .ended else { return false }
         if self.communicationCallState == .inCall, let moduleID = self.communicationModuleID,
            let registration = MeetingCommunicationModuleHost.snapshot.registration(id: moduleID),
-           registration.module.matches(bundleIdentifier: bundleIdentifier, documentURL: "https://" + self.host + self.path)
-        {
+           registration.module.matches(bundleIdentifier: bundleIdentifier, documentURL: "https://" + self.host + self.path) {
             return true
         }
         return MeetingInCallURLMatcher.isInCallURL(host: self.host, path: self.path)
@@ -1008,8 +1007,7 @@ final class AXBrowserTabReader: BrowserTabReading {
 
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
         if let trippedAt = self.trippedBundleIdentifiers[bundleIdentifier],
-           self.now().timeIntervalSince(trippedAt) >= Self.circuitBreakerCooldownSeconds
-        {
+           self.now().timeIntervalSince(trippedAt) >= Self.circuitBreakerCooldownSeconds {
             // Half-open: one probe. A browser that is still frozen trips the breaker at once.
             self.trippedBundleIdentifiers[bundleIdentifier] = nil
             self.timeoutCounts[bundleIdentifier] = Self.circuitBreakerThreshold - 1
