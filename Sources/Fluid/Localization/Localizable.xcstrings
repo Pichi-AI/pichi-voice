@@ -69755,19 +69755,19 @@
         }
       }
     },
-    "Phrases already hidden by live privacy filtering cannot be matched by saved replacements.": {
+    "Saved replacements do not change words you asked data cleanup to hide and do not apply when they match only part of a hidden phrase. Replacements added or edited during a recording apply from the next recording.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phrases already hidden by live privacy filtering cannot be matched by saved replacements."
+            "value": "Saved replacements do not change words you asked data cleanup to hide and do not apply when they match only part of a hidden phrase. Replacements added or edited during a recording apply from the next recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Словарные замены не могут найти фразы, уже скрытые фильтром чувствительных данных во время записи."
+            "value": "Словарные замены не меняют слова, которые вы попросили скрывать при очистке данных, и не применяются, если совпадают только с частью скрытой фразы. Замены, добавленные или изменённые во время записи, действуют со следующей записи."
           }
         }
       }
