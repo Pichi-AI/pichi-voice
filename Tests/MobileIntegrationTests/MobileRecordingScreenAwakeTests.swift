@@ -181,6 +181,54 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         #endif
     }
 
+    /// Stop and a failed start leave the screen mounted while capture ends, so the capture state
+    /// itself must release a hold that captions took.
+    func testStopAndAFailedRecordingReleaseAnActiveHold() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let timer = IdleTimer()
+        let host = try RecordingWindow(coordinator: fixture.coordinator, registry: timer.registry)
+        defer { host.close() }
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        try await fixture.processing.publish("Synthetic live caption")
+        try await waitUntil { timer.disabled }
+        _ = try await fixture.coordinator.stopAndTranscribe()
+        try await waitUntil { !timer.disabled }
+        XCTAssertEqual(timer.writes, [true, false])
+
+        // Capture runs and shows captions while the first save of the recording is pending; the
+        // start is then cancelled, and the coordinator fails the recording.
+        let holdable = HoldableStore()
+        let failing = try Fixture(store: { holdable.wrap($0) })
+        addTeardownBlock { await failing.cleanup() }
+        let failingTimer = IdleTimer()
+        let failingHost = try RecordingWindow(coordinator: failing.coordinator, registry: failingTimer.registry)
+        defer { failingHost.close() }
+        await holdable.store?.holdNextRecordingSave()
+        let start = Task { try await failing.coordinator.startRecording(configuration: failing.configuration) }
+        try await waitUntil { failing.coordinator.isRecording }
+        try await failing.processing.publish("Synthetic live caption")
+        try await waitUntil { failingTimer.disabled }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await holdable.store?.isHolding != true, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let isHolding = await holdable.store?.isHolding == true
+        XCTAssertTrue(isHolding, "The recording's first save must be pending when the start is cancelled")
+        start.cancel()
+        await holdable.store?.releaseHeldSave()
+        _ = await start.result
+        guard case .failed = failing.coordinator.state else {
+            return XCTFail("Expected a failed recording, got \(failing.coordinator.state)")
+        }
+        try await waitUntil { !failingTimer.disabled }
+        XCTAssertEqual(failingTimer.writes, [true, false])
+        #endif
+    }
+
     /// The production recording screen inside the root, which maps a concealed session to a hidden
     /// transcript: no hold while recording without captions, a hold after the first caption, a
     /// release when the profile conceals the session and when capture ends.
@@ -285,7 +333,7 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         let configuration: MeetingCaptureConfiguration
         let settings: SettingsStore
 
-        init() throws {
+        init(store makeStore: (MeetingSessionStore) -> any MeetingSessionStoring = { $0 }) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             let settings = SettingsStore(defaults: defaults)
@@ -298,7 +346,7 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
                 health: .waiting, chunks: [])
             capture = CaptionCapture(track: track)
             self.settings = settings
-            let store = MeetingSessionStore(rootDirectory: root)
+            let store = makeStore(MeetingSessionStore(rootDirectory: root))
             self.store = store
             coordinator = MeetingSessionCoordinator(store: store,
                 capture: capture, processing: processing, audioArbiter: CaptionArbiter(), settings: settings)
@@ -345,6 +393,65 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
             attempt.stage = .completed
             attempt.completedAt = Date()
             return .init(speakers: session.speakers, segments: session.transcriptSegments, attempt: attempt)
+        }
+    }
+
+    /// Builds the store a failing fixture records into and keeps it for the test.
+    private final class HoldableStore {
+        private(set) var store: GatedSaveStore?
+        func wrap(_ inner: MeetingSessionStore) -> any MeetingSessionStoring {
+            let store = GatedSaveStore(inner: inner)
+            self.store = store
+            return store
+        }
+    }
+
+    /// Forwards to the real store; can hold the first save of a running recording.
+    private actor GatedSaveStore: MeetingSessionStoring {
+        private let inner: MeetingSessionStore
+        private var holdsRecordingSave = false
+        private var held: CheckedContinuation<Void, Never>?
+        var isHolding: Bool { held != nil }
+
+        init(inner: MeetingSessionStore) { self.inner = inner }
+
+        func holdNextRecordingSave() { holdsRecordingSave = true }
+        func releaseHeldSave() {
+            holdsRecordingSave = false
+            held?.resume()
+            held = nil
+        }
+
+        func save(_ session: MeetingSession) async throws {
+            if holdsRecordingSave, session.state == .recording {
+                holdsRecordingSave = false
+                await withCheckedContinuation { held = $0 }
+            }
+            try await inner.save(session)
+        }
+
+        func create(_ session: MeetingSession) async throws { try await inner.create(session) }
+        func load(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.load(id: id) }
+        func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
+            -> (session: MeetingSession, directory: URL)? {
+            try await inner.loadExistingSource(id: id, expectedOwnership: expectedOwnership)
+        }
+        func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.loadTranscript(id: id) }
+        func loadHistory() async throws -> [MeetingSession] { try await inner.loadHistory() }
+        func loadAll() async throws -> [MeetingSession] { try await inner.loadAll() }
+        func loadRecoverable() async throws -> [MeetingSession] { try await inner.loadRecoverable() }
+        func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await inner.sessionDirectory(for: id) }
+        func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
+            try await inner.existingSessionDirectory(for: id)
+        }
+        func delete(id: MeetingSessionID) async throws { try await inner.delete(id: id) }
+        func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership,
+                    validating: @Sendable (MeetingSession) throws -> Void) async throws {
+            try await inner.delete(id: id, expectedOwnership: expectedOwnership, validating: validating)
+        }
+        func deleteAudioFiles(for id: MeetingSessionID) async throws { try await inner.deleteAudioFiles(for: id) }
+        func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
+            try await inner.deleteAudioFiles(for: id, expectedOwnership: expectedOwnership)
         }
     }
 
