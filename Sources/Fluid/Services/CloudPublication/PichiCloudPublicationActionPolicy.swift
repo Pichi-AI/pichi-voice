@@ -16,6 +16,17 @@ nonisolated enum PichiCloudPublicationActionPolicy {
         }
     }
 
+    /// The instant the action of `status` next changes with time alone: a closed retry gate that
+    /// opens later. A screen showing the status evaluates its actions again at that instant.
+    static func nextChange(for status: PichiCloudPublicationStatus, after now: Date) -> Date? {
+        switch status {
+        case let .retryScheduled(_, gate), let .paused(_, gate):
+            guard let opensAt = gate.opensAt, opensAt > now, Self.action(for: status, now: opensAt) == .retry else { return nil }
+            return opensAt
+        case .localOnly, .waitingForSource, .withheld, .queued, .sending, .accepted, .acceptedNeedsReview, .conflict: return nil
+        }
+    }
+
     /// Every pause reason is decided here on purpose, with no default: a new reason does not
     /// compile until someone decides whether pressing Retry may resolve it.
     static func retries(_ reason: PichiPublicationPauseReason) -> Bool {

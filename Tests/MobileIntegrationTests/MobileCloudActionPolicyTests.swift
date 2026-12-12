@@ -70,6 +70,24 @@ final class MobileCloudActionPolicyTests: XCTestCase {
         return statuses
     }
 
+    /// A shown row evaluates its actions again when the Retry window opens and when a shown
+    /// scheduled Retry becomes enabled.
+    func testActionsAreEvaluatedAgainWhenTheyChangeWithTime() {
+        let opens = self.now.addingTimeInterval(60), due = self.now.addingTimeInterval(3_600)
+        let opening = PichiPublicationExplicitRetryGate(opensAt: opens)
+        XCTAssertEqual(MobileCloudRecordingControl.nextChange(for: .paused(.retryAfterBeyondBudget, retry: opening), after: self.now), opens)
+        XCTAssertNil(MobileCloudRecordingControl.nextChange(for: .paused(.retryAfterBeyondBudget, retry: opening), after: opens))
+        XCTAssertEqual(MobileCloudRecordingControl.nextChange(for: .retryScheduled(due, retry: opening), after: self.now), opens)
+        XCTAssertEqual(MobileCloudRecordingControl.nextChange(for: .retryScheduled(due, retry: opening), after: opens), due)
+        XCTAssertNil(MobileCloudRecordingControl.nextChange(for: .retryScheduled(due, retry: opening), after: due))
+        XCTAssertNil(MobileCloudRecordingControl.nextChange(for: .paused(.receiptReview, retry: opening), after: self.now))
+        for status in Self.everyStatus(now: self.now) {
+            guard let wake = MobileCloudRecordingControl.nextChange(for: status, after: self.now) else { continue }
+            XCTAssertNotEqual(MobileCloudRecordingControl.control(for: status, legacySend: false, now: self.now),
+                              MobileCloudRecordingControl.control(for: status, legacySend: false, now: wake), "\(status)")
+        }
+    }
+
     func testServerDelayKeepsItsPauseCopy() {
         XCTAssertEqual(MobileCloudCopy.lines(.paused(.retryAfterBeyondBudget, retry: .init(opensAt: self.now))),
                        [MobileCloudCopy.pause(.retryAfterBeyondBudget)])

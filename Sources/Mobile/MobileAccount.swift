@@ -752,6 +752,14 @@ nonisolated enum MobileCloudRecordingControl: Equatable {
         }
     }
 
+    /// The instant the control of `status` next changes with time alone: the shared table's
+    /// Retry window opening, or a shown scheduled Retry becoming enabled.
+    static func nextChange(for status: PichiCloudPublicationStatus, after now: Date) -> Date? {
+        var enabled: Date?
+        if case let .retry(waitsUntil) = Self.control(for: status, legacySend: false, now: now) { enabled = waitsUntil }
+        return [PichiCloudPublicationActionPolicy.nextChange(for: status, after: now), enabled].compactMap { $0 }.min()
+    }
+
     private static func assessment(_ receipt: PichiPublicationReceipt) -> PichiPublicationReceipt? {
         receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria ? receipt : nil
     }
@@ -1046,6 +1054,8 @@ struct MobileCloudRecordingStatus: View {
     @Environment(\.theme) private var theme
     @StateObject private var projection = MobileCloudRecordingProjection()
     @State private var statusPresentationID = UUID()
+    /// When the actions were last evaluated; advanced once a shown action changes with time.
+    @State private var actionClock = Date()
 
     var body: some View {
         Group {
@@ -1085,6 +1095,11 @@ struct MobileCloudRecordingStatus: View {
             let pending = loadStatus()
             await withTaskCancellationHandler { await pending?.value } onCancel: { pending?.cancel() }
         }
+        .task(id: [actionWake ?? .distantPast, actionClock]) {
+            guard let wake = actionWake else { return }
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow)))
+            if !Task.isCancelled { actionClock = Date() }
+        }
         .onDisappear { interaction.cancelStatusRead(presentationID: statusPresentationID) }
         .sheet(item: $projection.assessmentTarget) { target in
             MobileCloudAssessmentSheet(target: target, service: service, interaction: interaction)
@@ -1094,6 +1109,11 @@ struct MobileCloudRecordingStatus: View {
         }
     }
 
+    /// The instant a shown status's actions change without any other change, if they will.
+    private var actionWake: Date? {
+        guard showsActions, let status = service.snapshot.items[recordingID] ?? projection.loaded?.status else { return nil }
+        return MobileCloudRecordingControl.nextChange(for: status, after: max(actionClock, Date()))
+    }
     private var canLoad: Bool {
         switch service.snapshot.availability {
         case .unconfigured, .signedOut, .profileUnavailable, .pausing, .protectedDataUnavailable: return false
@@ -1121,7 +1141,7 @@ struct MobileCloudRecordingStatus: View {
     @ViewBuilder private func actions(_ status: PichiCloudPublicationStatus) -> some View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
             let legacySend = service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
-            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend) {
+            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: max(actionClock, Date())) {
             case .send(legacySheet: true):
                 Button(MobileCloudCopy.text("action.send")) {
                     guard interaction.publications.admit() != nil else { return }

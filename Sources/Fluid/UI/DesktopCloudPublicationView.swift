@@ -144,6 +144,8 @@ private struct DesktopCloudRecordingPanel: View {
     @ObservedObject var publication: PichiCloudPublicationService
     @ObservedObject var account: AccountSessionService
     @StateObject private var state: DesktopCloudPublicationPresentation
+    /// When the actions were last evaluated; advanced once a shown Retry window opens.
+    @State private var actionClock = Date()
     @Environment(\.theme) private var theme
 
     init(sessionID: MeetingSessionID, publication: PichiCloudPublicationService,
@@ -178,7 +180,7 @@ private struct DesktopCloudRecordingPanel: View {
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                 }
-                if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status) {
+                if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status, now: max(self.actionClock, Date())) {
                     Button(DesktopCloudPublicationCopy.action(action)) { self.perform(action) }
                         .buttonStyle(.bordered)
                         .disabled(!self.state.isCurrent || self.state.isWorking ||
@@ -218,12 +220,23 @@ private struct DesktopCloudRecordingPanel: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await self.state.activateAndStart(.status(self.sessionID)) }
+        .task(id: [self.actionWake ?? .distantPast, self.actionClock]) {
+            guard let wake = self.actionWake else { return }
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow)))
+            if !Task.isCancelled { self.actionClock = Date() }
+        }
         .onDisappear { self.state.deactivate() }
         .sheet(item: self.assessmentBinding) { session in
             DesktopCloudAssessmentSheet(state: self.state, publication: self.publication, session: session)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cloud.recording.status")
+    }
+
+    /// The instant a shown status's Retry appears without any other change, if it will.
+    private var actionWake: Date? {
+        guard self.showsActions, let status else { return nil }
+        return PichiCloudPublicationActionPolicy.nextChange(for: status, after: max(self.actionClock, Date()))
     }
 
     private var assessmentBinding: Binding<DesktopCloudPublicationPresentation.AssessmentSession?> {
