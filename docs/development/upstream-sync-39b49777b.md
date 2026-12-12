@@ -14,7 +14,7 @@ Parent commits 1 to 40 after v1.6.13 (up to `39b49777b`) are merged into the Pic
 | Upstream target | `39b49777b` (parent commit 40 after the last sync) |
 | Fetched `upstream/main` at the time | `c5470d03b` |
 | Outside this report | v1.6.14 (`abbf49907`) and four later commits: steps 2 and 3, they need the owner's go-ahead |
-| Branch | `claude/nice-antonelli-26ca95`, draft pull request with base `codex/alignment-refactor-c0ae715d35` (PR 246) |
+| Branch | `claude/nice-antonelli-26ca95` locally, published as `codex/upstream-sync-39b49777b-20261211`: draft PR 254 with base `codex/alignment-refactor-c0ae715d35` (PR 246, merged in at its head `290d6835f`) |
 
 Commits on the branch, first parent order (from `git log --first-parent 974037d57..c234bc81a`):
 
@@ -292,7 +292,7 @@ Follow-up commit `8cf86aefe` registers the parent's shortcut routing harness in 
 
 ### Parent tests adapted
 
-Rows are in the test exception table of `docs/development/upstream.md`, all marked "Pending: owner review of the upstream sync to 39b49777b".
+Rows are in the test exception table of `docs/development/upstream.md`. On 2026-12-12 an independent reviewer found seven of the nine rows minimal. The other two, `MeetingRecoveryTests` and `FluidServeTests`, were reduced to minimal adaptations and passed a second review, together with a new row for seven `private` keywords removed in `MeetingRecoveryTests.swift` (used by a new Pichi test of a failed metadata save during start) and a row for `FluidServeTests` differences that predate this sync. All of them are approved under the owner's delegation. A row for the shimmer tests in `OverlayCaptionPresentationTests`, also older than this sync, stays pending until step 3, where the parent changes the same tests.
 
 | Test file | Change |
 | --- | --- |
@@ -357,7 +357,7 @@ What the first L2 found, and why. None of it was a product regression from the m
 | `file_transcript_view`, `stats_snapshot` | Their fixed source lists miss new parent files (`FluidScrollView.swift`, #1439; `HistorySearchRevision.swift`, #1325) | Files added to the lists |
 | `settings_backup_concurrency` | The backup document gained the file transcripts field (#1325) | A stand-in type, a fixture and a check that redaction keeps that data |
 | `ChangelogNoteTests.testReleaseMetadataFollowsTheInterfaceLanguage` (Pichi, written in A2, never run before) | macOS puts a narrow no-break space before «г.» in Russian dates | The comparison reads it as a plain space |
-| `CustomDictionaryManualEntryTests` and `OverlayCaptionPresentationTests` (new parent tests) | Pichi contracts (section 7) | Adapted, pending the owner's approval |
+| `CustomDictionaryManualEntryTests` and `OverlayCaptionPresentationTests` (new parent tests) | Pichi contracts (section 7) | Adapted; approved under the owner's delegation after an independent review |
 
 `scripts/test_stats_snapshot.sh` and `scripts/test_history_presentation.sh` were reported failing before this sync. They are not gate probes and were not run here.
 
@@ -398,17 +398,17 @@ On 2026-12-12 the owner delegated these decisions: «сделай в соотв�
 
 | Decision | Detail |
 | --- | --- |
-| Approve the adapted parent tests | The nine rows in section 7, all marked pending in the exception table of `upstream.md` |
-| Command Mode screen and image consent | Only command confirmation stands before the first screenshot. Dictation and Edit Mode have their own consent. `imagePath` attaches any readable image after a read-only command. Screenshots can survive a crash in the temp folder |
-| Analytics upload allowlist | `AnalyticsUploadTransport` drops `model_usage`, `transcription_models`, `ai_models` and `insertion_latency` nested in `daily_summary`. Safe (data dropped, not leaked), but detail is lost. A patch with sanitization is drafted |
-| Settings scroller | Parent's `FluidScrollView` replaces Pichi's palette-paired scroller |
-| Window material | Palette `sidebarBackground` instead of the parent's wallpaper-tinted material |
-| #1407 and the grounded summary | The grounded summary still holds the audio lease. Should it follow #1407? Also: should local-endpoint cleanup (Ollama, LM Studio) keep its gate during an on-device summary, because a shared runner may load a second model? |
+| Approve the adapted parent tests | Done under the delegation after two independent reviews; details in section 7. Only the older shimmer row stays pending until step 3 |
+| Command Mode screen and image consent | Closed in this pull request by separate Command Mode commits; the sync is not merged or released without them. One consent per profile before the first screenshot or image goes to a provider, `imagePath` limited to this build's own capture folder, each capture deleted after it is read, leftovers deleted at launch. Native screenshots of the consent card are still due |
+| Analytics upload allowlist | Kept: the nested fields are still dropped. The sanitising patch is a separate change after PR #241 |
+| Settings scroller | Done: the parent's `FluidScrollView` |
+| Window material | Stays on the palette `sidebarBackground` in step 1. Decided at step 2 together with audit question 15 (the parent's transparent sidebar chrome and `Color.primary` row tints), with native screenshots in light and dark. The measured 3.74 to 4.18 contrast belongs to the row tints; the material itself was not measured |
+| #1407 and the grounded summary | A separate pull request after the sync; today's behaviour is unchanged. Findings: without the lease, a Whisper-family dictation model can fail memory admission while the summary model is resident (`WhisperProvider.swift:280`, `:324`), so the lease stays for that case. A meeting start during any on-device summary is refused, as in the parent, which is a product decision. Local-endpoint cleanup stays gated during an on-device summary |
 | #1363 follow-up | Decision recorded. The parent's stop-after-about-3.5-s behaviour is not used |
-| Hardware recommendation | Whether Pichi wants the parent's hardware-aware model choice (needs an S1-mini answer) |
-| Onboarding default | GigaAM stays featured for Russian when it leads. A product choice, easy to revert |
-| Steps 2 and 3 | v1.6.14 (changes the look of the app: Settings, models screen, per-key shortcuts, calendar connection) and the newer parent head. Both need native acceptance and Russian strings |
-| Push and PR | No push and no PR exist. The sync PR cannot land before the refactor PRs 245 and 246. PR #241 (analytics) shares 13 files with this sync, whichever lands second resolves them. The changed-line coverage gate (80 percent of changed Swift lines, required on PRs into main) would miss on this branch: XCTest runs 57.8 percent of the gated lines against `origin/main`, and 57.4 percent of the lines this sync gates on its own (section 8). Conflict resolutions and Pichi lines reformatted in the merges count as changes of the branch. PR 249's hardware-bound list exempts only three capture runtime types. Landing the sync needs a decision on how to gate it |
+| Hardware recommendation | This sync already takes the parent's hardware-aware speech model choice, with GigaAM featured for Russian (`WelcomeView.swift:8-11`). What differs is the setup offer of a cleanup model (the parent's 1375): Pichi offers S1-mini on every Mac; the parent offers nothing when a provider gives no per-hardware recommendation, and its setup then shows an untranslated "not available" state and a Try again that cannot succeed. A separate pull request with a product decision; S1-mini stays in Settings |
+| Onboarding default | Done: GigaAM stays featured for Russian when it leads |
+| Steps 2 and 3 | Step 2 starts after PRs 245 and 246 merge and this pull request is reviewed. v1.6.14 is one parent commit (`abbf49907`, 208 files) that conflicts with this branch in 87 files (446 hunks). Audit questions 15 and 16: take the parent's. Of the three reductions in audit question 22, only moving the five Pichi static members of `MeetingTranscriptionCanvasState` into a Pichi file is worth doing; the other two would add parent edits (`handbackDuration` is asserted by a Pichi test, and the deferred block uses six private parent members). Both steps need native acceptance and Russian strings |
+| Push and PR | Published as `codex/upstream-sync-39b49777b-20261211`, draft PR 254 on PR 246's branch; the first draft, PR 253 from the app's branch name, was closed. The sync PR cannot land before the refactor PRs 245 and 246. PR #241 (analytics) shares 13 files with this sync, whichever lands second resolves them. The changed-line coverage gate (80 percent of changed Swift lines, required on PRs into main) would miss on this branch: XCTest runs 57.8 percent of the gated lines against `origin/main`, and 57.4 percent of the lines this sync gates on its own (section 8). Conflict resolutions and Pichi lines reformatted in the merges count as changes of the branch. PR 249's hardware-bound list exempts only three capture runtime types. Landing the sync needs a decision on how to gate it |
 
 ## 12. Follow-ups that are separate changes
 
