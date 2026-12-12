@@ -10533,20 +10533,19 @@ final class MeetingRecoveryTests: XCTestCase {
             guard let id = coordinator.activeSession?.id else { return XCTFail("Start must publish the session first") }
             do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while preparing") } catch { XCTFail("\(error)") }
             capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+            withUnsafeCurrentTask { $0?.cancel() }
         }
         capture.onStop = { @MainActor in
             guard let id = coordinator.activeSession?.id else { return XCTFail("The failing start must still own the session") }
             do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while start failed") } catch { XCTFail("\(error)") }
         }
-        // The first save is the recording-state save after capture.start, which fails the start.
-        await store.throwOnNextSave()
-        // Pichi: a failed metadata save does not stop capture (docs/development/recording-reliability.md),
-        // so the start succeeds; the notes typed while starting and while stopping must still be saved.
-        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
-        XCTAssertEqual(coordinator.activeSession?.notes, "typed while preparing")
-        let completed = try await coordinator.stopAndTranscribe()
-        XCTAssertEqual(completed.notes, "typed while start failed")
-        let reloaded = try await store.load(id: started.id)
+        // Pichi: a failed save no longer fails the start (docs/development/recording-reliability.md), so onStart cancels it once capture has begun.
+        await XCTAssertThrowsErrorAsync(try await coordinator.startRecording(configuration: self.makeConfiguration()))
+        let offer = try XCTUnwrap(coordinator.activeSession)
+        XCTAssertEqual(offer.state, .failed)
+        XCTAssertEqual(offer.notes, "typed while start failed")
+        let reloaded = try await store.load(id: offer.id)
+        XCTAssertEqual(reloaded?.state, .failed)
         XCTAssertEqual(reloaded?.notes, "typed while start failed")
     }
 
