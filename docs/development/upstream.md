@@ -70,6 +70,12 @@ Branding includes more than the visible name and icon. Before distributing or la
 
 Store personal dictionaries, private audio, and proprietary weights outside Git from the start. Use ignored `private_assets/`, `models/`, or an authorized artifact store. Deleting a file in a later commit does not remove it from the history that would become public. Share public model metadata and synthetic fixtures only after checking their licenses and contents.
 
+### Model weights from the parent
+
+`Sources/Fluid/Resources/FluidSpeechProPreprocessor.mlpackage` is the only model-weights file in Git. It is a Core ML package of about 1.4 MB: a 1,430,580-byte `weight.bin` with its model specification and manifest. FluidVoice keeps it in its own repository, and it arrived with the port of the parent's change #1366 (435f79c74). `LocalParakeetModelLoader` loads the compiled `FluidSpeechProPreprocessor.mlmodelc` from the app bundle, so the port expects an embedded resource, not a download. The package comes unchanged from the parent: on 2026-12-12 its Git tree was identical to the one on `upstream/main`. Do not edit, regenerate or replace it in Pichi; it changes only through an upstream update.
+
+The owner confirmed this exception on 2026-12-12. It covers this package alone. Every other weights file, including GigaAM, S1-mini, speaker and EOU weights, stays outside Git as described above, and a new exception needs the owner's approval and an entry in this section.
+
 ## Upstream updates
 
 Use one integration branch for each update batch. For a published release, pass its exact upstream tag:
