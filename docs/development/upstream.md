@@ -74,7 +74,7 @@ Store personal dictionaries, private audio, and proprietary weights outside Git 
 
 `Sources/Fluid/Resources/FluidSpeechProPreprocessor.mlpackage` is the only model-weights file in Git. It is a Core ML package of about 1.4 MB: a 1,430,580-byte `weight.bin` with its model specification and manifest. FluidVoice keeps it in its own repository, and it arrived with the port of the parent's change #1366 (435f79c74). `LocalParakeetModelLoader` loads the compiled `FluidSpeechProPreprocessor.mlmodelc` from the app bundle, so the port expects an embedded resource, not a download. The package comes unchanged from the parent: on 2026-12-12 its Git tree was identical to the one on `upstream/main`. Do not edit, regenerate or replace it in Pichi; it changes only through an upstream update.
 
-The owner confirmed this exception on 2026-12-12. It covers this package alone. Every other weights file, including GigaAM, S1-mini, speaker and EOU weights, stays outside Git as described above, and a new exception needs the owner's approval and an entry in this section.
+The owner approved this exception on 2026-12-12, on the recommendation of the parent-alignment audit. It covers this package alone. Every other weights file, including GigaAM, S1-mini, speaker and EOU weights, stays outside Git as described above, and a new exception needs the owner's approval and an entry in this section.
 
 ## Upstream updates
 
