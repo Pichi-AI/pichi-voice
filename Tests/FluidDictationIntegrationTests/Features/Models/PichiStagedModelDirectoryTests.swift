@@ -90,6 +90,49 @@ final class PichiStagedModelDirectoryTests: XCTestCase {
         XCTAssertTrue(manager.fileExists(atPath: later.path))
     }
 
+    func testLegacyBackupStateChangesWithEveryCandidateAndIsNilWithoutOne() throws {
+        let root = try Self.temporaryRoot()
+        let outside = try Self.temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+        let manager = FileManager.default
+        let target = root.appendingPathComponent("model", isDirectory: true)
+        func state() -> String? {
+            PichiStagedModelDirectory.legacyBackupState(in: root, prefix: ".backup-", to: target, files: ["weights.bin", "vocab.txt"])
+        }
+        XCTAssertNil(state(), "Nothing to hash without a backup")
+        // Neither a symbolic link, another name nor a regular file with a backup name is a candidate.
+        try manager.createSymbolicLink(at: root.appendingPathComponent(".backup-\(UUID().uuidString)"), withDestinationURL: outside)
+        try manager.createDirectory(at: root.appendingPathComponent(".backup-notes"), withIntermediateDirectories: false)
+        try Data("x".utf8).write(to: root.appendingPathComponent(".backup-\(UUID().uuidString)"))
+        XCTAssertNil(state())
+
+        let folder = root.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        let weights = folder.appendingPathComponent("weights.bin")
+        try Data("complete".utf8).write(to: weights)
+        let single = try XCTUnwrap(state())
+        XCTAssertEqual(state(), single, "Reading changes nothing")
+        XCTAssertTrue(single.contains("vocab.txt missing"))
+
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: weights.path)
+        let touched = try XCTUnwrap(state())
+        XCTAssertNotEqual(touched, single, "A new modification time changes the state")
+        try Data("complete!".utf8).write(to: weights)
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: weights.path)
+        let resized = try XCTUnwrap(state())
+        XCTAssertNotEqual(resized, touched, "A new size changes the state even at the same modification time")
+
+        let second = root.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: second, withIntermediateDirectories: false)
+        let pair = try XCTUnwrap(state())
+        XCTAssertNotEqual(pair, resized, "Another candidate changes the state")
+        try manager.removeItem(at: second)
+        XCTAssertEqual(state(), resized)
+
+        try manager.createDirectory(at: target, withIntermediateDirectories: false)
+        XCTAssertNil(state(), "An existing target is never restored, so nothing is hashed")
+    }
+
     static func temporaryRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("PichiStagedModelDirectoryTests-\(UUID().uuidString)", isDirectory: true)
