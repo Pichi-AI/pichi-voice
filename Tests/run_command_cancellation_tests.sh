@@ -83,6 +83,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Persistence/PersistedHistory.swift \
     Tests/CommandCancellationTests.swift \
     Tests/CommandCancellationTests+PichiConfirmation.swift \
+    Tests/CommandCancellationTests+PichiImageRetry.swift \
     "$task_test_dir/CommandUI.swift" \
     "$task_test_dir/CommandToolOutput.swift" \
     -o "$task_test_bundle/Contents/MacOS/tests"

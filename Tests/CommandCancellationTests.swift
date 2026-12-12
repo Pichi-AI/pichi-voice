@@ -316,6 +316,8 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse, httpError(I
         await self.appleIntelligenceProviderRoutes()
         self.confirmationClassifierAsksUnlessProvablyReadOnly()
         await self.nonListedCommandWaitsForConfirmationThroughVoiceOwner()
+        await self.imageRejectionIsRetriedOnceWithoutTheImage()
+        await self.hiddenImageRejectionWithoutAnImageIsNotRetried()
         self.check(MeetingSummaryActivityCoordinator.busyErrors == 0, "A canceled request left processing locked")
         print("Command cancellation: \(self.checks) checks passed (production agent loop, streaming callbacks, real in-memory chat store)")
     }
