@@ -27,18 +27,36 @@ The second form is the offline mode. --diff-file holds the diff text and --archi
 (every *.json file is an object keyed by file path whose value is the list of line objects), so tests and offline
 analysis run without Xcode or git history.
 
+Hardware-bound types are not gated. Tests/changed-line-hardware-bound.json lists capture classes of the parent project
+that build their producers inline and run only against real hardware (version 1; each entry has exactly path, type,
+reason and approved). The order of operations: the diff, then the merged-history split, then, only when gated lines
+are left, the list. In git mode an entry applies only when the identical entry is in the list at the --base revision
+itself (not the merge base) and at HEAD (git ls-tree, then git show; a missing file is an empty list and an uncommitted
+edit is ignored); the offline mode reads the list under --repo-root. The range of a listed type is found in its file at
+HEAD (split on "\n" only): exactly one declaration that starts at column 0, then lines that are blank, indented or a
+lone "{", up to the first line that is exactly "}". Then each changed file is measured with its one xccov call: when a
+gated changed executable line lies in a range, no line of the whole range may have run, and the gated changed
+executable lines inside it are cut from the totals. An entry that cannot be applied (not on the base yet, removed or
+edited in the change, no or several declarations, a range that is not well formed, a line of the range that ran, a list
+that cannot be read) leaves its lines gated as without the list and is named with the reason; it never makes the
+measurement incomplete.
+
 The result is one JSON entry (--output, and one line on stdout): status measured, incomplete or not requested, the
 base and merge base, the threshold, the executable and covered changed lines, the percent, whether the threshold is
-met, the files that were not measured, the uncovered line ranges per file and the changed lines of merged history that
-were not gated (mergedHistoryLines in total, mergedHistoryFiles per file). Without --threshold the entry only
+met, the files that were not measured, the uncovered line ranges per file, the changed lines of merged history that
+were not gated (mergedHistoryLines in total, mergedHistoryFiles per file), the changed executable lines of listed
+types that were not gated (hardwareBoundLines in total, hardwareBoundTypes per type with its ranges and reason) and the
+entries of the list that were not applied (hardwareBoundNotApplied with the reason). Without --threshold the entry only
 records. With it, a percent below the threshold and every incomplete measurement (no result bundle, xccov failing or
 running too long, git blame failing, an unrecognized archive format) is a failure: the exit code is 1. The exit code is 0 otherwise and 2
 for arguments that cannot be used.
 """
 import argparse
+from datetime import date
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -58,6 +76,12 @@ GIT_SECONDS = 60
 FORMAT_ERROR = "unrecognized xccov archive format"
 BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)(?: \d+)?$")
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+REGISTRY = "Tests/changed-line-hardware-bound.json"
+REGISTRY_VERSION = 1
+REGISTRY_KEYS = ("path", "type", "reason", "approved")
+# Attributes and modifiers that may come before the keyword of a type declaration at column 0.
+DECLARATION = (r"^(?:(?:@\w+(?:\([^)]*\))?|public|private|fileprivate|internal|package|open|final|nonisolated|indirect"
+               r"|distributed)\s+)*(?:class|struct|actor|enum)\s+{name}\b")
 
 
 class Incomplete(Exception):
@@ -135,16 +159,18 @@ def parse_diff(text):
     return {name: sorted(lines) for name, lines in files.items() if lines}
 
 
-def git(root, *arguments, timeout=GIT_SECONDS):
+def git(root, *arguments, timeout=GIT_SECONDS, raw=False):
+    """The output of a git command as text, or as bytes with raw (no newline translation, so lines count as git counts them)."""
     try:
-        done = subprocess.run(["git", "-c", "core.quotePath=false", *arguments], cwd=root, capture_output=True, text=True,
+        done = subprocess.run(["git", "-c", "core.quotePath=false", *arguments], cwd=root, capture_output=True, text=not raw,
                               timeout=timeout, check=False)
     except subprocess.TimeoutExpired as error:
         raise Incomplete(f"git {arguments[0]} ran longer than {error.timeout:.0f} s and was stopped") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise Incomplete(f"git could not run: {error}") from error
     if done.returncode != 0:
-        detail = (done.stderr.strip().splitlines() or ["no message"])[0]
+        stderr = done.stderr.decode("utf-8", "replace") if isinstance(done.stderr, bytes) else done.stderr
+        detail = (stderr.strip().splitlines() or ["no message"])[0]
         raise Incomplete(f"git {arguments[0]} exited {done.returncode}: {detail[:300]}")
     return done.stdout
 
@@ -398,10 +424,15 @@ def prefix_mismatch(archive, root, path):
     return None
 
 
-def measure(changes, archive, root):
-    """Totals over every changed file. Returns (executable, covered, files, not measured)."""
-    executable = covered = 0
-    files, skipped = [], []
+def measure(changes, archive, root, hardware=None):
+    """Totals over every changed file. Returns (executable, covered, files, not measured, hardware-bound keys of the entry).
+
+    hardware maps a path to the ranges of listed types that may apply, as (first, last, type, reason). A range is used
+    when a changed executable line lies in it. Then the same line table must show no executed line in the whole range:
+    the changed executable lines inside it are cut from the totals (each line once), and otherwise the entry is not
+    applied, its lines stay gated and a row says why."""
+    executable = covered = cut_lines = 0
+    files, skipped, bound, refused = [], [], [], []
     for path in sorted(changes):
         known = archive.has(path)
         if known is False:
@@ -415,12 +446,31 @@ def measure(changes, archive, root):
             skipped.append(path)
             continue
         counted = [line for line in changes[path] if table.get(line, (False, False))[0]]
+        cut = set()
+        for first, last, name, reason in (hardware or {}).get(path, []):
+            inside = [line for line in counted if first <= line <= last]
+            if not inside:
+                continue
+            ran = [line for line in range(first, last + 1) if table.get(line, (False, False))[1]]
+            if ran:
+                count = f"{len(ran)} line" + ("s" if len(ran) > 1 else "")
+                refused.append({"path": path, "type": name, "why": f"{count} of its range {first}-{last} ran in the XCTest step (first {ran[0]}): "
+                                                                   f"the type is reachable from tests, so remove its entry from {REGISTRY}"})
+                continue
+            cut.update(inside)
+            spans = ranges(inside)
+            row = {"path": path, "type": name, "lines": len(inside), "ranges": spans[:RANGES_PER_FILE]}
+            if len(spans) > RANGES_PER_FILE:
+                row["rangesOmitted"] = len(spans) - RANGES_PER_FILE
+            bound.append({**row, "reason": reason})
+        counted = [line for line in counted if line not in cut]
+        cut_lines += len(cut)
         missed = [line for line in counted if not table[line][1]]
         executable += len(counted)
         covered += len(counted) - len(missed)
         if counted:
             files.append({"path": path, "executable": len(counted), "covered": len(counted) - len(missed), "uncovered": ranges(missed)})
-    return executable, covered, files, skipped
+    return executable, covered, files, skipped, dict(hardwareBoundLines=cut_lines, hardwareBoundTypes=bound, hardwareBoundNotApplied=refused)
 
 
 def below(executable, covered, threshold):
@@ -460,11 +510,153 @@ def merged_rows(merged):
     return rows[:FILES_LISTED], max(0, len(rows) - FILES_LISTED)
 
 
+def strict_json(text):
+    """Parse JSON and refuse duplicate keys (the pattern of scripts/dev/check-test-policy.py): the last copy must not win."""
+    def unique(pairs):
+        seen, duplicates = set(), set()
+        for key, _ in pairs:
+            (duplicates if key in seen else seen).add(key)
+        if duplicates:
+            raise ValueError(f"duplicate keys: {', '.join(sorted(duplicates))}")
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def registry_entries(text):
+    """The entries of the hardware-bound list. Anything but the exact format raises ValueError with the reason."""
+    data = strict_json(text)
+    if not isinstance(data, dict) or set(data) != {"version", "entries"}:
+        raise ValueError("the top level must be an object with exactly the keys version and entries")
+    if isinstance(data["version"], bool) or data["version"] != REGISTRY_VERSION:
+        raise ValueError(f"version is {data['version']!r}, expected {REGISTRY_VERSION}")
+    if not isinstance(data["entries"], list):
+        raise ValueError("entries is not a list")
+    seen = set()
+    for index, entry in enumerate(data["entries"]):
+        if not isinstance(entry, dict) or set(entry) != set(REGISTRY_KEYS):
+            raise ValueError(f"entry {index} must be an object with exactly the keys {', '.join(REGISTRY_KEYS)}")
+        path, name, reason, approved = (entry[key] for key in REGISTRY_KEYS)
+        if not isinstance(path, str) or not is_measurable(path) or posixpath.normpath(path) != path:
+            raise ValueError(f"entry {index}: path {path!r} is not a .swift file under {SOURCES}")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"entry {index}: type {name!r} is not an identifier")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(f"entry {index}: reason is empty")
+        try:
+            if not isinstance(approved, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", approved):
+                raise ValueError
+            date.fromisoformat(approved)
+        except ValueError:
+            raise ValueError(f"entry {index}: approved {approved!r} is not a date YYYY-MM-DD") from None
+        if (path, name) in seen:
+            raise ValueError(f"entry {index}: {path} {name} is listed twice")
+        seen.add((path, name))
+    return data["entries"]
+
+
+def registry_at(root, rev):
+    """The list at a revision: git ls-tree says whether the file is there (absent is an empty list), git show reads it."""
+    if not git(root, "ls-tree", rev, "--", REGISTRY).strip():
+        return []
+    return registry_entries(git(root, "show", f"{rev}:{REGISTRY}"))
+
+
+def type_range(text, name):
+    """(first, last) line of the column-0 type `name` in a file text, or a text saying why there is no well-formed range.
+
+    The text is split on "\\n" only (a trailing "\\r" is dropped), so the numbers agree with git and xccov. The type
+    needs exactly one declaration that starts at column 0; an extension, an indented (nested) type and a commented-out
+    line never match. After it every line must be blank, indented or a lone "{" up to the first line that is exactly
+    "}", which ends the range. Any other line at column 0 there means the range is not well formed: the rule fails
+    strictly and never lets a range run into the next type."""
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    pattern = re.compile(DECLARATION.replace("{name}", re.escape(name)))
+    found = [number for number, line in enumerate(lines, 1) if pattern.match(line)]
+    if not found:
+        return f"no declaration of {name} starts at column 0"
+    if len(found) > 1:
+        return f"{len(found)} declarations of {name} start at column 0 (lines {', '.join(map(str, found))})"
+    first = found[0]
+    for number in range(first + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if not line or line.startswith((" ", "\t")) or line == "{":
+            continue
+        if line == "}":
+            return first, number
+        return f"line {number} is at column 0 inside the range of {name} from line {first} and is not a lone closing brace: the range is not well formed"
+    return f"the range of {name} from line {first} has no closing brace at column 0"
+
+
+def file_text(root, path, offline):
+    """The text of a file at HEAD (git show), or under the root in the offline mode, read as bytes."""
+    if offline:
+        try:
+            data = (Path(root) / path).read_bytes()
+        except OSError as error:
+            raise Incomplete(f"cannot read {path}: {error}") from error
+    else:
+        data = git(root, "show", f"HEAD:{path}", raw=True)
+    return data.decode("utf-8", "replace")
+
+
+def hardware_bound(root, base, changes, offline):
+    """(ranges, not applied): the ranges of listed types that may apply to the gated changes, as path to a list of
+    (first, last, type, reason), and a row with the reason for every listed entry of a changed file that cannot apply.
+
+    An entry applies only when the identical entry is in the list at the base revision and at HEAD (one copy under
+    the root in the offline mode). A list that cannot be read applies nothing and gives one row that names the copy.
+    Nothing here makes the measurement incomplete: an entry that is not applied leaves its lines gated."""
+    copies = {"the repository root": None} if offline else {f"the base {base}": base, "HEAD": "HEAD"}
+    read = []
+    for label, rev in copies.items():
+        try:
+            if rev is None:
+                file = Path(root) / REGISTRY
+                read.append(registry_entries(file.read_text()) if file.is_file() else [])
+            else:
+                read.append(registry_at(root, rev))
+        except (Incomplete, OSError, ValueError) as error:
+            return {}, [{"path": REGISTRY, "type": None, "why": f"the copy at {label} cannot be read, so no entry applies: {error}"[:500]}]
+    at_base, at_head = read[0], read[-1]
+    head_keys = {(entry["path"], entry["type"]) for entry in at_head}
+    base_keys = {(entry["path"], entry["type"]) for entry in at_base}
+    applying, rows = {}, []
+    for entry in at_head:
+        if entry["path"] not in changes:
+            continue
+        if entry in at_base:
+            applying.setdefault(entry["path"], []).append(entry)
+        elif (entry["path"], entry["type"]) in base_keys:
+            rows.append({"path": entry["path"], "type": entry["type"],
+                         "why": f"the entry differs from the one in {REGISTRY} at the base {base}; an edited entry applies only after it is merged"})
+        else:
+            rows.append({"path": entry["path"], "type": entry["type"],
+                         "why": f"not in {REGISTRY} at the base {base} yet; a new entry applies only after the pull request that adds it is merged"})
+    for entry in at_base:
+        if entry["path"] in changes and (entry["path"], entry["type"]) not in head_keys:
+            rows.append({"path": entry["path"], "type": entry["type"], "why": f"removed from {REGISTRY} in this change"})
+    ranges_of = {}
+    for path in sorted(applying):
+        try:
+            text = file_text(root, path, offline)
+        except Incomplete as error:
+            rows += [{"path": path, "type": entry["type"], "why": f"the file cannot be read at HEAD: {error}"[:500]} for entry in applying[path]]
+            continue
+        for entry in applying[path]:
+            found = type_range(text, entry["type"])
+            if isinstance(found, str):
+                rows.append({"path": path, "type": entry["type"], "why": f"{found} in {path}"})
+            else:
+                ranges_of.setdefault(path, []).append((*found, entry["type"], entry["reason"]))
+    return {path: sorted(found) for path, found in ranges_of.items()}, sorted(rows, key=lambda row: (row["path"], row["type"]))
+
+
 def entry_of(base, merge_base, threshold, status, **more):
     return {"version": VERSION, "status": status, "base": base, "mergeBase": merge_base, "threshold": threshold,
             "executable": None, "covered": None, "percent": None, "passed": None if threshold is None else False,
             "changedFiles": 0, "notMeasured": [], "files": [], "filesOmitted": 0,
-            "mergedHistoryLines": 0, "mergedHistoryFiles": [], "mergedHistoryFilesOmitted": 0, **more}
+            "mergedHistoryLines": 0, "mergedHistoryFiles": [], "mergedHistoryFilesOmitted": 0,
+            "hardwareBoundLines": 0, "hardwareBoundTypes": [], "hardwareBoundNotApplied": [], **more}
 
 
 def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=None, run=None, clock=time.monotonic, pr_head=None):
@@ -488,18 +680,20 @@ def evaluate(base, threshold, root, bundle=None, archive_dir=None, diff_file=Non
         if not changes:
             return entry_of(base, merge_base, threshold, "measured", executable=0, covered=0, passed=None if threshold is None else True,
                             changedFiles=0, **history)
+        hardware, not_applied = hardware_bound(root, base, changes, bool(diff_file))
         if archive_dir:
             archive = FolderArchive(archive_dir, root)
         elif bundle and Path(bundle).exists():
             archive = XccovArchive(bundle, root, run=run, clock=clock, budget=budget)
         else:
             raise Incomplete(f"the test result bundle is missing: {bundle or 'none was given'}")
-        executable, covered, files, skipped = measure(changes, archive, root)
+        executable, covered, files, skipped, bound = measure(changes, archive, root, hardware)
+        bound["hardwareBoundNotApplied"] = not_applied + bound["hardwareBoundNotApplied"]
         rows, omitted = listed(files)
         percent = round(100 * covered / executable, 1) if executable else None
         return entry_of(base, merge_base, threshold, "measured", executable=executable, covered=covered, percent=percent,
                         passed=None if threshold is None else not below(executable, covered, threshold),
-                        changedFiles=len(changes), notMeasured=skipped, files=rows, filesOmitted=omitted, **history)
+                        changedFiles=len(changes), notMeasured=skipped, files=rows, filesOmitted=omitted, **history, **bound)
     except Incomplete as error:
         return entry_of(base, merge_base, threshold, "incomplete", reason=str(error)[:500])
     except Exception as error:  # noqa: BLE001 - a measuring bug must read as incomplete, never as passed
@@ -521,11 +715,22 @@ def merged_note(entry):
     return f" ({lines} changed lines of merged history in {files} files were not gated)"
 
 
+def hardware_note(entry):
+    """What the headline says about changed lines of listed hardware-bound types (not gated), or an empty text."""
+    lines, types = entry.get("hardwareBoundLines") or 0, entry.get("hardwareBoundTypes")
+    if not lines:
+        return ""
+    types = len(types) if isinstance(types, list) else 0
+    one = lines == 1
+    return (f" ({lines} changed executable {'line' if one else 'lines'} in {types} hardware-bound {'type' if types == 1 else 'types'} "
+            f"{'was' if one else 'were'} not gated and no test executes {'it' if one else 'them'})")
+
+
 def describe(entry):
     """One line for a log: the totals or the reason."""
     if entry["status"] == "incomplete":
         return f"incomplete: {entry.get('reason', 'no reason recorded')}"
-    return describe_measured(entry) + merged_note(entry)
+    return describe_measured(entry) + hardware_note(entry) + merged_note(entry)
 
 
 def describe_measured(entry):
@@ -533,6 +738,8 @@ def describe_measured(entry):
     if not entry["executable"] and skipped and skipped >= entry.get("changedFiles", 0):
         return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated"
                 if skipped > 1 else "the only changed file was not measured (not in the coverage archive), nothing was gated")
+    if not entry["executable"] and entry.get("hardwareBoundLines"):
+        return "no changed executable lines left to gate under Sources/"
     if not entry["executable"]:
         return "no changed executable lines under Sources/"
     text = f"{entry['covered']} of {entry['executable']} changed executable lines covered ({entry['percent']}%)"
@@ -543,6 +750,19 @@ def describe_measured(entry):
 
 def span(pair):
     return str(pair[0]) if pair[0] == pair[1] else f"{pair[0]}-{pair[1]}"
+
+
+def hardware_lines(entry):
+    """The log lines for the listed types that were not gated and for the entries that were not applied."""
+    found = []
+    for item in entry.get("hardwareBoundTypes") or []:
+        more = f" and {item['rangesOmitted']} more ranges" if item.get("rangesOmitted") else ""
+        count = f"{item['lines']} line" + ("s" if item["lines"] != 1 else "")
+        found.append(f"hardware-bound, not gated: {item['path']} {item['type']} ({count}: {', '.join(span(pair) for pair in item['ranges'])}{more})")
+    for item in entry.get("hardwareBoundNotApplied") or []:
+        name = f"{item['path']} {item['type']}" if item.get("type") else item["path"]
+        found.append(f"hardware-bound entry not applied, its lines are gated: {name}: {item['why']}")
+    return found
 
 
 def main(argv=None):
@@ -581,6 +801,8 @@ def main(argv=None):
         if item["uncovered"]:
             more = f" and {item['uncoveredOmitted']} more ranges" if item.get("uncoveredOmitted") else ""
             print(f"  {item['path']}: uncovered lines {', '.join(span(pair) for pair in item['uncovered'])}{more}")
+    for text in hardware_lines(entry):
+        print(f"  {text}")
     shown = entry.get("mergedHistoryFiles", [])[:MERGED_FILES_PRINTED]
     for item in shown:
         print(f"  merged history, not gated: {item['path']} ({item['lines']} lines)")

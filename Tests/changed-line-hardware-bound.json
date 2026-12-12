@@ -1,0 +1,23 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "path": "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift",
+   "type": "ScreenCaptureMeetingRuntime",
+   "reason": "Builds its ScreenCaptureKit producer inline (SCShareableContent.current, then SCStream(filter:configuration:delegate:)), so it runs only with Screen Recording permission, a live display and real application audio.",
+   "approved": "2026-12-11"
+  },
+  {
+   "path": "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift",
+   "type": "InRoomMicrophoneCaptureRuntime",
+   "reason": "Builds its AVCaptureSession inline in its initializer from a real AVCaptureDevice input, so it runs only with microphone permission and a live microphone capture session.",
+   "approved": "2026-12-11"
+  },
+  {
+   "path": "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift",
+   "type": "VoiceProcessingMeetingRuntime",
+   "reason": "Builds its voice-processing microphone capture (MeetingMicrophoneCapture) and its MeetingAVCaptureMicrophoneComponent fallback inline beside an app-audio ScreenCaptureMeetingRuntime, so it runs only on the voice-processing microphone path of a real input device with Screen Recording permission.",
+   "approved": "2026-12-11"
+  }
+ ]
+}

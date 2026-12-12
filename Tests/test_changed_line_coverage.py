@@ -352,7 +352,8 @@ class ThresholdTests(unittest.TestCase):
     def test_the_entry_has_every_documented_key(self):
         entry = self.entry(8, 2)
         for key in ("status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed", "changedFiles", "notMeasured", "files", "filesOmitted",
-                    "mergedHistoryLines", "mergedHistoryFiles", "mergedHistoryFilesOmitted"):
+                    "mergedHistoryLines", "mergedHistoryFiles", "mergedHistoryFilesOmitted", "hardwareBoundLines", "hardwareBoundTypes",
+                    "hardwareBoundNotApplied"):
             self.assertIn(key, entry)
         self.assertEqual((entry["base"], entry["threshold"]), ("origin/main", 80))
         json.dumps(entry)
@@ -842,6 +843,508 @@ class CommandLineTests(unittest.TestCase):
     def test_the_script_is_not_ignored_by_git(self):
         done = subprocess.run(["git", "check-ignore", "--no-index", "-q", "scripts/dev/changed-line-coverage.py"], cwd=ROOT, check=False)
         self.assertEqual(done.returncode, 1, "scripts/dev/changed-line-coverage.py needs a whitelist line in .gitignore")
+
+
+H = "Sources/Fluid/Services/Hard.swift"
+HARD = (3, 16)
+SOFT = (18, 25)
+EXECUTABLE = list(range(6, 16)) + list(range(19, 25))
+REASON = "Builds its capture producer inline and needs a real device."
+
+
+def hard_text(**edits):
+    """A file with two column-0 types: Hard on lines 3-16 (its header split over lines 3-5) and Soft on lines 18-25.
+    The executable lines are 6-15 and 19-24; hard_text(l7="    let x = 0") replaces a line."""
+    rows = ["import Foundation", "", "final class Hard: NSObject,", "    @unchecked Sendable", "{"]
+    rows += [f"    let h{n} = {n}" for n in range(6, 16)] + ["}", "", "final class Soft {"]
+    rows += [f"    let s{n} = {n}" for n in range(19, 25)] + ["}"]
+    return "".join(edits.get(f"l{n}", row) + "\n" for n, row in enumerate(rows, 1))
+
+
+def entry_for(name="Hard", path=H, reason=REASON, approved="2026-12-11"):
+    return {"path": path, "type": name, "reason": reason, "approved": approved}
+
+
+def registry(*entries, version=1):
+    return json.dumps({"version": version, "entries": list(entries)}, indent=1) + "\n"
+
+
+class TypeRangeTests(unittest.TestCase):
+    """The range of a listed type: one column-0 declaration up to the first lone '}', failing strictly otherwise."""
+
+    def test_a_declaration_split_over_lines_runs_to_the_first_lone_closing_brace(self):
+        self.assertEqual(CLC.type_range(hard_text(), "Hard"), HARD)
+        self.assertEqual(CLC.type_range(hard_text(), "Soft"), SOFT)
+        text = "final class T: A,\n    B\n{\n\n    let x = 1\n\tlet y = 2\n{\n}\nfinal class Other {\n}\n"
+        self.assertEqual(CLC.type_range(text, "T"), (1, 8))
+
+    def test_attributes_modifiers_and_generics_match_and_a_longer_name_or_a_comment_does_not(self):
+        text = "@available(macOS 14, *) private final nonisolated class T<U>: X {\n    let a = 1\n}\n"
+        self.assertEqual(CLC.type_range(text, "T"), (1, 3))
+        for keyword in ("struct", "actor", "enum", "@MainActor public class", "fileprivate indirect enum"):
+            self.assertEqual(CLC.type_range(f"{keyword} T {{\n    case a\n}}\n", "T"), (1, 3), keyword)
+        self.assertEqual(CLC.type_range("// final class T {\nfinal class TProxy {\n}\n", "T"), "no declaration of T starts at column 0")
+
+    def test_an_extension_a_name_on_the_next_line_or_a_nested_type_is_no_declaration(self):
+        for text in ("extension T {\n    func f() {}\n}\n", "final class\nT {\n}\n", "enum Outer {\n    final class T {\n    }\n}\n",
+                     "protocol T {\n}\n", "func T() {\n}\n"):
+            self.assertEqual(CLC.type_range(text, "T"), "no declaration of T starts at column 0", text)
+
+    def test_two_declarations_are_refused_with_their_lines(self):
+        branches = "#if os(macOS)\nfinal class T {\n}\n#else\nfinal class T {\n}\n#endif\n"
+        self.assertEqual(CLC.type_range(branches, "T"), "2 declarations of T start at column 0 (lines 2, 5)")
+        commented = "/*\nfinal class T {\n}\n*/\nfinal class T {\n}\n"
+        self.assertEqual(CLC.type_range(commented, "T"), "2 declarations of T start at column 0 (lines 2, 5)")
+
+    def test_a_column_0_line_that_is_not_a_lone_brace_makes_the_range_not_well_formed(self):
+        cases = (("final class T {\n    let a = 1\n} // T\nfinal class Other {\n    let b = 2\n}\n", 3),
+                 ("final class T {\n    let a = 1\n }\nfinal class Other {\n    let b = 2\n}\n", 4),
+                 ("/*\nfinal class T {\n    let a = 1\n*/\nfinal class Other {\n}\n", 4),
+                 ("final class T {\n#if DEBUG\n    let a = 1\n#endif\n}\n", 2),
+                 ("final class T {\n// note\n    let a = 1\n}\n", 2))
+        for text, line in cases:
+            found = CLC.type_range(text, "T")
+            self.assertIsInstance(found, str, text)
+            self.assertIn(f"line {line} is at column 0 inside the range of T", found)
+            self.assertIn("not well formed", found)
+        self.assertEqual(CLC.type_range("final class T {\n    let a = 1\n", "T"), "the range of T from line 1 has no closing brace at column 0")
+
+    def test_a_brace_at_column_0_inside_a_string_ends_the_range_early_and_never_widens_it(self):
+        text = 'final class T {\n    let s = """\n}\n"""\n    let after = 1\n}\n'
+        self.assertEqual(CLC.type_range(text, "T"), (1, 3))
+
+    def test_crlf_and_a_missing_final_newline_give_the_same_range(self):
+        text = "let a = 1\nfinal class T {\n    let b = 2\n}\nlet c = 3\n"
+        self.assertEqual(CLC.type_range(text, "T"), (2, 4))
+        self.assertEqual(CLC.type_range(text.replace("\n", "\r\n"), "T"), (2, 4))
+        self.assertEqual(CLC.type_range(text.rstrip("\n").replace("let c = 3", "").rstrip("\n"), "T"), (2, 4))
+
+    def test_lines_are_counted_on_newlines_only(self):
+        # str.splitlines would also break on a form feed, a line separator or a lone carriage return and shift the range.
+        text = 'let s = "a\x0cb c\rd"\nfinal class T {\n    let t = "\x0c"\n}\n'
+        self.assertEqual(CLC.type_range(text, "T"), (2, 4))
+
+
+class RegistryFormatTests(unittest.TestCase):
+    def test_the_documented_format_is_read(self):
+        entries = CLC.registry_entries(registry(entry_for(), entry_for("Soft")))
+        self.assertEqual(entries, [entry_for(), entry_for("Soft")])
+        self.assertEqual(CLC.registry_entries(registry()), [])
+
+    def test_every_other_format_is_refused_with_the_reason(self):
+        good = entry_for()
+        cases = (("not json", "Expecting value"),
+                 ('{"version": 1, "version": 1, "entries": []}', "duplicate keys: version"),
+                 (json.dumps({"version": 1, "entries": [good]}).replace('"type": "Hard"', '"type": "Hard", "type": "Soft"'), "duplicate keys: type"),
+                 (registry(good, version=2), "version is 2"), (registry(good, version=True), "version is True"),
+                 (json.dumps({"version": 1, "entries": [], "owner": "x"}), "exactly the keys version and entries"),
+                 (json.dumps([good]), "exactly the keys version and entries"),
+                 (json.dumps({"version": 1, "entries": {}}), "entries is not a list"),
+                 (registry({**good, "constructs": ["SCStream("]}), "entry 0 must be an object with exactly the keys"),
+                 (registry({key: value for key, value in good.items() if key != "type"}), "exactly the keys path, type, reason, approved"),
+                 (registry({key: value for key, value in good.items() if key != "reason"}), "exactly the keys"),
+                 (registry({**good, "reason": "  "}), "entry 0: reason is empty"),
+                 (registry({**good, "path": "Tests/Hard.swift"}), "is not a .swift file under Sources/"),
+                 (registry({**good, "path": "Sources/Fluid/Hard.m"}), "is not a .swift file under Sources/"),
+                 (registry({**good, "path": "Sources/../Hard.swift"}), "is not a .swift file under Sources/"),
+                 (registry({**good, "type": "Hard.Inner"}), "is not an identifier"),
+                 (registry({**good, "type": 3}), "is not an identifier"),
+                 (registry({**good, "approved": "2026-13-01"}), "is not a date"),
+                 (registry({**good, "approved": "11.12.2026"}), "is not a date"),
+                 (registry(good, {**good, "reason": "other"}), "entry 1: Sources/Fluid/Services/Hard.swift Hard is listed twice"))
+        for text, reason in cases:
+            with self.assertRaises(ValueError, msg=text) as caught:
+                CLC.registry_entries(text)
+            self.assertIn(reason, str(caught.exception), text)
+
+
+class HardwareBoundRepoTests(RepoCase):
+    """The list in a real repository: an entry applies only when the identical entry is at --base and at HEAD."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(H, hard_text())
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hard")
+
+    def list_on_main(self, text):
+        self.git("checkout", "-q", "main")
+        self.write(CLC.REGISTRY, text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "list")
+
+    def feature(self, registry_text=None, start="main", **edits):
+        self.git("checkout", "-q", "-b", "feature", start)
+        self.write(H, hard_text(**edits))
+        if registry_text is not None:
+            self.write(CLC.REGISTRY, registry_text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "own")
+
+    def evaluate(self, covered=(), others=(), threshold=80):
+        """The entry through a fake xccov that holds Hard.swift (executable lines 6-15 and 19-24, covered as given) and
+        the other files (lines 1-20, none covered). Every git call is recorded in self.gits."""
+        bundle = self.root / "t.xcresult"
+        bundle.mkdir(exist_ok=True)
+        files, names = {}, []
+        for path, items in [(H, [(n, True, 1 if n in covered else 0) for n in EXECUTABLE])] + [(path, [(n, True, 0) for n in range(1, 21)]) for path in others]:
+            absolute = f"{self.root}/{path}"
+            names.append(absolute)
+            files[absolute] = (0, json.dumps({absolute: lines(*items)}), "")
+        self.fake = FakeXccov("\n".join(names) + "\n", files)
+        self.gits = []
+        real = CLC.git
+
+        def recording(root, *arguments, **options):
+            self.gits.append(arguments)
+            return real(root, *arguments, **options)
+
+        with mock.patch.object(CLC, "git", recording):
+            return CLC.evaluate("main", threshold, str(self.root), str(bundle), run=self.fake, clock=self.fake.clock)
+
+    def asked(self):
+        return [call[0][call[0].index("--file") + 1] for call in self.fake.calls if "--file" in call[0]]
+
+    def test_without_a_list_nothing_changes_and_nothing_is_incomplete(self):
+        self.feature(l7="    let own7 = 0", l20="    let own20 = 0")
+        entry = self.evaluate(covered=[20])
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["passed"]), ("measured", 2, 1, False))
+        self.assertEqual((entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (0, [], []))
+        self.assertEqual(CLC.describe(entry), "1 of 2 changed executable lines covered (50.0%), threshold 80%: not met")
+        self.assertEqual([call[0] for call in self.gits if call[0] in ("ls-tree", "show")], ["ls-tree", "ls-tree"])
+
+    def test_an_entry_on_the_base_and_at_head_cuts_its_changed_lines(self):
+        self.list_on_main(registry(entry_for()))
+        self.feature(l7="    let own7 = 0", l8="    let own8 = 0", l20="    let own20 = 0")
+        entry = self.evaluate(covered=[20])
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["percent"], entry["passed"]), ("measured", 1, 1, 100.0, True))
+        self.assertEqual(entry["hardwareBoundLines"], 2)
+        self.assertEqual(entry["hardwareBoundTypes"], [{"path": H, "type": "Hard", "lines": 2, "ranges": [[7, 8]], "reason": REASON}])
+        self.assertEqual(entry["hardwareBoundNotApplied"], [])
+        self.assertEqual(entry["files"], [{"path": H, "executable": 1, "covered": 1, "uncovered": []}])
+        self.assertEqual(entry["changedFiles"], 1)
+        self.assertEqual(CLC.describe(entry), "1 of 1 changed executable lines covered (100.0%), threshold 80%: met "
+                                              "(2 changed executable lines in 1 hardware-bound type were not gated and no test executes them)")
+        self.assertEqual(self.asked(), [f"{self.root}/{H}"], "the evidence comes from the one xccov call of the file")
+
+    def test_an_entry_only_at_head_is_not_applied_and_its_lines_are_gated(self):
+        self.feature(registry(entry_for()), l7="    let own7 = 0")
+        entry = self.evaluate()
+        self.assertEqual((entry["status"], entry["executable"], entry["covered"], entry["hardwareBoundLines"]), ("measured", 1, 0, 0))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
+            "not in Tests/changed-line-hardware-bound.json at the base main yet; a new entry applies only after the pull request that adds it is merged")}])
+        self.assertTrue(CLC.gate_failed(entry))
+
+    def test_an_entry_removed_or_edited_in_the_change_is_not_applied(self):
+        self.list_on_main(registry(entry_for()))
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("rm", "-q", CLC.REGISTRY)
+        self.write(H, hard_text(l7="    let own7 = 0"))
+        self.git("commit", "-qam", "drop the entry")
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": "removed from Tests/changed-line-hardware-bound.json in this change"}])
+        self.write(CLC.REGISTRY, registry(entry_for(reason="A new reason.")))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "edit the entry")
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 0))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
+            "the entry differs from the one in Tests/changed-line-hardware-bound.json at the base main; an edited entry applies only after it is merged")}])
+
+    def test_the_list_is_read_at_the_base_revision_and_not_at_the_merge_base(self):
+        # The branch forked before the list was merged into main, and carries the identical entry itself.
+        self.feature(registry(entry_for()), l7="    let own7 = 0")
+        self.list_on_main(registry(entry_for()))
+        self.git("checkout", "-q", "feature")
+        merge_base = self.git("merge-base", "main", "HEAD").strip()
+        self.assertEqual(self.git("ls-tree", merge_base, "--", CLC.REGISTRY), "")
+        entry = self.evaluate()
+        self.assertEqual((entry["mergeBase"], entry["executable"], entry["hardwareBoundLines"], entry["passed"]), (merge_base, 0, 1, True))
+        self.assertIn(("ls-tree", "main", "--", CLC.REGISTRY), self.gits)
+
+    def test_an_uncommitted_list_is_ignored(self):
+        self.list_on_main(registry(entry_for()))
+        self.feature(l7="    let own7 = 0")
+        self.write(CLC.REGISTRY, registry())
+        self.assertEqual(self.evaluate()["hardwareBoundLines"], 1)
+        self.git("checkout", "-q", "-f", "main")
+        self.git("branch", "-q", "-D", "feature")
+        self.git("rm", "-q", CLC.REGISTRY)
+        self.git("commit", "-qm", "no list")
+        self.feature(l7="    let own7 = 0")
+        self.write(CLC.REGISTRY, registry(entry_for()))
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundNotApplied"]), (1, 0, []))
+
+    def test_a_list_that_cannot_be_read_applies_nothing_and_says_which_copy(self):
+        self.list_on_main('{"version": 1, "version": 1, "entries": []}\n')
+        self.feature(l7="    let own7 = 0")
+        entry = self.evaluate()
+        self.assertEqual((entry["status"], entry["executable"], entry["hardwareBoundLines"]), ("measured", 1, 0))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": CLC.REGISTRY, "type": None, "why": (
+            "the copy at the base main cannot be read, so no entry applies: duplicate keys: version")}])
+        self.git("checkout", "-q", "-f", "main")
+        self.git("branch", "-q", "-D", "feature")
+        self.write(CLC.REGISTRY, registry(entry_for()))
+        self.git("commit", "-qam", "valid list")
+        self.feature("{oops", l7="    let own7 = 0")
+        entry = self.evaluate()
+        self.assertEqual(entry["executable"], 1)
+        self.assertEqual(len(entry["hardwareBoundNotApplied"]), 1)
+        self.assertTrue(entry["hardwareBoundNotApplied"][0]["why"].startswith("the copy at HEAD cannot be read, so no entry applies: Expecting"))
+
+    def test_a_type_that_ran_in_the_tests_is_not_applied_and_its_lines_are_gated(self):
+        self.list_on_main(registry(entry_for()))
+        self.feature(l7="    let own7 = 0", l8="    let own8 = 0")
+        entry = self.evaluate(covered=[12])
+        self.assertEqual((entry["executable"], entry["covered"], entry["hardwareBoundLines"], entry["passed"]), (2, 0, 0, False))
+        self.assertEqual(entry["files"][0]["uncovered"], [[7, 8]])
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": H, "type": "Hard", "why": (
+            "1 line of its range 3-16 ran in the XCTest step (first 12): the type is reachable from tests, so remove its entry from "
+            "Tests/changed-line-hardware-bound.json")}])
+        self.assertIn("2 lines of its range 3-16 ran in the XCTest step (first 6)", self.evaluate(covered=[6, 15])["hardwareBoundNotApplied"][0]["why"])
+
+    def test_a_change_without_gated_lines_reads_no_list(self):
+        self.list_on_main(registry(entry_for()))
+        self.git("checkout", "-q", "-b", "upstream", "main")
+        self.write(H, hard_text(l9="    let up9 = 0"))
+        self.git("commit", "-qam", "upstream")
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["mergedHistoryLines"], entry["hardwareBoundLines"], entry["hardwareBoundNotApplied"]), (0, 1, 0, []))
+        self.assertEqual([call for call in self.gits if call[0] in ("ls-tree", "show")], [])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_merged_history_in_a_listed_range_stays_merged_history_and_a_merged_only_file_is_not_read(self):
+        self.list_on_main(registry(entry_for()))
+        self.git("checkout", "-q", "-b", "upstream", "main")
+        self.write(H, hard_text(l9="    let up9 = 0"))
+        self.git("commit", "-qam", "upstream")
+        self.feature(l7="    let own7 = 0")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["mergedHistoryLines"]), (0, 1, 1))
+        self.assertEqual(entry["hardwareBoundTypes"][0]["ranges"], [[7, 7]])
+        self.git("checkout", "-q", "-f", "main")
+        self.git("checkout", "-q", "-b", "second", "main")
+        self.write(A, a_with(l3="let own3 = 0\n"))
+        self.git("commit", "-qam", "own A")
+        self.git("merge", "-q", "--no-ff", "-m", "sync", "upstream")
+        entry = self.evaluate(others=[A])
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["mergedHistoryLines"], entry["hardwareBoundNotApplied"]), (1, 0, 1, []))
+        self.assertEqual(self.asked(), [f"{self.root}/{A}"])
+        self.assertNotIn(("show", f"HEAD:{H}"), self.gits)
+
+    def test_a_listed_file_whose_change_misses_the_listed_types_reads_the_file_once_and_stays_as_before(self):
+        self.list_on_main(registry(entry_for()))
+        self.feature(l20="    let own20 = 0")
+        entry = self.evaluate()
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (1, 0, [], []))
+        self.assertEqual(self.gits.count(("show", f"HEAD:{H}")), 1)
+        self.assertEqual(self.asked(), [f"{self.root}/{H}"])
+
+
+class HardwareBoundOfflineTests(unittest.TestCase):
+    """The offline mode reads the list and the files under --repo-root: the accounting, the headline and the command line."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / "archive").mkdir()
+        self.place(H, hard_text())
+        self.place(CLC.REGISTRY, registry(entry_for(), entry_for("Soft")))
+
+    def place(self, path, text):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def save(self, covered=(), executable=EXECUTABLE, others=()):
+        """The saved xccov output: Hard.swift with the given executable and covered lines, and other files (lines 1-20, the
+        first half covered)."""
+        data = {f"{self.root}/{H}": lines(*[(n, True, 1 if n in covered else 0) for n in executable])}
+        for path in others:
+            data[f"{self.root}/{path}"] = lines(*[(n, True, 1 if n <= 10 else 0) for n in range(1, 21)])
+        (self.root / "archive/a.json").write_text(json.dumps(data))
+
+    def change(self, changes):
+        text = "".join(diff(path, *[hunk(str(n), str(n), ["-x", "+y"]) for n in numbers]) for path, numbers in changes.items())
+        (self.root / "change.diff").write_text(text)
+        return str(self.root / "change.diff")
+
+    def evaluate(self, changes, threshold=80):
+        return CLC.evaluate("origin/main", threshold, str(self.root), archive_dir=str(self.root / "archive"), diff_file=self.change(changes))
+
+    def test_a_change_like_pull_request_245_gates_only_the_lines_outside_the_listed_types(self):
+        self.save(others=[A])
+        entry = self.evaluate({H: [7, 8, 20], A: [1, 2, 3, 4, 11]})
+        self.assertEqual((entry["executable"], entry["covered"], entry["percent"], entry["passed"]), (5, 4, 80.0, True))
+        self.assertEqual(entry["hardwareBoundLines"], 3)
+        self.assertEqual(entry["hardwareBoundTypes"], [{"path": H, "type": "Hard", "lines": 2, "ranges": [[7, 8]], "reason": REASON},
+                                                       {"path": H, "type": "Soft", "lines": 1, "ranges": [[20, 20]], "reason": REASON}])
+        self.assertEqual(entry["files"], [{"path": A, "executable": 5, "covered": 4, "uncovered": [[11, 11]]}])
+        self.assertEqual(entry["changedFiles"], 2)
+        (self.root / CLC.REGISTRY).unlink()
+        without = self.evaluate({H: [7, 8, 20], A: [1, 2, 3, 4, 11]})
+        self.assertEqual((without["executable"], without["covered"], without["passed"], without["hardwareBoundLines"]), (8, 4, False, 0))
+
+    def test_when_every_gated_line_is_hardware_bound_the_headline_says_nothing_is_left(self):
+        self.save()
+        entry = self.evaluate({H: [7, 20]})
+        self.assertEqual((entry["executable"], entry["covered"], entry["percent"], entry["passed"], entry["changedFiles"], entry["files"]),
+                         (0, 0, None, True, 1, []))
+        self.assertEqual(CLC.describe(entry), "no changed executable lines left to gate under Sources/ "
+                                              "(2 changed executable lines in 2 hardware-bound types were not gated and no test executes them)")
+        one = self.evaluate({H: [7]})
+        self.assertEqual(CLC.describe(one), "no changed executable lines left to gate under Sources/ "
+                                            "(1 changed executable line in 1 hardware-bound type was not gated and no test executes it)")
+        mobile = self.evaluate({H: [7], M: [1]})
+        self.assertEqual((mobile["notMeasured"], mobile["changedFiles"]), ([M], 2))
+        self.assertTrue(CLC.describe(mobile).startswith("no changed executable lines left to gate under Sources/ (1 changed"))
+
+    def test_lines_of_a_range_that_are_not_executable_cut_nothing(self):
+        self.save(executable=[n for n in EXECUTABLE if n not in (7, 8)])
+        entry = self.evaluate({H: [3, 4, 5, 7, 8, 16]})
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (0, 0, [], []))
+        self.assertEqual(CLC.describe(entry), "no changed executable lines under Sources/")
+
+    def test_a_listed_type_without_a_well_formed_range_is_not_applied(self):
+        self.save()
+        cases = ((hard_text(l3="extension Hard {", l4="    // split", l5="    // header"), "no declaration of Hard starts at column 0"),
+                 (hard_text(l18="final class Hard {"), "2 declarations of Hard start at column 0 (lines 3, 18)"),
+                 (hard_text(l16="} // Hard"), "line 16 is at column 0 inside the range of Hard from line 3"))
+        for text, why in cases:
+            self.place(H, text)
+            entry = self.evaluate({H: [7, 20]})
+            rows = [row for row in entry["hardwareBoundNotApplied"] if row["type"] == "Hard"]
+            self.assertEqual(len(rows), 1, text)
+            self.assertIn(why, rows[0]["why"])
+            self.assertTrue(rows[0]["why"].endswith(f"in {H}"))
+            # Line 7 of Hard stays gated; line 20 is cut by Soft unless the second declaration of Hard replaced Soft's.
+            self.assertEqual(entry["executable"], 1 if "2 declarations" not in why else 2, why)
+            self.assertNotIn("Hard", [row["type"] for row in entry["hardwareBoundTypes"]])
+
+    def test_a_missing_or_unreadable_list_offline(self):
+        self.save()
+        (self.root / CLC.REGISTRY).unlink()
+        entry = self.evaluate({H: [7]})
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"], entry["hardwareBoundNotApplied"]), (1, 0, []))
+        self.place(CLC.REGISTRY, registry(entry_for(), version=3))
+        entry = self.evaluate({H: [7]})
+        self.assertEqual((entry["status"], entry["executable"], entry["hardwareBoundLines"]), ("measured", 1, 0))
+        self.assertEqual(entry["hardwareBoundNotApplied"], [{"path": CLC.REGISTRY, "type": None, "why": (
+            "the copy at the repository root cannot be read, so no entry applies: version is 3, expected 1")}])
+
+    def test_the_ranges_of_a_type_are_capped_and_the_rest_counted(self):
+        body = "".join(f"    let b{n} = {n}\n" for n in range(2, 122))
+        self.place(H, "final class Hard {\n" + body + "}\n")
+        odd = list(range(3, 122, 2))
+        self.save(executable=odd)
+        entry = self.evaluate({H: list(range(2, 122))})
+        row = entry["hardwareBoundTypes"][0]
+        self.assertEqual((row["lines"], len(row["ranges"]), row["rangesOmitted"]), (60, CLC.RANGES_PER_FILE, 60 - CLC.RANGES_PER_FILE))
+        self.assertEqual(list(row), ["path", "type", "lines", "ranges", "rangesOmitted", "reason"])
+
+    def test_overlapping_ranges_count_each_line_once(self):
+        self.save()
+        archive = CLC.FolderArchive(self.root / "archive", str(self.root))
+        hardware = {H: [(3, 10, "Outer", "r"), (6, 16, "Inner", "r")]}
+        executable, covered, files, skipped, bound = CLC.measure({H: [7, 8, 12, 20]}, archive, str(self.root), hardware)
+        self.assertEqual((executable, covered, bound["hardwareBoundLines"]), (1, 0, 3))
+        self.assertEqual([(row["type"], row["lines"]) for row in bound["hardwareBoundTypes"]], [("Outer", 2), ("Inner", 3)])
+
+    def test_each_changed_file_is_still_asked_once_by_xccov(self):
+        bundle = self.root / "t.xcresult"
+        bundle.mkdir()
+        files = {f"{self.root}/{path}": (0, json.dumps({f"{self.root}/{path}": lines(*[(n, True, 0) for n in EXECUTABLE])}), "") for path in (H, A)}
+        fake = FakeXccov("\n".join(files) + "\n", files)
+        entry = CLC.evaluate("origin/main", 80, str(self.root), str(bundle), diff_file=self.change({H: [7, 20], A: [6]}), run=fake, clock=fake.clock)
+        self.assertEqual((entry["executable"], entry["hardwareBoundLines"]), (1, 2))
+        self.assertEqual([call[0][6] for call in fake.calls if "--file" in call[0]], [f"{self.root}/{A}", f"{self.root}/{H}"])
+
+    def test_incomplete_entries_carry_the_new_keys_with_empty_values(self):
+        entry = CLC.evaluate("origin/main", 80, str(self.root), "/no/such.xcresult", diff_file=self.change({H: [7]}))
+        self.assertEqual(entry["status"], "incomplete")
+        self.assertEqual((entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (0, [], []))
+        self.assertEqual(CLC.describe(entry), "incomplete: the test result bundle is missing: /no/such.xcresult")
+
+    def run_main(self, changes, *extra):
+        output = io.StringIO()
+        arguments = ["--diff-file", self.change(changes), "--archive-dir", str(self.root / "archive"), "--repo-root", str(self.root),
+                     "--output", str(self.root / "entry.json"), *extra]
+        with contextlib.redirect_stdout(output):
+            code = CLC.main(arguments)
+        return code, output.getvalue()
+
+    def test_the_command_line_names_every_type_and_every_entry_that_was_not_applied(self):
+        self.save(covered=[20], others=[A])
+        self.place(A, a_with())
+        self.place(CLC.REGISTRY, registry(entry_for(), entry_for("Soft"), entry_for("Gone", path=A)))
+        code, text = self.run_main({H: [7, 20], A: [1, 2, 3, 11]}, "--threshold", "80")
+        self.assertEqual(code, 0)
+        self.assertEqual(text.splitlines(), [
+            "changed-line-coverage: 4 of 5 changed executable lines covered (80.0%), threshold 80.0%: met "
+            "(1 changed executable line in 1 hardware-bound type was not gated and no test executes it)",
+            f"  {A}: uncovered lines 11",
+            f"  hardware-bound, not gated: {H} Hard (1 line: 7)",
+            f"  hardware-bound entry not applied, its lines are gated: {A} Gone: no declaration of Gone starts at column 0 in {A}",
+            f"  hardware-bound entry not applied, its lines are gated: {H} Soft: 1 line of its range 18-25 ran in the XCTest step (first 20): "
+            "the type is reachable from tests, so remove its entry from Tests/changed-line-hardware-bound.json"])
+        self.assertEqual(json.loads((self.root / "entry.json").read_text())["hardwareBoundNotApplied"][0]["type"], "Gone")
+
+    def test_the_cut_decides_the_exit_code(self):
+        self.save(covered=[20], others=[A])
+        self.place(CLC.REGISTRY, registry(entry_for()))
+        code, text = self.run_main({H: [7, 8, 9, 20]}, "--threshold", "80")
+        self.assertEqual(code, 0)
+        self.assertEqual(text.splitlines(), [
+            "changed-line-coverage: 1 of 1 changed executable lines covered (100.0%), threshold 80.0%: met "
+            "(3 changed executable lines in 1 hardware-bound type were not gated and no test executes them)",
+            f"  hardware-bound, not gated: {H} Hard (3 lines: 7-9)"])
+        code, text = self.run_main({H: [7, 8, 9, 20], A: [11, 12]}, "--threshold", "80")
+        self.assertEqual(code, 1)
+        self.assertIn("1 of 3 changed executable lines covered (33.3%), threshold 80.0%: not met (3 changed executable lines", text)
+
+    def test_a_change_outside_the_listed_types_prints_and_records_what_it_did_before(self):
+        self.save(others=[A])
+        changes = {A: [1, 11, 12], H: [1, 2]}
+        code, with_list = self.run_main(changes, "--threshold", "80")
+        entry = json.loads((self.root / "entry.json").read_text())
+        (self.root / CLC.REGISTRY).unlink()
+        same_code, without_list = self.run_main(changes, "--threshold", "80")
+        self.assertEqual((code, with_list), (same_code, without_list))
+        self.assertEqual(entry, json.loads((self.root / "entry.json").read_text()))
+        self.assertEqual(with_list, f"changed-line-coverage: 1 of 3 changed executable lines covered (33.3%), threshold 80.0%: not met\n"
+                                    f"  {A}: uncovered lines 11-12\n")
+        self.assertEqual((entry["hardwareBoundLines"], entry["hardwareBoundTypes"], entry["hardwareBoundNotApplied"]), (0, [], []))
+
+    def test_the_entry_keeps_its_documented_keys_in_order(self):
+        self.save()
+        entry = self.evaluate({H: [7]})
+        self.assertEqual(list(entry), ["version", "status", "base", "mergeBase", "threshold", "executable", "covered", "percent", "passed",
+                                       "changedFiles", "notMeasured", "files", "filesOmitted", "mergedHistoryLines", "mergedHistoryFiles",
+                                       "mergedHistoryFilesOmitted", "hardwareBoundLines", "hardwareBoundTypes", "hardwareBoundNotApplied"])
+        json.dumps(entry)
+
+
+class RepositoryListTests(unittest.TestCase):
+    """The checked-in list, read from the working tree only, so it also runs on a checkout without history."""
+
+    def test_the_checked_in_list_is_valid_and_every_listed_type_has_a_well_formed_range(self):
+        entries = CLC.registry_entries((ROOT / CLC.REGISTRY).read_text())
+        self.assertTrue(entries)
+        for entry in entries:
+            source = ROOT / entry["path"]
+            self.assertTrue(source.is_file(), entry["path"])
+            found = CLC.type_range(source.read_bytes().decode("utf-8", "replace"), entry["type"])
+            self.assertIsInstance(found, tuple, f"{entry['path']} {entry['type']}: {found}")
+
+    def test_the_list_is_not_ignored_by_git(self):
+        done = subprocess.run(["git", "check-ignore", "--no-index", "-q", CLC.REGISTRY], cwd=ROOT, check=False)
+        self.assertEqual(done.returncode, 1, f"{CLC.REGISTRY} must be versioned")
 
 
 if __name__ == "__main__":
