@@ -355,6 +355,14 @@ extension PichiPublicationConsentXCTests {
         check(draft.url?.path == "/api/recordings/transcript-drafts" && draft.httpMethod == "POST", "Only the free endpoint receives a draft")
         check(draftBody.range(of: source) != nil && Set(draftJSON.keys) == ["workspaceId", "title", "transcriptImport"],
               "Drafts preserve the protected bytes without sending any billing or assessment selection")
+        let withoutWorkspace = AccountContext(identity: context.identity, organizationID: context.organizationID,
+                                              workspaceID: nil, generation: context.generation)
+        do {
+            _ = try PichiLegacyPublicationRequest.draftBody(context: withoutWorkspace, transcriptBytes: source)
+            check(false, "A draft needs the selected workspace")
+        } catch let error as PichiPublicationWireFailure {
+            check(error == .invalidRequest, "A draft without a workspace is refused before any request is built")
+        }
         let draftRow: [String: Any] = ["id": 201, "workspaceId": 9, "uploadedById": 123,
                                        "sourceMeetingId": sourceID, "transcriptImport": sourceObject]
         func acceptedDraft(_ row: [String: Any], _ status: Int = 201) throws -> PichiPublicationReceipt {
