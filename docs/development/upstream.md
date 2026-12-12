@@ -81,6 +81,14 @@ Branding includes more than the visible name and icon. Before distributing or la
 
 Store personal dictionaries, private audio, and proprietary weights outside Git from the start. Use ignored `private_assets/`, `models/`, or an authorized artifact store. Deleting a file in a later commit does not remove it from the history that would become public. Share public model metadata and synthetic fixtures only after checking their licenses and contents.
 
+### Deliberate Pichi extensions
+
+Pichi behaviour that departs on purpose from a parent mechanism it builds on. Each row names the parent mechanism, what Pichi adds, the product reason and where the code lives, so an update can check that the reason still holds.
+
+| Parent mechanism | Pichi extension | Product reason | Where | Decided |
+| --- | --- | --- | --- | --- |
+| Command Mode screenshots and images (parent #1409): the model passes `imagePath` with a command, and after the command the image goes to the model with the next request. Only the command confirmation, which "Run without asking" skips, stands before the first screenshot, and a read-only command can attach any readable image | One consent per profile before the first screenshot or image is sent. A card in place of the command review offers "Allow and run", "Run without images" and "Cancel", also when commands run without asking; an image the user attaches asks with an alert; the approval menu has a switch. The answer is kept in the profile's defaults like the screen consents of Dictation (`dictationScreenContextEnabled`) and Edit Mode (`editModeReadsScreen`), not per provider or model, and stays out of settings backups. Without consent the command still runs, its capture is deleted unsent, no image goes to the model and the model is told it cannot see the screen. `imagePath` must name a regular file in Command Mode's capture folder (`CommandScreenshots.root`), checked without following links, or it is refused before reading with a localized note. Each capture is deleted right after it has been read, refused or left unused, and at launch what a quit or crash left in that folder is deleted off the main actor | Images of the user's screen leave the device only after explicit consent, like Dictation and Edit Mode | `CommandModeService+Pichi.swift`, `CommandImageCaptures.swift`, `CommandImageConsentViews.swift`; marked hooks in `CommandModeService.swift` (six lines), `CommandModeView.swift` (three lines) and `AppDelegate.swift` (one line) | 2026-12-12 (decision delegated by the owner, upstream sync to 39b49777b) |
+
 ## Upstream updates
 
 Use one integration branch for each update batch. For a published release, pass its exact upstream tag:
