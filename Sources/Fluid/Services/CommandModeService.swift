@@ -753,12 +753,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
     /// programs named in the repository's own configuration. A read-only command still asks when
     /// it may read a secret or expand a variable that may hold one (CommandModeSecretReads).
-    nonisolated static func requiresConfirmation(
-        _ command: String,
-        workingDirectory: String? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
-    ) -> Bool {
+    nonisolated static func requiresConfirmation(_ command: String, workingDirectory: String? = nil) -> Bool {
         let readOnlyCommands: Set<String> = [
             "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
@@ -804,7 +799,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             let name = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
             guard let name, readOnlyCommands.contains(name) else { return true }
         }
-        return CommandModeSecretReads.mayReveal(command, workingDirectory: workingDirectory, environment: environment, homeDirectory: homeDirectory)
+        return CommandModeSecretReads.mayReveal(command, workingDirectory: workingDirectory)
     }
 
     private func executeCommand(_ command: String, workingDirectory: String?, callId: String, purpose: String? = nil, isOutputValid: @escaping @MainActor () -> Bool = { true }) async {

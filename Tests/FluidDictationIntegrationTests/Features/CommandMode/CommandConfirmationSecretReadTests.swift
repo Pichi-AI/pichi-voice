@@ -4,7 +4,9 @@ import XCTest
 /// Command Mode sends the output of a command it runs without asking to the model provider, so a
 /// read-only command asks when it may read a secret location or expand a variable that may hold a
 /// key (decision S-2). Every row runs against a fixed synthetic home and environment, so the
-/// verdicts do not depend on the machine that runs the tests.
+/// verdicts do not depend on the machine that runs the tests. The rows call the secret check directly,
+/// which takes the environment and the home folder; testTheCallSiteHandsTheWorkingDirectoryToTheSecretCheck
+/// and testDefaultArgumentsUseTheProcessEnvironment go through CommandModeService.requiresConfirmation.
 final class CommandConfirmationSecretReadTests: XCTestCase {
     private static let home = "/Users/synthetic"
     private static let environment = [
@@ -13,12 +15,7 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
     ]
 
     private func asks(_ command: String, in workingDirectory: String? = nil) -> Bool {
-        CommandModeService.requiresConfirmation(
-            command,
-            workingDirectory: workingDirectory,
-            environment: Self.environment,
-            homeDirectory: Self.home
-        )
+        CommandModeSecretReads.mayReveal(command, workingDirectory: workingDirectory, environment: Self.environment, homeDirectory: Self.home)
     }
 
     private func assertAsks(_ commands: [String], in workingDirectory: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
@@ -143,14 +140,23 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         self.assertRuns(["cat README.md", "ls -la", "cat ~+/Package.swift", "cat $PWD/Sources/main.swift"], in: "/Users/synthetic/proj")
     }
 
-    /// The call site passes the model's working directory through requiresConfirmation, and an empty
-    /// working directory means the home folder, as in TerminalService.
+    /// An empty working directory means the home folder, as in TerminalService.
     func testEmptyWorkingDirectoryMeansTheHomeFolder() {
         XCTAssertFalse(self.asks("cat notes.txt", in: ""))
         XCTAssertFalse(self.asks("cat notes.txt", in: nil))
-        XCTAssertTrue(CommandModeService.requiresConfirmation("cat notes.txt", workingDirectory: "", environment: [:], homeDirectory: "/Users/synthetic/.ssh"))
-        XCTAssertTrue(CommandModeService.requiresConfirmation("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic/.aws"))
-        XCTAssertFalse(CommandModeService.requiresConfirmation("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic"))
+        XCTAssertTrue(CommandModeSecretReads.mayReveal("cat notes.txt", workingDirectory: "", environment: [:], homeDirectory: "/Users/synthetic/.ssh"))
+        XCTAssertTrue(CommandModeSecretReads.mayReveal("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic/.aws"))
+        XCTAssertFalse(CommandModeSecretReads.mayReveal("cat ~/notes.txt", workingDirectory: "/tmp", environment: [:], homeDirectory: "/Users/synthetic"))
+    }
+
+    /// The call site passes the model's working directory through requiresConfirmation to the secret
+    /// check. Only the working directory separates the two verdicts, so they differ only when it arrives,
+    /// whatever the home folder of the machine that runs the test.
+    func testTheCallSiteHandsTheWorkingDirectoryToTheSecretCheck() {
+        let inSecretFolder = CommandModeService.requiresConfirmation("cat notes.txt", workingDirectory: "/Users/synthetic/.ssh")
+        let inProject = CommandModeService.requiresConfirmation("cat notes.txt", workingDirectory: "/Users/synthetic/proj")
+        XCTAssertTrue(inSecretFolder)
+        XCTAssertNotEqual(inSecretFolder, inProject)
     }
 
     func testOrdinaryReadsStillRunWithoutAsking() {
@@ -269,7 +275,7 @@ final class CommandConfirmationSecretReadTests: XCTestCase {
         for home in ["/Users/d.volkov", "/Users/j.pemberton", "/Users/m.keyes", "/Users/a.envoy", "/Users/c.configan"] {
             let environment = ["HOME": home, "USER": "u", "LANG": "en_US.UTF-8"]
             func asks(_ command: String, in workingDirectory: String? = nil) -> Bool {
-                CommandModeService.requiresConfirmation(command, workingDirectory: workingDirectory, environment: environment, homeDirectory: home)
+                CommandModeSecretReads.mayReveal(command, workingDirectory: workingDirectory, environment: environment, homeDirectory: home)
             }
             for command in [
                 "ls -la", "date", "cat README.md", "cat ~/Documents/notes.txt", "ls -la ~/Downloads", "echo $HOME", "cat $HOME/notes.txt",

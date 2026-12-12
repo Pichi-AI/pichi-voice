@@ -82,11 +82,12 @@ nonisolated enum CommandModeSecretReads {
 
     /// True when the command may read a secret or expand a variable that may hold one.
     /// `workingDirectory` is the one the command will run in; TerminalService uses the home folder when it is empty.
+    /// The environment and the home folder default to those of the process, which the shell that runs the command inherits.
     static func mayReveal(
         _ command: String,
         workingDirectory: String?,
-        environment: [String: String],
-        homeDirectory: String
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> Bool {
         // TerminalService passes the command and the working directory as C strings, which end at a
         // NUL, so zsh could run less than this check reads. Other C0 controls ask as well.
