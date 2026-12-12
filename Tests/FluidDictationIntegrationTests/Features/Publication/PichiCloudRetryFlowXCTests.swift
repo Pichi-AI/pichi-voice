@@ -1,5 +1,7 @@
+import AppKit
 @testable import FluidVoice_Debug
 import Foundation
+import SwiftUI
 import XCTest
 
 /// The desktop recording panel's Retry decision, from the presentation's status read through
@@ -54,6 +56,109 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
         let posts = await flow.http.posts
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
     }
+
+    /// The panel evaluates its actions at its wall clock, the instant the store checks, even after
+    /// it last evaluated them at a later instant. A system clock change makes it evaluate again.
+    func testShownPanelEvaluatesActionsAtItsWallClock() async throws {
+        let flow = try await CloudRetryFlow.start(name: "DesktopCloudRetryClock")
+        addTeardownBlock { @MainActor in
+            await flow.stop()
+            flow.remove()
+        }
+        let id = try await flow.failedDelivery(retryAfter: "3601")
+        let status = try await flow.service.status(for: id)
+        guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
+            return XCTFail("Unexpected status \(status)")
+        }
+        // The wall clock stands two hours back: on it the gate opens two hours later.
+        let clock = CloudRetryWallClock(offset: -7_200)
+        let panels = CloudRetryPanelWindow(flow: flow, id: id, now: { clock.now() })
+        defer { panels.close() }
+        try await flow.wait { panels.panelHeight > 0 && panels.panelHeight == panels.referenceHeight }
+
+        // The clock change arrives after the gate opened on the store's clock, so the panel's own
+        // action clock is later than its wall clock, past the gate.
+        try await flow.wait { Date() > opensAt }
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        for _ in 0 ..< 10 {
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(panels.panelHeight, panels.referenceHeight, "No Retry is offered before the gate opens on the wall clock")
+        }
+
+        clock.offset = 0
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        try await flow.wait { panels.panelHeight > panels.referenceHeight }
+        try await panels.pressAction()
+        try await flow.wait {
+            if case .retryScheduled = try await flow.service.status(for: id) { return true }
+            return false
+        }
+    }
+}
+
+/// A wall clock the test sets back and forward, standing in for a system clock change.
+@MainActor
+final class CloudRetryWallClock {
+    var offset: TimeInterval
+    init(offset: TimeInterval) { self.offset = offset }
+    func now() -> Date { Date().addingTimeInterval(self.offset) }
+}
+
+/// The real recording panel with its actions in an offscreen window, above the same panel
+/// without actions: the two differ in height exactly when the panel shows its action. The
+/// SwiftUI accessibility tree of the test host is empty, while synthetic clicks reach its
+/// buttons; the action is the panel's last row, so a click just above its bottom edge presses it.
+@MainActor
+private final class CloudRetryPanelWindow {
+    private final class Heights { var panel: CGFloat = 0, reference: CGFloat = 0 }
+    private let window: NSWindow
+    private let heights = Heights()
+    private static let size = NSSize(width: 360, height: 300)
+
+    init(flow: CloudRetryFlow, id: MeetingSessionID, now: @escaping () -> Date = Date.init) {
+        let heights = self.heights
+        let view = VStack(alignment: .leading, spacing: 0) {
+            DesktopCloudRecordingStatusView(sessionID: id, publication: flow.service, account: flow.account,
+                                            profiles: flow.profiles, now: now)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.panel = $0 }
+            DesktopCloudRecordingStatusView(sessionID: id, publication: flow.service, account: flow.account,
+                                            profiles: flow.profiles, showsActions: false, now: now)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.reference = $0 }
+        }
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .appTheme(.light)
+        let host = FirstMouseHostingView(rootView: view)
+        self.window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: Self.size),
+                               styleMask: [.titled], backing: .buffered, defer: false)
+        self.window.isReleasedWhenClosed = false
+        self.window.contentView = host
+        self.window.makeKeyAndOrderFront(nil)
+        host.layoutSubtreeIfNeeded()
+    }
+
+    var panelHeight: CGFloat { self.heights.panel }
+    var referenceHeight: CGFloat { self.heights.reference }
+
+    func pressAction() async throws {
+        // Window coordinates grow upwards from the bottom edge; the panel hangs from the top.
+        let point = NSPoint(x: 24, y: Self.size.height - self.heights.panel + 11)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: self.window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            self.window.sendEvent(event)
+            await Task.yield()
+        }
+    }
+
+    func close() { self.window.close() }
+}
+
+/// The test host is often not the active app, so its window is not key. A click on a window
+/// that is not key reaches a view only when the view accepts the first mouse event.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// A signed-in synthetic account, the real publication service and outbox store over a

@@ -1051,10 +1051,13 @@ struct MobileCloudRecordingStatus: View {
     @ObservedObject var interaction: MobileCloudInteraction
     let recordingID: MeetingSessionID
     var showsActions = false
+    /// The wall clock the recording actions are evaluated at, the one the outbox store checks.
+    var now: () -> Date = Date.init
     @Environment(\.theme) private var theme
     @StateObject private var projection = MobileCloudRecordingProjection()
     @State private var statusPresentationID = UUID()
-    /// When the actions were last evaluated; advanced once a shown action changes with time.
+    /// Changes when a shown action changes with time or the system clock changes, so the actions
+    /// are evaluated again. Never the evaluation instant: that is `now()`, the store's wall clock.
     @State private var actionClock = Date()
 
     var body: some View {
@@ -1097,9 +1100,10 @@ struct MobileCloudRecordingStatus: View {
         }
         .task(id: [actionWake ?? .distantPast, actionClock]) {
             guard let wake = actionWake else { return }
-            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow)))
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSince(now()))))
             if !Task.isCancelled { actionClock = Date() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in actionClock = Date() }
         .onDisappear { interaction.cancelStatusRead(presentationID: statusPresentationID) }
         .sheet(item: $projection.assessmentTarget) { target in
             MobileCloudAssessmentSheet(target: target, service: service, interaction: interaction)
@@ -1112,7 +1116,7 @@ struct MobileCloudRecordingStatus: View {
     /// The instant a shown status's actions change without any other change, if they will.
     private var actionWake: Date? {
         guard showsActions, let status = service.snapshot.items[recordingID] ?? projection.loaded?.status else { return nil }
-        return MobileCloudRecordingControl.nextChange(for: status, after: max(actionClock, Date()))
+        return MobileCloudRecordingControl.nextChange(for: status, after: now())
     }
     private var canLoad: Bool {
         switch service.snapshot.availability {
@@ -1141,7 +1145,7 @@ struct MobileCloudRecordingStatus: View {
     @ViewBuilder private func actions(_ status: PichiCloudPublicationStatus) -> some View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
             let legacySend = service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
-            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: max(actionClock, Date())) {
+            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: now()) {
             case .send(legacySheet: true):
                 Button(MobileCloudCopy.text("action.send")) {
                     guard interaction.publications.admit() != nil else { return }

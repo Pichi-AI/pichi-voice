@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import UIKit
 import XCTest
 @testable import PichiVoiceMobile
 
@@ -64,6 +66,101 @@ final class MobileCloudRetryFlowTests: XCTestCase {
                        "The scheduled retry stays visible and disabled until its time")
         let posts = await flow.http.posts
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
+    }
+
+    /// The row evaluates its actions at its wall clock, the instant the store checks, even after it
+    /// last evaluated them at a later instant. A system clock change makes it evaluate again.
+    func testShownRowEvaluatesActionsAtItsWallClock() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let flow = try await CloudRetryFlow.start(name: "MobileCloudRetryClock")
+        let interaction = MobileCloudInteraction(session: flow.account, profiles: flow.profiles)
+        addTeardownBlock { @MainActor in
+            interaction.invalidate()
+            await interaction.waitUntilFinished()
+            await flow.stop()
+            flow.remove()
+        }
+        let id = try await flow.failedDelivery(retryAfter: "3601")
+        let status = try await flow.service.status(for: id)
+        guard case let .paused(.retryAfterBeyondBudget, gate) = status, let opensAt = gate.opensAt else {
+            return XCTFail("Unexpected status \(status)")
+        }
+        // The wall clock stands two hours back: on it the gate opens two hours later.
+        let clock = CloudRetryWallClock(offset: -7_200)
+        let rows = try CloudRetryRowWindow(flow: flow, interaction: interaction, id: id, now: { clock.now() })
+        defer { rows.close() }
+        try await flow.wait { rows.rowHeight > 0 && rows.rowHeight == rows.referenceHeight }
+
+        // The clock change arrives after the gate opened on the store's clock, so the row's own
+        // action clock is later than its wall clock, past the gate.
+        try await flow.wait { Date() > opensAt }
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        for _ in 0 ..< 10 {
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(rows.rowHeight, rows.referenceHeight, "No Retry is offered before the gate opens on the wall clock")
+        }
+
+        clock.offset = 0
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        try await flow.wait { rows.rowHeight > rows.referenceHeight }
+        XCTAssertEqual(flow.service.snapshot.items[id], status)
+        #endif
+    }
+}
+
+/// A wall clock the test sets back and forward, standing in for a system clock change.
+@MainActor
+private final class CloudRetryWallClock {
+    var offset: TimeInterval
+    init(offset: TimeInterval) { self.offset = offset }
+    func now() -> Date { Date().addingTimeInterval(self.offset) }
+}
+
+/// The real recording row with its actions in a window, beside the same row without actions.
+/// The two differ in height exactly when the row shows a control.
+@MainActor
+private final class CloudRetryRowWindow {
+    private let window: UIWindow
+    private weak var previous: UIWindow?
+    private let row: UIHostingController<MobileCloudRecordingStatus>
+    private let reference: UIHostingController<MobileCloudRecordingStatus>
+
+    init(flow: CloudRetryFlow, interaction: MobileCloudInteraction, id: MeetingSessionID,
+         now: @escaping () -> Date = Date.init) throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        self.previous = scene.windows.first { $0.isKeyWindow }
+        self.row = UIHostingController(rootView: MobileCloudRecordingStatus(service: flow.service, interaction: interaction,
+            recordingID: id, showsActions: true, now: now))
+        self.reference = UIHostingController(rootView: MobileCloudRecordingStatus(service: flow.service,
+            interaction: interaction, recordingID: id, showsActions: false, now: now))
+        let root = UIViewController()
+        for (index, child) in [self.row, self.reference].enumerated() {
+            root.addChild(child)
+            child.view.frame = CGRect(x: 0, y: 100 + CGFloat(index) * 300, width: 320, height: 280)
+            root.view.addSubview(child.view)
+            child.didMove(toParent: root)
+        }
+        self.window = UIWindow(windowScene: scene)
+        self.window.windowLevel = .init(rawValue: UIWindow.Level.normal.rawValue + 1)
+        self.window.rootViewController = root
+        self.window.makeKeyAndVisible()
+        self.window.layoutIfNeeded()
+    }
+
+    var rowHeight: CGFloat { Self.height(self.row) }
+    var referenceHeight: CGFloat { Self.height(self.reference) }
+
+    private static func height(_ controller: UIHostingController<MobileCloudRecordingStatus>) -> CGFloat {
+        controller.sizeThatFits(in: CGSize(width: 320, height: 2_000)).height
+    }
+
+    func close() {
+        self.window.isHidden = true
+        self.window.rootViewController = nil
+        self.previous?.makeKeyAndVisible()
     }
 }
 
