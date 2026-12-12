@@ -68,7 +68,7 @@ private final nonisolated class DebugAudioFrameCounter: @unchecked Sendable {
     func add(_ frames: Int) { self.lock.withLock { self.count += frames } }
 }
 
-private nonisolated enum DebugAudioSyntheticFailure: Error { case liveRejected }
+private nonisolated enum DebugAudioSyntheticFailure: Error { case liveRejected, livePreparation }
 
 /// Takes the first packets, then rejects every later one for good, as the shared streaming
 /// consumer does after a shed episode past its limit or a format error. Like that consumer,
@@ -577,6 +577,122 @@ final class MobileDebugAudioInputTests: XCTestCase {
         }
     }
 
+    /// The capture owner when live recognition cannot be prepared at the start. With a file the
+    /// recording starts anyway, as on macOS: the deferral is reported once, the writer keeps the
+    /// audio and Stop carries the deferral receipt for one pass over the saved audio. Without a
+    /// file the start fails with the preparation error and leaves nothing running. A start that is
+    /// cancelled while live recognition prepares stays cancelled and reports no deferral.
+    func testCaptureOwnerStartsWithoutLiveTextWhenPreparationFailsOnlyWithAFile() async throws {
+        try await self.withInput(seconds: 1, speed: 4) { input in
+            let retained = try await self.startWithFailingLivePreparation(input, storage: .retainedFiles)
+            XCTAssertNil(retained.startError, "A file holds the recording, so the start goes on")
+            XCTAssertEqual(retained.calls, 1)
+            XCTAssertEqual(retained.events.interruptions, [.liveTranscriptionDeferred])
+            let result = try XCTUnwrap(retained.result).get()
+            XCTAssertTrue(result.transcriptionDeferred, "Stop carries the deferral even before the coordinator sees the event")
+            XCTAssertEqual(result.tracks.first?.chunks.first?.finalizationState, .finalized)
+            XCTAssertGreaterThanOrEqual(retained.savedFrames, Self.framesPastRejection, "The writer records without live text")
+
+            let strict = try await self.startWithFailingLivePreparation(input, storage: .memoryOnly)
+            XCTAssertEqual(strict.calls, 1)
+            XCTAssertTrue(strict.startError is DebugAudioSyntheticFailure, "Without a file the preparation error ends the start")
+            XCTAssertEqual(strict.events.interruptions, [])
+            XCTAssertNil(strict.result)
+            XCTAssertEqual(strict.savedFrames, 0, "No file appears without one")
+            XCTAssertTrue(strict.nothingRunning, "No capture outlives the failed start")
+
+            let cancelled = try await self.startWithFailingLivePreparation(input, storage: .retainedFiles, cancelStart: true)
+            XCTAssertTrue(cancelled.startError is CancellationError, "\(String(describing: cancelled.startError))")
+            XCTAssertEqual(cancelled.events.interruptions, [], "A cancelled start is not a deferral")
+            XCTAssertNil(cancelled.result)
+            XCTAssertTrue(cancelled.nothingRunning, "No capture outlives the cancelled start")
+        }
+    }
+
+    /// The recording screen's service flow when live recognition cannot be prepared at the start:
+    /// either the live attempt failed to prepare, so the pipeline has no attempt to bind a consumer
+    /// to, or the consumer itself failed. With a file the meeting starts and keeps recording
+    /// without live text: the screen shows the existing deferral reason, the transcript is marked
+    /// incomplete until Stop, and Stop takes exactly one pass over the saved audio. Without a file
+    /// the start fails with the preparation error and leaves nothing recording.
+    func testRecordingStartsWithoutLiveTextWhenLivePreparationFailsAndStopUsesTheSavedAudio() async throws {
+        let cases: [(storage: MeetingAudioStorageMode, preparationFails: Bool)] = [
+            (.retainedFiles, true), (.retainedFiles, false), (.memoryOnly, false)]
+        for (storage, preparationFails) in cases {
+            try await self.withInput(seconds: 1, speed: 4) { input in
+                let label = "\(storage) preparationFails=\(preparationFails)"
+                let suite = "LivePreparationAtStart.\(UUID().uuidString)"
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let settings = SettingsStore(defaults: defaults)
+                settings.selectedSpeechModel = .parakeetTDTv2
+                settings.meetingTranscriptionBackendID = .productionDefault
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent("LivePreparationAtStart-\(UUID())")
+                defer { try? FileManager.default.removeItem(at: root) }
+                let calls = DebugAudioFrameCounter()
+                let processing = DebugAudioProcessing()
+                if preparationFails { processing.preparationFailure = DebugAudioSyntheticFailure.livePreparation }
+                let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in
+                    calls.add(1)
+                    // The production pipeline refuses a consumer for a session whose live attempt
+                    // was never prepared; a consumer can also fail on its own.
+                    if preparationFails { throw MeetingMemoryAudioError.invalidBudget }
+                    throw DebugAudioSyntheticFailure.livePreparation
+                })
+                let coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: root), capture: capture,
+                    processing: processing, audioArbiter: DebugAudioArbiter(), settings: settings,
+                    registeredModelsExistOnDisk: { _ in true })
+                var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live preparation failure",
+                    microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage,
+                    speakerProcessingMode: storage == .retainedFiles ? .streaming : .afterRecording)
+                configuration.languageCode = "en"
+                if storage == .memoryOnly {
+                    do {
+                        _ = try await coordinator.startRecording(configuration: configuration)
+                        XCTFail("Without a file the recording has no other copy, so it does not start")
+                    } catch {
+                        XCTAssertTrue(error is DebugAudioSyntheticFailure, "The preparation error reaches the screen: \(error)")
+                    }
+                    XCTAssertEqual(calls.frames, 1)
+                    XCTAssertNil(coordinator.activeSession, "Nothing recoverable is left")
+                    guard case .failed = coordinator.state else { return XCTFail("Unexpected state \(coordinator.state)") }
+                    XCTAssertEqual(processing.processCount, 0)
+                    do {
+                        _ = try await capture.stop(sessionID: UUID())
+                        XCTFail("No capture may outlive the failed start")
+                    } catch MeetingCaptureError.noActiveCapture {} catch { XCTFail("Unexpected Stop error \(error)") }
+                    XCTAssertEqual(Self.audioFiles(in: root), [], "No file appears without one")
+                    await coordinator.shutdownForTermination()
+                    return
+                }
+                let session = try await coordinator.startRecording(configuration: configuration)
+                @MainActor func events(_ kind: MeetingInterruptionKind) -> Int {
+                    coordinator.activeSession?.events.filter { $0.kind == kind }.count ?? 0
+                }
+                for _ in 0..<500 where events(.liveTranscriptionDeferred) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(events(.liveTranscriptionDeferred), 1, label)
+                XCTAssertEqual(calls.frames, 1, "The capture owner asked for live recognition once")
+                XCTAssertEqual(coordinator.state, .recordingDegraded(session.id), "The recording runs, as on macOS")
+                XCTAssertEqual(coordinator.liveTranscript.availability, .unavailable(reason:
+                    AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+                XCTAssertEqual(coordinator.activeSession?.transcriptIsComplete, false, "Missed live text is never complete")
+                XCTAssertEqual(events(.captureStoppedUnexpectedly), 0)
+                // Let the recording write some audio, so Stop has something to finalize.
+                try await Task.sleep(for: .milliseconds(200))
+                let result = try await coordinator.stopAndTranscribe()
+                XCTAssertEqual(processing.processCount, 1, "Stop processes the saved audio exactly once")
+                XCTAssertEqual(result.state, .completed)
+                XCTAssertEqual(result.transcriptIsComplete, true, "The saved audio covers what live text missed")
+                XCTAssertTrue(result.hasRetryableAudio)
+                XCTAssertEqual(result.events.filter { $0.kind == .liveTranscriptionDeferred }.count, 1)
+                XCTAssertEqual(result.events.filter { $0.kind == .captureStoppedUnexpectedly }.count, 0)
+                XCTAssertEqual(result.audioTracks.first?.chunks.first?.finalizationState, .finalized)
+                XCTAssertFalse(Self.audioFiles(in: root).isEmpty, "The recording kept its file")
+                await coordinator.shutdownForTermination()
+            }
+        }
+    }
+
     /// 0.6 s at 16 kHz: the capture owner tests wait until capture reports audio this far in, three
     /// 0.1 s packets past the rejected one, so a runtime that stopped writing there cannot reach it.
     private nonisolated static let framesPastRejection = 9_600
@@ -636,6 +752,84 @@ final class MobileDebugAudioInputTests: XCTestCase {
         return (events, result, savedFrames)
     }
 
+    private struct FailedLivePreparationCapture {
+        let calls: Int
+        let events: DebugAudioEventProbe
+        let startError: Error?
+        let result: Result<MeetingCaptureStopResult, Error>?
+        let savedFrames: Int
+        /// After a failed start: no capture is active, and the next start runs.
+        let nothingRunning: Bool
+    }
+
+    /// Starts the capture owner with DEBUG file input while live recognition fails to prepare on
+    /// the first request. A started capture runs until it reported 0.6 s of audio, then stops. A
+    /// failed start is followed by a Stop that must find nothing and a start with a working
+    /// consumer that must succeed. `cancelStart` cancels the start while live recognition prepares.
+    private func startWithFailingLivePreparation(_ input: IOSMeetingDebugFileInput, storage: MeetingAudioStorageMode,
+                                                 cancelStart: Bool = false) async throws -> FailedLivePreparationCapture {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let events = DebugAudioEventProbe()
+        let calls = DebugAudioFrameCounter()
+        let capture = IOSMeetingCaptureEngine(debugFileInput: input, memoryConsumerFactory: { _, _, _, _ in
+            calls.add(1)
+            guard calls.frames == 1 else { return DebugAudioPCMProbe() }
+            if cancelStart { try await Task.sleep(for: .seconds(30)) }
+            throw DebugAudioSyntheticFailure.livePreparation
+        })
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic live preparation failure",
+            microphone: IOSMeetingDebugFileInput.identity, audioStorageMode: storage, speakerProcessingMode: .streaming)
+        let timebase = MeetingTimebaseMetadata(startedHostTime: mach_absolute_time(), machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil)
+        let session = MeetingSession(configuration: configuration, timebase: timebase)
+        let origin = AVAudioTime.seconds(forHostTime: timebase.startedHostTime)
+        let start = Task {
+            try await capture.start(session: session, configuration: configuration,
+                sessionDirectory: dir, eventHandler: { events.record($0) })
+        }
+        if cancelStart {
+            for _ in 0..<500 where calls.frames == 0 { try await Task.sleep(for: .milliseconds(10)) }
+            start.cancel()
+        }
+        var startError: Error?
+        do { _ = try await start.value } catch { startError = error }
+        let callsAtStart = calls.frames
+        var result: Result<MeetingCaptureStopResult, Error>?
+        var nothingRunning = false
+        if startError == nil {
+            for _ in 0..<500 where (events.lastPresentationSeconds ?? origin) - origin < 0.6 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            do { result = .success(try await capture.stop(sessionID: session.id)) } catch { result = .failure(error) }
+        } else {
+            var idle = false
+            do { _ = try await capture.stop(sessionID: session.id) } catch MeetingCaptureError.noActiveCapture { idle = true } catch {}
+            let nextDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: nextDirectory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: nextDirectory) }
+            let next = MeetingSession(configuration: configuration, timebase: timebase)
+            var nextStarted = false
+            do {
+                _ = try await capture.start(session: next, configuration: configuration,
+                    sessionDirectory: nextDirectory, eventHandler: { _ in })
+                nextStarted = true
+                _ = try? await capture.stop(sessionID: next.id)
+            } catch {}
+            nothingRunning = idle && nextStarted
+        }
+        var savedFrames = 0
+        for file in Self.audioFiles(in: dir) { savedFrames += Int((try? AVAudioFile(forReading: file).length) ?? 0) }
+        return FailedLivePreparationCapture(calls: callsAtStart, events: events, startError: startError, result: result,
+                                            savedFrames: savedFrames, nothingRunning: nothingRunning)
+    }
+
+    private nonisolated static func audioFiles(in directory: URL) -> [URL] {
+        let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        return files.filter { $0.pathExtension == "caf" }
+    }
+
     private nonisolated static func sample(second: Int) throws -> CMSampleBuffer {
         try MeetingCapturePCMConverter.sampleBuffer(buffer: self.pcm(),
             presentationTime: CMTime(value: Int64(second * 16_000), timescale: 16_000))
@@ -663,11 +857,15 @@ private final class DebugAudioArbiter: MeetingAudioActivityArbitrating {
 private final class DebugAudioProcessing: MeetingProcessingControlling {
     private(set) var cancelCount = 0
     private(set) var processCount = 0
+    /// Thrown by live preparation, as a model that cannot load at the start would.
+    var preparationFailure: Error?
     func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor {
         try XCTUnwrap(MeetingTranscriptionBackendRegistry.makeDefault().descriptor(for: backendID))
     }
     func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
-                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {}
+                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {
+        if let preparationFailure { throw preparationFailure }
+    }
     func cancelMemoryAudio(sessionID: MeetingSessionID) async { self.cancelCount += 1 }
     func process(session: MeetingSession, sessionDirectory: URL,
                  progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
