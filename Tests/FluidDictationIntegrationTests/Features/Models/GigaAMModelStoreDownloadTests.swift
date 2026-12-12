@@ -321,6 +321,54 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(checks.values.count, 1, "The only copy of an imported model is restored")
     }
 
+    func testSingleCompleteCopyThatDidNotMoveIsNotRemembered() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        // Another writer takes the target between the hash and the exclusive rename.
+        let blocked = PichiGigaAMModelStore(
+            directory: fixture.directory, downloadDescriptor: fixture.descriptor, importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences, environment: [:],
+            isCompleteBackup: { _, _ in
+                try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                return true
+            }
+        )
+        do { _ = try await blocked.ensureInstalled(); XCTFail("The rename cannot replace an existing target") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A complete copy that did not move is not a failed restore")
+
+        try FileManager.default.removeItem(at: target)
+        let checks = MainThreadChecks()
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1, "The next preparation hashes the copy again and restores it")
+    }
+
+    func testRememberedFailedRestoreIsPerModelFingerprint() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let otherBytes = Data(repeating: 120, count: fixture.modelBytes.count)
+        try otherBytes.write(to: backup.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("The copy does not match this model") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 1)
+        XCTAssertEqual(fixture.failedBackupRestores.count, 1)
+
+        // The same ID and files, pinned to the bytes the copy holds: the unchanged copy is weighed again.
+        let revised = fixture.importedDescriptor(pinning: otherBytes)
+        XCTAssertNotEqual(revised.fingerprint, fixture.importedDescriptor.fingerprint)
+        let installed = try await fixture.backupStore(checks, importedDescriptor: revised).ensureInstalled()
+        XCTAssertEqual(installed.descriptor, revised)
+        try revised.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 2, "A failure remembered for one fingerprint does not skip another")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -557,10 +605,21 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             }
         }
 
+        /// The imported model's ID and files, pinned to other model bytes: another fingerprint.
+        func importedDescriptor(pinning modelBytes: Data) -> GigaAMModelDescriptor {
+            GigaAMModelDescriptor(
+                id: self.importedDescriptor.id, modelFile: self.importedDescriptor.modelFile, modelSHA256: Self.hash(modelBytes),
+                vocabularyFile: self.importedDescriptor.vocabularyFile, vocabularySHA256: Self.hash(self.vocabularyBytes),
+                endOfUtteranceThreshold: 0.48
+            )
+        }
+
         /// A store that records every full backup check, as a new launch with these preferences would.
-        func backupStore(_ checks: MainThreadChecks, directory: URL? = nil) -> PichiGigaAMModelStore {
+        func backupStore(_ checks: MainThreadChecks, directory: URL? = nil,
+                         importedDescriptor: GigaAMModelDescriptor? = nil) -> PichiGigaAMModelStore {
             PichiGigaAMModelStore(directory: directory ?? self.directory, downloadDescriptor: self.descriptor,
-                                 importDescriptors: [self.importedDescriptor], preferences: self.preferences, environment: [:],
+                                 importDescriptors: [importedDescriptor ?? self.importedDescriptor], preferences: self.preferences,
+                                 environment: [:],
                                  isCompleteBackup: { descriptor, folder in
                                      checks.record(Thread.isMainThread)
                                      return (try? descriptor.verify(in: folder)) != nil
