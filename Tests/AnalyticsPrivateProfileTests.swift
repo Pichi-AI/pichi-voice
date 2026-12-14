@@ -199,14 +199,14 @@ private extension AnalyticsCore {
         let failingGate = DetailedAnalyticsConsentGate()
         let failureLines = SyntheticFailureLines()
         let failingCore = AnalyticsCore(detailedConsentGate: failingGate, log: { failureLines.append($0) })
-        let failingContext = AnalyticsContext(profile: failingProfile, detailedAnalyticsEnabled: false,
+        let failingContext = AnalyticsContext(profile: failingProfile, detailedAnalyticsEnabled: true,
             detailedConsentGeneration: failingGate.currentGeneration,
             config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
             distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
         await SyntheticUploadGate.shared.respond(with: 503)
-        await failingCore.recordActivity(.app, context: failingContext)
+        await failingCore.recordOnboardingStarted(origin: .firstRun, context: failingContext)
         let failingURL = failingProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
-        try require(try rows(failingURL) == 1, "failing-profile-queued-activity")
+        try require(try rows(failingURL) == 2, "failing-profile-queued-onboarding-and-activity")
         let failedUpload = Task { await failingCore.flushBeforeConsentTransitionCompletes() }
         let failedDeadline = ContinuousClock.now.advanced(by: .seconds(3))
         while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < failedDeadline { await Task.yield() }
