@@ -496,6 +496,25 @@ final class MeetingSessionCoordinator: ObservableObject {
         preferredProcessID: Int32? = nil,
         requirePreferredApplication: Bool = false
     ) async throws -> MeetingCaptureConfiguration {
+        do {
+            return try await self.performDefaultConfiguration(
+                mode: mode, title: title,
+                preferredBundleIdentifier: preferredBundleIdentifier, preferredWindowID: preferredWindowID,
+                preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication)
+        } catch {
+            self.logFailure("start_configuration", error, " source=default mode=\(mode.rawValue) requirePreferred=\(requirePreferredApplication)")
+            throw error
+        }
+    }
+
+    private func performDefaultConfiguration(
+        mode: MeetingCaptureMode,
+        title: String,
+        preferredBundleIdentifier: String?,
+        preferredWindowID: UInt32?,
+        preferredProcessID: Int32?,
+        requirePreferredApplication: Bool
+    ) async throws -> MeetingCaptureConfiguration {
         if let defaultConfigurationResolver { return try await defaultConfigurationResolver(mode, title) }
         #if os(macOS)
         // Freeze source intent and language before microphone/source discovery suspends.

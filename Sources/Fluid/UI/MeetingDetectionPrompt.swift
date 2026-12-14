@@ -194,7 +194,6 @@ final class MeetingDetectionPromptController: ObservableObject {
             } catch {
                 guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile),
                       self.canPresentCurrentProfile, self.request?.episodeID == episodeID else { return }
-                DebugLogger.shared.log("prompt-start-failed error=\(error)", source: "MeetingAutoDetector")
                 self.startErrorMessage = Self.startErrorMessage(from: error, appDisplayName: self.appDisplayName)
                 self.isStarting = false
                 if !self.isPointerInsidePanel() {

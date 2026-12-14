@@ -924,6 +924,7 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
         var code = String(nsError.code)
         let errorType = type(of: error)
         let mirror = Mirror(reflecting: error)
+        // Payloads can carry user-visible text, so only the case label is logged.
         if mirror.displayStyle == .enum,
            !(errorType is CustomStringConvertible.Type), !(errorType is CustomDebugStringConvertible.Type) {
             code = mirror.children.first.map { $0.label ?? code } ?? String(describing: error)

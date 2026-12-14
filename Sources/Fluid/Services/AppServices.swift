@@ -596,13 +596,14 @@ final class AppServices: ObservableObject {
     }
 
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
-        guard SettingsStore.shared.fluidMeetEnabled,
-              let detector = self._meetingAutoDetector,
-              let target = detector.resolvedTarget(for: episodeID),
-              detector.canStart(episodeID: episodeID)
-        else {
-            throw MeetingAutoDetector.StartError.cannotStart
+        func refusal(_ reason: String) -> MeetingAutoDetector.StartError {
+            DebugLogger.shared.info("Meeting start_prompt outcome=refused reason=\(reason)", source: "MeetingAutoDetector")
+            return .cannotStart
         }
+        guard SettingsStore.shared.fluidMeetEnabled else { throw refusal("feature_disabled") }
+        guard let detector = self._meetingAutoDetector else { throw refusal("no_detector") }
+        guard let target = detector.resolvedTarget(for: episodeID) else { throw refusal("no_target") }
+        guard detector.canStart(episodeID: episodeID) else { throw refusal("episode_not_startable") }
         let coordinator = self.meetingSessionCoordinator
         let configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
@@ -613,9 +614,7 @@ final class AppServices: ObservableObject {
             requirePreferredApplication: true
         )
         try Task.checkCancellation()
-        guard detector.canStart(episodeID: episodeID) else {
-            throw MeetingAutoDetector.StartError.cannotStart
-        }
+        guard detector.canStart(episodeID: episodeID) else { throw refusal("episode_ended_during_configuration") }
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
         AppNavigationRouter.shared.request(.meetingTranscription)

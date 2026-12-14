@@ -6179,6 +6179,35 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
+    func testDefaultConfigurationFailureLogsCodeButNotCancellation() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var failure: Error = MeetingCaptureError.applicationUnavailable("Private App")
+        var lines: [String] = []
+        let coordinator = MeetingSessionCoordinator(
+            store: MeetingSessionStore(rootDirectory: dir), capture: StubCaptureController(),
+            processing: StubProcessingController(), audioArbiter: StubArbiter(),
+            defaultConfigurationResolver: { _, _ in throw failure },
+            processingLogger: { lines.append($0) })
+        do {
+            _ = try await coordinator.defaultConfiguration(
+                mode: .onlineCall, title: "Private title", preferredBundleIdentifier: "us.zoom.xos",
+                preferredWindowID: nil, requirePreferredApplication: true)
+            XCTFail("Expected the configuration to fail")
+        } catch {}
+        let code = MeetingSessionFailure.diagnosticCode(for: failure)
+        XCTAssertEqual(lines, ["Meeting start_configuration outcome=failed source=default mode=onlineCall requirePreferred=true errorCode=\(code)"])
+        XCTAssertFalse(lines.contains { $0.contains("Private") })
+
+        lines.removeAll()
+        failure = CancellationError()
+        do {
+            _ = try await coordinator.defaultConfiguration(mode: .inRoom, title: "Private title")
+            XCTFail("Expected the configuration to be cancelled")
+        } catch {}
+        XCTAssertEqual(lines, [])
+    }
+
     func testStartCancellationIsNotLoggedAsFailure() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

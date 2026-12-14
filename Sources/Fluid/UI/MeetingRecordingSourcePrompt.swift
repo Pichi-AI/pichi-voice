@@ -367,6 +367,12 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
             do {
                 applications = try await MeetingCaptureSourceCatalog.availableApplications()
             } catch {
+                if !(error is CancellationError) {
+                    DebugLogger.shared.info(
+                        "Meeting source_applications outcome=failed errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
+                        source: "MeetingRecordingSourcePrompt"
+                    )
+                }
                 sourceMessage = error.localizedDescription
             }
         } else if defaults.mode == .onlineCall {
@@ -408,14 +414,26 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
     }
 
     private static func startSnapshot(_ snapshot: MeetingRecordingSourceSnapshot) async throws {
-        guard SettingsStore.shared.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(snapshot.profile) else { throw CancellationError() }
-        let microphones = await MeetingCaptureSourceCatalog.microphoneSnapshot()
-        let applications = try await snapshot.defaults.mode == .onlineCall && snapshot.defaults.effectiveApplicationAudioScope == .selectedApplication
-            ? MeetingCaptureSourceCatalog.availableApplications() : []
-        try Task.checkCancellation()
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(snapshot.profile) else { throw CancellationError() }
-        let configuration = try snapshot.configuration(applications: applications, microphones: microphones.identities)
+        let configuration: MeetingCaptureConfiguration
+        do {
+            guard SettingsStore.shared.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
+            guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(snapshot.profile) else { throw CancellationError() }
+            let microphones = await MeetingCaptureSourceCatalog.microphoneSnapshot()
+            let applications = try await snapshot.defaults.mode == .onlineCall && snapshot.defaults.effectiveApplicationAudioScope == .selectedApplication
+                ? MeetingCaptureSourceCatalog.availableApplications() : []
+            try Task.checkCancellation()
+            guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(snapshot.profile) else { throw CancellationError() }
+            configuration = try snapshot.configuration(applications: applications, microphones: microphones.identities)
+        } catch {
+            if !(error is CancellationError) {
+                DebugLogger.shared.info(
+                    "Meeting start_configuration outcome=failed source=prompt mode=\(snapshot.defaults.mode.rawValue) " +
+                        "scope=\(snapshot.defaults.effectiveApplicationAudioScope.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
+                    source: "MeetingRecordingSourcePrompt"
+                )
+            }
+            throw error
+        }
         _ = try await AppServices.shared.meetingSessionCoordinator.startRecording(configuration: configuration)
     }
 
