@@ -6361,10 +6361,6 @@ final class MeetingRecoveryTests: XCTestCase {
     }
 
     func testDiagnosticCodeNamesSwiftErrorCasesWithoutPayloads() {
-        enum DescribedProbeError: Error, CustomStringConvertible {
-            case leak
-            var description: String { "Private description" }
-        }
         let captureDomain = (MeetingCaptureError.microphoneUnavailable as NSError).domain
         XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: MeetingCaptureError.microphoneUnavailable),
                        "\(captureDomain).microphoneUnavailable")
@@ -11343,6 +11339,11 @@ private final class DiagnosticFailingProcessingController: MeetingProcessingCont
 }
 
 private struct ProcessingFailure: Error {}
+
+private enum DescribedProbeError: Error, CustomStringConvertible {
+    case leak
+    var description: String { "Private description" }
+}
 
 @MainActor
 private final class ThrowingProcessingController: MeetingProcessingControlling {
