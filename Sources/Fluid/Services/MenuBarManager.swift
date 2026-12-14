@@ -299,14 +299,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.stopMeetingRecordingHandler = { [weak meetingCoordinator] in
             guard let meetingCoordinator else { return }
             Task { @MainActor in
-                do {
-                    _ = try await meetingCoordinator.stopAndTranscribe()
-                } catch {
-                    DebugLogger.shared.error(
-                        "Menu action: Stop meeting recording failed: \(error.localizedDescription)",
-                        source: "MenuBarManager"
-                    )
-                }
+                _ = try? await meetingCoordinator.stopAndTranscribe()
             }
         }
 

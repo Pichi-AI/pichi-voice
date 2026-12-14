@@ -532,12 +532,8 @@ final class AppServices: ObservableObject {
         guard self.canStopMeetingAfterEndConfirmation(sessionID: sessionID),
               let coordinator = self._meetingSessionCoordinator
         else { return }
-        do {
-            _ = try await coordinator.stopAndTranscribe()
-        } catch {
-            // Capture/processing failures publish the coordinator's existing recovery state.
-            DebugLogger.shared.error("Could not finish meeting: \(error.localizedDescription)", source: "MeetingAutoDetector")
-        }
+        // Capture/processing failures publish the coordinator's existing recovery state.
+        _ = try? await coordinator.stopAndTranscribe()
     }
 
     /// Watch one positively detected call without narrowing the audio being recorded.
