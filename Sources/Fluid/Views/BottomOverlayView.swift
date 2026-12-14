@@ -2271,6 +2271,23 @@ private struct BottomOverlayActionsMenuView: View {
     }
 }
 
+/// The panel owns the overlay view through its hosting view, so the view keeps the
+/// selectors' window weakly. A strong copy in view state kept a panel the controller had
+/// dropped, and its SwiftUI graph, alive until an update of that graph freed the panel.
+@propertyWrapper
+private struct WeakWindowState: DynamicProperty {
+    private final class Reference {
+        weak var window: NSWindow?
+    }
+
+    @State private var reference = Reference()
+
+    var wrappedValue: NSWindow? {
+        get { self.reference.window }
+        nonmutating set { self.reference.window = newValue }
+    }
+}
+
 private struct PromptSelectorAnchorReader: NSViewRepresentable {
     let onFrameChange: (CGRect, NSWindow?) -> Void
 
@@ -2440,11 +2457,11 @@ struct BottomOverlayView: View {
     @State private var isHoveringActionsChip = false
     @State private var isHoveringSettingsChip = false
     @State private var modeSelectorFrameInScreen: CGRect = .zero
-    @State private var modeSelectorWindow: NSWindow?
+    @WeakWindowState private var modeSelectorWindow: NSWindow?
     @State private var promptSelectorFrameInScreen: CGRect = .zero
-    @State private var promptSelectorWindow: NSWindow?
+    @WeakWindowState private var promptSelectorWindow: NSWindow?
     @State private var actionsSelectorFrameInScreen: CGRect = .zero
-    @State private var actionsSelectorWindow: NSWindow?
+    @WeakWindowState private var actionsSelectorWindow: NSWindow?
     @State private var dynamicPreviewMeasuredHeight: CGFloat = 0
     @State private var frozenDynamicPreviewHeight: CGFloat?
     @State private var processingStatusVisible = false

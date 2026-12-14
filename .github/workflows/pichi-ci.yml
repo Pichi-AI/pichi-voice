@@ -88,10 +88,16 @@ jobs:
         part: [xctest, probes-1, probes-2, ios]
     timeout-minutes: 240
     env:
-      # Coverage costs a slower build and run, so only the XCTest part measures it, on a push to main and on request.
-      # A pull request never does. The gate step, the publish step and the upload step all read this one value, so
-      # they cannot disagree about whether coverage was requested.
-      COVERAGE: ${{ matrix.part == 'xctest' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.coverage)) && '1' || '' }}
+      # Only the XCTest part measures coverage, on a push to main, on every pull request and on a manual run with the
+      # coverage input. The measured cost is small (XCTest part medians of about 23 minutes with and 24 without it). The
+      # gate step, the publish step and the upload step all read this one value, so they cannot disagree about whether
+      # coverage was requested.
+      COVERAGE: ${{ matrix.part == 'xctest' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.coverage)) && '1' || '' }}
+      # The gate on the changed lines: at least this percent of the executable lines a change adds or modifies under
+      # Sources/ must be executed by the XCTest step (scripts/dev/changed-line-coverage.py), and a measurement that cannot
+      # be finished fails too. Pull requests and a manual run with the coverage input (a pull-request-like check of a
+      # branch) apply it. A push to main only records the result, so a merged change never turns main red afterwards.
+      CHANGED_LINE_THRESHOLD: ${{ matrix.part == 'xctest' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.coverage)) && '80' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -137,11 +143,14 @@ jobs:
           esac
           set -- --layer "$layer" --base "$base" --part "$PART"
           if [ "$COVERAGE" = "1" ]; then set -- "$@" --coverage; fi
+          if [ -n "$CHANGED_LINE_THRESHOLD" ]; then set -- "$@" --changed-line-threshold "$CHANGED_LINE_THRESHOLD"; fi
           # exec: a cancelled or timed-out job signals verify itself, which then stops its steps.
           exec python3 -S scripts/dev/verify "$@"
       - name: Publish the coverage report
-        # Only when coverage was requested, on a green and a red gate alike. The report is a measurement: neither this
-        # step nor the upload below may turn the gate red, so both are continue-on-error.
+        # Only when coverage was requested, on a green and a red gate alike. It writes the coverage table and the
+        # "Changed lines" section to the job summary. The report is a measurement: neither this step nor the upload
+        # below may turn the job red, so both are continue-on-error. A failed changed-line gate is red through the exit
+        # status of the gate step above, and this step only annotates it.
         if: always() && env.COVERAGE == '1'
         continue-on-error: true
         working-directory: ../pichi-voice-ci
@@ -154,7 +163,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/coverage-report/coverage.json
+          path: |
+            ${{ runner.temp }}/coverage-report/coverage.json
+            ${{ runner.temp }}/coverage-report/changed-line-coverage.json
           if-no-files-found: ignore
           retention-days: 90
       - name: Show the receipt and the logs of failed steps

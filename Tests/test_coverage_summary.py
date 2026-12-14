@@ -483,6 +483,122 @@ class PublishTests(unittest.TestCase):
         _, lines = self.publish()
         self.assertEqual(lines, ["::warning title=Coverage report failed::the XCTest step left no test result bundle"])
 
+    CHANGED = {"status": "measured", "base": "origin/main", "mergeBase": "0123456789abcdef", "threshold": 80, "executable": 10, "covered": 7,
+               "percent": 70.0, "passed": False, "notMeasured": ["Sources/Mobile/M.swift"], "filesOmitted": 0,
+               "files": [{"path": "Sources/Fluid/A.swift", "executable": 10, "covered": 7, "uncovered": [[8, 9], [12, 12]], "uncoveredOmitted": 3}]}
+
+    def changed(self, entry, coverage=None, **extra):
+        folder = self.receipt("run", coverage or {"status": "measured"}, raw=json.dumps(
+            {"version": 1, "coverage": coverage or {"status": "measured"}, "changedLineCoverage": entry}), **extra)
+        (folder / "changed-line-coverage.json").write_text(json.dumps(entry))
+        return folder
+
+    def test_a_failed_gate_is_an_error_annotation_and_a_section_with_the_ranges(self):
+        self.changed(self.CHANGED)
+        code, lines = self.publish()
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "Coverage measured; the report is in the job summary and the coverage artifact.")
+        self.assertTrue(lines[1].startswith("::error title=Changed-line coverage below the threshold::7 of 10 changed executable lines covered (70.0%), threshold 80%: not met"))
+        text = self.written()
+        self.assertIn("### Changed lines (gate: 80% of the executable changed lines)", text)
+        self.assertIn("**The gate fails.** 7 of 10 changed executable lines covered (70.0%), threshold 80%: not met.", text)
+        self.assertIn("| `Sources/Fluid/A.swift` | 10 | 7 | 8-9, 12 and 3 more ranges |", text)
+        self.assertIn("Not measured (not in the coverage archive, for example not compiled into the macOS tests), so not gated: `Sources/Mobile/M.swift`", text)
+        self.assertIn("merge base `01234567`", text)
+        self.assertEqual(json.loads((self.target / "changed-line-coverage.json").read_text())["covered"], 7)
+
+    def test_a_met_gate_is_a_plain_line_and_a_section_without_a_failure_note(self):
+        self.changed({**self.CHANGED, "covered": 8, "percent": 80.0, "passed": True, "files": []})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "Changed lines: 8 of 10 changed executable lines covered (80.0%), threshold 80%: met.")
+        self.assertNotIn("The gate fails", self.written())
+        self.assertNotIn("| File |", self.written())
+
+    def test_an_incomplete_measurement_with_a_threshold_is_an_error_with_its_reason(self):
+        self.changed({"status": "incomplete", "threshold": 80, "passed": False, "reason": "xccov exited 1 for Sources/A.swift: boom",
+                      "base": "origin/main", "mergeBase": None, "notMeasured": [], "files": []})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "::error title=Changed-line coverage incomplete::the measurement is incomplete: xccov exited 1 for Sources/A.swift: boom")
+        self.assertIn("**The gate fails.** The measurement is incomplete: xccov exited 1 for Sources/A.swift: boom.", self.written())
+
+    def test_a_recording_without_a_threshold_never_annotates_an_error(self):
+        for entry in ({**self.CHANGED, "threshold": None, "passed": None},
+                      {"status": "incomplete", "threshold": None, "reason": "no bundle", "files": [], "notMeasured": []}):
+            self.summary.unlink(missing_ok=True)
+            shutil.rmtree(self.verify / "run", ignore_errors=True)
+            self.changed(entry)
+            _, lines = self.publish()
+            self.assertFalse(any("::error" in line for line in lines), lines)
+            self.assertIn("### Changed lines (recorded, no threshold)", self.written())
+
+    def test_no_changed_executable_lines_is_said_so(self):
+        self.changed({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True, "files": [], "notMeasured": []})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "Changed lines: no changed executable lines under Sources/.")
+
+    def test_a_change_where_every_file_was_not_measured_says_so_instead_of_no_executable_lines(self):
+        self.changed({"status": "measured", "threshold": 80, "executable": 0, "covered": 0, "percent": None, "passed": True, "changedFiles": 2,
+                      "files": [], "notMeasured": ["Sources/Fluid/A.swift", "Sources/Fluid/B.swift"]})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "Changed lines: all 2 changed files were not measured (not in the coverage archive), nothing was gated.")
+
+    def test_merged_history_lines_are_named_in_the_headline_and_the_section(self):
+        self.changed({"status": "measured", "threshold": 80, "executable": 4, "covered": 4, "percent": 100.0, "passed": True, "changedFiles": 1,
+                      "files": [], "notMeasured": [], "mergedHistoryLines": 900, "mergedHistoryFilesOmitted": 0,
+                      "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 700}, {"path": "Sources/Fluid/V.swift", "lines": 200}]})
+        _, lines = self.publish()
+        self.assertIn("900 changed lines of merged history in 2 files were not gated", lines[1])
+        self.assertIn("`Sources/Fluid/U.swift` (700), `Sources/Fluid/V.swift` (200)", self.written())
+        self.assertNotIn("::error", "\n".join(lines))
+
+    def test_the_changed_lines_are_published_even_when_the_whole_tree_report_failed(self):
+        self.changed(self.CHANGED, coverage={"status": "failed", "reason": "no data"})
+        _, lines = self.publish()
+        self.assertEqual(lines[0], "::warning title=Coverage report failed::no data")
+        self.assertTrue(lines[1].startswith("::error title=Changed-line coverage below the threshold"))
+        self.assertIn("### XCTest coverage: failed", self.written())
+        self.assertIn("### Changed lines", self.written())
+
+    def test_a_receipt_without_the_entry_or_with_nothing_requested_prints_and_writes_nothing_more(self):
+        self.receipt("a", {"status": "measured"})
+        self.assertEqual(len(self.publish()[1]), 1)
+        self.summary.unlink()
+        shutil.rmtree(self.verify / "a")
+        self.changed({"status": "not requested"})
+        self.assertEqual(len(self.publish()[1]), 1)
+        self.assertNotIn("Changed lines", self.written())
+
+    def test_a_malformed_entry_is_a_warning_at_most_and_never_fails_the_job(self):
+        for entry in ("text", ["list"], {"status": "measured", "files": "x", "executable": "many"}):
+            shutil.rmtree(self.verify / "run", ignore_errors=True)
+            self.receipt("run", {"status": "measured"}, raw=json.dumps({"version": 1, "coverage": {"status": "measured"}, "changedLineCoverage": entry}))
+            code, _ = self.publish()
+            self.assertEqual(code, 0, entry)
+
+    def test_the_receipt_keys_are_the_ones_verify_records_for_the_changed_lines(self):
+        # verify's record_changed_line_coverage writes the entry and the json; publishing must read exactly what it wrote.
+        folder = self.verify / "gate"
+        folder.mkdir()
+        receipt = VERIFY.Receipt(folder, revision="e" * 40)
+        run = Path(self.directory.name) / "run"
+        (run / "tests.xcresult").mkdir(parents=True)
+
+        def script(name, command, limit):
+            (folder / "changed-line-coverage.json").write_text(json.dumps(self.CHANGED))
+            return 1, False
+
+        with patch.object(VERIFY, "artifact_directory", return_value=run), patch.object(receipt, "run_aside", side_effect=script), \
+                contextlib.redirect_stdout(io.StringIO()):
+            VERIFY.record_changed_line_coverage(receipt, {"log": "x"}, "origin/main", 80)
+        self.assertEqual(receipt.value["result"], "running")
+        _, lines = self.publish()
+        self.assertTrue(any(line.startswith("::error title=Changed-line coverage below the threshold") for line in lines), lines)
+        self.assertEqual(VERIFY.changed_line_gate_failed(receipt.value["changedLineCoverage"]),
+                         SUMMARY.changed_lines_gate_failed(receipt.value["changedLineCoverage"]))
+        for entry in (self.CHANGED, {**self.CHANGED, "passed": True}, {"status": "incomplete", "threshold": 80}, {"status": "incomplete", "threshold": None},
+                      {"status": "measured", "threshold": None, "passed": None}, {"status": "not requested"}):
+            self.assertEqual(VERIFY.changed_line_gate_failed(entry), SUMMARY.changed_lines_gate_failed(entry), entry)
+
 
 class WorkflowConditionTests(unittest.TestCase):
     """The coverage steps of .github/workflows/pichi-ci.yml. The standard library reads no YAML, so the lines are read as
@@ -497,28 +613,54 @@ class WorkflowConditionTests(unittest.TestCase):
         block = self.macos.split(f"      - name: {name}\n", 1)[1]
         return block.split("\n      - ", 1)[0]
 
-    def requested(self, part, event, ref, coverage):
-        found = [line for line in self.macos.splitlines() if line.startswith("      COVERAGE: ${{ ")]
-        self.assertEqual(len(found), 1, "COVERAGE is defined once, at the job level")
+    def requested(self, part, event, ref, coverage, name="COVERAGE", expected="1"):
+        found = [line for line in self.macos.splitlines() if line.startswith(f"      {name}: ${{{{ ")]
+        self.assertEqual(len(found), 1, f"{name} is defined once, at the job level")
         expression = found[0].split("${{ ", 1)[1].rsplit(" }}", 1)[0]
         translated = expression.replace("&&", " and ").replace("||", " or ")
         names = types.SimpleNamespace(matrix=types.SimpleNamespace(part=part), inputs=types.SimpleNamespace(coverage=coverage),
                                       github=types.SimpleNamespace(event_name=event, ref=ref))
-        return eval(translated, {"__builtins__": {}}, vars(names)) == "1"  # noqa: S307 - the repository's own workflow line
+        return eval(translated, {"__builtins__": {}}, vars(names)) == expected  # noqa: S307 - the repository's own workflow line
 
-    def test_only_the_xctest_part_on_a_main_push_or_a_dispatch_with_coverage_requests_it(self):
+    def test_only_the_xctest_part_on_a_main_push_a_pull_request_or_a_dispatch_with_coverage_requests_it(self):
         main = "refs/heads/main"
         cases = (("xctest", "push", main, False, True), ("xctest", "push", "refs/heads/other", False, False),
-                 ("xctest", "pull_request", "refs/pull/1/merge", True, False), ("xctest", "merge_group", "refs/heads/gh-readonly-queue/x", False, False),
+                 ("xctest", "pull_request", "refs/pull/1/merge", False, True), ("xctest", "merge_group", "refs/heads/gh-readonly-queue/x", False, False),
                  ("xctest", "workflow_dispatch", "refs/heads/x", True, True), ("xctest", "workflow_dispatch", "refs/heads/x", False, False),
-                 ("probes-1", "push", main, False, False), ("probes-2", "workflow_dispatch", main, True, False), ("ios", "push", main, True, False))
+                 ("probes-1", "push", main, False, False), ("probes-2", "workflow_dispatch", main, True, False), ("ios", "push", main, True, False),
+                 ("probes-1", "pull_request", "refs/pull/1/merge", False, False), ("ios", "pull_request", "refs/pull/1/merge", False, False))
         for part, event, ref, coverage, expected in cases:
             self.assertEqual(self.requested(part, event, ref, coverage), expected, (part, event, ref, coverage))
+
+    def test_the_threshold_of_80_applies_to_pull_requests_and_to_a_dispatch_with_coverage_and_never_to_a_push(self):
+        main = "refs/heads/main"
+        cases = (("xctest", "pull_request", "refs/pull/1/merge", False, True), ("xctest", "workflow_dispatch", "refs/heads/x", True, True),
+                 ("xctest", "workflow_dispatch", "refs/heads/x", False, False), ("xctest", "push", main, False, False),
+                 ("xctest", "push", "refs/heads/other", True, False), ("xctest", "merge_group", "refs/heads/q", False, False),
+                 ("probes-1", "pull_request", "refs/pull/1/merge", False, False), ("ios", "workflow_dispatch", "refs/heads/x", True, False))
+        for part, event, ref, coverage, expected in cases:
+            self.assertEqual(self.requested(part, event, ref, coverage, "CHANGED_LINE_THRESHOLD", "80"), expected, (part, event, ref, coverage))
+
+    def test_a_threshold_always_comes_with_coverage(self):
+        for part in ("xctest", "probes-1", "probes-2", "ios"):
+            for event, ref in (("pull_request", "refs/pull/1/merge"), ("push", "refs/heads/main"), ("workflow_dispatch", "refs/heads/x"),
+                               ("merge_group", "refs/heads/q")):
+                for coverage in (True, False):
+                    if self.requested(part, event, ref, coverage, "CHANGED_LINE_THRESHOLD", "80"):
+                        self.assertTrue(self.requested(part, event, ref, coverage), (part, event, ref, coverage))
 
     def test_the_gate_step_reads_the_job_level_value_and_does_not_define_its_own(self):
         gate = self.step("Run the L1 gate")
         self.assertNotIn("COVERAGE: ", gate)
+        self.assertNotIn("CHANGED_LINE_THRESHOLD: ", gate)
         self.assertIn('if [ "$COVERAGE" = "1" ]', gate)
+        self.assertIn('--changed-line-threshold "$CHANGED_LINE_THRESHOLD"', gate)
+        self.assertIn("exec python3 -S scripts/dev/verify", gate)
+
+    def test_the_artifact_holds_both_json_files(self):
+        step = self.step("Upload the coverage report")
+        self.assertIn("coverage-report/coverage.json", step)
+        self.assertIn("coverage-report/changed-line-coverage.json", step)
 
     def test_publishing_and_upload_run_only_for_a_requested_measurement_and_never_gate(self):
         for name in ("Publish the coverage report", "Upload the coverage report"):
