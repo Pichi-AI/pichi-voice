@@ -387,9 +387,11 @@ private actor AnalyticsCore {
     private var detailedPurgeGeneration: UInt64?
 
     private let batchSize = 50
+    private let log: @Sendable (String) -> Void
 
-    init(detailedConsentGate: DetailedAnalyticsConsentGate) {
+    init(detailedConsentGate: DetailedAnalyticsConsentGate, log: @escaping @Sendable (String) -> Void = AnalyticsFailureLog.write) {
         self.detailedConsentGate = detailedConsentGate
+        self.log = log
     }
 
     func suspendForProfileTransition() async {
@@ -427,6 +429,7 @@ private actor AnalyticsCore {
             self.startFlushLoopIfNeeded()
             await self.flushIfNeeded()
         } catch {
+            self.logStore("bootstrap", error)
             self.stopFlushLoop()
         }
     }
@@ -489,7 +492,7 @@ private actor AnalyticsCore {
             )
             self.startFlushLoopIfNeeded()
         } catch {
-            return
+            self.logStore("record", error)
         }
     }
 
@@ -640,7 +643,7 @@ private actor AnalyticsCore {
             try operation(database, Date())
             self.startFlushLoopIfNeeded()
         } catch {
-            return
+            self.logStore("record", error)
         }
     }
 
@@ -663,7 +666,7 @@ private actor AnalyticsCore {
             }
             self.startFlushLoopIfNeeded()
         } catch {
-            return
+            self.logStore("record", error)
         }
     }
 
@@ -771,6 +774,7 @@ private actor AnalyticsCore {
             try database.finalizeDays(before: Date())
             items = try database.readyOutbox(limit: self.batchSize, at: Date())
         } catch {
+            self.logStore("flush", error)
             return
         }
         guard !items.isEmpty else { return }
@@ -785,9 +789,19 @@ private actor AnalyticsCore {
         }
         self.activeUploadTask = uploadTask
 
-        let status = try? await uploadTask.value
+        let result: Result<Int, any Error>
+        do { result = .success(try await uploadTask.value) } catch { result = .failure(error) }
         guard self.accepts(context) else { return }
-        try? database.completeUpload(ids: ids, status: status, at: Date())
+        if let line = AnalyticsFailureLog.upload(.profile, result) { self.log(line) }
+        do {
+            try database.completeUpload(ids: ids, status: try? result.get(), at: Date())
+        } catch {
+            self.logStore("complete_upload", error)
+        }
+    }
+
+    private func logStore(_ operation: String, _ error: any Error) {
+        if let line = AnalyticsFailureLog.store(.profile, operation: operation, error) { self.log(line) }
     }
 
     private func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
@@ -802,6 +816,7 @@ actor InstallationAnalytics {
     private let config: AnalyticsConfig
     private let appVersion: String
     private let send: @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int
+    private let log: @Sendable (String) -> Void
     private var database: AnalyticsDatabase?
     private var observation: (firstLaunchIsGuest: Bool, confirmedGuestMode: Bool?)?
     private var latestSequence = 0
@@ -814,11 +829,13 @@ actor InstallationAnalytics {
         appVersion: String,
         send: @escaping @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int = { items, config in
             try await AnalyticsUploadTransport.send(items: items, config: config)
-        }
+        },
+        log: @escaping @Sendable (String) -> Void = AnalyticsFailureLog.write
     ) {
         self.databaseURL = databaseURL
         self.config = config
         self.appVersion = appVersion
+        self.log = log
         self.send = send
     }
 
@@ -865,8 +882,10 @@ actor InstallationAnalytics {
             if !items.isEmpty {
                 self.isSending = true
                 defer { self.isSending = false }
-                let status = try? await self.send(items, self.config)
-                try database.completeUpload(ids: items.map(\.id), status: status, at: Date(), keepRejected: true)
+                let result: Result<Int, any Error>
+                do { result = .success(try await self.send(items, self.config)) } catch { result = .failure(error) }
+                if let line = AnalyticsFailureLog.upload(.installation, result) { self.log(line) }
+                try database.completeUpload(ids: items.map(\.id), status: try? result.get(), at: Date(), keepRejected: true)
             }
             if self.observation == nil, try !database.hasPendingOutboxItems() {
                 self.retryTask?.cancel()
@@ -875,6 +894,7 @@ actor InstallationAnalytics {
             }
         } catch {
             // Keep the pending observation or durable batch for a later attempt.
+            if let line = AnalyticsFailureLog.store(.installation, operation: "flush", error) { self.log(line) }
         }
     }
 }

@@ -9,6 +9,8 @@ import SQLite3
 actor SyntheticUploadGate {
     static let shared = SyntheticUploadGate()
     var started = false
+    var status = 200
+    func respond(with status: Int) { self.status = status }
     private var continuation: CheckedContinuation<Void, Never>?
     func wait() async {
         started = true
@@ -23,8 +25,27 @@ actor SyntheticUploadGate {
 nonisolated enum AnalyticsUploadTransport {
     static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
         await SyntheticUploadGate.shared.wait() // Deliberately ignores cancellation, with no network.
-        return 200
+        return await SyntheticUploadGate.shared.status
     }
+}
+nonisolated enum AnalyticsFailureLog {
+    enum Queue: String { case profile, installation }
+    static let write: @Sendable (String) -> Void = { _ in }
+    static func store(_ queue: Queue, operation: String, _ error: any Error) -> String? {
+        error is CancellationError ? nil : "store:\(queue.rawValue):\(operation)"
+    }
+    static func upload(_ queue: Queue, _ result: Result<Int, any Error>) -> String? {
+        switch result {
+        case let .success(status): (200..<300).contains(status) ? nil : "upload:\(queue.rawValue):\(status)"
+        case let .failure(error): error is CancellationError ? nil : "upload:\(queue.rawValue):error"
+        }
+    }
+}
+nonisolated final class SyntheticFailureLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    var all: [String] { self.lock.withLock { self.lines } }
+    func append(_ line: String) { self.lock.withLock { self.lines.append(line) } }
 }
 @MainActor final class Completion { var finished = false }
 private extension AnalyticsCore {
@@ -170,6 +191,22 @@ private extension AnalyticsCore {
             distinctID: restarted.distinctID, appVersion: restarted.appVersion, collectsBetaPerformance: false)
         await restartedCore.bootstrap(context: disabledAfterFailure)
         try require(restartedGate.canEnableDetails(for: reopenedAccount), "successful-purge-unblocks-opt-in")
+
+        let failureLines = SyntheticFailureLines()
+        let failingCore = AnalyticsCore(detailedConsentGate: restartedGate, log: { failureLines.append($0) })
+        let failingContext = AnalyticsContext(profile: reopenedAccount, detailedAnalyticsEnabled: false,
+            detailedConsentGeneration: restartedGate.currentGeneration,
+            config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
+            distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
+        await SyntheticUploadGate.shared.respond(with: 503)
+        await failingCore.recordActivity(.app, context: failingContext)
+        let failedUpload = Task { await failingCore.flushBeforeConsentTransitionCompletes() }
+        let failedDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < failedDeadline { await Task.yield() }
+        let failedUploadStarted = await SyntheticUploadGate.shared.started
+        await SyntheticUploadGate.shared.release()
+        await failedUpload.value
+        try require(failedUploadStarted && failureLines.all == ["upload:profile:503"], "rejected-upload-is-logged")
 
         print("Analytics private profiles: \(checks) synthetic stale-admission, consent and queue checks passed; transport is inert")
     }
