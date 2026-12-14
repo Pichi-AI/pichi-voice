@@ -192,21 +192,29 @@ private extension AnalyticsCore {
         await restartedCore.bootstrap(context: disabledAfterFailure)
         try require(restartedGate.canEnableDetails(for: reopenedAccount), "successful-purge-unblocks-opt-in")
 
+        let failingIdentity = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-failing", internalUserID: "f"),
+            organizationID: "org", workspaceID: "workspace", generation: UUID())
+        let failingProfile = try PrivateProfileStorage.proposed(context: failingIdentity, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(failingProfile)
+        let failingGate = DetailedAnalyticsConsentGate()
         let failureLines = SyntheticFailureLines()
-        let failingCore = AnalyticsCore(detailedConsentGate: restartedGate, log: { failureLines.append($0) })
-        let failingContext = AnalyticsContext(profile: reopenedAccount, detailedAnalyticsEnabled: false,
-            detailedConsentGeneration: restartedGate.currentGeneration,
+        let failingCore = AnalyticsCore(detailedConsentGate: failingGate, log: { failureLines.append($0) })
+        let failingContext = AnalyticsContext(profile: failingProfile, detailedAnalyticsEnabled: false,
+            detailedConsentGeneration: failingGate.currentGeneration,
             config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
             distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
         await SyntheticUploadGate.shared.respond(with: 503)
         await failingCore.recordActivity(.app, context: failingContext)
+        let failingURL = failingProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
+        try require(try rows(failingURL) == 1, "failing-profile-queued-activity")
         let failedUpload = Task { await failingCore.flushBeforeConsentTransitionCompletes() }
         let failedDeadline = ContinuousClock.now.advanced(by: .seconds(3))
         while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < failedDeadline { await Task.yield() }
         let failedUploadStarted = await SyntheticUploadGate.shared.started
         await SyntheticUploadGate.shared.release()
         await failedUpload.value
-        try require(failedUploadStarted && failureLines.all == ["upload:profile:503"], "rejected-upload-is-logged")
+        try require(failedUploadStarted && failureLines.all == ["upload:profile:503"],
+                    "rejected-upload-is-logged started=\(failedUploadStarted) lines=\(failureLines.all)")
 
         print("Analytics private profiles: \(checks) synthetic stale-admission, consent and queue checks passed; transport is inert")
     }
