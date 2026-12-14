@@ -919,6 +919,50 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         await observer.stop()
         XCTAssertEqual(capture.states, [.unmuted, .muted, .unmuted, .muted, .unmuted])
     }
+
+    func testModuleObserverLogsBindingAndSummaryWithoutCallDetails() async throws {
+        let module = try SemanticCommunicationModule(descriptor: .init(id: "test.owned-call", displayName: "Synthetic call",
+            browserBundleIdentifiers: ["com.google.Chrome"], urlRules: [.init(host: "call.example.com")],
+            callRules: .init(connected: [.init(labels: ["Leave call"])]),
+            microphoneRules: .init(muted: [.init(labels: ["Turn on microphone"])], unmuted: [.init(labels: ["Turn off microphone"])]),
+            pushToTalkChords: [.init()]))
+        let snapshot = MeetingCommunicationModuleSnapshot(registry: try .init(modules: [module]), registrations: [.init(module: module)])
+        let application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser")
+
+        let arrivals = (0..<2).map { self.expectation(description: "bound transition \($0)") }
+        let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe(), log = ModuleObserverTestLog()
+        let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: probe,
+            logger: { log.append($0) }) { capture.append($0) }
+        observer.start(externallyDriven: true)
+        await self.fulfillment(of: [arrivals[0]], timeout: 2)
+        observer.requestPoll()
+        await self.fulfillment(of: [arrivals[1]], timeout: 2)
+        await observer.stop()
+        XCTAssertEqual(log.lines, [
+            "Meeting mute_observation bound module=test.owned-call method=accessibility",
+            "Meeting mute_observation summary bound=true module=test.owned-call polls=1 oneCall=1 severalCalls=0 probeFailures=0",
+        ])
+
+        let emptyProbe = ModuleObserverTestProbe(), emptyLog = ModuleObserverTestLog()
+        let inspected = self.expectation(description: "no call inspected")
+        emptyProbe.configure(microphone: nil, onRequest: { inspected.fulfill() })
+        let unbound = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: emptyProbe,
+            logger: { emptyLog.append($0) }) { _ in }
+        unbound.start(externallyDriven: true)
+        unbound.requestPoll()
+        await self.fulfillment(of: [inspected], timeout: 2)
+        await unbound.stop()
+        XCTAssertEqual(emptyLog.lines, [
+            "Meeting mute_observation summary bound=false module=none polls=1 oneCall=0 severalCalls=0 probeFailures=0",
+        ])
+    }
+}
+
+private final nonisolated class ModuleObserverTestLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    func append(_ line: String) { self.lock.withLock { self.values.append(line) } }
+    var lines: [String] { self.lock.withLock { self.values } }
 }
 
 private final nonisolated class RecordedCallStatus: MeetingRenderedAudioStatusObserving {

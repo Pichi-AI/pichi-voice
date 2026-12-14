@@ -853,9 +853,15 @@ extension MeetingMicrophoneCaptureTests {
             }, keyListenerFactory: { _ in source })
             var configuration = MeetingCaptureConfiguration(mode: .systemAudio, title: "Fixture", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
             configuration.followCallMicrophone = sync
-            let monitor = MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service)
+            var lines: [String] = []
+            let monitor = MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service,
+                                                               logger: { lines.append($0) })
             try monitor?.start()
             XCTAssertEqual(service.activeMicrophoneObservationCount, sync ? 1 : 0)
+            XCTAssertEqual(lines.count, 1)
+            XCTAssertTrue(lines.first?.hasPrefix(sync ? "Meeting mute_observation enabled=true scope=systemAudio accessibilityTrusted="
+                                                      : "Meeting mute_observation enabled=false reason=setting_off") == true,
+                          "\(lines)")
             func offer(at time: Double) throws -> Bool {
                 let sample = try self.acquisitionSample(at: CMTime(seconds: time, preferredTimescale: 48_000))
                 host.set(time + 0.02)
