@@ -198,7 +198,11 @@ final class MeetingSummaryProviderTests: XCTestCase {
     func testFailedRemoteSummaryLogsRouteModelAndErrorCode() async {
         var lines: [String] = []
         let controller = MeetingSummaryController(logger: { lines.append($0) })
-        let session = MeetingSession()
+        let microphone = MeetingMicrophoneIdentity(captureDeviceID: "synthetic-silent-microphone", displayName: "Synthetic")
+        let session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic silent meeting", languageCode: "ru", microphone: microphone),
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            timebase: .init(startedHostTime: 1, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                            firstPresentationTime: .init(value: 0, timescale: 1000)))
         await controller.refresh(session: session, kind: .executive)
         let settled = expectation(description: "Summary settled")
         let observation = controller.$generating.dropFirst().filter { !$0 }.sink { _ in settled.fulfill() }
