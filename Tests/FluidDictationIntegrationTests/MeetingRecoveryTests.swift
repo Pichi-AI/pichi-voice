@@ -6360,6 +6360,21 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting retry outcome=") }, "The processing line already reports this failure")
     }
 
+    func testDiagnosticCodeNamesSwiftErrorCasesWithoutPayloads() {
+        enum DescribedProbeError: Error, CustomStringConvertible {
+            case leak
+            var description: String { "Private description" }
+        }
+        let captureDomain = (MeetingCaptureError.microphoneUnavailable as NSError).domain
+        XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: MeetingCaptureError.microphoneUnavailable),
+                       "\(captureDomain).microphoneUnavailable")
+        XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: MeetingCaptureError.applicationUnavailable("Private App")),
+                       "\(captureDomain).applicationUnavailable")
+        XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: NSError(domain: "MeetingProbe", code: 42)), "MeetingProbe.42")
+        let described = DescribedProbeError.leak as NSError
+        XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: DescribedProbeError.leak), "\(described.domain).\(described.code)")
+    }
+
     func testPersistenceQueueLogsOnlyUnawaitedSaveFailures() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

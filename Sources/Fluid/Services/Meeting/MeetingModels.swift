@@ -920,7 +920,15 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
     }
 
     static func diagnosticCode(for error: Error) -> String {
-        String(self.code(for: error).prefix(128))
+        let nsError = error as NSError
+        var code = String(nsError.code)
+        let errorType = type(of: error)
+        let mirror = Mirror(reflecting: error)
+        if mirror.displayStyle == .enum,
+           !(errorType is CustomStringConvertible.Type), !(errorType is CustomDebugStringConvertible.Type) {
+            code = mirror.children.first.map { $0.label ?? code } ?? String(describing: error)
+        }
+        return String("\(nsError.domain).\(code)".prefix(128))
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
     }
