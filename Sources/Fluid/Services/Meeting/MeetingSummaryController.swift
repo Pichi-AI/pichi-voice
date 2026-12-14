@@ -118,9 +118,14 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     private let store: any MeetingSessionStoring
+    private let logger: @MainActor (String) -> Void
 
-    init(store: any MeetingSessionStoring = MeetingSessionStore.shared) {
+    init(
+        store: any MeetingSessionStoring = MeetingSessionStore.shared,
+        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSummaryController") }
+    ) {
         self.store = store
+        self.logger = logger
         PrivateProfileService.shared.register(self)
     }
 
@@ -237,6 +242,8 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
               let selectionLock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
         self.generating = true
         self.error = nil
+        let failureLog = MeetingSummaryFailureLog(kind: .manual, route: .remote, provider: route.providerID,
+                                                  model: route.modelID, session: session.id)
         self.operation = Task {
             defer {
                 self.generating = false
@@ -289,6 +296,7 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
                 self.error = nil
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
+                if !Task.isCancelled { self.logger(failureLog.line(error: error)) }
             }
         }
     }
@@ -307,6 +315,8 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
               let selectionLock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
         self.generating = true
         self.error = nil
+        let failureLog = MeetingSummaryFailureLog(kind: .manual, route: .onDevice, provider: MeetingSummaryOnDevice.providerID,
+                                                  model: model.id, session: session.id)
         self.operation = Task {
             defer {
                 self.generating = false
@@ -369,6 +379,7 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
                 self.error = nil
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
+                if !Task.isCancelled { self.logger(failureLog.line(error: error)) }
             }
         }
     }
@@ -390,6 +401,42 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
         await task?.value
         profileRefreshOperation = nil
         operation = nil; output = ""; outputProvenance = ""; error = nil; checking = false
+    }
+}
+
+nonisolated struct MeetingSummaryFailureLog: Sendable {
+    enum Kind: String { case pichi, manual }
+    enum Route: String { case local, remote, onDevice = "on_device" }
+
+    let kind: Kind
+    let route: Route
+    let model: AnalyticsModelDescriptor
+    let session: MeetingSessionID
+
+    init(kind: Kind, route: Route, provider: String, model: String, session: MeetingSessionID) {
+        self.kind = kind
+        self.route = route
+        self.model = AnalyticsModelDescriptor(provider: provider, model: model)
+        self.session = session
+    }
+
+    func line(error: any Error) -> String {
+        var fields = "errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))"
+        var cause = (error as? PichiMeetingSummaryCleanupError)?.underlying
+        switch (cause ?? error) as? LLMError {
+        case let .httpError(status, _)?: fields += " httpStatus=\(status)"
+        case let .networkError(network)?: cause = network
+        default: break
+        }
+        if let cause { fields += " underlyingCode=\(MeetingSessionFailure.diagnosticCode(for: cause))" }
+        return self.line(fields: fields)
+    }
+
+    func line(code: String) -> String { self.line(fields: "errorCode=\(code)") }
+
+    private func line(fields: String) -> String {
+        "Meeting summary outcome=failed kind=\(self.kind.rawValue) route=\(self.route.rawValue) "
+            + "provider=\(self.model.provider) model=\(self.model.model) session=\(self.session) \(fields)"
     }
 }
 

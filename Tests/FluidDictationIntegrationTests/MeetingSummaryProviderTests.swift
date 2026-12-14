@@ -1,4 +1,5 @@
 @testable import FluidVoice_Debug
+import Combine
 import Foundation
 import NaturalLanguage
 import XCTest
@@ -192,6 +193,25 @@ final class MeetingSummaryProviderTests: XCTestCase {
             _ = try await MeetingSummaryRemoteService().generate(transcript: String(repeating: "a", count: 512_001), kind: .executive, route: self.route())
             XCTFail("Oversized input must not be truncated or sent")
         } catch { XCTAssertTrue(error.localizedDescription.contains("too large")) }
+    }
+
+    func testFailedRemoteSummaryLogsRouteModelAndErrorCode() async {
+        var lines: [String] = []
+        let controller = MeetingSummaryController(logger: { lines.append($0) })
+        let session = MeetingSession()
+        await controller.refresh(session: session, kind: .executive)
+        let settled = expectation(description: "Summary settled")
+        let observation = controller.$generating.dropFirst().filter { !$0 }.sink { _ in settled.fulfill() }
+        let route = MeetingSummaryRoute(providerID: "openrouter", providerName: "OpenRouter", modelID: "client-project-model",
+            baseURL: "https://gateway.example/v1/", apiKey: "fixture-key-never-persist",
+            reasoning: .init(parameterName: "enable_thinking", parameterValue: "false"), supportsTemperature: false)
+        controller.summarize(session: session, kind: .executive, route: route)
+        await fulfillment(of: [settled], timeout: 5)
+        observation.cancel()
+        let domain = (MeetingPostProcessingError.invalidOutput as NSError).domain
+        XCTAssertEqual(lines, ["Meeting summary outcome=failed kind=manual route=remote provider=openrouter model=custom_model "
+            + "session=\(session.id) errorCode=\(domain).invalidOutput"])
+        XCTAssertEqual(controller.error, MeetingPostProcessingError.invalidOutput.localizedDescription)
     }
 
     func testCancelledRequestDoesNotStartTransport() async {

@@ -225,6 +225,64 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
     }
 
+    @MainActor
+    func testFailedSummaryLogsRouteModelAndErrorCodesWithoutErrorText() async throws {
+        let session = self.session()
+        let remote = PichiMeetingSummaryConfiguration(providerID: "openrouter", modelID: "gpt-4.1",
+            baseURL: "https://summary.example.invalid/v1", apiKey: "synthetic-key", language: "ru")
+        let llmDomain = (LLMError.invalidURL as NSError).domain
+        let prefix = "Meeting summary outcome=failed kind=pichi"
+
+        let http = await self.summaryFailureLines(session: session, configuration: remote,
+            generator: .init { _ in throw LLMError.httpError(404, "Private server body") })
+        XCTAssertEqual(http, ["\(prefix) route=remote provider=openrouter model=gpt-4.1 session=\(session.id) errorCode=\(llmDomain).httpError httpStatus=404"])
+
+        let network = await self.summaryFailureLines(session: session, configuration: self.configuration(model: "client-project-model"),
+            generator: .init { _ in throw LLMError.networkError(URLError(.cannotConnectToHost)) })
+        let networkLine = try XCTUnwrap(network.first)
+        XCTAssertEqual(network.count, 1)
+        XCTAssertTrue(networkLine.hasPrefix("\(prefix) route=local provider="), networkLine)
+        XCTAssertTrue(networkLine.hasSuffix(" model=custom_model session=\(session.id) errorCode=\(llmDomain).networkError "
+            + "underlyingCode=\(NSURLErrorDomain).\(URLError.cannotConnectToHost.rawValue)"), networkLine)
+
+        let cleanupCode = MeetingSessionFailure.diagnosticCode(for: PichiMeetingSummaryCleanupError(underlying: LLMError.invalidURL))
+        let cleanup = await self.summaryFailureLines(session: session, configuration: remote,
+            generator: .init(complete: { _ in throw LLMError.invalidResponse }, prepare: { configuration in
+                .init(configuration: configuration, release: { throw LLMError.httpError(500, "Private cleanup body") })
+            }))
+        XCTAssertEqual(cleanup, ["\(prefix) route=remote provider=openrouter model=gpt-4.1 session=\(session.id) "
+            + "errorCode=\(cleanupCode) httpStatus=500 underlyingCode=\(llmDomain).httpError"])
+
+        let cancelled = await self.summaryFailureLines(session: session, configuration: remote,
+            generator: .init { _ in throw CancellationError() })
+        XCTAssertEqual(cancelled, [], "A cancelled summary is not a failure")
+
+        let segment = try XCTUnwrap(session.transcriptSegments.first)
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Обсудили отчёт.",
+            evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
+        let response = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+        let unsaved = await self.summaryFailureLines(session: session, configuration: self.configuration(),
+            generator: .init { _ in response })
+        let unsavedLine = try XCTUnwrap(unsaved.first)
+        XCTAssertEqual(unsaved.count, 1)
+        XCTAssertTrue(unsavedLine.hasPrefix("\(prefix) route=local provider="), unsavedLine)
+        XCTAssertTrue(unsavedLine.hasSuffix(" model=custom_model session=\(session.id) errorCode=noSavedDirectory"), unsavedLine)
+    }
+
+    @MainActor
+    private func summaryFailureLines(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration,
+                                     generator: PichiMeetingSummaryGenerator) async -> [String] {
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        asr.meetingModelParticipantsForTesting = []
+        var lines: [String] = []
+        let settled = expectation(description: "Summary settled")
+        let controller = PichiMeetingSummaryController(sessionID: session.id, generator: generator, logger: { lines.append($0) })
+        controller.generationStateChanged = { if !$0.generating { settled.fulfill() } }
+        controller.summarize(session: session, configuration: configuration, asr: asr)
+        await fulfillment(of: [settled], timeout: 5)
+        return lines
+    }
+
     private func configuration(model: String = "fixture-model") -> PichiMeetingSummaryConfiguration {
         .init(providerID: "fixture", modelID: model, baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru")
     }

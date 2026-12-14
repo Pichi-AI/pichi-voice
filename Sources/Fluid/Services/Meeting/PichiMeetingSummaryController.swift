@@ -192,10 +192,16 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     private var operation: Task<Void, Never>?
     private var generationID = UUID()
     private let generator: PichiMeetingSummaryGenerator
+    private let logger: @MainActor (String) -> Void
 
-    init(sessionID: UUID? = nil, generator: PichiMeetingSummaryGenerator = .init()) {
+    init(
+        sessionID: UUID? = nil,
+        generator: PichiMeetingSummaryGenerator = .init(),
+        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "PichiMeetingSummaryController") }
+    ) {
         self.sessionID = sessionID
         self.generator = generator
+        self.logger = logger
         PrivateProfileService.shared.register(self)
     }
 
@@ -275,6 +281,10 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         self.generationStateChanged?(self)
         self.failure = nil
         let generationID = self.generationID
+        let failureLog = MeetingSummaryFailureLog(
+            kind: .pichi, route: configuration.usesLoopbackEndpoint ? .local : .remote,
+            provider: ModelRepository.shared.localTextModelProvider(for: configuration.baseURL) ?? configuration.providerID,
+            model: configuration.modelID, session: session.id)
         self.operation = Task { [weak self] in
             guard let self else { MeetingSummaryActivityCoordinator.shared.unlockSelection(lock); return }
             defer {
@@ -305,6 +315,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                 if session.requiresEncryptedPersistence != true {
                     guard let directory = try await MeetingSessionStore.shared.existingSessionDirectory(for: session.id) else {
                         self.failure = .noSavedDirectory
+                        self.logger(failureLog.line(code: "noSavedDirectory"))
                         return
                     }
                     try Task.checkCancellation()
@@ -313,11 +324,17 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                     }.value
                 }
             } catch let error as PichiMeetingSummaryCleanupError {
-                if self.generationID == generationID { self.failure = .underlying(error) }
+                if self.generationID == generationID {
+                    self.failure = .underlying(error)
+                    self.logger(failureLog.line(error: error))
+                }
             } catch is CancellationError {
                 self.failure = nil
             } catch {
-                if self.generationID == generationID, !Task.isCancelled { self.failure = .underlying(error) }
+                if self.generationID == generationID, !Task.isCancelled {
+                    self.failure = .underlying(error)
+                    self.logger(failureLog.line(error: error))
+                }
             }
         }
     }
