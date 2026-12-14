@@ -6174,14 +6174,9 @@ final class MeetingRecoveryTests: XCTestCase {
         } catch {
             XCTAssertEqual((error as NSError).code, 7)
         }
-        let starts = lines.filter { $0.hasPrefix("Meeting start outcome=") }
-        XCTAssertEqual(starts.count, 1)
-        let line = try XCTUnwrap(starts.first)
-        XCTAssertTrue(line.contains("outcome=failed"))
-        XCTAssertTrue(line.contains("mode=inRoom"))
-        XCTAssertTrue(line.contains("recordAgain=false"))
-        XCTAssertTrue(line.contains("errorCode=MeetingProbe.7"))
-        XCTAssertFalse(line.contains("Private"))
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting start outcome=") },
+                       ["Meeting start outcome=failed mode=inRoom recordAgain=false errorCode=MeetingProbe.7"])
+        XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
     func testStartCancellationIsNotLoggedAsFailure() async throws {
@@ -6245,9 +6240,12 @@ final class MeetingRecoveryTests: XCTestCase {
         capture.emit(.microphoneMuteStateChanged(.muted))
         await self.drainCaptureEvents()
 
-        XCTAssertTrue(lines.contains("Meeting capture_event kind=sourceLost track=microphone state=recording"))
-        XCTAssertEqual(lines.filter { $0 == "Meeting microphone_mute state=muted" }.count, 1, "Only mute transitions are logged")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting capture_event") },
+                       ["Meeting capture_event kind=sourceLost track=microphone state=recording"])
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting microphone_mute") },
+                       ["Meeting microphone_mute state=muted"], "Only mute transitions are logged")
         XCTAssertFalse(lines.contains { $0.contains("Private device name") })
+        await coordinator.shutdownForTermination()
     }
 
     func testTrackHealthCaptureMethodAndEchoChangesAreLogged() async throws {
@@ -6326,6 +6324,8 @@ final class MeetingRecoveryTests: XCTestCase {
         let stops = lines.filter { $0.hasPrefix("Meeting stop outcome=") }
         XCTAssertEqual(stops, ["Meeting stop outcome=failed errorCode=MeetingProbe.11"])
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting processing outcome=") })
+        XCTAssertFalse(lines.contains { $0.contains("Private") })
+        await coordinator.shutdownForTermination()
     }
 
     func testRetryRefusalIsLoggedButProcessingFailureIsNotDuplicated() async throws {
@@ -6347,8 +6347,9 @@ final class MeetingRecoveryTests: XCTestCase {
             _ = try await coordinator.retryProcessing(sessionID: session.id, languageCode: "not a language")
             XCTFail("An unsupported language must be refused")
         } catch {}
-        let refusal = try XCTUnwrap(lines.last { $0.hasPrefix("Meeting retry outcome=") })
-        XCTAssertTrue(refusal.contains("outcome=failed session=\(session.id) restarting=false languageChange=true errorCode="))
+        let refusalCode = MeetingSessionFailure.diagnosticCode(for: MeetingCoordinatorError.unsupportedRetranscriptionLanguage)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
+                       ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=true errorCode=\(refusalCode)"])
 
         lines.removeAll()
         do {
@@ -6394,9 +6395,8 @@ final class MeetingRecoveryTests: XCTestCase {
             store: store, capture: StubCaptureController(), processing: StubProcessingController(),
             audioArbiter: StubArbiter(), processingLogger: { lines.append($0) })
         await coordinator.ensureRestored()
-        let scans = lines.filter { $0.hasPrefix("Meeting recovery_scan") }
-        XCTAssertEqual(scans.count, 1)
-        XCTAssertTrue(scans.first?.hasPrefix("Meeting recovery_scan recoverable=1 viable=") == true)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting recovery_scan") }, ["Meeting recovery_scan recoverable=1 viable=1"])
+        XCTAssertEqual(coordinator.state, .interrupted(session.id))
     }
 
     func testRejectedCompletedSaveRestoresAutomaticTitleWithItsTranscript() async throws {
