@@ -6250,6 +6250,54 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("Private device name") })
     }
 
+    func testTrackHealthCaptureMethodAndEchoChangesAreLogged() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let capture = StubCaptureController()
+        var microphone = self.makeMicrophoneTrack(chunks: [])
+        microphone.health.status = .healthy
+        microphone.health.silentForSeconds = 0
+        var applicationAudio = self.makeMicrophoneTrack(chunks: [])
+        applicationAudio.kind = .applicationAudio
+        applicationAudio.health.status = .healthy
+        applicationAudio.health.silentForSeconds = 0
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone, applicationAudio], firstPresentationTime: nil)
+        var lines: [String] = []
+        let coordinator = MeetingSessionCoordinator(
+            store: MeetingSessionStore(rootDirectory: dir), capture: capture,
+            processing: StubProcessingController(), audioArbiter: StubArbiter(),
+            processingLogger: { lines.append($0) })
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", displayName: "Zoom")
+        _ = try await coordinator.startRecording(configuration: configuration)
+        capture.emit(.microphoneMuteStateChanged(.unmuted))
+        await self.drainCaptureEvents()
+        var silentHealth = applicationAudio.health
+        silentHealth.silentForSeconds = 100
+        capture.emit(.trackHealth(trackID: applicationAudio.id, health: silentHealth))
+        capture.emit(.trackHealth(trackID: applicationAudio.id, health: silentHealth))
+        capture.emit(.trackHealth(trackID: applicationAudio.id, health: applicationAudio.health))
+        capture.emit(.captureMethodChanged(trackID: microphone.id, method: .avCaptureSession, ack: nil))
+        capture.emit(.microphoneEchoProtectionChanged(.unfiltered))
+        capture.emit(.microphoneEchoProtectionChanged(.unfiltered))
+        capture.emit(.microphoneEchoProtectionChanged(.softwareEchoCancelled))
+        await self.drainCaptureEvents()
+
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting track_health") }, [
+            "Meeting track_health track=applicationAudio status=degraded silenceWatchdog=true",
+            "Meeting track_health track=applicationAudio status=healthy silenceWatchdog=false",
+        ], "Only status transitions are logged")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting capture_method") }, [
+            "Meeting capture_method track=microphone method=avCaptureSession",
+        ])
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting echo_protection") }, [
+            "Meeting echo_protection state=unfiltered",
+            "Meeting echo_protection state=softwareEchoCancelled",
+        ])
+        await coordinator.shutdownForTermination()
+    }
+
     func testStopFailuresAreLoggedOnceWithCode() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
