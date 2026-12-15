@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Adds or removes the `fluidmeet` skill that tells Claude Code and Codex how to call `fv-serve`.
+/// Adds or removes the `pichimeet` skill that tells Claude Code and Codex how to call `fv-serve`.
 /// It only ever touches the one file it wrote: a skill of the same name from somewhere else is left alone.
 nonisolated enum FluidServeSkillInstaller {
     static let skillName = FluidServeSkill.name
@@ -36,7 +36,7 @@ nonisolated enum FluidServeSkillInstaller {
         case installed
         /// Ours, but written by an older build or for an app that has since moved.
         case needsUpdate
-        /// A `fluidmeet` skill that FluidVoice did not write.
+        /// A `pichimeet` skill that Pichi Voice did not write.
         case foreign
     }
 
@@ -79,21 +79,29 @@ nonisolated enum FluidServeSkillInstaller {
         return fileManager.isExecutableFile(atPath: url.path) ? url : nil
     }
 
-    static func skillFile(for agent: Agent, home: URL) -> URL {
+    static func skillFile(for agent: Agent, home: URL, name: String = skillName) -> URL {
         home.appendingPathComponent(agent.homeFolderName, isDirectory: true)
             .appendingPathComponent("skills", isDirectory: true)
-            .appendingPathComponent(self.skillName, isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
             .appendingPathComponent("SKILL.md", isDirectory: false)
     }
 
     private static let maximumSkillBytes = 64 * 1024
     static let maximumSkillEntries = 128
 
-    private static func directory(for agent: Agent, home: URL, create: Bool = false) throws -> FluidServeFileBoundary.Directory {
+    private static func directory(for agent: Agent, home: URL, name: String = skillName, create: Bool = false) throws -> FluidServeFileBoundary.Directory {
         let root = try FluidServeFileBoundary.Directory.open(home)
         let agentHome = try root.child(agent.homeFolderName, create: create)
         let skills = try agentHome.child("skills", create: create)
-        return try skills.child(self.skillName, create: create)
+        return try skills.child(name, create: create)
+    }
+
+    /// A skill under the name used before the rename that this app wrote. Reported as an update,
+    /// so the one button replaces it. Someone else's skill of that name is not ours and is ignored.
+    private static func hasLegacySkill(for agent: Agent, home: URL) -> Bool {
+        guard let directory = try? self.directory(for: agent, home: home, name: FluidServeSkill.legacyName),
+              let file = try? directory.read("SKILL.md", maximumBytes: self.maximumSkillBytes) else { return false }
+        return FluidServeSkill.isOurs(String(data: file.data, encoding: .utf8) ?? "", ownerBundleIdentifier: AppBrand.bundleIdentifier)
     }
 
     static func status(for agent: Agent, toolPath: String, home: URL, fileManager: FileManager = .default) -> Status {
@@ -103,8 +111,10 @@ nonisolated enum FluidServeSkillInstaller {
             catch FluidServeFileBoundary.Rejection.missing { return .agentNotFound }
             let directory: FluidServeFileBoundary.Directory
             do { directory = try self.directory(for: agent, home: home) }
-            catch FluidServeFileBoundary.Rejection.missing { return .notInstalled }
-            guard let file = try directory.read("SKILL.md", maximumBytes: self.maximumSkillBytes) else { return .notInstalled }
+            catch FluidServeFileBoundary.Rejection.missing { return self.hasLegacySkill(for: agent, home: home) ? .needsUpdate : .notInstalled }
+            guard let file = try directory.read("SKILL.md", maximumBytes: self.maximumSkillBytes) else {
+                return self.hasLegacySkill(for: agent, home: home) ? .needsUpdate : .notInstalled
+            }
             let existing = String(data: file.data, encoding: .utf8) ?? ""
             guard FluidServeSkill.isOurs(existing, ownerBundleIdentifier: AppBrand.bundleIdentifier) else { return .foreign }
             return existing == self.skillDocument(toolPath: toolPath) ? .installed : .needsUpdate
@@ -129,13 +139,21 @@ nonisolated enum FluidServeSkillInstaller {
             try directory.publish(bytes, name: "SKILL.md", replacing: opened)
         } catch FluidServeFileBoundary.Rejection.limitExceeded { throw InstallError.recoveryLimit }
         catch { throw InstallError.foreignSkill(file.path) }
+        // The same skill under the old name would list the meetings twice. A failure here leaves it in place.
+        try? self.remove(for: agent, home: home, name: FluidServeSkill.legacyName)
     }
 
+    /// Removes the skill, and the one an earlier build left under the old name.
     static func remove(for agent: Agent, home: URL, fileManager: FileManager = .default) throws {
-        let file = self.skillFile(for: agent, home: home)
+        try self.remove(for: agent, home: home, name: self.skillName)
+        try? self.remove(for: agent, home: home, name: FluidServeSkill.legacyName)
+    }
+
+    private static func remove(for agent: Agent, home: URL, name: String) throws {
+        let file = self.skillFile(for: agent, home: home, name: name)
         do {
             let directory: FluidServeFileBoundary.Directory
-            do { directory = try self.directory(for: agent, home: home) }
+            do { directory = try self.directory(for: agent, home: home, name: name) }
             catch FluidServeFileBoundary.Rejection.missing { return }
             guard flock(directory.descriptor, LOCK_EX | LOCK_NB) == 0 else { throw InstallError.foreignSkill(file.path) }
             guard let opened = try directory.read("SKILL.md", maximumBytes: self.maximumSkillBytes) else { return }
