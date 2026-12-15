@@ -78,6 +78,12 @@ final class AnalyticsService {
         }
     }
 
+    func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode) {
+        self.submit { core, context in
+            await core.recordError(area: area, code: code, context: context)
+        }
+    }
+
     /// Counts accepted usage and attempted AI requests.
     func recordUsage(
         mode: AnalyticsUsageMode,
@@ -444,6 +450,12 @@ private actor AnalyticsCore {
     func recordActivity(_ kind: AnalyticsActivityKind, context: AnalyticsContext) async {
         await self.writeActivity(context: context) { database, date in
             try database.recordActivity(kind, at: date)
+        }
+    }
+
+    func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode, context: AnalyticsContext) async {
+        await self.writeActivity(context: context) { database, date in
+            try database.recordError(area: area, code: code, at: date)
         }
     }
 

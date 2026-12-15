@@ -921,17 +921,20 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
 
     static func diagnosticCode(for error: Error) -> String {
         let nsError = error as NSError
-        var code = String(nsError.code)
+        return String("\(nsError.domain).\(Self.diagnosticCaseCode(for: error))".prefix(128))
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+    }
+
+    static func diagnosticCaseCode(for error: Error) -> String {
+        let code = String((error as NSError).code)
         let errorType = type(of: error)
         let mirror = Mirror(reflecting: error)
         // Payloads can carry user-visible text, so only the case label is logged.
-        if mirror.displayStyle == .enum,
-           !(errorType is CustomStringConvertible.Type), !(errorType is CustomDebugStringConvertible.Type) {
-            code = mirror.children.first.map { $0.label ?? code } ?? String(describing: error)
-        }
-        return String("\(nsError.domain).\(code)".prefix(128))
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
+        guard mirror.displayStyle == .enum,
+              !(errorType is CustomStringConvertible.Type), !(errorType is CustomDebugStringConvertible.Type)
+        else { return code }
+        return mirror.children.first.map { $0.label ?? code } ?? String(describing: error)
     }
 }
 

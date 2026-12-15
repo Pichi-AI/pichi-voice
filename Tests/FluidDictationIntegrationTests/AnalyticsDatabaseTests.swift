@@ -910,6 +910,65 @@ final class AnalyticsDatabaseTests: XCTestCase {
         XCTAssertEqual(events.map(\.name), [AnalyticsEvent.activeUser.rawValue])
     }
 
+    func testErrorReportIsReadyAtOnceAndQueuedOncePerDayForEachFailure() throws {
+        let database = try self.makeDatabase()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        let tuesday = monday.addingTimeInterval(24 * 60 * 60)
+        let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let offline = AnalyticsErrorCode(domain: NSURLErrorDomain, code: "-1009")
+
+        try database.recordError(area: .meetingStart, code: microphone, at: monday)
+        try database.recordError(area: .meetingStart, code: microphone, at: monday.addingTimeInterval(60))
+        try database.recordError(area: .meetingStop, code: microphone, at: monday.addingTimeInterval(120))
+        try database.recordError(area: .meetingStart, code: offline, at: monday.addingTimeInterval(180))
+        try database.recordError(area: .meetingStart, code: microphone, at: tuesday)
+
+        let events = try self.events(in: database, at: tuesday.addingTimeInterval(1))
+        XCTAssertEqual(events.map(\.name), Array(repeating: AnalyticsEvent.errorOccurred.rawValue, count: 4))
+        XCTAssertEqual(events.map { $0.properties["area"] as? String },
+                       ["meeting_start", "meeting_stop", "meeting_start", "meeting_start"])
+        XCTAssertEqual(events.map { $0.properties["error_domain"] as? String },
+                       ["MeetingCaptureError", "MeetingCaptureError", NSURLErrorDomain, "MeetingCaptureError"])
+        XCTAssertEqual(events.map { $0.properties["error_code"] as? String },
+                       ["microphoneUnavailable", "microphoneUnavailable", "-1009", "microphoneUnavailable"])
+    }
+
+    func testErrorReportPassesTheUploadAllowlist() throws {
+        let database = try self.makeDatabase()
+        let code = AnalyticsErrorCode(domain: "LLMClient", code: "3")
+        try database.recordError(area: .summary, code: code, at: Date(timeIntervalSince1970: 1_736_121_600))
+        let config = AnalyticsConfig.from(info: ["PICHI_POSTHOG_ENABLED": "YES", "PICHI_POSTHOG_PROJECT_TOKEN": "phc_testfixture", "PICHI_POSTHOG_HOST": "https://eu.i.posthog.com"])
+
+        let request = try AnalyticsUploadTransport.request(
+            items: try database.readyOutbox(limit: 10, at: .distantFuture),
+            config: config
+        )
+
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let batch = try XCTUnwrap(body["batch"] as? [[String: Any]])
+        XCTAssertEqual(batch.count, 1)
+        XCTAssertEqual(batch.first?["event"] as? String, AnalyticsEvent.errorOccurred.rawValue)
+        let properties = try XCTUnwrap(batch.first?["properties"] as? [String: Any])
+        XCTAssertEqual(properties["area"] as? String, "summary")
+        XCTAssertEqual(properties["error_domain"] as? String, "LLMClient")
+        XCTAssertEqual(properties["error_code"] as? String, "3")
+    }
+
+    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() throws {
+        let database = try self.makeDatabase()
+        let firstDay = Date(timeIntervalSince1970: 1_735_689_600)
+        let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+
+        try database.recordError(area: .meetingStart, code: microphone, at: firstDay)
+        try database.recordOnboardingStarted(origin: .firstRun, at: firstDay)
+        try database.purgeDetailedAnalytics()
+        try database.recordError(area: .meetingStart, code: microphone, at: firstDay.addingTimeInterval(60))
+
+        let names = try self.events(in: database).map(\.name)
+        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.errorOccurred.rawValue }.count, 1)
+        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+    }
+
     private func makeDatabase(
         url: URL? = nil,
         systemConfiguration: AnalyticsSystemConfiguration = AnalyticsSystemConfiguration(

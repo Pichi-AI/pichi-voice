@@ -17,10 +17,30 @@ nonisolated enum AnalyticsEvent: String {
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
     case feedbackSubmitted = "feedback_submitted"
+    case errorOccurred = "error_occurred"
 
     var isInstallationEvent: Bool {
         self == .installationFirstLaunch || self == .installationGuestStatusChanged
     }
+}
+
+enum AnalyticsErrorArea: String {
+    case meetingStart = "meeting_start"
+    case meetingStartConfiguration = "meeting_start_configuration"
+    case meetingSourceApplications = "meeting_source_applications"
+    case meetingStop = "meeting_stop"
+    case meetingRetry = "meeting_retry"
+    case meetingProcessing = "meeting_processing"
+    case meetingSave = "meeting_save"
+    case meetingUnexpectedStop = "meeting_unexpected_stop"
+    case meetingMicrophoneToggle = "meeting_microphone_toggle"
+    case summary
+    case feedback
+}
+
+nonisolated struct AnalyticsErrorCode: Equatable, Sendable {
+    let domain: String
+    let code: String
 }
 
 enum AnalyticsBuildPolicy {
