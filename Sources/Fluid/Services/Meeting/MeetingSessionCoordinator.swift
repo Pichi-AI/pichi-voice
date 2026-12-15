@@ -334,7 +334,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let validateFrozenRecordingConfiguration: @MainActor (MeetingFinalProcessingConfiguration) throws -> Void
     private let registeredModelsExistOnDisk: @MainActor (String) -> Bool?
     private let processingLogger: @MainActor (String) -> Void
-    private var processingOutcomesLogged = 0
+    private var processingFailureCodesLogged = 0
     private let onRecordingStarted: (@MainActor () -> Void)?
     private static let correctionUndoStackCap = 50
 
@@ -1212,6 +1212,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if self.retainedPCMDelivery != nil { try await self.persistence.save(session) }
                 else { try await self.store.save(session) }
             } catch {
+                self.logFailure("save", error, " context=start_initial session=\(session.id)")
                 self.handleCaptureEvent(.interrupted(kind: .metadataPersistenceDelayed, trackID: nil,
                     detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
                 session = self.activeSession ?? session
@@ -1331,7 +1332,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // Close metadata publication before Stop takes any full session snapshot.
         self.locationTask?.cancel()
         if let stopTask = self.stopTask { return try await stopTask.value }
-        let processingOutcomesBefore = self.processingOutcomesLogged
+        let processingFailureCodesBefore = self.processingFailureCodesLogged
         do {
             guard let session = self.activeSession else { throw MeetingCoordinatorError.noActiveMeeting }
             guard self.interruptionTask == nil, self.terminationTask == nil else {
@@ -1355,7 +1356,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            if self.processingOutcomesLogged == processingOutcomesBefore { self.logFailure("stop", error) }
+            if self.processingFailureCodesLogged == processingFailureCodesBefore { self.logFailure("stop", error) }
             throw error
         }
     }
@@ -1379,7 +1380,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private func retryProcessing(sessionID: MeetingSessionID, languageCode: String?, restarting: Bool) async throws -> MeetingSession {
-        let processingOutcomesBefore = self.processingOutcomesLogged
+        let processingFailureCodesBefore = self.processingFailureCodesLogged
         do {
             guard self.retryTask == nil else { throw MeetingCoordinatorError.activityInProgress }
             let task = Task { @MainActor [weak self] () throws -> MeetingSession in
@@ -1396,7 +1397,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            guard self.processingOutcomesLogged == processingOutcomesBefore else { throw error }
+            guard self.processingFailureCodesLogged == processingFailureCodesBefore else { throw error }
             self.logFailure("retry", error, " session=\(sessionID) restarting=\(restarting) languageChange=\(languageCode != nil)")
             throw error
         }
@@ -3189,9 +3190,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 let detail = String(failure.message.prefix(512)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
                 let code = String(failure.code.prefix(128)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
                 line += " errorCode=\(code) detail=\(detail)"
+                self.processingFailureCodesLogged &+= 1
             }
             self.processingLogger(line)
-            self.processingOutcomesLogged &+= 1
         }
         #if DEBUG && os(macOS)
         AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCoordinator, queueRole: .mainControl, phase: .processing)

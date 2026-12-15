@@ -6389,6 +6389,56 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting retry outcome=") }, "The processing line already reports this failure")
     }
 
+    func testRetryFailureOfARedactedSessionIsLoggedWithCode() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeCorrectionSession(state: .interrupted).session
+        session.piiRedactionEnabled = true
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        var lines: [String] = []
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: StubCaptureController(),
+            processing: DiagnosticFailingProcessingController(
+                error: NSError(domain: "MeetingProbe", code: 43, userInfo: [NSLocalizedDescriptionKey: "Private retry detail"])),
+            audioArbiter: StubArbiter(),
+            processingLogger: { lines.append($0) })
+        await coordinator.ensureRestored()
+
+        var thrown: Error?
+        do {
+            _ = try await coordinator.retryProcessing(sessionID: session.id)
+            XCTFail("Expected the processing error")
+        } catch { thrown = error }
+        let processing = lines.filter { $0.hasPrefix("Meeting processing outcome=failed") }
+        XCTAssertEqual(processing.count, 1)
+        XCTAssertFalse(processing[0].contains("errorCode="), "A redacted session's processing line carries no code")
+        let code = MeetingSessionFailure.diagnosticCode(for: try XCTUnwrap(thrown))
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
+                       ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=false errorCode=\(code)"])
+        XCTAssertFalse(lines.contains { $0.contains("Private") })
+    }
+
+    func testFailedInitialSaveAtStartIsLoggedWithCode() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = GatedThrowingSaveStore(inner: MeetingSessionStore(rootDirectory: dir), recorder: EventRecorder())
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
+        var lines: [String] = []
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture,
+            processing: StubProcessingController(), audioArbiter: StubArbiter(),
+            processingLogger: { lines.append($0) })
+        await store.throwOnNextSave()
+
+        let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting save outcome=") },
+                       ["Meeting save outcome=failed context=start_initial session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        await coordinator.shutdownForTermination()
+    }
+
     func testDiagnosticCodeNamesSwiftErrorCasesWithoutPayloads() {
         let captureDomain = (MeetingCaptureError.microphoneUnavailable as NSError).domain
         XCTAssertEqual(MeetingSessionFailure.diagnosticCode(for: MeetingCaptureError.microphoneUnavailable),
