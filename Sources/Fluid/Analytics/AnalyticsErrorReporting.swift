@@ -13,6 +13,8 @@ nonisolated extension AnalyticsErrorCode {
 
     private static let appModulePrefix = String(String(reflecting: AnalyticsErrorCode.self).prefix { $0 != "." }) + "."
 
+    // Third-party domains are not reviewed and may embed arbitrary text. App
+    // Swift error types are reported by type name; anything else needs review.
     private static let approvedDomains: Set<String> = [
         NSURLErrorDomain, NSCocoaErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSMachErrorDomain,
         AVFoundationErrorDomain, SCStreamErrorDomain,
