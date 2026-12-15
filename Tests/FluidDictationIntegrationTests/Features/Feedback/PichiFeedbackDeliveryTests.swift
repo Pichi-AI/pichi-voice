@@ -381,10 +381,17 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         _ = await mail.perform(draft, composeEmail: { _, _, _ in true }, log: { lines.append($0) }, reportError: report)
         let session = self.batchSession(status: 429)
         defer { session.invalidateAndCancel() }
-        _ = await FeedbackDelivery.analytics(self.analytics).perform(draft, session: session, composeEmail: { _, _, _ in
+        let noMail: FeedbackDelivery.MailComposer = { _, _, _ in
             XCTFail("PostHog delivery must not open mail")
             return false
-        }, log: { lines.append($0) }, reportError: report)
+        }
+        _ = await FeedbackDelivery.analytics(self.analytics).perform(
+            draft,
+            session: session,
+            composeEmail: noMail,
+            log: { lines.append($0) },
+            reportError: report
+        )
         let mailDomain = (FeedbackDelivery.Failure.mailUnavailable as NSError).domain
         let clientDomain = (FeedbackClient.Failure.rateLimited as NSError).domain
         XCTAssertEqual(lines, [

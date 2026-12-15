@@ -216,20 +216,31 @@ private extension AnalyticsCore {
         try require(failedUploadStarted && failureLines.all == ["upload:profile:503"],
                     "rejected-upload-is-logged started=\(failedUploadStarted) lines=\(failureLines.all)")
 
-        let errorIdentity = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-errors", internalUserID: "e"),
-            organizationID: "org", workspaceID: "workspace", generation: UUID())
+        let errorIdentity = AccountContext(
+            identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-errors", internalUserID: "e"),
+            organizationID: "org",
+            workspaceID: "workspace",
+            generation: UUID()
+        )
         let errorProfile = try PrivateProfileStorage.proposed(context: errorIdentity, generation: UUID(), legacyRootDirectory: root)
         PrivateProfileStorage.select(errorProfile)
         let errorGate = DetailedAnalyticsConsentGate()
         let errorCore = AnalyticsCore(detailedConsentGate: errorGate)
-        let withoutDetails = AnalyticsContext(profile: errorProfile, detailedAnalyticsEnabled: false,
+        let withoutDetails = AnalyticsContext(
+            profile: errorProfile,
+            detailedAnalyticsEnabled: false,
             detailedConsentGeneration: errorGate.currentGeneration,
             config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
-            distinctID: "synthetic-errors", appVersion: "1.0", collectsBetaPerformance: false)
+            distinctID: "synthetic-errors",
+            appVersion: "1.0",
+            collectsBetaPerformance: false
+        )
         await errorCore.recordOnboardingStarted(origin: .firstRun, context: withoutDetails)
-        await errorCore.recordError(area: .meetingStart,
-                                    code: .init(domain: "MeetingCaptureError", code: "microphoneUnavailable"),
-                                    context: withoutDetails)
+        await errorCore.recordError(
+            area: .meetingStart,
+            code: .init(domain: "MeetingCaptureError", code: "microphoneUnavailable"),
+            context: withoutDetails
+        )
         let errorURL = errorProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
         try require(try rows(errorURL) == 2, "error-is-queued-without-detailed-consent")
 

@@ -16155,6 +16155,23 @@
         }
       }
     },
+    "Error reports show which meeting recording, summary and feedback steps fail and how often.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error reports show which meeting recording, summary and feedback steps fail and how often."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По отчётам об ошибках видно, на каких этапах записи встреч, подготовки итогов и отправки отзывов случаются сбои и как часто."
+          }
+        }
+      }
+    },
     "Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.": {
       "extractionState": "manual",
       "localizations": {
@@ -17918,19 +17935,19 @@
         }
       }
     },
-    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled.": {
+    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error reports and beta timing summaries remain enabled.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled."
+            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error reports and beta timing summaries remain enabled."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность и сводки времени бета-версий остаются включёнными."
+            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность, отчёты об ошибках и сводки времени бета-версий остаются включёнными."
           }
         }
       }
@@ -36305,6 +36322,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Один сигнал использования за местный день после взаимодействия с приложением. Данные сохраняются на Mac и отправляются еженедельно."
+          }
+        }
+      }
+    },
+    "An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day for the same failure. Error text is not sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day for the same failure. Error text is not sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отчёт об ошибке, если не удалось начать, остановить, обработать или сохранить запись встречи, подготовить итоги или отправить отзыв: где произошёл сбой и код ошибки, не чаще раза в день для одного и того же сбоя. Текст ошибки не отправляется."
           }
         }
       }
@@ -54944,19 +54978,19 @@
         }
       }
     },
-    "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service.": {
+    "This app does not send installation signals, daily activity, error reports, detailed metrics or beta timing summaries to an analytics service.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service."
+            "value": "This app does not send installation signals, daily activity, error reports, detailed metrics or beta timing summaries to an analytics service."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение не отправляет в сервис аналитики сигналы установки, ежедневную активность, подробные метрики или сводки времени бета-версий."
+            "value": "Приложение не отправляет в сервис аналитики сигналы установки, ежедневную активность, отчёты об ошибках, подробные метрики или сводки времени бета-версий."
           }
         }
       }

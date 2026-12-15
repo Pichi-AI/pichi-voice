@@ -1363,9 +1363,12 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            self.logFailure(.stop, error,
-                            logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
-                            reports: self.processingFailuresReported == processingFailuresReportedBefore)
+            self.logFailure(
+                .stop,
+                error,
+                logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
+                reports: self.processingFailuresReported == processingFailuresReportedBefore
+            )
             throw error
         }
     }
@@ -1407,9 +1410,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            self.logFailure(.retry, error, " session=\(sessionID) restarting=\(restarting) languageChange=\(languageCode != nil)",
-                            logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
-                            reports: self.processingFailuresReported == processingFailuresReportedBefore)
+            self.logFailure(
+                .retry,
+                error,
+                " session=\(sessionID) restarting=\(restarting) languageChange=\(languageCode != nil)",
+                logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
+                reports: self.processingFailuresReported == processingFailuresReportedBefore
+            )
             throw error
         }
     }

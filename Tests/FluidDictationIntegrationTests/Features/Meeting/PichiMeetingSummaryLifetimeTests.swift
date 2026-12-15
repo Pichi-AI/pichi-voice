@@ -235,8 +235,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         var reports: [String] = []
         let report: @MainActor (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
 
-        let http = await self.summaryFailureLines(session: session, configuration: remote,
-            generator: .init { _ in throw LLMError.httpError(404, "Private server body") }, reportError: report)
+        let http = await self.summaryFailureLines(
+            session: session,
+            configuration: remote,
+            generator: .init { _ in throw LLMError.httpError(404, "Private server body") },
+            reportError: report
+        )
         XCTAssertEqual(http, ["\(prefix) route=remote provider=openrouter model=gpt-4.1 session=\(session.id) errorCode=\(llmDomain).httpError httpStatus=404"])
 
         let network = await self.summaryFailureLines(session: session, configuration: self.configuration(model: "client-project-model"),
@@ -255,8 +259,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertEqual(cleanup, ["\(prefix) route=remote provider=openrouter model=gpt-4.1 session=\(session.id) "
             + "errorCode=\(cleanupCode) httpStatus=500 underlyingCode=\(llmDomain).httpError"])
 
-        let cancelled = await self.summaryFailureLines(session: session, configuration: remote,
-            generator: .init { _ in throw CancellationError() }, reportError: report)
+        let cancelled = await self.summaryFailureLines(
+            session: session,
+            configuration: remote,
+            generator: .init { _ in throw CancellationError() },
+            reportError: report
+        )
         XCTAssertEqual(cancelled, [], "A cancelled summary is not a failure")
         XCTAssertEqual(reports, ["\(llmDomain).httpError"])
 
