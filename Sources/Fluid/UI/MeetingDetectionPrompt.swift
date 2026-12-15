@@ -17,6 +17,37 @@ private enum MeetingPromptLayout {
     }
 }
 
+struct MeetingPromptReportState {
+    private var shown: MeetingAutoDetector.PromptRequest?
+    private var startFailed = false
+
+    mutating func show(_ request: MeetingAutoDetector.PromptRequest) {
+        guard self.shown?.episodeID != request.episodeID else { return }
+        self.shown = request
+        self.startFailed = false
+    }
+
+    mutating func noteStartFailed(episodeID: UUID) {
+        if self.shown?.episodeID == episodeID { self.startFailed = true }
+    }
+
+    mutating func close(
+        episodeID: UUID,
+        outcome: AnalyticsMeetingPromptOutcome,
+        registered: Set<String> = AnalyticsMeetingApp.registeredModuleIDs
+    ) -> AnalyticsMeetingPrompt? {
+        guard let request = self.shown, request.episodeID == episodeID else { return nil }
+        self.shown = nil
+        return AnalyticsMeetingPrompt(
+            moduleID: request.communicationModuleID,
+            detection: request.tier == .nativeTier1 ? .app : .browser,
+            kind: request.cta == .setup ? .setup : .record,
+            outcome: self.startFailed && outcome != .started ? .startFailed : outcome,
+            registered: registered
+        )
+    }
+}
+
 /// Floating "Meeting detected" prompt, deliberately separate from
 /// `MeetingRecordingPillController`. The pill's contract (state-driven order-out, fixed 84×32
 /// size, recording a11y label) fights a prompt mode, so this reuses only the shared panel
@@ -71,6 +102,8 @@ final class MeetingDetectionPromptController: ObservableObject {
     var onSetup: ((UUID) -> Void)?
     var onDismiss: ((UUID) -> Void)?
     var onTimeout: ((UUID) -> Void)?
+    var reportPrompt: (AnalyticsMeetingPrompt) -> Void = { AnalyticsService.shared.recordMeetingPromptClosed($0) }
+    private var reportState = MeetingPromptReportState()
 
     private var panel: MeetingFloatingCaptionsPanel?
     private var profileSubscription: AnyCancellable?
@@ -156,6 +189,7 @@ final class MeetingDetectionPromptController: ObservableObject {
             pendingEpisodeID: self.pendingSuppressedRequest?.episodeID
         ) else { return }
         if self.request?.episodeID == episodeID {
+            self.reportClosed(episodeID, .callEnded)
             self.hide()
             return
         }
@@ -169,6 +203,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         guard let request, !self.isStarting else { return }
         guard Self.primaryAction(for: request.cta) == .startRecording else {
             let episodeID = request.episodeID
+            self.reportClosed(episodeID, .setup)
             self.hide()
             self.onSetup?(episodeID)
             return
@@ -190,11 +225,13 @@ final class MeetingDetectionPromptController: ObservableObject {
                 try await onStart(episodeID)
                 guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile),
                       self.canPresentCurrentProfile, self.request?.episodeID == episodeID else { return }
+                self.reportClosed(episodeID, .started)
                 self.hide()
             } catch {
                 guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile),
                       self.canPresentCurrentProfile, self.request?.episodeID == episodeID else { return }
                 self.startErrorMessage = Self.startErrorMessage(from: error, appDisplayName: self.appDisplayName)
+                self.reportStartFailed(episodeID)
                 self.isStarting = false
                 if !self.isPointerInsidePanel() {
                     self.resumeAutoDismiss()
@@ -206,6 +243,7 @@ final class MeetingDetectionPromptController: ObservableObject {
     func dismissTapped() {
         guard self.canPresentCurrentProfile else { self.concealPrivatePresentation(); return }
         guard let request, !self.isStarting else { return }
+        self.reportClosed(request.episodeID, .dismissed)
         self.hide()
         self.onDismiss?(request.episodeID)
     }
@@ -216,6 +254,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         guard let request, !self.isStarting else { return }
         SettingsStore.shared.meetingAutoDetectEnabled = false
         DebugLogger.shared.log("prompt-dont-show-again", source: "MeetingAutoDetector")
+        self.reportClosed(request.episodeID, .dontShowAgain)
         self.hide()
         // Consumes the episode without counting as a dismissal; the "fewer interruptions"
         // advisor must not suggest turning off what the user just turned off.
@@ -250,6 +289,7 @@ final class MeetingDetectionPromptController: ObservableObject {
     func dismissForSourceSelection() {
         guard !self.isStarting else { return }
         let episodeID = self.request?.episodeID ?? self.pendingSuppressedRequest?.episodeID
+        self.reportClosed(episodeID, .replaced)
         self.hide()
         if let episodeID { self.onTimeout?(episodeID) }
     }
@@ -292,6 +332,7 @@ final class MeetingDetectionPromptController: ObservableObject {
             }
         }
         DebugLogger.shared.log("prompt-shown bundle=\(request.bundleIdentifier)", source: "MeetingAutoDetector")
+        self.reportState.show(request)
         AccessibilityNotification.Announcement(
             AppLocalization.format("Record this meeting? %@. Nothing is recording yet.", self.appDisplayName)
         ).post()
@@ -318,6 +359,7 @@ final class MeetingDetectionPromptController: ObservableObject {
 
     private func timeoutReplacedEpisodes(incoming: UUID) {
         if let existing = Self.episodeToTimeoutOnReplacement(existing: self.request?.episodeID, incoming: incoming) {
+            self.reportClosed(existing, .replaced)
             self.onTimeout?(existing)
             self.request = nil
         }
@@ -451,6 +493,7 @@ final class MeetingDetectionPromptController: ObservableObject {
         guard self.canPresentCurrentProfile else { self.concealPrivatePresentation(); return }
         guard !self.isAutoDismissPaused else { return }
         guard self.remainingAutoDismissSeconds > 0 else {
+            self.reportClosed(episodeID, .timedOut)
             self.onTimeout?(episodeID)
             self.hide()
             return
@@ -462,9 +505,19 @@ final class MeetingDetectionPromptController: ObservableObject {
             try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard !Task.isCancelled, let self, let profile, PrivateProfileStorage.isReadable(profile),
                   self.canPresentCurrentProfile, self.request?.episodeID == episodeID else { return }
+            self.reportClosed(episodeID, .timedOut)
             self.onTimeout?(episodeID)
             self.hide()
         }
+    }
+
+    private func reportClosed(_ episodeID: UUID?, _ outcome: AnalyticsMeetingPromptOutcome) {
+        guard let episodeID, let prompt = self.reportState.close(episodeID: episodeID, outcome: outcome) else { return }
+        self.reportPrompt(prompt)
+    }
+
+    private func reportStartFailed(_ episodeID: UUID) {
+        self.reportState.noteStartFailed(episodeID: episodeID)
     }
 
     static func remainingAutoDismissSeconds(_ remaining: TimeInterval, after elapsed: TimeInterval) -> TimeInterval {

@@ -917,6 +917,68 @@ nonisolated enum MeetingFailureOperation: String, Sendable {
     case microphoneToggle = "microphone_toggle"
 }
 
+nonisolated enum MeetingRecordingStopKind: String, Sendable {
+    case stopped
+    case stopFailed = "stop_failed"
+    case unexpected
+}
+
+nonisolated enum MeetingProcessingOutcome: String, Sendable {
+    case completed
+    case failed
+    case cancelled
+    case partial
+    case superseded
+}
+
+nonisolated enum MeetingProcessingTrigger: String, Sendable {
+    case afterRecording = "after_recording"
+    case retry
+}
+
+nonisolated enum MeetingCallMuteObservation: String, Sendable {
+    case off
+    case notBound = "not_bound"
+    case bound
+}
+
+nonisolated struct MeetingRecordingFacts: Equatable, Sendable {
+    var communicationModuleID: String?
+    var mode: MeetingCaptureMode
+    var duration: TimeInterval?
+
+    init(communicationModuleID: String?, mode: MeetingCaptureMode, duration: TimeInterval?) {
+        self.communicationModuleID = communicationModuleID
+        self.mode = mode
+        self.duration = duration
+    }
+
+    init(_ session: MeetingSession) {
+        self.init(
+            communicationModuleID: session.communicationModuleID,
+            mode: session.mode,
+            duration: session.endedAt.map { $0.timeIntervalSince(session.startedAt) }
+        )
+    }
+}
+
+nonisolated struct MeetingRecordingMuteFacts: Equatable, Sendable {
+    var followsCallMicrophone = false
+    var observation = MeetingCallMuteObservation.off
+    var callMuteSeen = false
+    var manualMuteUsed = false
+}
+
+nonisolated enum MeetingActivityReport: Equatable, Sendable {
+    case recordingFinished(MeetingRecordingFacts, stop: MeetingRecordingStopKind, mute: MeetingRecordingMuteFacts)
+    case processingFinished(
+        MeetingRecordingFacts,
+        outcome: MeetingProcessingOutcome,
+        stage: MeetingProcessingStage,
+        trigger: MeetingProcessingTrigger
+    )
+}
+
 nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Sendable {
     var id: UUID
     var occurredAt: Date

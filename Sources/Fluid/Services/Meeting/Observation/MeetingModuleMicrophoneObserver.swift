@@ -11,6 +11,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private let modules: MeetingCommunicationModuleSnapshot
     private let probe: any MeetingCommunicationObservationReading
     private let handler: MeetingMicrophoneMuteMonitor.Handler
+    private let onBound: MeetingMicrophoneMuteMonitor.BindingHandler
     private let queue = DispatchQueue(label: "meeting.communication.microphone", qos: .utility)
     private var running = false
     private var stopped = false
@@ -35,10 +36,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
+         onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {},
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
+        self.onBound = onBound
         if application?.processID != nil, application?.capturesAllInstances != true { self.application = application }
         self.modules = snapshot; self.probe = probe; self.handler = handler
     }
@@ -120,10 +123,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.windowID = source.windowID
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
+            self.onBound()
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
-                let rendered = factory(bound, binding, self.handler)
+                let rendered = factory(bound, binding, {}, self.handler)
                 self.rendered = rendered
                 self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
                 rendered.start(externallyDriven: true)

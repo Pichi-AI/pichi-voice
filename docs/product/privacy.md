@@ -31,13 +31,16 @@ app version and system information, where it failed and the error code. It
 contains no error text, and the same failure is reported at most once a day.
 An analytics-enabled app whose bundle version is marked beta also sends
 daily performance summaries. By default it also shares usage counts for dictation, files and live recording
-starts, setup progress, model usage and timing. To stop sharing them, turn off **Share Detailed
+starts, setup progress, model usage and timing. For meeting recordings it
+also shares the supported call service that was detected, how you answered
+the recording suggestion, a recording length range, the processing result and
+stage, and whether call mute was detected. To stop sharing them, turn off **Share Detailed
 Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal, error
 reports and any enabled beta signal continue.
 
 Usage analytics contains no audio, transcripts, prompts, file names, account
-IDs or meeting details.
+IDs, meeting titles, participants or links.
 
 When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains only what the form shows: your text, the video call you selected and, if you turn that option on, app, macOS and model versions. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
 distribution sends analytics and identifies its configured destination.

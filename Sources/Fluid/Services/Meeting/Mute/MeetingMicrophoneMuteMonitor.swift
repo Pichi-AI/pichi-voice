@@ -40,12 +40,15 @@ nonisolated struct MeetingRenderedMicrophoneBinding: Sendable {
 /// The capture owner must apply its bounded quarantine before every microphone PCM sink.
 final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     typealias Handler = @Sendable (MeetingMicrophoneMuteObservation) -> Void
+    typealias BindingHandler = @Sendable () -> Void
     private static let nativeRequests = NativeRequestLease()
     private static let nativeTimeoutSeconds = 3.0
     private static let maximumSnapshotAge = 0.65
 
     private let application: MeetingApplicationIdentity?
     private let handler: Handler
+    private let onBound: BindingHandler
+    private var reportedBinding: Bool
     private let queue = DispatchQueue(label: "meeting.microphone-mute.monitor", qos: .utility)
     private let locator = MeetingMuteControlLocator()
     private var timer: DispatchSourceTimer?
@@ -96,9 +99,12 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
 
     init(application: MeetingApplicationIdentity?, controlPlatform: MeetingMuteControlLocator.Platform? = nil,
          renderedStatus: (any MeetingRenderedAudioStatusObserving)? = nil,
-         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], binding: MeetingRenderedMicrophoneBinding? = nil, handler: @escaping Handler) {
+         pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], binding: MeetingRenderedMicrophoneBinding? = nil,
+         onBound: @escaping BindingHandler = {}, handler: @escaping Handler) {
         self.application = application
         self.handler = handler
+        self.onBound = onBound
+        self.reportedBinding = binding != nil
         self.binding = binding
         self.boundWindowID = binding?.windowID
         self.boundDocumentURL = binding?.document.flatMap(MeetingMuteControlLocator.meetDocumentIdentity)
@@ -185,7 +191,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         if let renderedStatus = self.renderedStatus, let pid = self.application?.processID {
             let snapshot = renderedStatus.sample(processID: pid, boundWindowID: self.boundWindowID)
             if let windowID = snapshot.callWindowID {
-                if snapshot.state != nil || snapshot.temporaryHUDVisible == true { self.boundWindowID = windowID }
+                if snapshot.state != nil || snapshot.temporaryHUDVisible == true { self.bind(windowID: windowID) }
                 var changed = self.transition.observe(snapshot.state, at: began)
                 changed = self.transition.observeTemporaryHUD(snapshot.temporaryHUDVisible, at: began,
                     corroboratedUnmute: snapshot.state == .unmuted) || changed
@@ -264,9 +270,16 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         }
         guard let control = self.locator.resolve(platform: platform, windows: windows) else { return nil }
         if self.boundWindowID != nil, control.documentURL != self.boundDocumentURL { return nil }
-        self.boundWindowID = control.windowID
+        self.bind(windowID: control.windowID)
         self.boundDocumentURL = control.documentURL
         return control
+    }
+
+    private func bind(windowID: UInt32) {
+        self.boundWindowID = windowID
+        guard !self.reportedBinding else { return }
+        self.reportedBinding = true
+        self.onBound()
     }
 
     private func refreshUnboundGeometryIfNeeded(processID: Int32) {

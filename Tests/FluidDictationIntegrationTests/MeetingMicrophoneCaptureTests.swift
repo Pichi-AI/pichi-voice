@@ -847,16 +847,20 @@ extension MeetingMicrophoneCaptureTests {
             let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
                 hostTime: host.now, automaticWatchdog: false)
             let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: { _ in })
-            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, handler in
+            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, onBound, handler in
                 source.handler = handler
+                source.onBound = onBound
                 return source
             }, keyListenerFactory: { _ in source })
             var configuration = MeetingCaptureConfiguration(mode: .systemAudio, title: "Fixture", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
             configuration.followCallMicrophone = sync
             var lines: [String] = []
+            let bindings = BindingCount()
             let monitor = MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service,
-                                                               logger: { lines.append($0) })
+                                                               logger: { lines.append($0) }, onBound: { bindings.increment() })
             try monitor?.start()
+            source.onBound?()
+            XCTAssertEqual(bindings.value, sync ? 1 : 0, "Only a followed call reports its binding")
             XCTAssertEqual(service.activeMicrophoneObservationCount, sync ? 1 : 0)
             XCTAssertEqual(lines.count, 1)
             XCTAssertTrue(lines.first?.hasPrefix(sync ? "Meeting mute_observation enabled=true scope=systemAudio accessibilityTrusted="
@@ -885,8 +889,16 @@ extension MeetingMicrophoneCaptureTests {
         }
     }
 
+    private final nonisolated class BindingCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func increment() { self.lock.withLock { self.count += 1 } }
+        var value: Int { self.lock.withLock { self.count } }
+    }
+
     private final nonisolated class ConferenceChangeSource: MeetingMicrophoneObservationPolling, MeetingCallKeyListening, @unchecked Sendable {
         var handler: MeetingMicrophoneMuteMonitor.Handler?
+        var onBound: MeetingMicrophoneMuteMonitor.BindingHandler?
         func start(externallyDriven: Bool) {}
         func start() -> Bool { true }
         func requestPoll() {}

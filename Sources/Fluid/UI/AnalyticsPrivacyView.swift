@@ -48,13 +48,15 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Onboarding steps viewed and completed, including skips.")
                     self.bullet("Approved public transcription and AI provider/model identifiers, counted as daily totals. Custom names are replaced with generic categories.")
                     self.bullet("Model download source, outcome, and download duration.")
+                    self.bullet("Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.")
                     self.bullet("Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.")
 
                     self.sectionTitle("We do NOT collect")
                     self.bullet("Any transcription text or audio.")
                     self.bullet("Selected text, rewrite prompts, or AI responses.")
                     self.bullet("Terminal commands or outputs from Command Mode.")
-                    self.bullet("Window titles, app names, file names/paths, clipboard contents, or anything you type.")
+                    self.bullet("Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.")
+                    self.bullet("Meeting titles, participant names or meeting links.")
                     self.bullet("Hardware serial numbers, other unique device identifiers, target-app identity, or individual transcription and insertion timings/events.")
                     self.bullet("No session replay, automatic UI capture, person profiles or geographic enrichment are enabled.")
 

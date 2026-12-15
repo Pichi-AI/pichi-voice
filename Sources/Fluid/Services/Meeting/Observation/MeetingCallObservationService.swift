@@ -25,7 +25,7 @@ nonisolated protocol MeetingCallKeyListening: AnyObject, Sendable {
 @MainActor
 final class MeetingCallObservationService {
     static let shared = MeetingCallObservationService()
-    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?,
+    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, @escaping MeetingMicrophoneMuteMonitor.BindingHandler,
         @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     typealias KeyListenerFactory = @Sendable (@escaping @Sendable (MeetingMutePTTListener.Event) -> Void) -> any MeetingCallKeyListening
 
@@ -64,6 +64,11 @@ final class MeetingCallObservationService {
                 if !self.draining || subtractsApproval { handler(observation) }
             }
         }
+        func deliverBinding(to onBound: MeetingMicrophoneMuteMonitor.BindingHandler) {
+            self.lock.withLock {
+                if self.open, !self.draining { onBound() }
+            }
+        }
     }
 
     /// Keyboard releases must reach audio admission without waiting behind the UI actor.
@@ -81,8 +86,8 @@ final class MeetingCallObservationService {
     }
 
     init(automaticScheduling: Bool = true,
-         microphoneFactory: @escaping MicrophoneFactory = { application, handler in
-             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, handler: handler)
+         microphoneFactory: @escaping MicrophoneFactory = { application, onBound, handler in
+             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, onBound: onBound, handler: handler)
          }, keyListenerFactory: @escaping KeyListenerFactory = { MeetingMutePTTListener(keyCodes: MeetingCommunicationModuleHost.observedKeyCodes, handler: $0) }) {
         self.automaticScheduling = automaticScheduling
         self.microphoneFactory = microphoneFactory
@@ -118,16 +123,20 @@ final class MeetingCallObservationService {
     }
 
     func makeMicrophoneObservation(application: MeetingApplicationIdentity?,
+        onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {},
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> MeetingCallMicrophoneObservation {
-        MeetingCallMicrophoneObservation(service: self, application: application, handler: handler)
+        MeetingCallMicrophoneObservation(service: self, application: application, onBound: onBound, handler: handler)
     }
 
     fileprivate func startMicrophone(id: UUID, application: MeetingApplicationIdentity?,
+        onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) throws {
         guard self.microphones[id] == nil else { return }
         guard !self.shuttingDown, self.microphones.count + self.stoppingMicrophones.count < 8 else { throw MeetingCaptureError.captureAlreadyActive }
         let delivery = DeliveryFence()
-        let microphone = self.microphoneFactory(application) { observation in delivery.deliver(observation, to: handler) }
+        let microphone = self.microphoneFactory(application, { delivery.deliverBinding(to: onBound) }) { observation in
+            delivery.deliver(observation, to: handler)
+        }
         self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery)
         self.keyRouter.add(microphone, id: id)
         microphone.start(externallyDriven: true)
@@ -221,12 +230,14 @@ final class MeetingCallMicrophoneObservation {
     private let id = UUID()
     private let service: MeetingCallObservationService
     private let application: MeetingApplicationIdentity?
+    private let onBound: MeetingMicrophoneMuteMonitor.BindingHandler
     private let handler: MeetingMicrophoneMuteMonitor.Handler
     private var stopped = false
 
     init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?,
+         onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler,
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
-        self.service = service; self.application = application; self.handler = handler
+        self.service = service; self.application = application; self.onBound = onBound; self.handler = handler
     }
 
     nonisolated deinit {
@@ -236,7 +247,7 @@ final class MeetingCallMicrophoneObservation {
 
     func start() throws {
         guard !self.stopped else { return }
-        try self.service.startMicrophone(id: self.id, application: self.application, handler: self.handler)
+        try self.service.startMicrophone(id: self.id, application: self.application, onBound: self.onBound, handler: self.handler)
     }
 
     func stop() async {

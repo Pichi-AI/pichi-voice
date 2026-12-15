@@ -522,6 +522,41 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
+    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt, at date: Date) throws {
+        try self.enqueue(.meetingPromptClosed, at: date, properties: [
+            "meeting_app": prompt.meetingApp,
+            "detection": prompt.detection.rawValue,
+            "prompt_kind": prompt.kind.rawValue,
+            "outcome": prompt.outcome.rawValue,
+        ])
+    }
+
+    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording, at date: Date) throws {
+        var properties: [String: Any] = [
+            "meeting_app": recording.meetingApp,
+            "capture_mode": recording.captureMode.rawValue,
+            "stop_kind": recording.stopKind.rawValue,
+            "mute_sync": recording.muteSync,
+            "mute_observation": recording.muteObservation.rawValue,
+            "call_mute_seen": recording.callMuteSeen,
+            "manual_mute_used": recording.manualMuteUsed,
+        ]
+        if let duration = recording.duration { properties["duration_bucket"] = duration.rawValue }
+        try self.enqueue(.meetingRecordingFinished, at: date, properties: properties)
+    }
+
+    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing, at date: Date) throws {
+        var properties: [String: Any] = [
+            "meeting_app": processing.meetingApp,
+            "capture_mode": processing.captureMode.rawValue,
+            "outcome": processing.outcome.rawValue,
+            "stage": processing.stage.rawValue,
+            "trigger": processing.trigger.rawValue,
+        ]
+        if let duration = processing.duration { properties["duration_bucket"] = duration.rawValue }
+        try self.enqueue(.meetingProcessingFinished, at: date, properties: properties)
+    }
+
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
         let usageRows = try self.query(

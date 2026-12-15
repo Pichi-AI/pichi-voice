@@ -116,6 +116,9 @@ static func primaryAction(for cta: String) -> PrimaryAction { .startRecording }
 static func startErrorMessage(from error: Error, appDisplayName: String) -> String { "private failure" }
 func isPointerInsidePanel() -> Bool { false }
 func resumeAutoDismiss() {}
+enum PromptOutcome { case setup, started }
+func reportClosed(_ episodeID: UUID?, _ outcome: PromptOutcome) {}
+func reportStartFailed(_ episodeID: UUID) {}
 """)
         if index in [1, 3]:
             output.append(declaration(source, "func hide()"))

@@ -969,6 +969,76 @@ final class AnalyticsDatabaseTests: XCTestCase {
         XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
     }
 
+    func testMeetingEventsAreReadyAtOnceAndPassTheUploadAllowlist() throws {
+        let database = try self.makeDatabase()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        try database.recordMeetingPromptClosed(
+            AnalyticsMeetingPrompt(meetingApp: "zoom", detection: .app, kind: .record, outcome: .started), at: monday)
+        try database.recordMeetingRecordingFinished(AnalyticsMeetingRecording(
+            meetingApp: "google-meet", captureMode: .onlineCall, duration: .fifteenToThirtyMinutes, stopKind: .stopped,
+            muteSync: true, muteObservation: .bound, callMuteSeen: true, manualMuteUsed: false), at: monday)
+        try database.recordMeetingProcessingFinished(AnalyticsMeetingProcessing(
+            meetingApp: "none", captureMode: .inRoom, duration: nil, outcome: .failed,
+            stage: .identifyingSpeakers, trigger: .retry), at: monday)
+        let config = AnalyticsConfig.from(info: ["PICHI_POSTHOG_ENABLED": "YES", "PICHI_POSTHOG_PROJECT_TOKEN": "phc_testfixture", "PICHI_POSTHOG_HOST": "https://eu.i.posthog.com"])
+
+        let request = try AnalyticsUploadTransport.request(
+            items: try database.readyOutbox(limit: 10, at: monday.addingTimeInterval(1)),
+            config: config
+        )
+
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let batch = try XCTUnwrap(body["batch"] as? [[String: Any]])
+        XCTAssertEqual(batch.map { $0["event"] as? String }, [
+            AnalyticsEvent.meetingPromptClosed.rawValue,
+            AnalyticsEvent.meetingRecordingFinished.rawValue,
+            AnalyticsEvent.meetingProcessingFinished.rawValue,
+        ])
+        let common: Set<String> = [
+            "distinct_id", "platform", "$os", "app_version", "ram_gb", "chip", "schema_version",
+            "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
+        ]
+        let properties = try batch.map { try XCTUnwrap($0["properties"] as? [String: Any]) }
+        XCTAssertEqual(Set(properties[0].keys).subtracting(common), ["meeting_app", "detection", "prompt_kind", "outcome"])
+        XCTAssertEqual(properties[0]["meeting_app"] as? String, "zoom")
+        XCTAssertEqual(properties[0]["detection"] as? String, "app")
+        XCTAssertEqual(properties[0]["prompt_kind"] as? String, "record")
+        XCTAssertEqual(properties[0]["outcome"] as? String, "started")
+        XCTAssertEqual(Set(properties[1].keys).subtracting(common), [
+            "meeting_app", "capture_mode", "duration_bucket", "stop_kind", "mute_sync", "mute_observation",
+            "call_mute_seen", "manual_mute_used",
+        ])
+        XCTAssertEqual(properties[1]["meeting_app"] as? String, "google-meet")
+        XCTAssertEqual(properties[1]["capture_mode"] as? String, "online_call")
+        XCTAssertEqual(properties[1]["duration_bucket"] as? String, "15_30m")
+        XCTAssertEqual(properties[1]["stop_kind"] as? String, "stopped")
+        XCTAssertEqual(properties[1]["mute_sync"] as? Bool, true)
+        XCTAssertEqual(properties[1]["mute_observation"] as? String, "bound")
+        XCTAssertEqual(properties[1]["call_mute_seen"] as? Bool, true)
+        XCTAssertEqual(properties[1]["manual_mute_used"] as? Bool, false)
+        XCTAssertEqual(Set(properties[2].keys).subtracting(common), ["meeting_app", "capture_mode", "outcome", "stage", "trigger"],
+                       "An unknown recording length is left out")
+        XCTAssertEqual(properties[2]["meeting_app"] as? String, "none")
+        XCTAssertEqual(properties[2]["capture_mode"] as? String, "in_room")
+        XCTAssertEqual(properties[2]["outcome"] as? String, "failed")
+        XCTAssertEqual(properties[2]["stage"] as? String, "identifying_speakers")
+        XCTAssertEqual(properties[2]["trigger"] as? String, "retry")
+    }
+
+    func testDetailedOptOutRemovesQueuedMeetingEvents() throws {
+        let database = try self.makeDatabase()
+        let firstDay = Date(timeIntervalSince1970: 1_735_689_600)
+        try database.recordMeetingPromptClosed(
+            AnalyticsMeetingPrompt(meetingApp: "zoom", detection: .app, kind: .record, outcome: .dismissed), at: firstDay)
+        try database.recordMeetingProcessingFinished(AnalyticsMeetingProcessing(
+            meetingApp: "zoom", captureMode: .onlineCall, duration: .underOneMinute, outcome: .completed,
+            stage: .completed, trigger: .afterRecording), at: firstDay)
+
+        try database.purgeDetailedAnalytics()
+
+        XCTAssertEqual(try self.events(in: database).map(\.name), [])
+    }
+
     private func makeDatabase(
         url: URL? = nil,
         systemConfiguration: AnalyticsSystemConfiguration = AnalyticsSystemConfiguration(

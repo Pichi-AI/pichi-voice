@@ -4,7 +4,7 @@ import PichiCallObservation
 
 /// Composition-only registration. Module implementations own platform names and selectors.
 nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
-    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingRenderedMicrophoneBinding?, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
+    typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingRenderedMicrophoneBinding?, @escaping MeetingMicrophoneMuteMonitor.BindingHandler, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     let module: any CommunicationObservationModule
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
@@ -67,13 +67,13 @@ nonisolated enum MeetingCommunicationModuleHost {
             .flatMap { $0.descriptor.pushToTalkChords }.prefix(32).map { Int64($0.keyCode) })
     }
 
-    static func makeMicrophoneDriver(application: MeetingApplicationIdentity?,
+    static func makeMicrophoneDriver(application: MeetingApplicationIdentity?, onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling {
         let snapshot = self.snapshot
         if let application, application.processID != nil, application.capturesAllInstances != true,
            let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(application.bundleIdentifier) }),
-           let factory = direct.renderedFactory { return factory(application, nil, handler) }
-        return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, handler: handler)
+           let factory = direct.renderedFactory { return factory(application, nil, onBound, handler) }
+        return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, onBound: onBound, handler: handler)
     }
 
     static func nativeModuleID(bundleIdentifier: String) -> String? {

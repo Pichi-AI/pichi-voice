@@ -36326,6 +36326,40 @@
         }
       }
     },
+    "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи встреч: какая из поддерживаемых ВКС определилась, ваш ответ на предложение записать встречу, диапазон длительности записи, итог и этап обработки, заметило ли приложение выключенный микрофон в звонке."
+          }
+        }
+      }
+    },
+    "Meeting titles, participant names or meeting links.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting titles, participant names or meeting links."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Названия встреч, имена участников и ссылки на встречи."
+          }
+        }
+      }
+    },
     "An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.": {
       "extractionState": "manual",
       "localizations": {
@@ -60802,19 +60836,19 @@
         }
       }
     },
-    "Window titles, app names, file names/paths, clipboard contents, or anything you type.": {
+    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window titles, app names, file names/paths, clipboard contents, or anything you type."
+            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заголовки окон, названия приложений, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
+            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
           }
         }
       }

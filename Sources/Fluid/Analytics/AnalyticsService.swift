@@ -84,6 +84,24 @@ final class AnalyticsService {
         }
     }
 
+    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt) {
+        self.submit { core, context in
+            await core.recordMeetingPromptClosed(prompt, context: context)
+        }
+    }
+
+    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording) {
+        self.submit { core, context in
+            await core.recordMeetingRecordingFinished(recording, context: context)
+        }
+    }
+
+    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing) {
+        self.submit { core, context in
+            await core.recordMeetingProcessingFinished(processing, context: context)
+        }
+    }
+
     /// Counts accepted usage and attempted AI requests.
     func recordUsage(
         mode: AnalyticsUsageMode,
@@ -456,6 +474,24 @@ private actor AnalyticsCore {
     func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode, context: AnalyticsContext) async {
         await self.writeActivity(context: context) { database, date in
             try database.recordError(area: area, code: code, at: date)
+        }
+    }
+
+    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt, context: AnalyticsContext) async {
+        await self.writeDetailed(context: context) { database, date in
+            try database.recordMeetingPromptClosed(prompt, at: date)
+        }
+    }
+
+    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording, context: AnalyticsContext) async {
+        await self.writeDetailed(context: context) { database, date in
+            try database.recordMeetingRecordingFinished(recording, at: date)
+        }
+    }
+
+    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing, context: AnalyticsContext) async {
+        await self.writeDetailed(context: context) { database, date in
+            try database.recordMeetingProcessingFinished(processing, at: date)
         }
     }
 

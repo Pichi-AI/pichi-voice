@@ -338,6 +338,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var processingFailureCodesLogged = 0
     private var processingFailuresReported = 0
     private let onRecordingStarted: (@MainActor () -> Void)?
+    private let activityReporter: @MainActor (MeetingActivityReport) -> Void
+    private var recordingMute = MeetingRecordingMuteFacts()
     private static let correctionUndoStackCap = 50
 
     init(
@@ -361,7 +363,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         registeredModelsExistOnDisk: @escaping @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") },
         failureReporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in },
-        onRecordingStarted: (@MainActor () -> Void)? = nil
+        onRecordingStarted: (@MainActor () -> Void)? = nil,
+        activityReporter: @escaping @MainActor (MeetingActivityReport) -> Void = { _ in }
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(
@@ -385,6 +388,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.processingLogger = processingLogger
         self.failureReporter = failureReporter
         self.onRecordingStarted = onRecordingStarted
+        self.activityReporter = activityReporter
         self.locationPreferenceObserver = settings.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.settings.meetingLocationEnabled else { return }
@@ -984,6 +988,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.state = .preparing(session.id)
         #if os(macOS)
         self.microphoneMuteState = configuration.mode.capturesComputerAudio ? .unmuted : .notApplicable
+        let followsCallMicrophone = configuration.mode.capturesComputerAudio && configuration.followCallMicrophone != false
+        self.recordingMute = MeetingRecordingMuteFacts(
+            followsCallMicrophone: followsCallMicrophone,
+            observation: followsCallMicrophone ? .notBound : .off
+        )
+        #else
+        self.recordingMute = MeetingRecordingMuteFacts()
         #endif
         self.startupTrackHealth.removeAll()
         self.startupWriterFailures.removeAll()
@@ -2816,6 +2827,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.mergeLatestMemoryCheckpoint(into: &session)
         self.memoryCheckpointGeneration = nil
         Self.apply(stopResult, to: &session)
+        self.reportRecordingFinished(session, stop: .stopped)
         session.state = .processing
         session.processingAttempts.append(Self.pendingProcessingAttempt())
         session.updatedAt = Date()
@@ -3192,13 +3204,13 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) async throws -> MeetingSession {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
-        var diagnosticOutcome = "failed"
+        var diagnosticOutcome = MeetingProcessingOutcome.failed
         var diagnosticFailure: MeetingSessionFailure?
         var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
             let elapsedMs = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
-            var line = "Meeting processing outcome=\(diagnosticOutcome) session=\(inputSession.id) stage=\(diagnosticStage.rawValue) elapsedMs=\(elapsedMs)"
+            var line = "Meeting processing outcome=\(diagnosticOutcome.rawValue) session=\(inputSession.id) stage=\(diagnosticStage.rawValue) elapsedMs=\(elapsedMs)"
             if let duration = handbackDuration?.components {
                 let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
                 line += " handbackMs=\(handbackMs)"
@@ -3211,6 +3223,12 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.processingFailureCodesLogged &+= 1
             }
             self.processingLogger(line)
+            self.activityReporter(.processingFinished(
+                MeetingRecordingFacts(inputSession),
+                outcome: diagnosticOutcome,
+                stage: diagnosticStage,
+                trigger: requestedLanguageCode == nil ? .afterRecording : .retry
+            ))
         }
         #if DEBUG && os(macOS)
         AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCoordinator, queueRole: .mainControl, phase: .processing)
@@ -3255,7 +3273,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
                 await MeetingTimelineTrace.shared?.finish()
-                diagnosticOutcome = "partial"
+                diagnosticOutcome = .partial
                 return session
             }
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
@@ -3397,7 +3415,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             MeetingTimelineTrace.shared?.record("meeting_processing_completed", fields: ["sessionID": session.id.uuidString,
                 "isComplete": String(result.isComplete)])
             await MeetingTimelineTrace.shared?.finish()
-            diagnosticOutcome = "completed"
+            diagnosticOutcome = .completed
             diagnosticStage = .completed
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
@@ -3409,9 +3427,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             MeetingTimelineTrace.shared?.record("meeting_processing_failed", fields: ["sessionID": session.id.uuidString,
                 "cancelled": String(error is CancellationError)])
             await MeetingTimelineTrace.shared?.finish()
-            if error is CancellationError { diagnosticOutcome = "cancelled" }
+            if error is CancellationError { diagnosticOutcome = .cancelled }
             guard self.operationGeneration == generation else {
-                diagnosticOutcome = "superseded"
+                diagnosticOutcome = .superseded
                 throw error
             }
             if error is CancellationError {
@@ -3456,7 +3474,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             await self.save(session, logging: "processing_failed")
             self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
             await self.releaseActivityLease()
-            if keepPartial { diagnosticOutcome = "partial"; return session }
+            if keepPartial { diagnosticOutcome = .partial; return session }
             throw error
         }
     }
@@ -3484,7 +3502,12 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.microphoneMuteState = muteState
                 self.processingLogger("Meeting microphone_mute state=\(muteState.rawValue)")
             }
+            if muteState == .muted { self.recordingMute.callMuteSeen = true }
+            if muteState == .manuallyMuted { self.recordingMute.manualMuteUsed = true }
             return // Ephemeral status only; no polling observations are written into meeting history.
+        case .callMicrophoneObservationBound:
+            if self.recordingMute.observation == .notBound { self.recordingMute.observation = .bound }
+            return
         #endif
         case let .audioComparisonProbeStarted(probe):
             self.liveTranscriptionCoordinator?.attachComparisonProbe(probe)
@@ -3758,6 +3781,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             session.failures.append(Self.failure(from: error, domain: .capture, recoverable: true))
         }
+        self.reportRecordingFinished(session, stop: .unexpected)
         await self.finishMemoryCheckpointDrain(sessionID: session.id)
         self.mergeLatestMemoryCheckpoint(into: &session)
         await self.tearDownLiveTranscription()
@@ -3795,6 +3819,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             await self.capture.shutdownForTermination()
             session.endedAt = session.endedAt ?? Date()
         }
+        self.reportRecordingFinished(session, stop: .stopFailed)
         await self.finishMemoryCheckpointDrain(sessionID: session.id)
         self.mergeLatestMemoryCheckpoint(into: &session)
         await self.tearDownLiveTranscription()
@@ -3820,6 +3845,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.releaseActivityLease()
         MeetingTimelineTrace.shared?.record("meeting_stop_failed", fields: ["sessionID": session.id.uuidString])
         await MeetingTimelineTrace.shared?.finish()
+    }
+
+    private func reportRecordingFinished(_ session: MeetingSession, stop: MeetingRecordingStopKind) {
+        self.activityReporter(.recordingFinished(MeetingRecordingFacts(session), stop: stop, mute: self.recordingMute))
     }
 
     func noteCommunicationModule(_ moduleID: String, for sessionID: MeetingSessionID) {

@@ -102,7 +102,11 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             MeetingMicrophoneRecordingControl(gate: gate) { eventHandler(.microphoneMuteStateChanged($0)) }
         }
         if let microphoneControl {
-            muteMonitor = await Self.makeMuteMonitor(configuration: configuration, control: microphoneControl)
+            muteMonitor = await Self.makeMuteMonitor(
+                configuration: configuration,
+                control: microphoneControl,
+                onBound: { eventHandler(.callMicrophoneObservationBound) }
+            )
         } else {
             muteMonitor = nil
             eventHandler(.microphoneMuteStateChanged(.notApplicable))
@@ -284,7 +288,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     @MainActor
     static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
                                 service: MeetingCallObservationService = .shared,
-                                logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") })
+                                logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") },
+                                onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {})
         -> MeetingCallMicrophoneObservation? {
         guard configuration.followCallMicrophone != false else {
             logger("Meeting mute_observation enabled=false reason=setting_off")
@@ -295,7 +300,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var application = scope == .selectedApplication ? configuration.application : nil
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
-        return service.makeMicrophoneObservation(application: application, handler: control.observe)
+        return service.makeMicrophoneObservation(application: application, onBound: onBound, handler: control.observe)
     }
 
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {

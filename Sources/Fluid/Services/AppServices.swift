@@ -376,6 +376,9 @@ final class AppServices: ObservableObject {
             },
             onRecordingStarted: {
                 AnalyticsService.shared.recordUsage(mode: .liveMeeting)
+            },
+            activityReporter: { report in
+                AnalyticsService.shared.recordMeetingActivity(report)
             }
         )
         self._meetingSessionCoordinator = coordinator
