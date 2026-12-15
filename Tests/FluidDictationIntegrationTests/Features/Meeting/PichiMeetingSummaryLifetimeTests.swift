@@ -272,12 +272,14 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         let document = PichiMeetingSummaryDocument(summary: [.init(text: "Обсудили отчёт.",
             evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
         let response = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+        var unsavedReports: [AnalyticsErrorCode?] = []
         let unsaved = await self.summaryFailureLines(session: session, configuration: self.configuration(),
-            generator: .init { _ in response })
+            generator: .init { _ in response }, reportError: { unsavedReports.append(AnalyticsErrorCode($0)) })
         let unsavedLine = try XCTUnwrap(unsaved.first)
         XCTAssertEqual(unsaved.count, 1)
         XCTAssertTrue(unsavedLine.hasPrefix("\(prefix) route=local provider="), unsavedLine)
         XCTAssertTrue(unsavedLine.hasSuffix(" model=custom_model session=\(session.id) errorCode=noSavedDirectory"), unsavedLine)
+        XCTAssertEqual(unsavedReports, [AnalyticsErrorCode(domain: "PichiMeetingSummaryFailure", code: "noSavedDirectory")])
     }
 
     @MainActor

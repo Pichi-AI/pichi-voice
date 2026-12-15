@@ -151,7 +151,7 @@ nonisolated struct PichiMeetingSummaryProgress: Equatable, Sendable {
 }
 
 /// Preserve typed application errors and external error data until the view renders.
-private enum PichiMeetingSummaryFailure {
+private nonisolated enum PichiMeetingSummaryFailure: Error {
     case noSavedDirectory
     case underlying(any Error)
 
@@ -319,6 +319,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                     guard let directory = try await MeetingSessionStore.shared.existingSessionDirectory(for: session.id) else {
                         self.failure = .noSavedDirectory
                         self.logger(failureLog.line(code: "noSavedDirectory"))
+                        self.errorReporter(PichiMeetingSummaryFailure.noSavedDirectory)
                         return
                     }
                     try Task.checkCancellation()
