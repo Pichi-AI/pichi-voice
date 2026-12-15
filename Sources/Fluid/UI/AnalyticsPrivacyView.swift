@@ -40,7 +40,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
                     self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
                     self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
-                    self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day for the same failure. Error text is not sent.")
+                    self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
                     self.sectionTitle("When detailed analytics is enabled")
