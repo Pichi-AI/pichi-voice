@@ -6164,10 +6164,12 @@ final class MeetingRecoveryTests: XCTestCase {
         let capture = StubCaptureController()
         capture.preflightError = NSError(domain: "MeetingProbe", code: 7, userInfo: [NSLocalizedDescriptionKey: "Private /Users/someone/path"])
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: dir), capture: capture,
             processing: StubProcessingController(), audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         do {
             _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
             XCTFail("Expected the permission preflight to fail")
@@ -6176,6 +6178,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting start outcome=") },
                        ["Meeting start outcome=failed mode=inRoom recordAgain=false errorCode=MeetingProbe.7"])
+        XCTAssertEqual(reports, [.start])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
@@ -6184,11 +6187,13 @@ final class MeetingRecoveryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         var failure: Error = MeetingCaptureError.applicationUnavailable("Private App")
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: dir), capture: StubCaptureController(),
             processing: StubProcessingController(), audioArbiter: StubArbiter(),
             defaultConfigurationResolver: { _, _ in throw failure },
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         do {
             _ = try await coordinator.defaultConfiguration(
                 mode: .onlineCall, title: "Private title", preferredBundleIdentifier: "us.zoom.xos",
@@ -6198,14 +6203,17 @@ final class MeetingRecoveryTests: XCTestCase {
         let code = MeetingSessionFailure.diagnosticCode(for: failure)
         XCTAssertEqual(lines, ["Meeting start_configuration outcome=failed source=default mode=onlineCall requirePreferred=true errorCode=\(code)"])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
+        XCTAssertEqual(reports, [.startConfiguration])
 
         lines.removeAll()
+        reports.removeAll()
         failure = CancellationError()
         do {
             _ = try await coordinator.defaultConfiguration(mode: .inRoom, title: "Private title")
             XCTFail("Expected the configuration to be cancelled")
         } catch {}
         XCTAssertEqual(lines, [])
+        XCTAssertEqual(reports, [])
     }
 
     func testStartCancellationIsNotLoggedAsFailure() async throws {
@@ -6331,17 +6339,21 @@ final class MeetingRecoveryTests: XCTestCase {
         let capture = StubCaptureController()
         capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: dir), capture: capture,
             processing: StubProcessingController(), audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         do {
             _ = try await coordinator.stopAndTranscribe()
             XCTFail("Stop without a recording must be refused")
         } catch {}
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting stop outcome=failed") }.count, 1)
+        XCTAssertEqual(reports, [.stop])
 
         lines.removeAll()
+        reports.removeAll()
         _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
         capture.stopError = NSError(domain: "MeetingProbe", code: 11, userInfo: [NSLocalizedDescriptionKey: "Private stop detail"])
         do {
@@ -6352,6 +6364,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         let stops = lines.filter { $0.hasPrefix("Meeting stop outcome=") }
         XCTAssertEqual(stops, ["Meeting stop outcome=failed errorCode=MeetingProbe.11"])
+        XCTAssertEqual(reports, [.stop])
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting processing outcome=") })
         XCTAssertFalse(lines.contains { $0.contains("Private") })
         await coordinator.shutdownForTermination()
@@ -6365,11 +6378,13 @@ final class MeetingRecoveryTests: XCTestCase {
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: store, capture: StubCaptureController(),
             processing: DiagnosticFailingProcessingController(error: NSError(domain: "MeetingProbe", code: 42)),
             audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         await coordinator.ensureRestored()
 
         do {
@@ -6379,14 +6394,17 @@ final class MeetingRecoveryTests: XCTestCase {
         let refusalCode = MeetingSessionFailure.diagnosticCode(for: MeetingCoordinatorError.unsupportedRetranscriptionLanguage)
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
                        ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=true errorCode=\(refusalCode)"])
+        XCTAssertEqual(reports, [.retry])
 
         lines.removeAll()
+        reports.removeAll()
         do {
             _ = try await coordinator.retryProcessing(sessionID: session.id)
             XCTFail("Expected the processing error")
         } catch {}
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting processing outcome=failed") }.count, 1)
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting retry outcome=") }, "The processing line already reports this failure")
+        XCTAssertEqual(reports, [.processing])
     }
 
     func testRetryFailureOfARedactedSessionIsLoggedWithCode() async throws {
@@ -6398,12 +6416,14 @@ final class MeetingRecoveryTests: XCTestCase {
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: store, capture: StubCaptureController(),
             processing: DiagnosticFailingProcessingController(
                 error: NSError(domain: "MeetingProbe", code: 43, userInfo: [NSLocalizedDescriptionKey: "Private retry detail"])),
             audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         await coordinator.ensureRestored()
 
         var thrown: Error?
@@ -6418,6 +6438,7 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
                        ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=false errorCode=\(code)"])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
+        XCTAssertEqual(reports, [.processing], "Processing reports the failure even when its line carries no code")
     }
 
     func testFailedInitialSaveAtStartIsLoggedWithCode() async throws {
@@ -6427,15 +6448,18 @@ final class MeetingRecoveryTests: XCTestCase {
         let capture = StubCaptureController()
         capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: store, capture: capture,
             processing: StubProcessingController(), audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) })
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         await store.throwOnNextSave()
 
         let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting save outcome=") },
                        ["Meeting save outcome=failed context=start_initial session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        XCTAssertEqual(reports, [.save])
         await coordinator.shutdownForTermination()
     }
 
@@ -6454,23 +6478,29 @@ final class MeetingRecoveryTests: XCTestCase {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let queued = MeetingSessionPersistenceQueue(
             store: RejectCompletedTitleStore(inner: MeetingSessionStore(rootDirectory: dir), cancellation: false),
-            failureLogger: { lines.append($0) })
+            failureLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         let session = self.makeSession(state: .completed)
         queued.enqueue(session)
         await queued.flush()
         XCTAssertEqual(lines, ["Meeting save outcome=failed context=queued session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        XCTAssertEqual(reports, [.save])
 
         lines.removeAll()
+        reports.removeAll()
         let awaited = MeetingSessionPersistenceQueue(
             store: RejectCompletedTitleStore(inner: MeetingSessionStore(rootDirectory: dir), cancellation: false),
-            failureLogger: { lines.append($0) })
+            failureLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) })
         do {
             try await awaited.save(session)
             XCTFail("Expected the synthetic save rejection")
         } catch {}
         XCTAssertTrue(lines.isEmpty, "An awaited save reports to its caller")
+        XCTAssertEqual(reports, [])
     }
 
     func testRecoveryScanLogsFoundRecordings() async throws {

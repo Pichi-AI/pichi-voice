@@ -119,13 +119,16 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
     private var generation = UUID()
     private let store: any MeetingSessionStoring
     private let logger: @MainActor (String) -> Void
+    private let errorReporter: @MainActor (Error) -> Void
 
     init(
         store: any MeetingSessionStoring = MeetingSessionStore.shared,
-        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSummaryController") }
+        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSummaryController") },
+        errorReporter: @escaping @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .summary) }
     ) {
         self.store = store
         self.logger = logger
+        self.errorReporter = errorReporter
         PrivateProfileService.shared.register(self)
     }
 
@@ -296,7 +299,10 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
                 self.error = nil
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
-                if !Task.isCancelled { self.logger(failureLog.line(error: error)) }
+                if !Task.isCancelled {
+                    self.logger(failureLog.line(error: error))
+                    self.errorReporter(error)
+                }
             }
         }
     }
@@ -379,7 +385,10 @@ final class MeetingSummaryController: ObservableObject, PrivateProfileTransition
                 self.error = nil
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
-                if !Task.isCancelled { self.logger(failureLog.line(error: error)) }
+                if !Task.isCancelled {
+                    self.logger(failureLog.line(error: error))
+                    self.errorReporter(error)
+                }
             }
         }
     }

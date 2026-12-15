@@ -373,6 +373,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                         source: "MeetingRecordingSourcePrompt"
                     )
                 }
+                AnalyticsService.shared.recordError(error, area: .meetingSourceApplications)
                 sourceMessage = error.localizedDescription
             }
         } else if defaults.mode == .onlineCall {
@@ -432,6 +433,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                     source: "MeetingRecordingSourcePrompt"
                 )
             }
+            AnalyticsService.shared.recordError(error, area: .meetingStartConfiguration)
             throw error
         }
         _ = try await AppServices.shared.meetingSessionCoordinator.startRecording(configuration: configuration)

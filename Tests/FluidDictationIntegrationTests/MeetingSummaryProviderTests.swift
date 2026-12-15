@@ -197,7 +197,9 @@ final class MeetingSummaryProviderTests: XCTestCase {
 
     func testFailedRemoteSummaryLogsRouteModelAndErrorCode() async {
         var lines: [String] = []
-        let controller = MeetingSummaryController(logger: { lines.append($0) })
+        var reports: [String] = []
+        let controller = MeetingSummaryController(
+            logger: { lines.append($0) }, errorReporter: { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) })
         let microphone = MeetingMicrophoneIdentity(captureDeviceID: "synthetic-silent-microphone", displayName: "Synthetic")
         let session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic silent meeting", languageCode: "ru", microphone: microphone),
             startedAt: Date(timeIntervalSince1970: 1_700_000_000),
@@ -215,6 +217,7 @@ final class MeetingSummaryProviderTests: XCTestCase {
         let domain = (MeetingPostProcessingError.invalidOutput as NSError).domain
         XCTAssertEqual(lines, ["Meeting summary outcome=failed kind=manual route=remote provider=openrouter model=custom_model "
             + "session=\(session.id) errorCode=\(domain).invalidOutput"])
+        XCTAssertEqual(reports, ["\(domain).invalidOutput"])
         XCTAssertEqual(controller.error, MeetingPostProcessingError.invalidOutput.localizedDescription)
     }
 

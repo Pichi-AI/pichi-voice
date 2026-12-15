@@ -133,7 +133,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         do {
             try await self.capture.setMicrophoneManuallyMuted(self.microphoneMuteState != .manuallyMuted, sessionID: session.id)
         } catch {
-            self.logFailure("microphone_toggle", error)
+            self.logFailure(.microphoneToggle, error)
         }
     }
     #endif
@@ -334,7 +334,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let validateFrozenRecordingConfiguration: @MainActor (MeetingFinalProcessingConfiguration) throws -> Void
     private let registeredModelsExistOnDisk: @MainActor (String) -> Bool?
     private let processingLogger: @MainActor (String) -> Void
+    private let failureReporter: @MainActor (MeetingFailureOperation, Error) -> Void
     private var processingFailureCodesLogged = 0
+    private var processingFailuresReported = 0
     private let onRecordingStarted: (@MainActor () -> Void)?
     private static let correctionUndoStackCap = 50
 
@@ -358,10 +360,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         validateFrozenRecordingConfiguration: @escaping @MainActor (MeetingFinalProcessingConfiguration) throws -> Void = { _ in },
         registeredModelsExistOnDisk: @escaping @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         processingLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSessionCoordinator") },
+        failureReporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in },
         onRecordingStarted: (@MainActor () -> Void)? = nil
     ) {
         self.store = store
-        self.persistence = MeetingSessionPersistenceQueue(store: store, failureLogger: processingLogger)
+        self.persistence = MeetingSessionPersistenceQueue(
+            store: store, failureLogger: processingLogger, failureReporter: failureReporter
+        )
         self.capture = capture
         self.processing = processing
         self.audioArbiter = audioArbiter
@@ -378,6 +383,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.validateFrozenRecordingConfiguration = validateFrozenRecordingConfiguration
         self.registeredModelsExistOnDisk = registeredModelsExistOnDisk
         self.processingLogger = processingLogger
+        self.failureReporter = failureReporter
         self.onRecordingStarted = onRecordingStarted
         self.locationPreferenceObserver = settings.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -502,7 +508,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 preferredBundleIdentifier: preferredBundleIdentifier, preferredWindowID: preferredWindowID,
                 preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication)
         } catch {
-            self.logFailure("start_configuration", error, " source=default mode=\(mode.rawValue) requirePreferred=\(requirePreferredApplication)")
+            self.logFailure(.startConfiguration, error, " source=default mode=\(mode.rawValue) requirePreferred=\(requirePreferredApplication)")
             throw error
         }
     }
@@ -655,7 +661,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 reservation: reservation
             )
         } catch {
-            self.logFailure("start", error, " mode=\(configuration.mode.rawValue) recordAgain=\(resolvingSourceID != nil)")
+            self.logFailure(.start, error, " mode=\(configuration.mode.rawValue) recordAgain=\(resolvingSourceID != nil)")
             throw error
         }
     }
@@ -1212,7 +1218,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if self.retainedPCMDelivery != nil { try await self.persistence.save(session) }
                 else { try await self.store.save(session) }
             } catch {
-                self.logFailure("save", error, " context=start_initial session=\(session.id)")
+                self.logFailure(.save, error, " context=start_initial session=\(session.id)")
                 self.handleCaptureEvent(.interrupted(kind: .metadataPersistenceDelayed, trackID: nil,
                     detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")), generation: generation)
                 session = self.activeSession ?? session
@@ -1333,6 +1339,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.locationTask?.cancel()
         if let stopTask = self.stopTask { return try await stopTask.value }
         let processingFailureCodesBefore = self.processingFailureCodesLogged
+        let processingFailuresReportedBefore = self.processingFailuresReported
         do {
             guard let session = self.activeSession else { throw MeetingCoordinatorError.noActiveMeeting }
             guard self.interruptionTask == nil, self.terminationTask == nil else {
@@ -1356,7 +1363,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            if self.processingFailureCodesLogged == processingFailureCodesBefore { self.logFailure("stop", error) }
+            self.logFailure(.stop, error,
+                            logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
+                            reports: self.processingFailuresReported == processingFailuresReportedBefore)
             throw error
         }
     }
@@ -1381,6 +1390,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func retryProcessing(sessionID: MeetingSessionID, languageCode: String?, restarting: Bool) async throws -> MeetingSession {
         let processingFailureCodesBefore = self.processingFailureCodesLogged
+        let processingFailuresReportedBefore = self.processingFailuresReported
         do {
             guard self.retryTask == nil else { throw MeetingCoordinatorError.activityInProgress }
             let task = Task { @MainActor [weak self] () throws -> MeetingSession in
@@ -1397,8 +1407,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw error
             }
         } catch {
-            guard self.processingFailureCodesLogged == processingFailureCodesBefore else { throw error }
-            self.logFailure("retry", error, " session=\(sessionID) restarting=\(restarting) languageChange=\(languageCode != nil)")
+            self.logFailure(.retry, error, " session=\(sessionID) restarting=\(restarting) languageChange=\(languageCode != nil)",
+                            logs: self.processingFailureCodesLogged == processingFailureCodesBefore,
+                            reports: self.processingFailuresReported == processingFailuresReportedBefore)
             throw error
         }
     }
@@ -2693,7 +2704,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             return
         } catch {
             // Preserve today's behavior: reinstall as interrupted despite the save failure.
-            self.logFailure("save", error, " context=termination session=\(session.id)")
+            self.logFailure(.save, error, " context=termination session=\(session.id)")
         }
         if session.state == .completed {
             self.activeSession = nil
@@ -3414,6 +3425,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             let failure = Self.failure(from: error, domain: .processing,
                 recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
             diagnosticFailure = failure
+            self.failureReporter(.processing, error)
+            self.processingFailuresReported &+= 1
             // A failed completed-session save must not durably publish a sidecar or overwrite the
             // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
             // for retry/journal reconciliation.
@@ -3727,7 +3740,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.preserveCaptureStopHandoff(stopResult, sessionID: sessionID, generation: generation)
             Self.apply(stopResult, to: &session)
         } catch {
-            self.logFailure("unexpected_stop", error, " session=\(sessionID)")
+            self.logFailure(.unexpectedStop, error, " session=\(sessionID)")
             if let partialResult = Self.partialStopResult(from: error) {
                 self.preserveCaptureStopHandoff(partialResult, sessionID: sessionID, generation: generation,
                     failure: Self.failure(from: error, domain: .capture, recoverable: true))
@@ -3815,9 +3828,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.persistence.enqueue(session)
     }
 
-    private func logFailure(_ operation: String, _ error: Error, _ fields: String = "") {
+    private func logFailure(
+        _ operation: MeetingFailureOperation, _ error: Error, _ fields: String = "", logs: Bool = true, reports: Bool = true
+    ) {
         guard !(error is CancellationError) else { return }
-        self.processingLogger("Meeting \(operation) outcome=failed\(fields) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+        if logs {
+            self.processingLogger("Meeting \(operation.rawValue) outcome=failed\(fields) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+        }
+        if reports { self.failureReporter(operation, error) }
     }
 
     @discardableResult
@@ -3826,7 +3844,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             try await self.store.save(session)
             return true
         } catch {
-            self.logFailure("save", error, " context=\(context) session=\(session.id)")
+            self.logFailure(.save, error, " context=\(context) session=\(session.id)")
             return false
         }
     }

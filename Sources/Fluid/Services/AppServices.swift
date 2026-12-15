@@ -371,6 +371,9 @@ final class AppServices: ObservableObject {
                     isAppleSilicon: CPUArchitecture.isAppleSilicon
                 )
             },
+            failureReporter: { operation, error in
+                AnalyticsService.shared.recordError(error, area: AnalyticsErrorArea(operation))
+            },
             onRecordingStarted: {
                 AnalyticsService.shared.recordUsage(mode: .liveMeeting)
             }

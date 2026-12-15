@@ -97,7 +97,8 @@ enum FeedbackDelivery: Equatable {
         session: URLSession? = nil,
         language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft,
-        log: (String) -> Void = { DebugLogger.shared.info($0, source: "Feedback") }
+        log: (String) -> Void = { DebugLogger.shared.info($0, source: "Feedback") },
+        reportError: @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .feedback) }
     ) async -> FormResult {
         do {
             switch try await self.submit(submission, session: session, language: language, composeEmail: composeEmail) {
@@ -107,6 +108,7 @@ enum FeedbackDelivery: Equatable {
         } catch {
             if !(error is CancellationError) {
                 log("Feedback delivery outcome=failed method=\(self.method) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+                reportError(error)
             }
             return .failed(error.localizedDescription)
         }

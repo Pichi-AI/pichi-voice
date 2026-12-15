@@ -193,15 +193,18 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     private var generationID = UUID()
     private let generator: PichiMeetingSummaryGenerator
     private let logger: @MainActor (String) -> Void
+    private let errorReporter: @MainActor (Error) -> Void
 
     init(
         sessionID: UUID? = nil,
         generator: PichiMeetingSummaryGenerator = .init(),
-        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "PichiMeetingSummaryController") }
+        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "PichiMeetingSummaryController") },
+        errorReporter: @escaping @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .summary) }
     ) {
         self.sessionID = sessionID
         self.generator = generator
         self.logger = logger
+        self.errorReporter = errorReporter
         PrivateProfileService.shared.register(self)
     }
 
@@ -327,6 +330,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                 if self.generationID == generationID {
                     self.failure = .underlying(error)
                     self.logger(failureLog.line(error: error))
+                    self.errorReporter(error)
                 }
             } catch is CancellationError {
                 self.failure = nil
@@ -334,6 +338,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                 if self.generationID == generationID, !Task.isCancelled {
                     self.failure = .underlying(error)
                     self.logger(failureLog.line(error: error))
+                    self.errorReporter(error)
                 }
             }
         }

@@ -373,22 +373,25 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
     func testFailedDeliveryLogsMethodAndCodeWithoutTheDraft() async {
         var lines: [String] = []
+        var reports: [String] = []
+        let report: @MainActor (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
         let draft = FeedbackSubmission(email: "", message: "Private feedback text", category: .issue, appDetails: nil)
         let mail = FeedbackDelivery.email("hello@pichi.ai")
-        _ = await mail.perform(draft, composeEmail: { _, _, _ in false }, log: { lines.append($0) })
-        _ = await mail.perform(draft, composeEmail: { _, _, _ in true }, log: { lines.append($0) })
+        _ = await mail.perform(draft, composeEmail: { _, _, _ in false }, log: { lines.append($0) }, reportError: report)
+        _ = await mail.perform(draft, composeEmail: { _, _, _ in true }, log: { lines.append($0) }, reportError: report)
         let session = self.batchSession(status: 429)
         defer { session.invalidateAndCancel() }
         _ = await FeedbackDelivery.analytics(self.analytics).perform(draft, session: session, composeEmail: { _, _, _ in
             XCTFail("PostHog delivery must not open mail")
             return false
-        }, log: { lines.append($0) })
+        }, log: { lines.append($0) }, reportError: report)
         let mailDomain = (FeedbackDelivery.Failure.mailUnavailable as NSError).domain
         let clientDomain = (FeedbackClient.Failure.rateLimited as NSError).domain
         XCTAssertEqual(lines, [
             "Feedback delivery outcome=failed method=email errorCode=\(mailDomain).mailUnavailable",
             "Feedback delivery outcome=failed method=analytics errorCode=\(clientDomain).rateLimited",
         ])
+        XCTAssertEqual(reports, ["\(mailDomain).mailUnavailable", "\(clientDomain).rateLimited"])
     }
 
     // MARK: - Form model (what FeedbackView renders and drives)

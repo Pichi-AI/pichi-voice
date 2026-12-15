@@ -906,6 +906,17 @@ nonisolated struct MeetingSessionEvent: Codable, Identifiable, Equatable, Sendab
     var detail: String?
 }
 
+nonisolated enum MeetingFailureOperation: String, Sendable {
+    case start
+    case startConfiguration = "start_configuration"
+    case stop
+    case retry
+    case processing
+    case save
+    case unexpectedStop = "unexpected_stop"
+    case microphoneToggle = "microphone_toggle"
+}
+
 nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Sendable {
     var id: UUID
     var occurredAt: Date

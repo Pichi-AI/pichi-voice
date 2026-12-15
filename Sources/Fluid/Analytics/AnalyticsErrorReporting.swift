@@ -40,6 +40,21 @@ nonisolated extension AnalyticsErrorCode {
     }
 }
 
+extension AnalyticsErrorArea {
+    init(_ operation: MeetingFailureOperation) {
+        switch operation {
+        case .start: self = .meetingStart
+        case .startConfiguration: self = .meetingStartConfiguration
+        case .stop: self = .meetingStop
+        case .retry: self = .meetingRetry
+        case .processing: self = .meetingProcessing
+        case .save: self = .meetingSave
+        case .unexpectedStop: self = .meetingUnexpectedStop
+        case .microphoneToggle: self = .meetingMicrophoneToggle
+        }
+    }
+}
+
 extension AnalyticsService {
     func recordError(_ error: Error, area: AnalyticsErrorArea) {
         guard let code = AnalyticsErrorCode(error) else { return }

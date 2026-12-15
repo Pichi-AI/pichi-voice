@@ -40,6 +40,13 @@ final class AnalyticsErrorCodeTests: XCTestCase {
         )
     }
 
+    func testMeetingOperationsMapToTheirAreas() {
+        let operations: [MeetingFailureOperation] = [
+            .start, .startConfiguration, .stop, .retry, .processing, .save, .unexpectedStop, .microphoneToggle,
+        ]
+        XCTAssertEqual(operations.map { AnalyticsErrorArea($0).rawValue }, operations.map { "meeting_\($0.rawValue)" })
+    }
+
     func testCancellationIsNotAnError() {
         XCTAssertNil(AnalyticsErrorCode(CancellationError()))
     }

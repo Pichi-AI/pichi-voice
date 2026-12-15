@@ -232,9 +232,11 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
             baseURL: "https://summary.example.invalid/v1", apiKey: "synthetic-key", language: "ru")
         let llmDomain = (LLMError.invalidURL as NSError).domain
         let prefix = "Meeting summary outcome=failed kind=pichi"
+        var reports: [String] = []
+        let report: @MainActor (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
 
         let http = await self.summaryFailureLines(session: session, configuration: remote,
-            generator: .init { _ in throw LLMError.httpError(404, "Private server body") })
+            generator: .init { _ in throw LLMError.httpError(404, "Private server body") }, reportError: report)
         XCTAssertEqual(http, ["\(prefix) route=remote provider=openrouter model=gpt-4.1 session=\(session.id) errorCode=\(llmDomain).httpError httpStatus=404"])
 
         let network = await self.summaryFailureLines(session: session, configuration: self.configuration(model: "client-project-model"),
@@ -254,8 +256,9 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
             + "errorCode=\(cleanupCode) httpStatus=500 underlyingCode=\(llmDomain).httpError"])
 
         let cancelled = await self.summaryFailureLines(session: session, configuration: remote,
-            generator: .init { _ in throw CancellationError() })
+            generator: .init { _ in throw CancellationError() }, reportError: report)
         XCTAssertEqual(cancelled, [], "A cancelled summary is not a failure")
+        XCTAssertEqual(reports, ["\(llmDomain).httpError"])
 
         let segment = try XCTUnwrap(session.transcriptSegments.first)
         let document = PichiMeetingSummaryDocument(summary: [.init(text: "Обсудили отчёт.",
@@ -271,12 +274,14 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
 
     @MainActor
     private func summaryFailureLines(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration,
-                                     generator: PichiMeetingSummaryGenerator) async -> [String] {
+                                     generator: PichiMeetingSummaryGenerator,
+                                     reportError: @escaping @MainActor (Error) -> Void = { _ in }) async -> [String] {
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
         asr.meetingModelParticipantsForTesting = []
         var lines: [String] = []
         let settled = expectation(description: "Summary settled")
-        let controller = PichiMeetingSummaryController(sessionID: session.id, generator: generator, logger: { lines.append($0) })
+        let controller = PichiMeetingSummaryController(
+            sessionID: session.id, generator: generator, logger: { lines.append($0) }, errorReporter: reportError)
         controller.generationStateChanged = { if !$0.generating { settled.fulfill() } }
         controller.summarize(session: session, configuration: configuration, asr: asr)
         await fulfillment(of: [settled], timeout: 5)
