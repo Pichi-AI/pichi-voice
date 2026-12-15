@@ -28,19 +28,42 @@ final class AnalyticsMeetingReportingTests: XCTestCase {
 
     func testRecordingAndProcessingReportsMapToTheirEvents() {
         let facts = MeetingRecordingFacts(communicationModuleID: "google-meet", mode: .systemAudio, duration: 45 * 60)
-        let mute = MeetingRecordingMuteFacts(followsCallMicrophone: true, observation: .notBound, callMuteSeen: false, manualMuteUsed: true)
+        let mute = MeetingRecordingMuteFacts(
+            followsCallMicrophone: true,
+            observation: .notBound,
+            callMuteSeen: false,
+            manualMuteUsed: true
+        )
         XCTAssertEqual(
             AnalyticsMeetingRecording(facts, stop: .unexpected, mute: mute, registered: self.registered),
-            AnalyticsMeetingRecording(meetingApp: "google-meet", captureMode: .systemAudio, duration: .thirtyToSixtyMinutes,
-                                      stopKind: .unexpected, muteSync: true, muteObservation: .notBound,
-                                      callMuteSeen: false, manualMuteUsed: true)
+            AnalyticsMeetingRecording(
+                meetingApp: "google-meet",
+                captureMode: .systemAudio,
+                duration: .thirtyToSixtyMinutes,
+                stopKind: .unexpected,
+                muteSync: true,
+                muteObservation: .notBound,
+                callMuteSeen: false,
+                manualMuteUsed: true
+            )
         )
         let unknown = MeetingRecordingFacts(communicationModuleID: "unreviewed", mode: .inRoom, duration: nil)
         XCTAssertEqual(
-            AnalyticsMeetingProcessing(unknown, outcome: .superseded, stage: .finalizing, trigger: .afterRecording,
-                                       registered: self.registered),
-            AnalyticsMeetingProcessing(meetingApp: "other", captureMode: .inRoom, duration: nil, outcome: .superseded,
-                                       stage: .finalizing, trigger: .afterRecording)
+            AnalyticsMeetingProcessing(
+                unknown,
+                outcome: .superseded,
+                stage: .finalizing,
+                trigger: .afterRecording,
+                registered: self.registered
+            ),
+            AnalyticsMeetingProcessing(
+                meetingApp: "other",
+                captureMode: .inRoom,
+                duration: nil,
+                outcome: .superseded,
+                stage: .finalizing,
+                trigger: .afterRecording
+            )
         )
     }
 
@@ -52,8 +75,12 @@ final class AnalyticsMeetingReportingTests: XCTestCase {
                 title: "Private planning call",
                 microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Private Mic")
             ),
-            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
-                                              firstPresentationTime: nil)
+            timebase: MeetingTimebaseMetadata(
+                startedHostTime: 0,
+                machTimebaseNumerator: 1,
+                machTimebaseDenominator: 1,
+                firstPresentationTime: nil
+            )
         )
         session.communicationModuleID = "zoom"
         XCTAssertEqual(MeetingRecordingFacts(session), MeetingRecordingFacts(communicationModuleID: "zoom", mode: .onlineCall, duration: nil))
