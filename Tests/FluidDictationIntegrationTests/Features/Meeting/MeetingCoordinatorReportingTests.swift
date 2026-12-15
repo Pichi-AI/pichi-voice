@@ -11,6 +11,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         try await super.setUp()
         let suite = "MeetingCoordinatorReportingTests.\(UUID().uuidString)"
         self.settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        self.settings.selectedSpeechModel = .parakeetTDTv2
+        self.settings.meetingTranscriptionBackendID = .productionDefault
         self.addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     }
 
@@ -133,6 +135,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         capture.emit(.microphoneMuteStateChanged(.muted))
         await self.drainCaptureEvents()
 
+        XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting start speech_deferred") }, "\(lines)")
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting capture_event") },
                        ["Meeting capture_event kind=sourceLost track=microphone state=recording"])
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting microphone_mute") },
@@ -368,13 +371,16 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         let track = self.makeMicrophoneTrack(chunks: [])
         capture.startResult = MeetingCaptureStartResult(tracks: [track], firstPresentationTime: nil)
+        var lines: [String] = []
         var reports: [MeetingActivityReport] = []
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: dir), capture: capture,
             processing: ReportingFailingProcessing(error: NSError(domain: "MeetingProbe", code: 42)),
             audioArbiter: ReportingArbiter(), settings: self.settings,
+            processingLogger: { lines.append($0) },
             activityReporter: { reports.append($0) })
         let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting start speech_deferred") }, "\(lines)")
         capture.stopResult = MeetingCaptureStopResult(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(20 * 60))
         do {
             _ = try await coordinator.stopAndTranscribe()
