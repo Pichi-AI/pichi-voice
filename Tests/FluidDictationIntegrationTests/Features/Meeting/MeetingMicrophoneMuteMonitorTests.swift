@@ -629,6 +629,37 @@ final class MeetingCallObservationServiceTests: XCTestCase {
         await service.shutdown()
     }
 
+    func testCaptureMuteMonitorLogsTheSettingAndForwardsOnlyAFollowedBinding() async throws {
+        for sync in [true, false] {
+            let store = CallObservationTestStore(), keys = CallObservationTestKeys()
+            keys.canListen = false
+            let service = self.service(store: store, keys: keys)
+            let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions), automaticWatchdog: false)
+            let control = MeetingMicrophoneRecordingControl(gate: gate, publish: { _ in })
+            var configuration = MeetingCaptureConfiguration(
+                mode: .systemAudio, title: "Fixture", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture"))
+            configuration.followCallMicrophone = sync
+            var lines: [String] = []
+            let bindings = ModuleObserverTestLog()
+            let monitor = MeetingCaptureEngine.makeMuteMonitor(
+                configuration: configuration, control: control, service: service,
+                logger: { lines.append($0) }, onBound: { bindings.append("bound") })
+            try monitor?.start()
+            store.drivers.first?.onBound()
+
+            XCTAssertEqual(store.drivers.count, sync ? 1 : 0)
+            XCTAssertEqual(bindings.lines, sync ? ["bound"] : [], "Only a followed call reports its binding")
+            XCTAssertEqual(lines.count, 1, "\(lines)")
+            XCTAssertTrue(lines.first?.hasPrefix(sync ? "Meeting mute_observation enabled=true scope=systemAudio accessibilityTrusted="
+                                                      : "Meeting mute_observation enabled=false reason=setting_off") == true,
+                          "\(lines)")
+            await monitor?.stop()
+            control.finish()
+            await gate.stop()
+            await service.shutdown()
+        }
+    }
+
     func testRetiredObservationCannotPublishAfterStopAndCannotRestart() async throws {
         let store = CallObservationTestStore(), keys = CallObservationTestKeys()
         keys.canListen = false

@@ -50,4 +50,59 @@ final class AnalyticsErrorCodeTests: XCTestCase {
     func testCancellationIsNotAnError() {
         XCTAssertNil(AnalyticsErrorCode(CancellationError()))
     }
+
+    func testErrorReportIsReadyAtOnceAndQueuedOncePerDayForEachFailure() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let database = outbox.database
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        let tuesday = monday.addingTimeInterval(24 * 60 * 60)
+        let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let offline = AnalyticsErrorCode(domain: NSURLErrorDomain, code: "-1009")
+
+        try database.recordError(area: .meetingStart, code: microphone, at: monday)
+        try database.recordError(area: .meetingStart, code: microphone, at: monday.addingTimeInterval(60))
+        try database.recordError(area: .meetingStop, code: microphone, at: monday.addingTimeInterval(120))
+        try database.recordError(area: .meetingStart, code: offline, at: monday.addingTimeInterval(180))
+        try database.recordError(area: .meetingStart, code: microphone, at: tuesday)
+
+        let events = try outbox.events(at: tuesday.addingTimeInterval(1))
+        XCTAssertEqual(events.map(\.name), Array(repeating: AnalyticsEvent.errorOccurred.rawValue, count: 4))
+        XCTAssertEqual(events.map { $0.properties["area"] as? String },
+                       ["meeting_start", "meeting_stop", "meeting_start", "meeting_start"])
+        XCTAssertEqual(events.map { $0.properties["error_domain"] as? String },
+                       ["MeetingCaptureError", "MeetingCaptureError", NSURLErrorDomain, "MeetingCaptureError"])
+        XCTAssertEqual(events.map { $0.properties["error_code"] as? String },
+                       ["microphoneUnavailable", "microphoneUnavailable", "-1009", "microphoneUnavailable"])
+    }
+
+    func testErrorReportPassesTheUploadAllowlist() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let database = outbox.database
+        let code = AnalyticsErrorCode(domain: "LLMClient", code: "3")
+        try database.recordError(area: .summary, code: code, at: Date(timeIntervalSince1970: 1_736_121_600))
+
+        let batch = try outbox.uploadedBatch()
+        XCTAssertEqual(batch.count, 1)
+        XCTAssertEqual(batch.first?["event"] as? String, AnalyticsEvent.errorOccurred.rawValue)
+        let properties = try XCTUnwrap(batch.first?["properties"] as? [String: Any])
+        XCTAssertEqual(properties["area"] as? String, "summary")
+        XCTAssertEqual(properties["error_domain"] as? String, "LLMClient")
+        XCTAssertEqual(properties["error_code"] as? String, "3")
+    }
+
+    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let database = outbox.database
+        let firstDay = Date(timeIntervalSince1970: 1_735_689_600)
+        let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+
+        try database.recordError(area: .meetingStart, code: microphone, at: firstDay)
+        try database.recordOnboardingStarted(origin: .firstRun, at: firstDay)
+        try database.purgeDetailedAnalytics()
+        try database.recordError(area: .meetingStart, code: microphone, at: firstDay.addingTimeInterval(60))
+
+        let names = try outbox.events().map(\.name)
+        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.errorOccurred.rawValue }.count, 1)
+        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+    }
 }
