@@ -7,8 +7,8 @@ import XCTest
 final class MeetingDetectionPromptReportingTests: XCTestCase {
     func testPromptButtonsReportOneAnalyticsOutcomeEach() async throws {
         let prompt = MeetingDetectionPromptController.shared
-        let settings = SettingsStore.shared
-        let wasEnabled = settings.fluidMeetEnabled
+        let defaults = SettingsStore.shared.defaults
+        let original = defaults.object(forKey: SettingsStore.Keys.fluidMeetEnabled)
         let previousReport = prompt.reportPrompt
         let previousStart = prompt.onStart
         let previousDismiss = prompt.onDismiss
@@ -18,9 +18,9 @@ final class MeetingDetectionPromptReportingTests: XCTestCase {
             prompt.onStart = previousStart
             prompt.onDismiss = previousDismiss
             prompt.onTimeout = previousTimeout
-            settings.fluidMeetEnabled = wasEnabled
+            defaults.set(original, forKey: SettingsStore.Keys.fluidMeetEnabled)
         }
-        settings.fluidMeetEnabled = true
+        defaults.set(true, forKey: SettingsStore.Keys.fluidMeetEnabled)
         var reports: [AnalyticsMeetingPrompt] = []
         var dismissed: [UUID] = []
         prompt.reportPrompt = { reports.append($0) }
