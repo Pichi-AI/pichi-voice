@@ -116,10 +116,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
     }
 
     func testStartLogsRedactorStagesWhenSpeechIsDeferred() async throws {
-        let cases: [(provider: @MainActor () throws -> (any TranscriptTextRedacting)?, line: String)] = [
-            ({ throw NSError(domain: "MeetingProbe", code: 13, userInfo: [NSLocalizedDescriptionKey: "Private redactor detail"]) },
-             "Meeting start speech_deferred stage=redactor errorCode=MeetingProbe.13"),
-            ({ nil }, "Meeting start speech_deferred stage=redactor_unavailable"),
+        let cases: [(provider: @MainActor () throws -> (any TranscriptTextRedacting)?, lines: [String])] = [
+            ({ throw NSError(domain: "MeetingProbe", code: 13, userInfo: [NSLocalizedDescriptionKey: "Private redactor detail"]) }, [
+                "Meeting start speech_deferred stage=redactor errorCode=MeetingProbe.13",
+                "Meeting start speech_deferred stage=redactor_unavailable",
+            ]),
+            ({ nil }, ["Meeting start speech_deferred stage=redactor_unavailable"]),
         ]
         for testCase in cases {
             let dir = self.makeTempDirectory()
@@ -138,7 +140,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             _ = try await coordinator.startRecording(configuration: configuration)
 
             XCTAssertEqual(capture.startCount, 1, "A missing redactor defers speech but keeps recording")
-            XCTAssertEqual(lines.filter { $0.contains("stage=redactor") }, [testCase.line])
+            XCTAssertEqual(lines.filter { $0.contains("stage=redactor") }, testCase.lines)
             XCTAssertFalse(lines.contains { $0.contains("Private") })
             await coordinator.shutdownForTermination()
         }
@@ -156,7 +158,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             capture: capture,
             logger: { lines.append($0) }
         )
-        _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertEqual(coordinator.state, .recordingDegraded(session.id), "Deferred live transcription marks the recording degraded")
         lines.removeAll()
         capture.emit(.interrupted(kind: .sourceLost, trackID: track.id, detail: "Private device name"))
         capture.emit(.microphoneMuteStateChanged(.muted))
@@ -164,7 +167,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         await self.drainCaptureEvents()
 
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting capture_event") },
-                       ["Meeting capture_event kind=sourceLost track=microphone state=recording"])
+                       ["Meeting capture_event kind=sourceLost track=microphone state=recordingDegraded"])
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting microphone_mute") },
                        ["Meeting microphone_mute state=muted"], "Only mute transitions are logged")
         XCTAssertFalse(lines.contains { $0.contains("Private device name") })

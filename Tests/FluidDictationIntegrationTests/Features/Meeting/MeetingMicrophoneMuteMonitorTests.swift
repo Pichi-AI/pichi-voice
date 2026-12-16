@@ -1024,6 +1024,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         ) { _ in }
 
         observer.start(externallyDriven: true)
+        observer.requestPoll()
         await self.fulfillment(of: [created], timeout: 2)
         await observer.stop()
 
