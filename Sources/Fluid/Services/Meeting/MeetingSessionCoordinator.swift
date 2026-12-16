@@ -156,6 +156,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var locationTask: Task<Void, Never>?
     private var locationPreferenceObserver: AnyCancellable?
     private let defaultConfigurationResolver: (@MainActor (MeetingCaptureMode, String) async throws -> MeetingCaptureConfiguration)?
+    #if os(macOS)
+    /// Source discovery for `defaultConfiguration`; tests substitute ScreenCaptureKit and Core Audio.
+    private let availableApplications: @Sendable () async throws -> [MeetingApplicationIdentity]
+    private let defaultMicrophone: @Sendable (String?) async throws -> MeetingMicrophoneIdentity
+    #endif
     private let redactorProvider: @MainActor () throws -> (any TranscriptTextRedacting)?
     private let preferredMicrophoneUID: @MainActor () -> String?
 
@@ -344,6 +349,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         settings: SettingsStore = .shared,
         locationResolver: (any MeetingLocationResolving)? = nil,
         defaultConfigurationResolver: (@MainActor (MeetingCaptureMode, String) async throws -> MeetingCaptureConfiguration)? = nil,
+        // macOS source discovery for `defaultConfiguration`; nil keeps ScreenCaptureKit and Core
+        // Audio. iOS starts through `defaultConfigurationResolver` and ignores both.
+        availableApplications: (@Sendable () async throws -> [MeetingApplicationIdentity])? = nil,
+        defaultMicrophone: (@Sendable (String?) async throws -> MeetingMicrophoneIdentity)? = nil,
         redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
         validateRecordingModels: @escaping @MainActor () async throws -> Void = {},
         prepareRecordingDependencies: @escaping @MainActor (Set<MeetingDiarizationDependency>) async throws -> Void = { _ in },
@@ -366,6 +375,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.settings = settings
         self.locationResolver = locationResolver
         self.defaultConfigurationResolver = defaultConfigurationResolver
+        #if os(macOS)
+        self.availableApplications = availableApplications ?? { try await MeetingCaptureSourceCatalog.availableApplications() }
+        self.defaultMicrophone = defaultMicrophone ?? { try await MeetingCaptureSourceCatalog.defaultMicrophone(preferredCoreAudioUID: $0) }
+        #endif
         self.redactorProvider = redactorProvider
         self.validateRecordingModels = validateRecordingModels
         self.prepareRecordingDependencies = prepareRecordingDependencies
@@ -479,7 +492,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// Used by the auto-detection Start path: `preferredBundleIdentifier` is the detected app.
-    /// For selected-application scope, `requirePreferredApplication` requires that exact app.
+    /// For selected-application scope, `requirePreferredApplication` requires that exact app,
+    /// even when a different fixed source is saved for manual starts.
     /// For system scope, detection is a start/title hint and cannot narrow the captured audio.
     /// `preferredWindowID` is threaded onto narrow identities when it still matches.
     /// SCK content and microphone identities are refreshed here rather than reused.
@@ -502,27 +516,18 @@ final class MeetingSessionCoordinator: ObservableObject {
         let speakerLabelsEnabled = self.settings.meetingSpeakerLabelsEnabled
         let speakerProcessingMode = self.settings.meetingSpeakerProcessingMode(for: mode)
         let piiRedactionEnabled = self.settings.meetingPIIRedactionEnabled
-        let microphone = try await MeetingCaptureSourceCatalog.defaultMicrophone(
-            preferredCoreAudioUID: self.preferredMicrophoneUID()
-        )
+        let microphone = try await self.defaultMicrophone(self.preferredMicrophoneUID())
         var application: MeetingApplicationIdentity?
         if mode == .onlineCall, scope == .selectedApplication {
-            let applications = try await MeetingCaptureSourceCatalog.availableApplications()
-            var resolved: MeetingApplicationIdentity
-            if defaults.usesAutomaticApplication {
-                resolved = try MeetingCaptureSourceCatalog.resolveApplication(
-                    from: applications, preferredBundleIdentifier: preferredBundleIdentifier,
-                    preferredProcessID: preferredProcessID, requirePreferredApplication: requirePreferredApplication)
-            } else {
-                guard let saved = try MeetingRecordingSourceResolver.resolve(mode: .onlineCall,
-                    source: MeetingRecordingSource(defaults: defaults), target: nil, applications: applications)
-                else { throw MeetingCaptureError.applicationNotSelected }
-                resolved = saved
-            }
-            if let preferredWindowID, resolved.bundleIdentifier == preferredBundleIdentifier {
-                resolved.windowID = preferredWindowID
-            }
-            application = resolved
+            let applications = try await self.availableApplications()
+            application = try MeetingCaptureSourceCatalog.defaultApplication(
+                defaults: defaults,
+                applications: applications,
+                preferredBundleIdentifier: preferredBundleIdentifier,
+                preferredWindowID: preferredWindowID,
+                preferredProcessID: preferredProcessID,
+                requirePreferredApplication: requirePreferredApplication
+            )
         } else {
             application = nil
         }
