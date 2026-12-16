@@ -469,15 +469,15 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
 
     private func makeCoordinator(
         store: any MeetingSessionStoring,
-        capture: ReportingCapture = ReportingCapture(),
-        processing: any MeetingProcessingControlling = ReportingProcessing(),
+        capture: ReportingCapture? = nil,
+        processing: (any MeetingProcessingControlling)? = nil,
         redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
         logger: @escaping @MainActor (String) -> Void
     ) -> MeetingSessionCoordinator {
         MeetingSessionCoordinator(
             store: store,
-            capture: capture,
-            processing: processing,
+            capture: capture ?? ReportingCapture(),
+            processing: processing ?? ReportingProcessing(),
             audioArbiter: ReportingArbiter(),
             settings: self.settings,
             redactorProvider: redactorProvider,
