@@ -539,14 +539,31 @@ final class PichiMeetingUIFakeCalendar: MeetingCalendarProviding, @unchecked Sen
     }
 }
 
+/// Speech settings for a coordinator double that records English meetings. Start admission checks the selected
+/// model against the meeting's language before any double runs, so the test host's own selection must not decide
+/// it: with fresh preferences, as on the CI runner, the host selects the packaged Russian-only model, and an
+/// English recording then starts with its transcription deferred. One suite serves every run, so runs add no
+/// preferences domain of their own.
+@MainActor
+enum PichiMeetingEnglishSpeechSettings {
+    static func make() throws -> SettingsStore {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PichiMeetingEnglishSpeechSettings"))
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        return settings
+    }
+}
+
 @MainActor
 enum PichiMeetingUICoordinators {
     /// A coordinator over a temporary store whose capture, processing and calendar are doubles.
     static func make(store: MeetingSessionStore, capture: PichiMeetingUIStubCapture = PichiMeetingUIStubCapture(),
-                     calendar: PichiMeetingUIFakeCalendar? = nil) -> MeetingSessionCoordinator {
+                     calendar: PichiMeetingUIFakeCalendar? = nil) throws -> MeetingSessionCoordinator {
         let calendarEnabled = calendar != nil
         return MeetingSessionCoordinator(
             store: store, capture: capture, processing: PichiMeetingUIStubProcessing(), audioArbiter: PichiMeetingUIStubArbiter(),
+            settings: try PichiMeetingEnglishSpeechSettings.make(),
             prepareRegisteredSpeakerResources: { _ in },
             registeredModelsExistOnDisk: { _ in nil },
             calendarProvider: calendar ?? PichiMeetingUIFakeCalendar(access: .denied),

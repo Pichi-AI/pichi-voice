@@ -55,7 +55,8 @@ final class MeetingNotesOwnershipPichiTests: XCTestCase {
         let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
-                                                    processing: StubProcessingController(), audioArbiter: StubArbiter())
+                                                    processing: StubProcessingController(), audioArbiter: StubArbiter(),
+                                                    settings: try PichiMeetingEnglishSpeechSettings.make())
         let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
 
         do {

@@ -98,7 +98,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         let microphone = PichiMeetingUICoordinators.microphoneTrack()
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
-        let coordinator = PichiMeetingUICoordinators.make(store: store, capture: capture, calendar: calendar)
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture, calendar: calendar)
         self.coordinators.append(coordinator)
         let loads = LoadCounter()
         let history = MeetingHistorySnapshot {

@@ -32,6 +32,7 @@ final class MeetingCalendarOwnershipPichiTests: XCTestCase {
         // Calendar reading stays off, so only the explicit choices below can link a meeting.
         let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
                                                     processing: StubProcessingController(), audioArbiter: StubArbiter(),
+                                                    settings: try PichiMeetingEnglishSpeechSettings.make(),
                                                     isCalendarEnabled: { false })
         let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
         let event = MeetingCalendarEvent(id: "synthetic-event", calendarID: "synthetic-calendar", title: "Synthetic review",

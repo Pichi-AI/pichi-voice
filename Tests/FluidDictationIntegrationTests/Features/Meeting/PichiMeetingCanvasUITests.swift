@@ -244,7 +244,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let microphone = PichiMeetingUICoordinators.microphoneTrack()
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
-        let coordinator = PichiMeetingUICoordinators.make(store: store, capture: capture)
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture)
         let started = try await coordinator.startRecording(configuration: MeetingCaptureConfiguration(
             mode: .inRoom, title: "Pill meeting", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
         // Stop capture even if an assertion below ends the test early.

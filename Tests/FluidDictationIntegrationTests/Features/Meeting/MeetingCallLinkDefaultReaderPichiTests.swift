@@ -31,6 +31,7 @@ final class MeetingCallLinkDefaultReaderPichiTests: XCTestCase {
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: directory), capture: capture,
             processing: StubProcessingController(), audioArbiter: StubArbiter(),
+            settings: try PichiMeetingEnglishSpeechSettings.make(),
             calendarProvider: provider, isCalendarEnabled: { true },
             detectedCallApplication: { MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 321, displayName: "Zoom") },
             calendarRetryDelays: []
