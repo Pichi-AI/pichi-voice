@@ -138,6 +138,38 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         await fixture.account.shutdown()
     }
 
+    /// A paid delivery accepted before the upgrade may still wait for its local removal. With cloud
+    /// saving off nothing retires it, and the drafts-only build must keep its recording. The same
+    /// profile in a paid build finishes that removal, so the wait was real.
+    func testUpgradeToDraftsKeepsARecordingWhosePaidRemovalWasPendingWhileSavingIsOff() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: false)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(true)
+        fixture.removals.isBusy = true
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.state == .acceptedCleanupPending }
+        try await fixture.service.setCloudSyncEnabled(false)
+        await fixture.service.shutdown()
+        fixture.removals.isBusy = false
+
+        try await fixture.restartService(savesDraftsOnly: true)
+        XCTAssertTrue(fixture.service.snapshot.deleteLocalAfterAcceptance, "New drafts still follow the removal setting")
+        XCTAssertEqual(fixture.removals.removed, [], "The earlier paid recording is not removed")
+        let kept = try await fixture.meetings.loadTranscript(id: source.id)
+        XCTAssertNotNil(kept)
+        let record = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertNil(record.mobileDraft)
+        XCTAssertNotNil(record.receipt)
+        XCTAssertNotNil(record.transcriptBytes)
+        XCTAssertNotEqual(record.sourcePurged, true)
+
+        await fixture.service.shutdown()
+        XCTAssertEqual(fixture.removals.removed, [], "The worker did not remove it either")
+        try await fixture.restartService(savesDraftsOnly: false)
+        try await fixture.eventually { fixture.removals.removed == [source.id] }
+        await fixture.shutdown()
+    }
+
     /// A draft admitted by the drafts-only build is never sent to the paid route by a build
     /// that delivers paid analyses: it stops with its recording kept.
     func testDraftAdmissionIsNotReplayedOnThePaidRoute() async throws {
@@ -205,6 +237,7 @@ private enum DraftFixtureFailure: Error { case timeout, signIn }
     let transport: DraftFixtureTransport
     let profiles: PrivateProfileService
     let account: AccountSessionService
+    let removals = DraftFixtureRemovals()
     private let guestCipher: MeetingRecordingCipher
     private(set) var meetings: PrivateProfileMeetingStore
     private(set) var service: PichiCloudPublicationService
@@ -226,21 +259,25 @@ private enum DraftFixtureFailure: Error { case timeout, signIn }
         self.account = account
         self.guestCipher = guestCipher
         self.meetings = meetings
-        self.service = Self.makeService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly)
+        self.service = Self.makeService(account: account, meetings: meetings, profiles: profiles, removals: removals,
+                                        savesDraftsOnly: savesDraftsOnly)
     }
 
     private static func makeService(account: AccountSessionService, meetings: PrivateProfileMeetingStore,
-                                    profiles: PrivateProfileService, savesDraftsOnly: Bool) -> PichiCloudPublicationService {
+                                    profiles: PrivateProfileService, removals: DraftFixtureRemovals,
+                                    savesDraftsOnly: Bool) -> PichiCloudPublicationService {
         PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly,
             recordingCipher: { try MeetingRecordingCipher(profileID: $0.id, key: draftFixtureKey) },
             localEncryptionRequested: { _ in false },
             deleteAcceptedRecording: { id, owner, expectedSourceSHA256 in
+                guard !removals.isBusy else { throw AccountError.busy }
                 if let current = try await meetings.loadTranscript(id: id) {
                     guard try PichiProtectedPublicationSource.localFingerprint(for: current) == expectedSourceSHA256 else {
                         throw PichiPublicationOutboxFailure.receiptConflict
                     }
                 }
                 try await meetings.delete(id: id, expectedOwnership: owner)
+                removals.removed.append(id)
             })
     }
 
@@ -256,7 +293,8 @@ private enum DraftFixtureFailure: Error { case timeout, signIn }
     func restartService(savesDraftsOnly: Bool) async throws {
         let guestCipher = self.guestCipher
         meetings = PrivateProfileMeetingStore(sharedGuestCipherProvider: { guestCipher })
-        service = Self.makeService(account: account, meetings: meetings, profiles: profiles, savesDraftsOnly: savesDraftsOnly)
+        service = Self.makeService(account: account, meetings: meetings, profiles: profiles, removals: removals,
+                                   savesDraftsOnly: savesDraftsOnly)
         try await service.install()
         try await service.activateCurrentProfile()
     }
@@ -322,6 +360,12 @@ private enum DraftFixtureFailure: Error { case timeout, signIn }
         try await meetings.save(session)
         return session
     }
+}
+
+/// What the local deletion owner did. It can refuse, as the real one does while a recording is in use.
+@MainActor private final class DraftFixtureRemovals {
+    var isBusy = false
+    var removed: [UUID] = []
 }
 
 @MainActor private final class DraftFixtureBrowser: AccountBrowserAuthenticating {

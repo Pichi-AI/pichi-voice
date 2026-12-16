@@ -485,7 +485,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                         for record in try await store.pendingRecords() where record.state == .acceptedCleanupPending {
                             await cleanupAccepted(record, profile: profile, context: context, store: store)
                         }
-                        for record in try await store.acceptedLocalRemovalCandidates() where !self.savesDraftsOnly || record.mobileDraft == true {
+                        for record in try await store.acceptedLocalRemovalCandidates() {
                             await cleanupAccepted(record, profile: profile, context: context, store: store)
                         }
                     } else { try await store.deferLocalRemovalWhileDisabled() }
@@ -755,6 +755,9 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     private func cleanupAccepted(_ record: PichiPublicationOutboxRecord, profile: PrivateProfileSnapshot,
                                  context: AccountContext, store: PichiPublicationOutboxStore) async {
+        // A drafts-only build keeps the local source of every earlier paid delivery, also when its
+        // removal was already pending and saving is off or paused, so nothing retires it first.
+        guard !savesDraftsOnly || record.mobileDraft == true else { return }
         guard [.accepted, .acceptedCleanupPending].contains(record.state), record.receipt != nil,
               record.automaticConsent, record.sourcePurged != true,
               record.receiptPauseReason != .sourceConflict,
@@ -1049,7 +1052,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                         }
                     }
                     if self.snapshot.deleteLocalAfterAcceptance {
-                        for record in try await store.acceptedLocalRemovalCandidates() where !self.savesDraftsOnly || record.mobileDraft == true {
+                        for record in try await store.acceptedLocalRemovalCandidates() {
                             await self.cleanupAccepted(record, profile: profile, context: context, store: store)
                         }
                     }
