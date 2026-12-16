@@ -124,18 +124,31 @@ extension AnalyticsMeetingProcessingTrigger {
 }
 
 extension AnalyticsService {
-    func recordMeetingActivity(_ report: MeetingActivityReport, registered: Set<String> = AnalyticsMeetingApp.registeredModuleIDs) {
+    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt) {
+        self.recordMeetingEvent { database, date in try database.recordMeetingPromptClosed(prompt, at: date) }
+    }
+
+    func recordMeetingActivity(_ report: MeetingActivityReport) {
+        self.recordMeetingEvent(Self.meetingEventWrite(for: report))
+    }
+
+    static func meetingEventWrite(
+        for report: MeetingActivityReport,
+        registered: Set<String> = AnalyticsMeetingApp.registeredModuleIDs
+    ) -> @Sendable (AnalyticsDatabase, Date) throws -> Void {
         switch report {
         case let .recordingFinished(facts, stop, mute):
-            self.recordMeetingRecordingFinished(AnalyticsMeetingRecording(facts, stop: stop, mute: mute, registered: registered))
+            let recording = AnalyticsMeetingRecording(facts, stop: stop, mute: mute, registered: registered)
+            return { database, date in try database.recordMeetingRecordingFinished(recording, at: date) }
         case let .processingFinished(facts, outcome, stage, trigger):
-            self.recordMeetingProcessingFinished(AnalyticsMeetingProcessing(
+            let processing = AnalyticsMeetingProcessing(
                 facts,
                 outcome: outcome,
                 stage: stage,
                 trigger: trigger,
                 registered: registered
-            ))
+            )
+            return { database, date in try database.recordMeetingProcessingFinished(processing, at: date) }
         }
     }
 }

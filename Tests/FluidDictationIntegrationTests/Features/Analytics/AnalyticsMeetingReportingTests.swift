@@ -178,6 +178,33 @@ final class AnalyticsMeetingReportingTests: XCTestCase {
         XCTAssertEqual(properties[2]["trigger"] as? String, "retry")
     }
 
+    func testCoordinatorReportsBecomeTheirMeetingEvents() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        let facts = MeetingRecordingFacts(communicationModuleID: "zoom", mode: .onlineCall, duration: 20 * 60)
+        let mute = MeetingRecordingMuteFacts(followsCallMicrophone: true, observation: .bound, callMuteSeen: true, manualMuteUsed: false)
+        let reports: [MeetingActivityReport] = [
+            .recordingFinished(facts, stop: .stopFailed, mute: mute),
+            .processingFinished(facts, outcome: .completed, stage: .completed, trigger: .retry),
+        ]
+        for report in reports {
+            try AnalyticsService.meetingEventWrite(for: report, registered: self.registered)(outbox.database, monday)
+        }
+
+        let batch = try outbox.uploadedBatch(at: monday.addingTimeInterval(1))
+        XCTAssertEqual(batch.map { $0["event"] as? String }, [
+            AnalyticsEvent.meetingRecordingFinished.rawValue,
+            AnalyticsEvent.meetingProcessingFinished.rawValue,
+        ])
+        let properties = try batch.map { try XCTUnwrap($0["properties"] as? [String: Any]) }
+        XCTAssertEqual(properties[0]["meeting_app"] as? String, "zoom")
+        XCTAssertEqual(properties[0]["stop_kind"] as? String, "stop_failed")
+        XCTAssertEqual(properties[0]["call_mute_seen"] as? Bool, true)
+        XCTAssertEqual(properties[1]["duration_bucket"] as? String, "15_30m")
+        XCTAssertEqual(properties[1]["outcome"] as? String, "completed")
+        XCTAssertEqual(properties[1]["trigger"] as? String, "retry")
+    }
+
     func testDetailedOptOutRemovesQueuedMeetingEvents() throws {
         let outbox = try AnalyticsTestOutbox()
         let database = outbox.database

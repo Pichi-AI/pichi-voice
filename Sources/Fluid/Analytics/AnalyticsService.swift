@@ -84,21 +84,9 @@ final class AnalyticsService {
         }
     }
 
-    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt) {
+    func recordMeetingEvent(_ write: @escaping @Sendable (AnalyticsDatabase, Date) throws -> Void) {
         self.submit { core, context in
-            await core.recordMeetingPromptClosed(prompt, context: context)
-        }
-    }
-
-    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording) {
-        self.submit { core, context in
-            await core.recordMeetingRecordingFinished(recording, context: context)
-        }
-    }
-
-    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing) {
-        self.submit { core, context in
-            await core.recordMeetingProcessingFinished(processing, context: context)
+            await core.recordMeetingEvent(write, context: context)
         }
     }
 
@@ -477,22 +465,8 @@ private actor AnalyticsCore {
         }
     }
 
-    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt, context: AnalyticsContext) async {
-        await self.writeDetailed(context: context) { database, date in
-            try database.recordMeetingPromptClosed(prompt, at: date)
-        }
-    }
-
-    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording, context: AnalyticsContext) async {
-        await self.writeDetailed(context: context) { database, date in
-            try database.recordMeetingRecordingFinished(recording, at: date)
-        }
-    }
-
-    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing, context: AnalyticsContext) async {
-        await self.writeDetailed(context: context) { database, date in
-            try database.recordMeetingProcessingFinished(processing, at: date)
-        }
+    func recordMeetingEvent(_ write: (AnalyticsDatabase, Date) throws -> Void, context: AnalyticsContext) async {
+        await self.writeDetailed(context: context, operation: write)
     }
 
     func recordUsage(
