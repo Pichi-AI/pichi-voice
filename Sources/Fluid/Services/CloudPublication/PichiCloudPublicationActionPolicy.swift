@@ -33,9 +33,10 @@ nonisolated enum PichiCloudPublicationActionPolicy {
         switch reason {
         case .userRequested, .profileTransition, .uncertainDelivery,
              .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable: true
-        // Reviews, a rejected or conflicting source and storage need more than another attempt.
+        // Reviews, a rejected or conflicting source and storage need more than another attempt,
+        // and a retired previous delivery is never sent again.
         case .authenticationRequired, .accountReview, .permissionReview, .receiptReview,
-             .validationRejected, .sourceConflict, .storageUnavailable: false
+             .validationRejected, .sourceConflict, .storageUnavailable, .previousDelivery: false
         }
     }
 }

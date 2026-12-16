@@ -699,7 +699,7 @@ nonisolated enum MobileCloudCopy {
         text("availability." + value.rawValue)
     }
     static func pause(_ value: PichiPublicationPauseReason) -> String { text("pause." + value.rawValue) }
-    static func lines(_ value: PichiCloudPublicationStatus) -> [String] {
+    static func lines(_ value: PichiCloudPublicationStatus, draftsOnly: Bool = false) -> [String] {
         switch value {
         case .localOnly: return [text("status.localOnly")]
         case .waitingForSource: return [text("status.waitingForSource")]
@@ -710,8 +710,11 @@ nonisolated enum MobileCloudCopy {
             return [AppLocalization.format("cloud.status.retryScheduled",
                 date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
         case .paused(let reason, _): return [pause(reason)]
-        case .accepted(let receipt): return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
+        case .accepted(let receipt):
+            if draftsOnly { return [text(receipt.analysisState == .draft ? "analysis.draft" : "status.accepted")] }
+            return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
         case .acceptedNeedsReview(let receipt, let reason):
+            if draftsOnly { return [text(receipt.analysisState == .draft ? "analysis.draft" : "status.accepted"), pause(reason)] }
             return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue), pause(reason)]
         case .conflict: return [text("pause.sourceConflict")]
         }
@@ -737,8 +740,12 @@ nonisolated enum MobileCloudRecordingControl: Equatable {
         }
     }
 
-    static func control(for status: PichiCloudPublicationStatus, legacySend: Bool, now: Date = Date()) -> Self? {
+    /// A saved free draft has no server analysis to refresh or assess, so `draftsOnly` leaves
+    /// an accepted recording without a control.
+    static func control(for status: PichiCloudPublicationStatus, legacySend: Bool, draftsOnly: Bool = false,
+                        now: Date = Date()) -> Self? {
         switch PichiCloudPublicationActionPolicy.action(for: status, now: now) {
+        case .reconcile where draftsOnly: return nil
         case .send: return .send(legacySheet: legacySend)
         case .retry:
             if case let .retryScheduled(date, _) = status, date > now { return .retry(waitsUntil: date) }
@@ -782,12 +789,12 @@ struct MobileCloudSyncSettings: View {
     var body: some View {
         if interaction.publications.admit() != nil {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
-                Toggle(MobileCloudCopy.text(service.isLegacySession ? "automatic.compactTitle" : "title"), isOn: Binding(
+                Toggle(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.title" : (service.isLegacySession ? "automatic.compactTitle" : "title")), isOn: Binding(
                     get: { service.snapshot.cloudSyncEnabled },
                     set: { enabled in command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) } }))
                     .disabled(isBusy || unavailable)
                     .accessibilityIdentifier("cloud.sync.toggle")
-                Text(MobileCloudCopy.text(service.isLegacySession ? "automatic.summary" : "summary"))
+                Text(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.summary" : (service.isLegacySession ? "automatic.summary" : "summary")))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("cloud.sync.summary")
@@ -1065,7 +1072,7 @@ struct MobileCloudRecordingStatus: View {
             if let admission = interaction.publications.admit() {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
                     if let status = service.snapshot.items[recordingID] ?? currentLoaded(admission.context) {
-                        let lines = MobileCloudCopy.lines(status)
+                        let lines = MobileCloudCopy.lines(status, draftsOnly: service.savesDraftsOnly)
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                             Text(line).font(index == 0 ? theme.typography.captionStrong : theme.typography.caption)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1144,8 +1151,8 @@ struct MobileCloudRecordingStatus: View {
     }
     @ViewBuilder private func actions(_ status: PichiCloudPublicationStatus) -> some View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
-            let legacySend = service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
-            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: now()) {
+            let legacySend = !service.savesDraftsOnly && service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
+            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, draftsOnly: service.savesDraftsOnly, now: now()) {
             case .send(legacySheet: true):
                 Button(MobileCloudCopy.text("action.send")) {
                     guard interaction.publications.admit() != nil else { return }
