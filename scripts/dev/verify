@@ -135,13 +135,7 @@ REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStopReceiptPreservesDeferredTranscriptionWhenNotificationHasNotArrived",
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStoppingContinuesWhenPreStopPersistenceFails",
     "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testUnexpectedCaptureStopFinalizesAndReleasesLease",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testCaptureEventsAndMuteChangesAreLoggedWithoutDetail",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testTrackHealthCaptureMethodAndEchoChangesAreLogged",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testStopFailuresAreLoggedOnceWithCode",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testFailedInitialSaveAtStartIsLoggedWithCode",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testFailedStopReportsCallMuteFactsWithoutProcessing",
     "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testStoppedRecordingReportsDurationAndItsProcessingOutcome",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testUnexpectedStopReportsTheRecording",
 )
 HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendor")
 # CI runs the parts of one gate side by side on separate machines; "all" runs every step on this one.

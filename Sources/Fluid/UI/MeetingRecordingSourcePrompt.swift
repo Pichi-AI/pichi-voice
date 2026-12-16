@@ -123,7 +123,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
     private let start: Starter
     private let showsPanel: Bool
 
-    init(showsPanel: Bool = true, load: @escaping Loader = MeetingRecordingSourcePromptController.loadSnapshot, start: @escaping Starter = MeetingRecordingSourcePromptController.startSnapshot) {
+    init(showsPanel: Bool = true, load: @escaping Loader = MeetingRecordingSourcePromptController.loadSnapshot, start: @escaping Starter = { try await MeetingRecordingSourcePromptController.startSnapshot($0) }) {
         self.showsPanel = showsPanel
         self.load = load
         self.start = start
@@ -414,7 +414,11 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         )
     }
 
-    private static func startSnapshot(_ snapshot: MeetingRecordingSourceSnapshot) async throws {
+    static func startSnapshot(
+        _ snapshot: MeetingRecordingSourceSnapshot,
+        log: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingRecordingSourcePrompt") },
+        report: @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .meetingStartConfiguration) }
+    ) async throws {
         let configuration: MeetingCaptureConfiguration
         do {
             guard SettingsStore.shared.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
@@ -427,13 +431,12 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
             configuration = try snapshot.configuration(applications: applications, microphones: microphones.identities)
         } catch {
             if !(error is CancellationError) {
-                DebugLogger.shared.info(
+                log(
                     "Meeting start_configuration outcome=failed source=prompt mode=\(snapshot.defaults.mode.rawValue) " +
-                        "scope=\(snapshot.defaults.effectiveApplicationAudioScope.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
-                    source: "MeetingRecordingSourcePrompt"
+                        "scope=\(snapshot.defaults.effectiveApplicationAudioScope.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))"
                 )
             }
-            AnalyticsService.shared.recordError(error, area: .meetingStartConfiguration)
+            report(error)
             throw error
         }
         _ = try await AppServices.shared.meetingSessionCoordinator.startRecording(configuration: configuration)
