@@ -416,7 +416,8 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
 
     static func startSnapshot(
         _ snapshot: MeetingRecordingSourceSnapshot,
-        log: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingRecordingSourcePrompt") }
+        log: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingRecordingSourcePrompt") },
+        report: @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .meetingStartConfiguration) }
     ) async throws {
         let configuration: MeetingCaptureConfiguration
         do {
@@ -435,7 +436,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                         "scope=\(snapshot.defaults.effectiveApplicationAudioScope.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))"
                 )
             }
-            AnalyticsService.shared.recordError(error, area: .meetingStartConfiguration)
+            report(error)
             throw error
         }
         _ = try await AppServices.shared.meetingSessionCoordinator.startRecording(configuration: configuration)

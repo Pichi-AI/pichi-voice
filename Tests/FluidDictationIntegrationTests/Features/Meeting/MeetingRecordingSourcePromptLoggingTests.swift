@@ -35,9 +35,14 @@ final class MeetingRecordingSourcePromptLoggingTests: XCTestCase {
             selectedMicrophoneID: "mic"
         )
         var lines: [String] = []
+        var reports: [Error] = []
 
         do {
-            try await MeetingRecordingSourcePromptController.startSnapshot(snapshot, log: { lines.append($0) })
+            try await MeetingRecordingSourcePromptController.startSnapshot(
+                snapshot,
+                log: { lines.append($0) },
+                report: { reports.append($0) }
+            )
             XCTFail("A disabled meeting feature must refuse the start")
         } catch {
             XCTAssertEqual(error as? MeetingCoordinatorError, .featureDisabled)
@@ -48,5 +53,7 @@ final class MeetingRecordingSourcePromptLoggingTests: XCTestCase {
             "Meeting start_configuration outcome=failed source=prompt mode=onlineCall scope=selectedApplication errorCode=\(code)",
         ])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first as? MeetingCoordinatorError, .featureDisabled)
     }
 }

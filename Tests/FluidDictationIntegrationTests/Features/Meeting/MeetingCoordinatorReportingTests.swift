@@ -23,10 +23,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         capture.preflightError = NSError(domain: "MeetingProbe", code: 7, userInfo: [NSLocalizedDescriptionKey: "Private /Users/someone/path"])
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         do {
             _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
@@ -36,6 +38,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         }
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting start outcome=") },
                        ["Meeting start outcome=failed mode=inRoom recordAgain=false errorCode=MeetingProbe.7"])
+        XCTAssertEqual(reports, [.start])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
@@ -44,6 +47,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         var failure: Error = MeetingCaptureError.applicationUnavailable("Private App")
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = MeetingSessionCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: ReportingCapture(),
@@ -51,7 +55,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             audioArbiter: ReportingArbiter(),
             settings: self.settings,
             defaultConfigurationResolver: { _, _ in throw failure },
-            processingLogger: { lines.append($0) }
+            processingLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) }
         )
         do {
             _ = try await coordinator.defaultConfiguration(
@@ -66,14 +71,17 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let code = MeetingSessionFailure.diagnosticCode(for: failure)
         XCTAssertEqual(lines, ["Meeting start_configuration outcome=failed source=default mode=onlineCall requirePreferred=true errorCode=\(code)"])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
+        XCTAssertEqual(reports, [.startConfiguration])
 
         lines.removeAll()
+        reports.removeAll()
         failure = CancellationError()
         do {
             _ = try await coordinator.defaultConfiguration(mode: .inRoom, title: "Private title")
             XCTFail("Expected the configuration to be cancelled")
         } catch {}
         XCTAssertEqual(lines, [])
+        XCTAssertEqual(reports, [])
     }
 
     func testStartCancellationIsNotLoggedAsFailure() async throws {
@@ -82,10 +90,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         capture.preflightError = CancellationError()
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         do {
             _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
@@ -94,6 +104,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             XCTAssertTrue(error is CancellationError)
         }
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting start outcome=") })
+        XCTAssertEqual(reports, [])
     }
 
     func testStartLogsStageWhenSpeechIsDeferred() async throws {
@@ -129,11 +140,13 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             let capture = ReportingCapture()
             capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
             var lines: [String] = []
+            var reports: [MeetingFailureOperation] = []
             let coordinator = self.makeCoordinator(
                 store: MeetingSessionStore(rootDirectory: dir),
                 capture: capture,
                 redactorProvider: testCase.provider,
-                logger: { lines.append($0) }
+                logger: { lines.append($0) },
+                reporter: { operation, _ in reports.append(operation) }
             )
             var configuration = self.makeConfiguration()
             configuration.piiRedactionEnabled = true
@@ -141,6 +154,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
 
             XCTAssertEqual(capture.startCount, 1, "A missing redactor defers speech but keeps recording")
             XCTAssertEqual(lines.filter { $0.contains("stage=redactor") }, testCase.lines)
+            XCTAssertEqual(reports, [], "Deferred speech is not an error report")
             XCTAssertFalse(lines.contains { $0.contains("Private") })
             await coordinator.shutdownForTermination()
         }
@@ -232,10 +246,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         )
         capture.manualMuteError = MeetingCaptureError.noActiveCapture
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         let session = try await coordinator.startRecording(configuration: self.makeOnlineCallConfiguration())
 
@@ -245,6 +261,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let domain = (MeetingCaptureError.noActiveCapture as NSError).domain
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting microphone_toggle") },
                        ["Meeting microphone_toggle outcome=failed errorCode=\(domain).noActiveCapture"])
+        XCTAssertEqual(reports, [.microphoneToggle])
         XCTAssertFalse(coordinator.isMicrophoneControlPending)
         await coordinator.shutdownForTermination()
     }
@@ -255,18 +272,22 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         do {
             _ = try await coordinator.stopAndTranscribe()
             XCTFail("Stop without a recording must be refused")
         } catch {}
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting stop outcome=failed") }.count, 1)
+        XCTAssertEqual(reports, [.stop])
 
         lines.removeAll()
+        reports.removeAll()
         _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
         capture.stopError = NSError(domain: "MeetingProbe", code: 11, userInfo: [NSLocalizedDescriptionKey: "Private stop detail"])
         do {
@@ -277,6 +298,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         }
         let stops = lines.filter { $0.hasPrefix("Meeting stop outcome=") }
         XCTAssertEqual(stops, ["Meeting stop outcome=failed errorCode=MeetingProbe.11"])
+        XCTAssertEqual(reports, [.stop])
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting processing outcome=") })
         XCTAssertFalse(lines.contains { $0.contains("Private") })
         await coordinator.shutdownForTermination()
@@ -288,10 +310,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: MeetingSessionStore(rootDirectory: dir),
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
         let stopReached = self.expectation(description: "The unexpected stop waits in capture")
@@ -299,6 +323,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         capture.emit(.interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: "Fixture stop"))
         await self.fulfillment(of: [stopReached], timeout: 5)
         lines.removeAll()
+        reports.removeAll()
 
         do {
             _ = try await coordinator.stopAndTranscribe()
@@ -309,6 +334,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let code = MeetingSessionFailure.diagnosticCode(for: MeetingCoordinatorError.activityInProgress)
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting stop outcome=") },
                        ["Meeting stop outcome=failed errorCode=\(code)"])
+        XCTAssertEqual(reports, [.stop])
 
         capture.releaseStop()
         await coordinator.shutdownForTermination()
@@ -322,10 +348,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: store,
             processing: ReportingFailingProcessing(error: NSError(domain: "MeetingProbe", code: 42)),
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         await coordinator.ensureRestored()
 
@@ -336,14 +364,17 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let refusalCode = MeetingSessionFailure.diagnosticCode(for: MeetingCoordinatorError.unsupportedRetranscriptionLanguage)
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
                        ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=true errorCode=\(refusalCode)"])
+        XCTAssertEqual(reports, [.retry])
 
         lines.removeAll()
+        reports.removeAll()
         do {
             _ = try await coordinator.retryProcessing(sessionID: session.id)
             XCTFail("Expected the processing error")
         } catch {}
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting processing outcome=failed") }.count, 1)
         XCTAssertFalse(lines.contains { $0.hasPrefix("Meeting retry outcome=") }, "The processing line already reports this failure")
+        XCTAssertEqual(reports, [.processing])
     }
 
     func testRetryFailureOfARedactedSessionIsLoggedWithCode() async throws {
@@ -355,12 +386,14 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: store,
             processing: ReportingFailingProcessing(
                 error: NSError(domain: "MeetingProbe", code: 43, userInfo: [NSLocalizedDescriptionKey: "Private retry detail"])
             ),
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         await coordinator.ensureRestored()
 
@@ -376,6 +409,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting retry outcome=") },
                        ["Meeting retry outcome=failed session=\(session.id) restarting=false languageChange=false errorCode=\(code)"])
         XCTAssertFalse(lines.contains { $0.contains("Private") })
+        XCTAssertEqual(reports, [.processing], "Processing reports the failure even when its line carries no code")
     }
 
     func testFailedInitialSaveAtStartIsLoggedWithCode() async throws {
@@ -385,16 +419,19 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let capture = ReportingCapture()
         capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: store,
             capture: capture,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
         await store.failNextSave()
 
         let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting save outcome=") },
                        ["Meeting save outcome=failed context=start_initial session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        XCTAssertEqual(reports, [.save])
         await coordinator.shutdownForTermination()
     }
 
@@ -405,15 +442,18 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let store = ReportingSaveFailingStore(inner: MeetingSessionStore(rootDirectory: dir), recoverable: [session])
         await store.failNextSave()
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(
             store: store,
-            logger: { lines.append($0) }
+            logger: { lines.append($0) },
+            reporter: { operation, _ in reports.append(operation) }
         )
 
         await coordinator.ensureRestored()
 
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting save outcome=") },
                        ["Meeting save outcome=failed context=recovery_resolve session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        XCTAssertEqual(reports, [.save])
         XCTAssertEqual(lines.filter { $0.hasPrefix("Meeting recovery_scan") }, ["Meeting recovery_scan recoverable=1 viable=0"])
     }
 
@@ -432,25 +472,31 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
         let queued = MeetingSessionPersistenceQueue(
             store: ReportingSaveFailingStore(inner: MeetingSessionStore(rootDirectory: dir), rejectsCompleted: true),
-            failureLogger: { lines.append($0) }
+            failureLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) }
         )
         let session = self.makeSession(state: .completed)
         queued.enqueue(session)
         await queued.flush()
         XCTAssertEqual(lines, ["Meeting save outcome=failed context=queued session=\(session.id) errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"])
+        XCTAssertEqual(reports, [.save])
 
         lines.removeAll()
+        reports.removeAll()
         let awaited = MeetingSessionPersistenceQueue(
             store: ReportingSaveFailingStore(inner: MeetingSessionStore(rootDirectory: dir), rejectsCompleted: true),
-            failureLogger: { lines.append($0) }
+            failureLogger: { lines.append($0) },
+            failureReporter: { operation, _ in reports.append(operation) }
         )
         do {
             try await awaited.save(session)
             XCTFail("Expected the synthetic save rejection")
         } catch {}
         XCTAssertTrue(lines.isEmpty, "An awaited save reports to its caller")
+        XCTAssertEqual(reports, [])
     }
 
     func testRecoveryScanLogsFoundRecordings() async throws {
@@ -475,7 +521,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         capture: ReportingCapture? = nil,
         processing: (any MeetingProcessingControlling)? = nil,
         redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
-        logger: @escaping @MainActor (String) -> Void
+        logger: @escaping @MainActor (String) -> Void,
+        reporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in }
     ) -> MeetingSessionCoordinator {
         MeetingSessionCoordinator(
             store: store,
@@ -486,7 +533,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             redactorProvider: redactorProvider,
             validateRecordingModels: { throw NSError(domain: "MeetingProbe", code: 9) },
             registeredModelsExistOnDisk: { _ in false },
-            processingLogger: logger
+            processingLogger: logger,
+            failureReporter: reporter
         )
     }
 
