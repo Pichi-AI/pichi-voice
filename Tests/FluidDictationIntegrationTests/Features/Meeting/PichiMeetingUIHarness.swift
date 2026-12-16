@@ -112,13 +112,14 @@ final class PichiMeetingUIHost {
         return points
     }
 
-    /// A visible native text, editable or not, that holds exactly this value.
+    /// A visible native text, editable or not, that holds exactly this value: a field or a text view, or on
+    /// macOS 27 a view that draws the text itself (see `PichiDrawnText`).
     func textView(showing value: String, editable: Bool) -> NSView? {
         let fields = self.descendants(NSTextField.self)
             .filter { $0.isEditable == editable && $0.stringValue == value && !$0.isHiddenOrHasHiddenAncestor }
         let views = self.descendants(NSTextView.self)
             .filter { $0.isEditable == editable && $0.string == value && !$0.isHiddenOrHasHiddenAncestor }
-        return fields.first ?? views.first
+        return fields.first ?? views.first ?? PichiDrawnText.views(showing: value, editable: editable, in: self.view).first
     }
 
     /// Clicks at a point in window coordinates. Points over a pop-up button are refused: clicking one
@@ -317,13 +318,60 @@ final class PichiMeetingUIHost {
 
     /// A tree of the AppKit views for a failure message.
     func dump(_ root: NSView? = nil, depth: Int = 0) -> String {
-        let root = root ?? self.view
+        Self.viewTree(root ?? self.view, depth: depth)
+    }
+
+    /// A tree of the AppKit views below `root`, with the text each one shows, for a failure message.
+    static func viewTree(_ root: NSView, depth: Int = 0) -> String {
         let frame = root.convert(root.bounds, to: nil)
         var line = String(repeating: "  ", count: depth)
             + "\(Swift.type(of: root)) (\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height)))"
         if let field = root as? NSTextField { line += " field=\"\(field.stringValue.prefix(40))\"" }
         if let text = root as? NSTextView { line += " text=\"\(text.string.prefix(40))\"" }
-        return ([line] + root.subviews.map { self.dump($0, depth: depth + 1) }).joined(separator: "\n")
+        line += PichiDrawnText.describe(root)
+        return ([line] + root.subviews.map { Self.viewTree($0, depth: depth + 1) }).joined(separator: "\n")
+    }
+}
+
+/// Selectable text that SwiftUI on macOS 27 draws itself, without the field that earlier systems put behind
+/// it: CI run 48990880602 found each transcript paragraph there in an `AppKitTextInteractionView` and no field.
+/// The macOS 27 SDK adds `NSView.textSelectionManager` for views that draw their own text, with a data source
+/// that holds the text, and this reads the text there. That SwiftUI's view uses this manager is an assumption,
+/// written without a macOS 27 machine to check it; on a failure, `describe` shows in the dump what each such
+/// view offered. Before macOS 27 this finds and reads nothing, and the tests read fields as before.
+@MainActor
+enum PichiDrawnText {
+    /// The text the view's selection manager covers and whether the user may edit it; nil for fields, text
+    /// views and views without a selection manager.
+    static func read(_ view: NSView) -> (text: String, editable: Bool)? {
+        guard #available(macOS 27, *), !(view is NSTextField), !(view is NSTextView),
+              let manager = view.textSelectionManager, let source = manager.textSelectionDataSource else { return nil }
+        var text = ""
+        source.enumerateSubstrings(from: source.documentRange.location, options: .byComposedCharacterSequences) { substring, _, _, _ in
+            text += substring ?? ""
+        }
+        return (text, manager.textSelectionMode == .editable)
+    }
+
+    /// The visible views below `root` that draw exactly this text.
+    static func views(showing value: String, editable: Bool, in root: NSView) -> [NSView] {
+        PichiMeetingUIHost.allDescendants(NSView.self, in: root).filter { view in
+            guard !view.isHiddenOrHasHiddenAncestor, let shown = self.read(view) else { return false }
+            return shown.text == value && shown.editable == editable
+        }
+    }
+
+    /// What a view tree dump shows for a view that draws its own text, so a failure on macOS 27 tells
+    /// whether the view had a selection manager and what its data source held.
+    static func describe(_ view: NSView) -> String {
+        if let shown = self.read(view) { return " drawn=\"\(shown.text.prefix(40))\"\(shown.editable ? " editable" : "")" }
+        guard #available(macOS 27, *), !(view is NSTextField), !(view is NSTextView) else { return "" }
+        if view.textSelectionManager != nil { return " drawn=<no data source>" }
+        if String(describing: type(of: view)).contains("Text") {
+            let label = (view.accessibilityValue() as? String) ?? view.accessibilityLabel() ?? ""
+            return " no-selection-manager ax=\"\(label.prefix(40))\""
+        }
+        return ""
     }
 }
 

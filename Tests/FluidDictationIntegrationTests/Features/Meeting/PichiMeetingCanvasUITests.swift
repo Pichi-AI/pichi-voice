@@ -153,10 +153,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         self.paragraphField(text, in: host).map { host.frameInWindow($0).minX > 60 } ?? false
     }
 
-    /// The paragraph as the reading column shows it; a hidden copy serves text selection elsewhere.
-    private func paragraphField(_ text: String, in host: PichiMeetingUIHost) -> NSTextField? {
-        host.descendants(NSTextField.self)
+    /// The paragraph as the reading column shows it; a hidden copy serves text selection elsewhere. Before
+    /// macOS 27 a selectable field shows it; macOS 27 draws it without one (see `PichiDrawnText`).
+    private func paragraphField(_ text: String, in host: PichiMeetingUIHost) -> NSView? {
+        let fields: [NSView] = host.descendants(NSTextField.self)
             .filter { !$0.isEditable && $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+        return (fields + PichiDrawnText.views(showing: text, editable: false, in: host.view))
             .max { host.frameInWindow($0).minX < host.frameInWindow($1).minX }
     }
 
