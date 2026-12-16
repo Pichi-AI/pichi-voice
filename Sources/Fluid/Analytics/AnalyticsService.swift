@@ -84,9 +84,10 @@ final class AnalyticsService {
         }
     }
 
-    func recordCrash(_ report: AnalyticsCrashReport) {
+    func recordCrash(_ report: AnalyticsCrashReport, stored: @escaping @MainActor @Sendable () -> Void) {
         self.submit { core, context in
-            await core.recordCrash(report, context: context)
+            guard await core.recordCrash(report, context: context) else { return }
+            await stored()
         }
     }
 
@@ -465,7 +466,7 @@ private actor AnalyticsCore {
         }
     }
 
-    func recordCrash(_ report: AnalyticsCrashReport, context: AnalyticsContext) async {
+    func recordCrash(_ report: AnalyticsCrashReport, context: AnalyticsContext) async -> Bool {
         await self.writeActivity(context: context) { database, date in
             try database.recordCrash(report, at: date)
         }
@@ -657,17 +658,20 @@ private actor AnalyticsCore {
         }
     }
 
+    @discardableResult
     private func writeActivity(
         context: AnalyticsContext,
         operation: (AnalyticsDatabase, Date) throws -> Void
-    ) async {
-        guard self.apply(context), context.config.isConfigured else { return }
+    ) async -> Bool {
+        guard self.apply(context), context.config.isConfigured else { return false }
         do {
             let database = try self.database(for: context)
             try operation(database, Date())
             self.startFlushLoopIfNeeded()
+            return true
         } catch {
             self.logStore("record", error)
+            return false
         }
     }
 

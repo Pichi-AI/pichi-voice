@@ -67,20 +67,27 @@ nonisolated extension AnalyticsCrashReport {
 }
 
 final class AnalyticsCrashReportSubscriber: NSObject, MXMetricManagerSubscriber {
+    typealias Record = @MainActor (AnalyticsCrashReport, _ stored: @escaping @MainActor @Sendable () -> Void) -> Void
+
     static let shared = AnalyticsCrashReportSubscriber(
         register: { MXMetricManager.shared.add($0) },
-        record: { AnalyticsService.shared.recordCrash($0) }
+        delivered: { MXMetricManager.shared.pastDiagnosticPayloads },
+        record: { AnalyticsService.shared.recordCrash($0, stored: $1) }
     )
 
-    private let register: (AnalyticsCrashReportSubscriber) -> Void
-    private let record: (AnalyticsCrashReport) -> Void
+    private let register: @MainActor (AnalyticsCrashReportSubscriber) -> Void
+    private let delivered: @MainActor () -> [MXDiagnosticPayload]
+    private let record: Record
     private var started = false
+    private var storedIdentities: Set<String> = []
 
     init(
-        register: @escaping (AnalyticsCrashReportSubscriber) -> Void,
-        record: @escaping (AnalyticsCrashReport) -> Void
+        register: @escaping @MainActor (AnalyticsCrashReportSubscriber) -> Void,
+        delivered: @escaping @MainActor () -> [MXDiagnosticPayload],
+        record: @escaping Record
     ) {
         self.register = register
+        self.delivered = delivered
         self.record = record
     }
 
@@ -90,15 +97,31 @@ final class AnalyticsCrashReportSubscriber: NSObject, MXMetricManagerSubscriber 
         self.register(self)
     }
 
+    func recordDeliveredAgain() {
+        guard self.started else { return }
+        self.recordUnstored(Self.crashReports(in: self.delivered()))
+    }
+
     nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
-        let reports = payloads.flatMap { $0.crashDiagnostics ?? [] }.map { AnalyticsCrashReport($0) }
+        let reports = Self.crashReports(in: payloads)
         guard !reports.isEmpty else { return }
         Task { @MainActor in
             for report in reports {
                 DebugLogger.shared.info(AnalyticsCrashReportSubscriber.logLine(report), source: "Analytics")
-                self.record(report)
             }
+            self.recordUnstored(reports)
         }
+    }
+
+    private func recordUnstored(_ reports: [AnalyticsCrashReport]) {
+        for report in reports where !self.storedIdentities.contains(report.identity) {
+            let identity = report.identity
+            self.record(report) { [weak self] in self?.storedIdentities.insert(identity) }
+        }
+    }
+
+    private nonisolated static func crashReports(in payloads: [MXDiagnosticPayload]) -> [AnalyticsCrashReport] {
+        payloads.flatMap { $0.crashDiagnostics ?? [] }.map { AnalyticsCrashReport($0) }
     }
 
     nonisolated static func logLine(_ report: AnalyticsCrashReport) -> String {

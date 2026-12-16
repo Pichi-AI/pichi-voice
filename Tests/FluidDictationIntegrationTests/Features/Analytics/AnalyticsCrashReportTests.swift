@@ -122,7 +122,8 @@ final class AnalyticsCrashReportTests: XCTestCase {
         var reports: [AnalyticsCrashReport] = []
         let subscriber = AnalyticsCrashReportSubscriber(
             register: { _ in XCTFail("receiving must not register") },
-            record: { report in
+            delivered: { [] },
+            record: { report, _ in
                 reports.append(report)
                 recorded.fulfill()
             }
@@ -134,10 +135,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
         ])
 
         await fulfillment(of: [recorded], timeout: 5)
-        XCTAssertEqual(reports.map(\.identity), [
-            AnalyticsCrashReport(FakeCrashDiagnostic(json: "first")).identity,
-            AnalyticsCrashReport(FakeCrashDiagnostic(json: "second")).identity,
-        ])
+        XCTAssertEqual(reports.map(\.identity), [self.identity("first"), self.identity("second")])
     }
 
     @MainActor
@@ -145,13 +143,56 @@ final class AnalyticsCrashReportTests: XCTestCase {
         var registrations = 0
         let subscriber = AnalyticsCrashReportSubscriber(
             register: { _ in registrations += 1 },
-            record: { _ in XCTFail("starting must not record") }
+            delivered: { [] },
+            record: { _, _ in XCTFail("starting must not record") }
         )
 
         subscriber.start()
         subscriber.start()
 
         XCTAssertEqual(registrations, 1)
+    }
+
+    @MainActor
+    func testProfileActivationRecordsOnlyCrashesThatWereNotStored() async {
+        let delivered = FakeDiagnosticPayload(crashes: [
+            FakeCrashDiagnostic(json: "stored"),
+            FakeCrashDiagnostic(json: "dropped"),
+        ])
+        let received = expectation(description: "both crashes are offered on delivery")
+        received.expectedFulfillmentCount = 2
+        received.assertForOverFulfill = false
+        var recorded: [String] = []
+        let subscriber = AnalyticsCrashReportSubscriber(
+            register: { _ in },
+            delivered: { [delivered] },
+            record: { report, stored in
+                recorded.append(report.identity)
+                if report.identity == self.identity("stored") { stored() }
+                received.fulfill()
+            }
+        )
+        subscriber.start()
+        subscriber.didReceive([delivered])
+        await fulfillment(of: [received], timeout: 5)
+
+        subscriber.recordDeliveredAgain()
+
+        XCTAssertEqual(recorded, [self.identity("stored"), self.identity("dropped"), self.identity("dropped")])
+    }
+
+    @MainActor
+    func testDeliveredCrashesAreNotReadBeforeStart() {
+        let subscriber = AnalyticsCrashReportSubscriber(
+            register: { _ in },
+            delivered: {
+                XCTFail("MetricKit must not be read before the subscriber starts")
+                return []
+            },
+            record: { _, _ in XCTFail("nothing was delivered") }
+        )
+
+        subscriber.recordDeliveredAgain()
     }
 
     func testEveryCrashIsQueuedOnceWithoutADailyLimit() throws {
@@ -205,6 +246,10 @@ final class AnalyticsCrashReportTests: XCTestCase {
         let names = try self.events(in: database).map(\.name)
         XCTAssertEqual(names.filter { $0 == AnalyticsEvent.appCrashed.rawValue }.count, 1)
         XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+    }
+
+    private func identity(_ json: String) -> String {
+        AnalyticsCrashReport(FakeCrashDiagnostic(json: json)).identity
     }
 
     private func report(identity: String) -> AnalyticsCrashReport {
