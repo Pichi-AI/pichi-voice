@@ -383,6 +383,67 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
         XCTAssertFalse(stopped.contains("Other"))
     }
 
+    /// Clipped parts of one redactor span keep its label, so hidden words with different labels
+    /// at a segment seam are two phrases and a rule covering one of them applies.
+    func testDifferentLabelsAtSegmentSeamStaySeparatePhrases() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person), ("+79991234567", "[ТЕЛЕФОН]")])
+        let entries = [self.entry("Иван", "Synthetic")]
+        let ledger = try self.ledger(entries)
+        let raw = self.words(["обсудим", "Иван", "+79991234567", "завтра"])
+        let protected = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        XCTAssertEqual(protected.map(\.text), ["обсудим", "[ИМЯ]", "[ТЕЛЕФОН]", "завтра"])
+        XCTAssertEqual(ledger.count, 1)
+        let hit = try XCTUnwrap(ledger.recordedHits().first)
+        XCTAssertEqual(hit.placeholders.map(\.segmentID), [raw[1].id])
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: [hit])
+        XCTAssertEqual(stopped, "обсудим Synthetic [ТЕЛЕФОН] завтра")
+        let expected = try await self.canonical(raw, entries: entries, redactor: redactor)
+        XCTAssertEqual(stopped, expected)
+    }
+
+    /// Two names with the same label at a segment seam look like one clipped span, so they stay
+    /// one phrase and a rule for either of them records nothing (documented residual).
+    func testSameLabelNamesAtSegmentSeamStayOnePhrase() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person), ("Мария", Self.person)])
+        let entries = [self.entry("Иван", "Synthetic")]
+        let ledger = try self.ledger(entries)
+        let raw = self.words(["обсудим", "Иван", "Мария", "завтра"])
+        let protected = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        XCTAssertEqual(protected.map(\.text), ["обсудим", "[ИМЯ]", "[ИМЯ]", "завтра"])
+        XCTAssertEqual(ledger.count, 0)
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertEqual(stopped, "обсудим [ИМЯ] [ИМЯ] завтра")
+    }
+
+    /// The label travels with the piece as well: once the name has left the piece map, the
+    /// place after it keeps its decided hit instead of looking like the rest of the name.
+    func testHitAfterOtherLabelSurvivesWhenNameLeavesPieceMap() async throws {
+        let redactor = SyntheticPhraseRedactor([("Иван", Self.person), ("Москве", "[МЕСТО]")])
+        let entries = [self.entry("Москве", "Synthetic city")]
+        let ledger = try self.ledger(entries)
+        let context = MeetingTranscriptPrivacyContext(redactor: redactor, ruleHits: ledger)
+        var texts = Array(repeating: "а", count: 300)
+        texts[7] = "Иван"
+        texts[8] = "Москве"
+        let raw = self.words(texts)
+        let first = try await context.redact(.init(segments: Array(raw[0..<296]), isComplete: true))
+        XCTAssertEqual(first.segments.count, 264)
+        let retained = await context.retainedRuleHitPieceCount
+        XCTAssertEqual(retained, 256, "The place is now the oldest piece, the name has left the map")
+        XCTAssertEqual(ledger.count, 1, "Another label at the seam is another phrase")
+        let second = try await context.redact(.init(segments: Array(raw[296..<300]), isComplete: true))
+        XCTAssertEqual(second.segments.first?.id, raw[264].id)
+        XCTAssertEqual(ledger.count, 1, "The stored label keeps the place a phrase of its own")
+        let tail = try await context.finish()
+        XCTAssertEqual(ledger.count, 1)
+        let protected = first.segments + second.segments + (tail?.segments ?? [])
+        XCTAssertEqual(protected.count, raw.count)
+        let stopped = try await self.stop(protected, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertTrue(stopped.contains("[ИМЯ] Synthetic city"))
+        let expected = try await self.canonical(raw, entries: entries, redactor: redactor)
+        XCTAssertEqual(stopped, expected)
+    }
+
     /// A hidden word ending the published text may continue in the held tail. Its hit is
     /// recorded once the next window shows a visible word after it.
     func testHiddenWordEndingPublishedTextWaitsForFollowingWord() async throws {

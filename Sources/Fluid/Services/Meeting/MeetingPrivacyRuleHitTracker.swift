@@ -17,15 +17,18 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let protectedUTF16: Int
         let protectedFingerprint: Int
         /// A hidden phrase may already be open where this fragment starts. The projection clips
-        /// one redactor span to every segment it covers, so a span reaching the end of a segment
-        /// and a span at the start of the next one are one phrase. The value travels with the
-        /// piece, so the phrase stays open after its earlier part leaves the window.
+        /// one redactor span to every segment it covers and gives every part that span's label,
+        /// so a span reaching the end of a segment and a span with the same label at the start
+        /// of the next one are one phrase. The values travel with the piece, so the phrase stays
+        /// open after its earlier part leaves the window.
         var openAtStart = false
+        /// The label of the phrase open at the start; nil when it is not known, which matches any.
+        var openLabel: String?
 
         var piece: Piece {
             Piece(segmentID: segmentID, rawUTF16: raw.utf16.count, spans: spans,
                   protectedUTF16: protectedUTF16, protectedFingerprint: protectedFingerprint,
-                  openAtStart: openAtStart)
+                  openAtStart: openAtStart, openLabel: openLabel)
         }
     }
 
@@ -37,10 +40,11 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let protectedUTF16: Int
         let protectedFingerprint: Int
         var openAtStart = false
+        var openLabel: String?
 
         func fragment(raw: String) -> Fragment {
             Fragment(segmentID: segmentID, raw: raw, spans: spans, protectedUTF16: protectedUTF16,
-                     protectedFingerprint: protectedFingerprint, openAtStart: openAtStart)
+                     protectedFingerprint: protectedFingerprint, openAtStart: openAtStart, openLabel: openLabel)
         }
     }
 
@@ -51,23 +55,27 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         var open: Bool
     }
 
-    /// Recomputes `openAtStart` of every fragment after the first from its predecessor. The
-    /// first one keeps its stored value, decided while its predecessor was still known.
+    /// Recomputes `openAtStart` and `openLabel` of every fragment after the first from its
+    /// predecessor. The first one keeps its stored values, decided while its predecessor was
+    /// still known.
     static func linked(_ fragments: [Fragment]) -> [Fragment] {
         var result = fragments
         for index in result.indices.dropFirst() {
-            result[index].openAtStart = Self.openAtEnd(result[index - 1])
+            let end = Self.openEnd(result[index - 1])
+            result[index].openAtStart = end.open
+            result[index].openLabel = end.label
         }
         return result
     }
 
-    /// The last hidden span is followed by nothing but whitespace, or the whole fragment is
-    /// blank inside an open phrase.
-    static func openAtEnd(_ fragment: Fragment) -> Bool {
+    /// The last hidden span, with its label, is followed by nothing but whitespace, or the whole
+    /// fragment is blank inside an open phrase.
+    static func openEnd(_ fragment: Fragment) -> (open: Bool, label: String?) {
         let raw = fragment.raw as NSString
-        guard !Self.isBlank(raw, from: 0, to: raw.length) else { return fragment.openAtStart }
-        guard let last = fragment.spans.max(by: { NSMaxRange($0.range) < NSMaxRange($1.range) }) else { return false }
-        return Self.isBlank(raw, from: NSMaxRange(last.range), to: raw.length)
+        guard !Self.isBlank(raw, from: 0, to: raw.length) else { return (fragment.openAtStart, fragment.openLabel) }
+        guard let last = fragment.spans.max(by: { NSMaxRange($0.range) < NSMaxRange($1.range) }),
+              Self.isBlank(raw, from: NSMaxRange(last.range), to: raw.length) else { return (false, nil) }
+        return (true, last.replacement)
     }
 
     /// An invalid range counts as blank, which joins phrases and so records less.
@@ -81,6 +89,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         var phrases: [Phrase] = []
         var carried: Int?
         var openBefore = fragments.first?.openAtStart ?? false
+        let openBeforeLabel = fragments.first?.openLabel
         for (index, fragment) in fragments.enumerated() {
             let raw = fragment.raw as NSString
             if Self.isBlank(raw, from: 0, to: raw.length) { continue }
@@ -89,11 +98,14 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
             for (position, span) in fragment.spans.sorted(by: { $0.range.location < $1.range.location }).enumerated() {
                 let atStart = position == 0 && Self.isBlank(raw, from: 0, to: span.range.location)
                 let target: Int
-                if atStart, let carried {
+                // Another label at the seam belongs to another redactor span, so to another phrase.
+                if atStart, let carried, phrases[carried].members.last?.span.replacement == span.replacement {
                     target = carried
                 } else {
                     // A phrase entering the window's first segment began in text the window no longer has.
-                    phrases.append(Phrase(open: atStart && openBefore))
+                    let continues = atStart && openBefore
+                        && (openBeforeLabel == nil || openBeforeLabel == span.replacement)
+                    phrases.append(Phrase(open: continues))
                     target = phrases.count - 1
                 }
                 let global = NSRange(location: starts[index] + span.range.location, length: span.range.length)
