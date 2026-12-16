@@ -320,6 +320,7 @@ builds/
 !/scripts/dev/macos-regression.py
 !/scripts/dev/asr-baseline-inputs.py
 !/scripts/dev/standalone-regression.py
+!/scripts/dev/clean-synthetic-preferences.py
 !/scripts/dev/probe-timings.py
 !/scripts/dev/probe-timings.json
 !/scripts/dev/verify
