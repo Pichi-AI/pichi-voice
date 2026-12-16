@@ -108,6 +108,8 @@ nonisolated enum FluidServeMeetings {
     static let maximumDirectoryEntries = 1024
     static let maximumSessions = 256
     static let maximumTotalReadBytes = 64 * 1024 * 1024
+    /// All manifests together, read once each. Only one is in memory at a time, so this bounds work, not memory.
+    static let maximumInspectedBytes = 1024 * 1024 * 1024
 
     struct Entry: Equatable {
         var meeting: Meeting
@@ -273,11 +275,14 @@ nonisolated enum FluidServeMeetings {
         struct Candidate { let name: String, id: UUID, startedAt: Date, bytes: Int }
         var candidates: [Candidate] = []
         var inspected = 0
+        var inspectedBytes = 0
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
             guard let id = UUID(uuidString: name) else { continue }
             inspected += 1
             guard inspected <= self.maximumSessions else { throw FluidServeFileBoundary.Rejection.limitExceeded }
             guard let loaded = try load(name, id: id) else { continue }
+            inspectedBytes += loaded.bytes
+            guard inspectedBytes <= self.maximumInspectedBytes else { throw FluidServeFileBoundary.Rejection.limitExceeded }
             if let since, loaded.session.startedAt < since { continue }
             candidates.append(Candidate(name: name, id: id, startedAt: loaded.session.startedAt, bytes: loaded.bytes))
         }
@@ -285,14 +290,15 @@ nonisolated enum FluidServeMeetings {
 
         let wanted = reference?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let byReference = !wanted.isEmpty && wanted != "latest"
+        if byReference {
+            let matching = candidates.filter { $0.id.uuidString.lowercased().hasPrefix(wanted) }
+            if matching.count > 1 { throw ReadError.ambiguous(reference ?? wanted, matching.count) }
+        }
         var chosen: [Candidate] = []
         var held = 0
         for candidate in candidates {
             if byReference, !candidate.id.uuidString.lowercased().hasPrefix(wanted) { continue }
-            if held + candidate.bytes > self.maximumTotalReadBytes {
-                if byReference { throw FluidServeFileBoundary.Rejection.limitExceeded }
-                break
-            }
+            if held + candidate.bytes > self.maximumTotalReadBytes { break }
             held += candidate.bytes
             chosen.append(candidate)
         }
@@ -300,8 +306,12 @@ nonisolated enum FluidServeMeetings {
         // Second pass: hold the chosen ones. Summary files read later share one fresh budget.
         let budget = FluidServeFileBoundary.Budget(maximumBytes: self.maximumTotalReadBytes)
         var entries: [Entry] = []
+        var heldNow = 0
         for candidate in chosen {
             guard let loaded = try load(candidate.name, id: candidate.id) else { continue }
+            // A manifest that grew since the first pass must not push the total past the budget.
+            heldNow += loaded.bytes
+            guard heldNow <= self.maximumTotalReadBytes else { throw FluidServeFileBoundary.Rejection.limitExceeded }
             entries.append(Entry(meeting: Meeting(source: loaded.session), directory: root.appendingPathComponent(candidate.name),
                 source: loaded.session, ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: loaded.identity, budget: budget))
         }

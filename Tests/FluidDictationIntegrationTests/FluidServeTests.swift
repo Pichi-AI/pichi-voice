@@ -163,6 +163,21 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(search.output.contains("The search covered the newest 21 meetings"))
     }
 
+    func testAPrefixThatNamesTwoLargeMeetingsIsAmbiguousNotOverLimit() throws {
+        for suffix in ["1", "2"] {
+            var session = self.session(title: "Twin " + suffix)
+            session.id = try XCTUnwrap(UUID(uuidString: "3F000000-0000-0000-0000-00000000000" + suffix))
+            try self.saveHeavy(session, megabytes: 40)
+        }
+        let result = FluidServeCommand.run(arguments: ["meet", "show", "3f"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(result.exitCode, 1)
+        XCTAssertTrue(result.output.contains("2 meetings"), result.output)
+        XCTAssertFalse(result.output.contains("size or entry limits"))
+        let exact = FluidServeCommand.run(arguments: ["meet", "show", "3f000000-0000-0000-0000-000000000002"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(exact.exitCode, 0, exact.output)
+        XCTAssertTrue(exact.output.contains("Twin 2"))
+    }
+
     func testUnknownPermissionStaysClosedWithoutClaimingSharingIsOff() throws {
         try self.save(self.session(title: "Private planning"))
         for arguments in [["meet", "list"], ["meet", "show", "latest"], ["meet", "search", "merged"], ["meet", "summary", "latest"]] {
