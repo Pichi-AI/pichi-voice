@@ -1,0 +1,286 @@
+@testable import FluidVoice_Debug
+import AppKit
+import Combine
+import SwiftUI
+import XCTest
+
+/// Pichi: the recording and result canvases, the speaker sheet and the recording pill as merged with the
+/// parent's meeting interface. Transcript text, names and titles are user data; labels are never read.
+@MainActor
+final class PichiMeetingCanvasUITests: XCTestCase {
+    // MARK: - Recording canvas
+
+    func testConcealedRecordingShowsNeitherNotesNorTitleWhileAGuestRecordingDoes() async throws {
+        let notesText = "Synthetic agenda"
+        var guest = PichiMeetingUIFixtures.session("Guest call", state: .recording)
+        guest.requiresEncryptedPersistence = true
+        guest.profileOwnership = .guest
+        guest.notes = notesText
+        var account = guest
+        account.id = UUID()
+        account.profileOwnership = nil
+        XCTAssertFalse(guest.isLocalContentConcealed, "A guest's encrypted recording stays readable on this Mac")
+        XCTAssertTrue(account.isLocalContentConcealed)
+
+        let choices = [PichiMeetingUIFixtures.event("Weekly sync", start: guest.startedAt),
+                       PichiMeetingUIFixtures.event("Design review", start: guest.startedAt)]
+        for dark in [false, true] {
+            for session in [guest, account] {
+                let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+                notes.show(session)
+                // The canvas opens on Notes because this meeting was last left there.
+                let canvas = MeetingRecordingCanvas(session: session, trackHealth: [:], liveTranscript: .empty, isStopping: false,
+                                                    notes: notes, onStop: {}, calendarChoices: choices,
+                                                    notesTabSessionID: .constant(session.id))
+                let host = PichiMeetingUIHost(canvas, size: NSSize(width: 900, height: 700), dark: dark)
+                defer { host.close() }
+                let concealed = session.isLocalContentConcealed
+                let editorShown = await host.settle(timeout: concealed ? 0.6 : 2) {
+                    host.textView(showing: notesText, editable: true) != nil
+                }
+                if concealed {
+                    XCTAssertFalse(editorShown, "dark \(dark): a concealed recording never shows its notes\n\(host.dump())")
+                    XCTAssertTrue(host.popUpButtons().isEmpty, "dark \(dark): nor its calendar chip")
+                } else {
+                    XCTAssertTrue(editorShown, "dark \(dark): the notes tab shows the meeting's notes\n\(host.dump())")
+                    if !PichiMeetingUIHost.menusMayBeDrawnInSwiftUI {
+                        XCTAssertFalse(host.popUpButtons().isEmpty, "dark \(dark): the calendar chip offers the choices")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Result canvas
+
+    func testResultCanvasOffersUnknownParagraphsASpeakerAndEditsAKnownOne() async throws {
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed),
+                                                            unknownLast: true)
+        // Recorded without speaker labels, reading estimates no owner for unattributed words, and after a
+        // two-minute pause nothing continues the previous speaker into them.
+        session.speakerLabelsEnabled = false
+        let last = session.transcriptSegments.count - 1
+        session.transcriptSegments[last].start = MeetingMediaTime(value: 120_000, timescale: 1000)
+        session.transcriptSegments[last].end = MeetingMediaTime(value: 121_500, timescale: 1000)
+        session.transcriptSegments[last].nativeTiming = .init(start: 120, end: 121.5)
+        let ada = try XCTUnwrap(session.speakers.first)
+        let grace = try XCTUnwrap(session.speakers.last)
+        let first = try XCTUnwrap(session.transcriptSegments.first)
+        let unknown = try XCTUnwrap(session.transcriptSegments.last)
+        XCTAssertNil(unknown.speakerID)
+        let reading = MeetingTranscriptExporter.speakerPresentations(in: session)
+        XCTAssertEqual(reading[first.id]?.participantID, ada.id, "The first paragraph reads as Ada's")
+        XCTAssertNotNil(reading[unknown.id], "The unattributed words form a paragraph")
+        XCTAssertNil(reading[unknown.id]?.participantID, "The last paragraph has no speaker")
+
+        for dark in [false, true] {
+            var reassigned: [([MeetingTranscriptSegmentID], SessionSpeakerID)] = []
+            var edited: [(MeetingTranscriptSegmentID, String, Int)] = []
+            let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+            let canvas = MeetingResultCanvas(
+                session: session, isQuiescent: true, canUndo: false, notes: notes,
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
+                onReassignSegments: { reassigned.append(($0, $1)) },
+                onEditTranscriptSegment: { edited.append(($0, $1, $2)); return nil },
+                onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
+                onAssignSpeakers: { _ in nil }, onClose: nil
+            )
+            let host = PichiMeetingUIHost(canvas, size: NSSize(width: 1000, height: 900), dark: dark)
+            defer { host.close() }
+            // The reading column lays its rows out lazily, beside their timestamps; wait for every row.
+            let rendered = await host.settle(timeout: 3) {
+                session.transcriptSegments.allSatisfy { self.isRowParagraph($0.text, in: host) }
+            }
+            XCTAssertTrue(rendered, "dark \(dark): the transcript shows each paragraph in its row\n\(host.dump())")
+
+            // Only the unknown paragraph offers a speaker menu, in the band above its text: every speaker,
+            // then a new one. Choosing a speaker reassigns that paragraph alone.
+            let unknownText = try XCTUnwrap(self.paragraphField(unknown.text, in: host))
+            let unknownFrame = host.frameInWindow(unknownText)
+            let rowMenus = host.popUpButtons().filter { popUp in
+                let frame = host.frameInWindow(popUp)
+                return popUp.pullsDown && frame.minY > unknownFrame.maxY && frame.minY < unknownFrame.maxY + 44
+            }
+            if !(rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI) {
+                XCTAssertEqual(rowMenus.count, 1, "dark \(dark): one speaker menu, for the unknown paragraph\n\(host.dump())")
+                let menu = try XCTUnwrap(rowMenus.first)
+                let titles = host.chooseFromMenu(at: host.center(of: menu)) { items in
+                    items.firstIndex { $0.title == grace.displayName }
+                } ?? []
+                XCTAssertTrue(titles.contains(ada.displayName) && titles.contains(grace.displayName), "\(titles)")
+                XCTAssertEqual(titles.count, 3, "Both speakers and a new one: \(titles)")
+                XCTAssertEqual(reassigned.map(\.0), [[unknown.id]], "Only the unknown paragraph is reassigned")
+                XCTAssertEqual(reassigned.map(\.1), [grace.id])
+            }
+            let knownMenus = host.popUpButtons().filter { popUp in
+                guard let field = self.paragraphField(first.text, in: host) else { return false }
+                let frame = host.frameInWindow(popUp), text = host.frameInWindow(field)
+                return popUp.pullsDown && frame.minY > text.maxY && frame.minY < text.maxY + 44
+            }
+            XCTAssertTrue(knownMenus.isEmpty, "dark \(dark): a paragraph with a speaker has no speaker menu")
+
+            // The first paragraph's own controls sit in the band above its text: Audio (unavailable without
+            // audio) and Edit. Edit opens the paragraph in an editor holding its text.
+            let text = try XCTUnwrap(self.paragraphField(first.text, in: host))
+            let paragraph = host.frameInWindow(text)
+            let band = NSRect(x: paragraph.maxX, y: paragraph.maxY + 2,
+                              width: host.view.bounds.width - paragraph.maxX, height: 44)
+            var editor: NSView?
+            for point in host.candidatePoints(in: band) where editor == nil {
+                host.click(point)
+                await host.settle(timeout: 0.3) {
+                    editor = host.textView(showing: first.text, editable: true)
+                    return editor != nil
+                }
+            }
+            let field = try XCTUnwrap(editor, "dark \(dark): Edit opens the paragraph in an editor\n\(host.dump())")
+            try host.type("Hello again.", into: field)
+            await host.settle(timeout: 0.2)
+            // Command-Return saves through the Save button; Return in the field saves too.
+            host.keyEquivalent("\r", keyCode: 36)
+            if await !host.settle(timeout: 1, until: { !edited.isEmpty }) {
+                host.pressReturn()
+                await host.settle(timeout: 1) { !edited.isEmpty }
+            }
+            XCTAssertEqual(edited.map(\.0), [first.id], "dark \(dark): the edited paragraph's segment is saved")
+            XCTAssertEqual(edited.map(\.1), ["Hello again."])
+            XCTAssertEqual(edited.map(\.2), [first.revision], "The save names the revision it edited")
+        }
+    }
+
+    /// A row's text sits right of its timestamp column; the selectable copy of the whole transcript does not.
+    private func isRowParagraph(_ text: String, in host: PichiMeetingUIHost) -> Bool {
+        self.paragraphField(text, in: host).map { host.frameInWindow($0).minX > 60 } ?? false
+    }
+
+    /// The paragraph as the reading column shows it; a hidden copy serves text selection elsewhere. Before
+    /// macOS 27 a selectable field shows it; macOS 27 draws it without one (see `PichiDrawnText`).
+    private func paragraphField(_ text: String, in host: PichiMeetingUIHost) -> NSView? {
+        let fields: [NSView] = host.descendants(NSTextField.self)
+            .filter { !$0.isEditable && $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+        return (fields + PichiDrawnText.views(showing: text, editable: false, in: host.view))
+            .max { host.frameInWindow($0).minX < host.frameInWindow($1).minX }
+    }
+
+    // MARK: - Assign speakers sheet
+
+    func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
+        // Playback reads from the profile that is current when it is made.
+        let profile = try PichiMeetingGuestProfile()
+        defer { profile.restore() }
+        let base = PichiMeetingUIFixtures.session("Planning", state: .completed)
+        var session = PichiMeetingUIFixtures.withTranscript(base, names: ["Speaker 1", "Speaker 2"])
+        session.calendarLink = MeetingCalendarLink(event: PichiMeetingUIFixtures.event("Planning", start: base.startedAt, attendees: [
+            PichiMeetingUIFixtures.attendee("Linus", organizer: true), PichiMeetingUIFixtures.attendee("Grace"),
+            PichiMeetingUIFixtures.attendee("Me", me: true),
+        ]), source: .user)
+        let first = try XCTUnwrap(session.speakers.first)
+        let quotes = Dictionary(uniqueKeysWithValues: session.speakers.map {
+            ($0.id, MeetingAssignSpeakersQuoteSource.sampleQuotes(for: $0.id, in: session.transcriptSegments))
+        })
+        XCTAssertEqual(quotes[first.id]?.count, 2)
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiMeetingCanvasUITests")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        for dark in [false, true] {
+            let playback = MeetingSegmentPlayback(store: MeetingSessionStore(rootDirectory: directory))
+            var requested: [MeetingTranscriptSegmentID] = []
+            let subscription = playback.$activeSegmentID.compactMap { $0 }.sink { requested.append($0) }
+            defer { subscription.cancel() }
+            let sheet = MeetingAssignSpeakersSheet(speakers: session.speakers, quotesBySpeaker: quotes,
+                                                   audioPlayback: (playback, session.id), tints: [:], session: session,
+                                                   onSave: { _ in nil }, onCancel: {})
+            let host = PichiMeetingUIHost(sheet, size: NSSize(width: 700, height: 800), dark: dark)
+            defer { host.close() }
+            await host.settle(timeout: 0.6)
+            let nameFields = host.descendants(NSTextField.self).filter { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+                .sorted { host.frameInWindow($0).maxY > host.frameInWindow($1).maxY }
+            XCTAssertEqual(nameFields.map(\.stringValue), session.speakers.map(\.displayName), host.dump())
+            let firstField = try XCTUnwrap(nameFields.first)
+
+            // A quote's play button, above the speaker's name, plays that quote from the meeting on screen.
+            let fieldFrame = host.frameInWindow(firstField)
+            let quoteBand = NSRect(x: host.view.bounds.width / 2, y: fieldFrame.maxY + 4,
+                                   width: host.view.bounds.width / 2, height: 90)
+            for point in host.candidatePoints(in: quoteBand, step: 10) where requested.isEmpty {
+                host.click(point)
+                await host.settle(timeout: 0.2) { !requested.isEmpty }
+            }
+            XCTAssertEqual(requested.count, 1, "dark \(dark): one play request\n\(host.dump())")
+            XCTAssertTrue(Set(requested).isSubset(of: Set((quotes[first.id] ?? []).map(\.segmentID))),
+                          "The first speaker's own quote plays")
+            playback.stop()
+
+            // The invite's people, others by name and then you, fill the name in one choice.
+            let rowMenus = host.popUpButtons().filter { abs(host.frameInWindow($0).midY - fieldFrame.midY) < 20 }
+                .sorted { host.frameInWindow($0).minX < host.frameInWindow($1).minX }
+            if rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { continue }
+            // The row also has a merge menu; the invite menu is the one offering the invite's people.
+            var titles: [String] = []
+            for popUp in rowMenus where !titles.contains("Linus") {
+                titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
+                    items.firstIndex { $0.title == "Linus" }
+                } ?? []
+            }
+            XCTAssertEqual(titles.count, 3, "dark \(dark): the invite menu lists its three people: \(titles)\n\(host.dump())")
+            XCTAssertEqual(Array(titles.prefix(2)), ["Grace", "Linus"], "Other people first, by name")
+            XCTAssertTrue(titles.last?.hasPrefix("Me") == true, "You come last, under your own name: \(titles)")
+            let named = await host.settle(timeout: 1) { firstField.stringValue == "Linus" }
+            XCTAssertTrue(named, "dark \(dark): the chosen invitee's name fills the field, not \(firstField.stringValue)")
+        }
+    }
+
+    // MARK: - Recording pill
+
+    func testPillLeavesClicksOnItsLevelBarsToTheSurfaceButKeepsStop() async throws {
+        XCTAssertFalse(MeetingRecordingPillContent.mutePresentation(capturesComputerAudio: false, muteState: .muted).isMonitored,
+                       "An in-room recording has no meeting mute to follow")
+        XCTAssertTrue(MeetingRecordingPillContent.mutePresentation(capturesComputerAudio: true, muteState: .muted).isMonitored)
+
+        let profile = try PichiMeetingGuestProfile()
+        defer { profile.restore() }
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiMeetingCanvasUITests")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let capture = PichiMeetingUIStubCapture()
+        let microphone = PichiMeetingUICoordinators.microphoneTrack()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture)
+        let started = try await coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Pill meeting", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        // Stop capture even if an assertion below ends the test early.
+        addTeardownBlock { @MainActor in
+            if coordinator.isRecording { _ = try? await coordinator.stopAndTranscribe() }
+        }
+        XCTAssertEqual(coordinator.state, .recording(started.id))
+        XCTAssertEqual(coordinator.microphoneMuteState, .notApplicable)
+
+        for dark in [false, true] {
+            let host = PichiMeetingUIHost(MeetingRecordingPillContent(coordinator: coordinator),
+                                          size: NSSize(width: 240, height: 120), dark: dark)
+            defer { host.close() }
+            await host.settle(timeout: 0.5)
+            let surface = try XCTUnwrap(host.descendants(NSView.self).first { Self.isPillSurface($0) }, host.dump())
+            let pill = host.frameInWindow(surface)
+            XCTAssertEqual(pill.width, MeetingOverlayPresentation.pill.visibleSize.width, accuracy: 1, "The surface spans the pill")
+            // The level bars fill the space between the hidden close button and the 22-point stop button.
+            let bars = NSPoint(x: pill.minX + 8 + (pill.width - 8 - 7 - 22) / 2, y: pill.midY)
+            let stop = NSPoint(x: pill.maxX - 7 - 11, y: pill.midY)
+            XCTAssertTrue(host.hitView(at: bars).map(Self.isPillSurface) == true,
+                          "dark \(dark): clicks on the level bars reach the pill surface, which opens captions or drags")
+            XCTAssertFalse(host.hitView(at: stop).map(Self.isPillSurface) ?? true, "dark \(dark): stop keeps its own clicks")
+        }
+        let completed = try await coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.id, started.id)
+    }
+
+    private static func isPillSurface(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let candidate = current {
+            if String(describing: type(of: candidate)) == "MeetingPillInteractionView" { return true }
+            current = candidate.superview
+        }
+        return false
+    }
+}

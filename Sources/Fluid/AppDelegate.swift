@@ -84,6 +84,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         TypingService.startKeyboardLayoutTracking()
         DictationAccessibilityPreparation.shared.start()
         _ = TranscriptionHistoryStore.shared
+        CommandImageCaptures.removeLeftoversAfterLaunch() // Pichi: screenshots a quit or crash left behind
         #if arch(arm64)
         Task {
             await CompactSpeechModelReleaseCatalog.shared.refreshIfNeeded()
@@ -114,6 +115,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         DictationAppSession.shared.start()
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
+        if let tool = FluidServeSkillInstaller.bundledToolURL() {
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            DispatchQueue.global(qos: .utility).async {
+                FluidServeSkillInstaller.migrateLegacySkills(toolPath: tool.path, home: home)
+            }
+        }
 
         // Record first-open synchronously before async analytics bootstrap so
         // onboarding initialization is deterministic on brand-new installs.
@@ -141,6 +148,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.applyMainWindowRestorability()
         if Self.restartPrepared { return .terminateNow }
         Task { @MainActor in
+            await AppServices.shared.meetingNotes?.flushAndWait()
             await SimpleUpdater.shared.shutdownForTermination()
             await TranscriptionHistoryStore.shared.finishPendingWrites()
             if let error = TranscriptionHistoryStore.shared.persistenceError {
@@ -275,7 +283,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     func applicationDidBecomeActive(_ notification: Notification) {
         SettingsStore.shared.refreshProviderAPIKeys()
-        if let deadline = self.analyticsActivationSuppressionDeadline, Date() <= deadline {
+        if let deadline = self.analyticsActivationSuppressionDeadline, Date().timeIntervalSinceReferenceDate <= deadline.timeIntervalSinceReferenceDate {
             self.analyticsActivationSuppressionDeadline = nil
         } else {
             self.analyticsActivationSuppressionDeadline = nil

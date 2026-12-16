@@ -36,11 +36,15 @@ struct MeetingModelSettingsSection: View {
                         if case let .ready(installed) = self.store.state {
                             Text("Nemotron 3 Diarization · \(installed.totalByteCount.formatted(.byteCount(style: .file).locale(AppLocalization.locale)))")
                         }
-                        Text(CPUArchitecture.isAppleSilicon
-                            ? (self.processingMode == .streaming
-                                ? AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally during recording.")
-                                : AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally after recording."))
-                            : AppLocalization.text("Automatic speaker separation requires Apple Silicon. GigaAM can transcribe recordings on Intel with unknown speaker identities."))
+                        Text(
+                            CPUArchitecture.isAppleSilicon
+                                ? (
+                                    self.processingMode == .streaming
+                                        ? AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally during recording.")
+                                        : AppLocalization.text("Downloads once and stays on this Mac. Speaker identification runs locally after recording.")
+                                )
+                                : AppLocalization.text("Automatic speaker separation requires Apple Silicon. GigaAM can transcribe recordings on Intel with unknown speaker identities.")
+                        )
                     }
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)

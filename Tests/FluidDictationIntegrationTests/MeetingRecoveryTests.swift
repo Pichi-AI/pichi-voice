@@ -418,6 +418,95 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(coordinator.hasPendingStart)
     }
 
+    /// The meeting app disappearing (for example the host ends a Zoom call, or Zoom quits) is the
+    /// normal end of a meeting. The preserved audio must be transcribed without a manual retry.
+    func testSourceApplicationEndedTranscribesPreservedAudioWithoutManualRetry() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let arbiter = StubArbiter()
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture, processing: StubProcessingController(), audioArbiter: arbiter
+        )
+        let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        try await Task.sleep(nanoseconds: 100_000_000) // Let startup retention maintenance finish.
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        capture.emit(.sourceApplicationEnded(detail: "Zoom is no longer available to record."))
+        for _ in 0..<400 {
+            if coordinator.state == .completed(session.id) { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(coordinator.state, .completed(session.id), "Ended source must not wait for Retry")
+        XCTAssertEqual(capture.stopCount, 1)
+        let loaded = try await store.load(id: session.id)
+        let saved = try XCTUnwrap(loaded)
+        XCTAssertEqual(saved.state, .completed)
+        XCTAssertEqual(
+            saved.events.filter { $0.kind == .captureStoppedUnexpectedly }.map(\.detail),
+            ["Zoom is no longer available to record."],
+            "The persisted event history keeps today's schema"
+        )
+        XCTAssertTrue(saved.processingAttempts.allSatisfy { $0.completedAt != nil }, "No attempt may stay pending")
+        XCTAssertEqual(saved.processingAttempts.last?.stage, .completed)
+        XCTAssertEqual(arbiter.acquireCount, arbiter.releaseCount)
+        await coordinator.shutdownForTermination()
+    }
+
+    /// The capture engine's give-up decision: only a meeting app that can no longer be found ends the
+    /// meeting. Every other exhausted recovery stays an unexpected stop that waits for Retry.
+    func testExhaustedRecoveryEndsMeetingOnlyWhenTheMeetingAppIsUnavailable() {
+        let ended = MeetingCaptureEvent.rebuildExhausted(MeetingCaptureError.applicationUnavailable("Zoom"))
+        guard case let .sourceApplicationEnded(detail) = ended else {
+            return XCTFail("An unavailable meeting app must end the meeting, got \(ended)")
+        }
+        XCTAssertEqual(detail, "Zoom is no longer available to record.")
+        let others: [Error] = [
+            MeetingCaptureError.applicationAmbiguous("Zoom"),
+            MeetingCaptureError.noCaptureDisplay,
+            NSError(domain: "Fixture", code: -3808),
+        ]
+        for error in others {
+            let stopped = MeetingCaptureEvent.rebuildExhausted(error)
+            guard case let .interrupted(kind, trackID, detail) = stopped else {
+                return XCTFail("\(error) must stay an unexpected stop, got \(stopped)")
+            }
+            XCTAssertEqual(kind, .captureStoppedUnexpectedly)
+            XCTAssertNil(trackID)
+            XCTAssertEqual(detail, error.localizedDescription)
+        }
+    }
+
+    /// Without finalized audio there is nothing to transcribe, so the session stays an interrupted
+    /// offer exactly as before.
+    func testSourceApplicationEndedWithoutFinalizedAudioStaysInterrupted() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(
+            tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil
+        )
+        let arbiter = StubArbiter()
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture, processing: StubProcessingController(), audioArbiter: arbiter
+        )
+        let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.emit(.sourceApplicationEnded(detail: "Zoom is no longer available to record."))
+        for _ in 0..<200 {
+            if coordinator.isQuiescent, coordinator.state == .interrupted(session.id) { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(coordinator.state, .interrupted(session.id))
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.state, .interrupted)
+        XCTAssertEqual(arbiter.acquireCount, arbiter.releaseCount)
+        await coordinator.shutdownForTermination()
+    }
+
     func testEchoWarningRendersWithoutInvokingRecordingActions() throws {
         var session = self.makeSession(state: .recording)
         session.mode = .onlineCall
@@ -425,7 +514,12 @@ final class MeetingRecoveryTests: XCTestCase {
         var actions = 0
         for (width, scheme): (CGFloat, ColorScheme) in [(640, .dark), (960, .light)] {
             let canvas = MeetingRecordingCanvas(
-                session: session, trackHealth: [:], liveTranscript: .empty, isStopping: false, onStop: { actions += 1 }
+                session: session,
+                trackHealth: [:],
+                liveTranscript: .empty,
+                isStopping: false,
+                notes: self.makeUnsavedNotesModel(),
+                onStop: { actions += 1 }
             )
             try self.renderMeetingUI(canvas, name: "echo-warning", width: width, height: 700, scheme: scheme)
         }
@@ -2453,6 +2547,7 @@ final class MeetingRecoveryTests: XCTestCase {
                         microphones: [],
                         readiness: .checking,
                         errorMessage: nil,
+                        notes: self.makeUnsavedNotesModel(),
                         onStart: action,
                         onStop: action,
                         onRetrySession: { _ in action() },
@@ -2506,7 +2601,8 @@ final class MeetingRecoveryTests: XCTestCase {
                 onRetrySession: { _ in XCTFail("Restart must not dispatch the resume callback") },
                 onRestartSession: { restartedIDs.append($0.id) },
                 onRevealAudio: { _ in XCTFail("Restart must not reveal or rewrite audio") },
-                onRecordAgain: { _ in XCTFail("Restart must not start a new recording") }, onClose: nil)
+                onRecordAgain: { _ in XCTFail("Restart must not start a new recording") }, onClose: nil,
+                notes: self.makeUnsavedNotesModel())
         }
         let recovery = canvas(retained)
         XCTAssertTrue(recovery.canRestartProcessing)
@@ -2619,7 +2715,7 @@ final class MeetingRecoveryTests: XCTestCase {
         let canvas = MeetingFailureCanvas(session: selected, message: message, isRetrying: false,
             onRetrySession: { _ in XCTFail("Reading must not retry") }, onRestartSession: { _ in XCTFail("Reading must not restart") },
             onRevealAudio: { _ in XCTFail("Reading must not reveal audio") }, onRecordAgain: { _ in XCTFail("Reading must not record") },
-            onClose: nil)
+            onClose: nil, notes: self.makeUnsavedNotesModel())
         XCTAssertTrue(canvas.canRestartProcessing)
         let reader = try XCTUnwrap(canvas.savedTranscript)
         let projection = try await MeetingResultTranscriptProjection.make(for: reader.session)
@@ -2658,7 +2754,8 @@ final class MeetingRecoveryTests: XCTestCase {
             let view = MeetingFailureCanvas(session: session,
                 message: "The saved processing checkpoint is damaged. Keep the recording and restart processing.",
                 isRetrying: false, onRetrySession: { _ in actions += 1 }, onRestartSession: { _ in actions += 1 },
-                onRevealAudio: { _ in actions += 1 }, onRecordAgain: { _ in actions += 1 }, onClose: { actions += 1 })
+                onRevealAudio: { _ in actions += 1 }, onRecordAgain: { _ in actions += 1 }, onClose: { actions += 1 },
+                notes: self.makeUnsavedNotesModel())
                 .padding(32)
                 .frame(width: 760, height: 640, alignment: .topLeading)
                 .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
@@ -3036,18 +3133,6 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Recording presentation must not change saved settings or audio routing")
     }
 
-    func testHistoryKeyboardTraversalWalksTheRenderedOrder() {
-        let ids = [UUID(), UUID(), UUID()]
-        func move(from current: UUID?, _ direction: MoveCommandDirection) -> UUID? {
-            MeetingHistoryTraversal.sessionID(movingFrom: current, direction: direction, ordered: ids)
-        }
-        XCTAssertEqual(move(from: nil, .down), ids[0], "no selection starts at the top")
-        XCTAssertEqual(move(from: ids[0], .down), ids[1])
-        XCTAssertEqual(move(from: ids[1], .up), ids[0])
-        XCTAssertNil(move(from: ids[0], .up), "stops at the first row")
-        XCTAssertNil(move(from: ids[2], .down), "stops at the last row")
-    }
-
     // MARK: - Fixtures
 
     @MainActor
@@ -3137,6 +3222,7 @@ final class MeetingRecoveryTests: XCTestCase {
             microphones: fixture.microphones,
             readiness: readiness,
             errorMessage: errorMessage,
+            notes: self.makeUnsavedNotesModel(),
             onStart: { actions.record() },
             onStop: { actions.record() },
             onRetrySession: { _ in actions.record() },
@@ -3263,6 +3349,14 @@ final class MeetingRecoveryTests: XCTestCase {
         return bounds
     }
 
+    /// Rendering never edits notes, so a save is a test failure.
+    private func makeUnsavedNotesModel() -> MeetingNotesModel {
+        MeetingNotesModel { _, _ in
+            XCTFail("Rendering must not save notes")
+            throw CancellationError()
+        }
+    }
+
     @discardableResult
     private func renderMeetingUI<Content: View>(
         _ content: Content,
@@ -3308,14 +3402,14 @@ final class MeetingRecoveryTests: XCTestCase {
         return try decoder.decode(Value.self, from: encoder.encode(value))
     }
 
-    private func makeTempDirectory() -> URL {
+    func makeTempDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRecoveryTests-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private func makeConfiguration(title: String = "Test") -> MeetingCaptureConfiguration {
+    func makeConfiguration(title: String = "Test") -> MeetingCaptureConfiguration {
         MeetingCaptureConfiguration(
             mode: .inRoom,
             title: title,
@@ -3413,7 +3507,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
-    private func makeFinalizedChunk(
+    func makeFinalizedChunk(
         sequence: Int = 0,
         path: String = "tracks/microphone/chunk_0.caf"
     ) -> MeetingAudioChunk {
@@ -3436,7 +3530,7 @@ final class MeetingRecoveryTests: XCTestCase {
         try self.writeFinalizedChunkFiles(of: session, inSessionDirectory: try await store.sessionDirectory(for: session.id))
     }
 
-    private func writeFinalizedChunkFiles(of session: MeetingSession, inSessionDirectory sessionDirectory: URL) throws {
+    func writeFinalizedChunkFiles(of session: MeetingSession, inSessionDirectory sessionDirectory: URL) throws {
         for track in session.audioTracks {
             for chunk in track.chunks where chunk.finalizationState == .finalized {
                 let fileURL = chunk.fileURL(relativeTo: sessionDirectory)
@@ -3447,7 +3541,7 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
-    private func makeMicrophoneTrack(chunks: [MeetingAudioChunk]) -> MeetingAudioTrack {
+    func makeMicrophoneTrack(chunks: [MeetingAudioChunk]) -> MeetingAudioTrack {
         MeetingAudioTrack(
             id: UUID(),
             kind: .microphone,
@@ -4521,7 +4615,16 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         XCTAssertNil(coordinator.activeSession)
 
-        let result = try await coordinator.retryProcessing(sessionID: session.id)
+        // The reset also starts an audio retention sweep, which holds the mutation gate until it finishes.
+        var retried: MeetingSession?
+        for _ in 0..<200 where retried == nil {
+            do {
+                retried = try await coordinator.retryProcessing(sessionID: session.id)
+            } catch MeetingCoordinatorError.maintenanceInProgress {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        let result = try XCTUnwrap(retried, "The retention sweep never released the mutation gate")
         XCTAssertEqual(result.state, .completed)
         XCTAssertEqual(coordinator.latestCompletedSession?.id, session.id)
         XCTAssertEqual(coordinator.state, .completed(session.id))
@@ -8118,7 +8221,11 @@ final class MeetingRecoveryTests: XCTestCase {
             }
             let editor = MeetingAssignSpeakersSheet(
                 speakers: speakers,
-                quotesBySpeaker: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, ["A short sample of this speaker's words."]) }),
+                quotesBySpeaker: Dictionary(uniqueKeysWithValues: speakers.map {
+                    ($0.id, [MeetingAssignSpeakersQuoteSource.Quote(segmentID: UUID(), text: "A short sample of this speaker's words.")])
+                }),
+                // One variant renders the per-quote play buttons.
+                audioPlayback: variant.count == 3 ? (MeetingSegmentPlayback(), UUID()) : nil,
                 tints: [:],
                 onSave: { _ in actions += 1; return nil },
                 onCancel: { actions += 1 }
@@ -8271,7 +8378,9 @@ final class MeetingRecoveryTests: XCTestCase {
         ]
 
         let quotes = MeetingAssignSpeakersQuoteSource.sampleQuotes(for: speakerID, in: segments)
-        XCTAssertEqual(quotes, ["First thing said", "Second thing said"])
+        XCTAssertEqual(quotes.map(\.text), ["First thing said", "Second thing said"])
+        // Each quote keeps its source paragraph so the sheet can play that audio.
+        XCTAssertEqual(quotes.map(\.segmentID), [segments[3].id, segments[4].id])
     }
 
     func testSampleQuotesTruncatesLongTextOnAWordBoundary() {
@@ -8282,9 +8391,9 @@ final class MeetingRecoveryTests: XCTestCase {
 
         let quotes = MeetingAssignSpeakersQuoteSource.sampleQuotes(for: speakerID, in: [segment])
         XCTAssertEqual(quotes.count, 1)
-        XCTAssertTrue(quotes[0].hasSuffix("…"))
-        XCTAssertLessThanOrEqual(quotes[0].count, 181)
-        XCTAssertFalse(quotes[0].dropLast().contains(" …"))
+        XCTAssertTrue(quotes[0].text.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(quotes[0].text.count, 181)
+        XCTAssertFalse(quotes[0].text.dropLast().contains(" …"))
     }
 
     // MARK: - Audio retention & delete audio
@@ -10321,6 +10430,257 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(reloaded?.state, .completed)
     }
 
+    func testNotesWhileRecordingSaveWithoutStoppingCaptureAndSurviveStop() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        let updated = try await coordinator.updateNotes(sessionID: started.id, to: "## Agenda\n- budget\n\n")
+        XCTAssertEqual(updated.notes, "## Agenda\n- budget")
+        XCTAssertEqual(coordinator.state, .recording(started.id))
+        XCTAssertEqual(capture.stopCount, 0)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let completed = try await coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.notes, "## Agenda\n- budget")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.notes, "## Agenda\n- budget")
+    }
+
+    func testNotesTypedWhileStartingOrStoppingAreNotOverwrittenBySnapshots() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        capture.onStart = { @MainActor in
+            guard let id = coordinator.activeSession?.id else { return XCTFail("Start must publish the session first") }
+            do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while starting") } catch { XCTFail("\(error)") }
+        }
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertEqual(started.notes, "typed while starting")
+        let persistedAtStart = try await store.load(id: started.id)
+        XCTAssertEqual(persistedAtStart?.notes, "typed while starting")
+        capture.onStop = { @MainActor in
+            do { _ = try await coordinator.updateNotes(sessionID: started.id, to: "typed while stopping") } catch { XCTFail("\(error)") }
+        }
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let completed = try await coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.notes, "typed while stopping")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.notes, "typed while stopping")
+    }
+
+    func testNotesEditedDuringProcessingAreKeptInTheCompletedMeeting() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing, audioArbiter: StubArbiter())
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "first")
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stopping = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<200 where !processing.didStart {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(processing.didStart)
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "first\n- typed while processing")
+        processing.openGate()
+        let completed = try await stopping.value
+        XCTAssertEqual(completed.notes, "first\n- typed while processing")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.notes, "first\n- typed while processing")
+    }
+
+    func testNotesTypedBeforeAFailedStartAreSavedWithoutRecoverableAudio() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        capture.startError = MeetingCaptureError.captureStartFailed("Capture could not finish starting")
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        capture.onStart = { @MainActor in
+            guard let id = coordinator.activeSession?.id else { return XCTFail("Start must publish the session first") }
+            do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while preparing") } catch { XCTFail("\(error)") }
+        }
+        await XCTAssertThrowsErrorAsync(try await coordinator.startRecording(configuration: self.makeConfiguration()))
+        // No recoverable audio: the failed manifest is still written, but no offer stays in memory.
+        XCTAssertNil(coordinator.activeSession)
+        let sessions = try await store.loadAll()
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(sessions.first?.state, .failed)
+        XCTAssertEqual(sessions.first?.notes, "typed while preparing")
+    }
+
+    func testNotesTypedDuringAFailedStartSurviveOnTheRecoverableOffer() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = GatedThrowingSaveStore(inner: MeetingSessionStore(rootDirectory: dir), recorder: EventRecorder())
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        capture.onStart = { @MainActor in
+            guard let id = coordinator.activeSession?.id else { return XCTFail("Start must publish the session first") }
+            do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while preparing") } catch { XCTFail("\(error)") }
+            capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        capture.onStop = { @MainActor in
+            guard let id = coordinator.activeSession?.id else { return XCTFail("The failing start must still own the session") }
+            do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while start failed") } catch { XCTFail("\(error)") }
+        }
+        // Pichi: a failed save no longer fails the start (docs/development/recording-reliability.md), so onStart cancels it once capture has begun.
+        await XCTAssertThrowsErrorAsync(try await coordinator.startRecording(configuration: self.makeConfiguration()))
+        let offer = try XCTUnwrap(coordinator.activeSession)
+        XCTAssertEqual(offer.state, .failed)
+        XCTAssertEqual(offer.notes, "typed while start failed")
+        let reloaded = try await store.load(id: offer.id)
+        XCTAssertEqual(reloaded?.state, .failed)
+        XCTAssertEqual(reloaded?.notes, "typed while start failed")
+    }
+
+    func testNotesEditedDuringFailedProcessingAreKept() async throws {
+        try await self.assertNotesSurviveProcessingError(ProcessingFailure(), expectedState: .failed)
+    }
+
+    func testNotesEditedDuringCancelledProcessingAreKept() async throws {
+        try await self.assertNotesSurviveProcessingError(CancellationError(), expectedState: .interrupted)
+    }
+
+    private func assertNotesSurviveProcessingError(_ error: Error, expectedState: MeetingSessionState) async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedFailingProcessingController(error: error)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing, audioArbiter: StubArbiter())
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stopping = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<500 where !processing.didStart {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(processing.didStart)
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "typed while processing")
+        processing.openGate()
+        await XCTAssertThrowsErrorAsync(try await stopping.value)
+        XCTAssertEqual(coordinator.activeSession?.state, expectedState)
+        XCTAssertEqual(coordinator.activeSession?.notes, "typed while processing")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.state, expectedState)
+        XCTAssertEqual(reloaded?.notes, "typed while processing")
+    }
+
+    func testNotesEditedDuringTheFinalSaveAreSaved() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let recorder = EventRecorder()
+        let store = GatedThrowingSaveStore(inner: MeetingSessionStore(rootDirectory: dir), recorder: recorder)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing, audioArbiter: StubArbiter())
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "before the final save")
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stopping = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<500 where !processing.didStart {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(processing.didStart)
+        // Hold the completed-state save open, the only save after processing returns.
+        await store.closeGate()
+        let savesBefore = await recorder.events.count
+        processing.openGate()
+        for _ in 0..<500 {
+            if await recorder.events.count > savesBefore { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let savesStarted = await recorder.events.count
+        XCTAssertEqual(savesStarted, savesBefore + 1, "The completed-state save must be held")
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "typed during the final save")
+        await store.openGate()
+        let completed = try await stopping.value
+        XCTAssertEqual(completed.notes, "typed during the final save")
+        XCTAssertEqual(coordinator.latestCompletedSession?.notes, "typed during the final save")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.state, .completed)
+        XCTAssertEqual(reloaded?.notes, "typed during the final save")
+    }
+
+    func testNotesOnFinishedMeetingSaveAndClearToNil() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let saved = self.makeSession(state: .completed, audioTracks: [self.makeMicrophoneTrack(chunks: [])])
+        try await store.create(saved)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let updated = try await coordinator.updateNotes(sessionID: saved.id, to: "- [ ] follow up")
+        XCTAssertEqual(updated.notes, "- [ ] follow up")
+        let persisted = try await store.load(id: saved.id)
+        XCTAssertEqual(persisted?.notes, "- [ ] follow up")
+        let cleared = try await coordinator.updateNotes(sessionID: saved.id, to: "  \n")
+        XCTAssertNil(cleared.notes)
+        let reloaded = try await store.load(id: saved.id)
+        XCTAssertNil(reloaded?.notes)
+    }
+
+    func testNotesForADeletedMeetingThrowAndDoNotRecreateIt() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let saved = self.makeSession(state: .completed, audioTracks: [self.makeMicrophoneTrack(chunks: [])])
+        try await store.create(saved)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let sessionDirectory = try await store.sessionDirectory(for: saved.id)
+        try await coordinator.deleteSession(id: saved.id)
+
+        do {
+            _ = try await coordinator.updateNotes(sessionID: saved.id, to: "late notes")
+            XCTFail("notes for a deleted meeting must not save")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sessionDirectory.path))
+        let reloaded = try await store.load(id: saved.id)
+        XCTAssertNil(reloaded)
+    }
+
+    func testNotesOnInterruptedRecoveryOfferAreSaved() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let session = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        capture.emit(.sourceApplicationEnded(detail: "Zoom is no longer available to record."))
+        for _ in 0..<1000 {
+            if coordinator.isQuiescent, coordinator.state == .interrupted(session.id) { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(coordinator.state, .interrupted(session.id))
+        XCTAssertEqual(coordinator.activeSession?.id, session.id)
+        let updated = try await coordinator.updateNotes(sessionID: session.id, to: "after the drop")
+        XCTAssertEqual(updated.notes, "after the drop")
+        XCTAssertEqual(coordinator.activeSession?.notes, "after the drop")
+        let reloaded = try await store.load(id: session.id)
+        XCTAssertEqual(reloaded?.notes, "after the drop")
+    }
+
     func testRenameWhileRecordingRejectsBlankAndRecoversAfterSaveFailure() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -10529,7 +10889,7 @@ final class MeetingRecoveryTests: XCTestCase {
                 let file = directory.appendingPathComponent("manual-summary-\(kind.rawValue).json")
                 try JSONEncoder().encode(saved).write(to: file, options: .atomic)
                 let controller = MeetingSummaryController(store: store)
-                await controller.refresh(session: session, kind: kind, customPrompt: prompt)
+                await controller.refresh(session: session, kind: kind)
                 XCTAssertEqual(controller.output, saved.text, "Legacy \(kind) summary should load before rename")
             }
 
@@ -10546,7 +10906,7 @@ final class MeetingRecoveryTests: XCTestCase {
             let controller = MeetingSummaryController(store: reloadedStore)
             var upgradedFiles: [MeetingSummaryKind: Data] = [:]
             for kind in MeetingSummaryKind.allCases {
-                await controller.refresh(session: renamed, kind: kind, customPrompt: prompt)
+                await controller.refresh(session: renamed, kind: kind)
                 XCTAssertEqual(controller.output, "Saved \(kind.rawValue) summary", "\(provider): \(kind)")
                 XCTAssertEqual(controller.outputProvenance, "Fixture provider · fixture-model")
                 let file = directory.appendingPathComponent("manual-summary-\(kind.rawValue).json")
@@ -10561,25 +10921,26 @@ final class MeetingRecoveryTests: XCTestCase {
             // Already-upgraded summaries survive another rename without rewriting their files.
             let secondRename = try await coordinator.renameSession(sessionID: session.id, to: "New Weekly Sync")
             for kind in MeetingSummaryKind.allCases {
-                await controller.refresh(session: secondRename, kind: kind, customPrompt: prompt)
+                await controller.refresh(session: secondRename, kind: kind)
                 XCTAssertEqual(controller.output, "Saved \(kind.rawValue) summary")
                 let file = directory.appendingPathComponent("manual-summary-\(kind.rawValue).json")
                 XCTAssertEqual(try Data(contentsOf: file), upgradedFiles[kind])
             }
-            await controller.refresh(session: secondRename, kind: .custom, customPrompt: "Edited prompt")
-            XCTAssertTrue(controller.output.isEmpty, "Migrating a custom summary must retain its prompt check")
+            XCTAssertFalse(controller.outputIsOutdated, "A title change does not make a summary outdated")
             var corrected = secondRename
             corrected.transcriptSegments[0].text += " A transcript correction."
             await controller.refresh(session: corrected, kind: .detailed)
-            XCTAssertTrue(controller.output.isEmpty, "Renaming must not disable transcript invalidation")
+            XCTAssertEqual(controller.output, "Saved detailed summary")
+            XCTAssertTrue(controller.outputIsOutdated, "Renaming must not disable transcript change detection")
             corrected = secondRename
             corrected.speakers[0].displayName = "Corrected speaker"
             await controller.refresh(session: corrected, kind: .participants)
-            XCTAssertTrue(controller.output.isEmpty, "Renaming must not disable speaker invalidation")
+            XCTAssertEqual(controller.output, "Saved participants summary")
+            XCTAssertTrue(controller.outputIsOutdated, "Renaming must not disable speaker change detection")
         }
     }
 
-    func testRenameSessionDoesNotReviveInvalidSavedSummaries() async throws {
+    func testRenameSessionDoesNotUpgradeOutdatedOrInvalidSavedSummaries() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = MeetingSessionStore(rootDirectory: dir)
@@ -10590,7 +10951,7 @@ final class MeetingRecoveryTests: XCTestCase {
         let stale = MeetingSummaryController.SavedSummary(transcriptHash: "old transcript", modelID: "fixture", text: "Stale", providerID: "fixture", promptVersion: MeetingSummaryInput.currentPromptVersion)
         let retired = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "old-model", text: "Retired")
         let unknownVersion = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "fixture", text: "Future", providerID: "fixture", promptVersion: MeetingSummaryInput.currentPromptVersion, transcriptHashVersion: 99)
-        let missingPrompt = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "fixture", text: "Missing prompt contract", providerID: "fixture")
+        let missingPrompt = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "fixture", text: "Missing prompt contract", providerID: "fixture", promptVersion: nil)
         let oldPrompt = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "fixture", text: "Old prompt contract", providerID: "fixture", promptVersion: MeetingSummaryInput.currentPromptVersion - 1)
         let futurePrompt = MeetingSummaryController.SavedSummary(transcriptHash: hash, modelID: "fixture", text: "Future prompt contract", providerID: "fixture", promptVersion: MeetingSummaryInput.currentPromptVersion + 1)
         let files: [MeetingSummaryKind: Data] = try [
@@ -10610,9 +10971,15 @@ final class MeetingRecoveryTests: XCTestCase {
         )
         let renamed = try await coordinator.renameSession(sessionID: session.id, to: "Weekly Sync")
         let controller = MeetingSummaryController(store: store)
+        let shownAsOutdated: [MeetingSummaryKind: String] = [.executive: "Stale", .decisions: "Future"]
         for (kind, data) in files {
             await controller.refresh(session: renamed, kind: kind)
-            XCTAssertTrue(controller.output.isEmpty, "\(kind) must stay hidden")
+            if let text = shownAsOutdated[kind] {
+                XCTAssertEqual(controller.output, text, "\(kind) stays visible")
+                XCTAssertTrue(controller.outputIsOutdated, "\(kind) is marked outdated")
+            } else {
+                XCTAssertTrue(controller.output.isEmpty, "\(kind) must stay hidden")
+            }
             let file = directory.appendingPathComponent("manual-summary-\(kind.rawValue).json")
             XCTAssertEqual(try Data(contentsOf: file), data, "An invalid file must not be upgraded")
         }
@@ -10710,7 +11077,7 @@ private actor PermissionPreflightGate {
     }
 }
 
-private actor EventRecorder {
+actor EventRecorder {
     private(set) var events: [String] = []
     func record(_ event: String) { self.events.append(event) }
 }
@@ -10962,6 +11329,33 @@ private final class StubProcessingController: MeetingProcessingControlling {
                 errorCode: nil
             )
         )
+    }
+}
+
+/// Blocks `process(...)` until `openGate()` is called, then throws.
+@MainActor
+private final class GatedFailingProcessingController: MeetingProcessingControlling {
+    private let error: Error
+    private(set) var didStart = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(error: Error) {
+        self.error = error
+    }
+
+    func openGate() {
+        self.continuation?.resume()
+        self.continuation = nil
+    }
+
+    func process(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        progress: @escaping @MainActor (MeetingProcessingStage) -> Void
+    ) async throws -> MeetingProcessingResult {
+        self.didStart = true
+        await withCheckedContinuation { self.continuation = $0 }
+        throw self.error
     }
 }
 
@@ -11540,7 +11934,7 @@ private actor GatedCheckpointFlushStore: MeetingSessionStoring {
 /// Wraps a real `MeetingSessionStore`; `save(_:)` records a "store.save.start" event, then either
 /// throws a queued failure or (until `openGate()`) suspends — used to test performCorrection's
 /// commit-only-on-save discipline and the single-in-flight-correction gate.
-private actor GatedThrowingSaveStore: MeetingSessionStoring {
+actor GatedThrowingSaveStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
     private let recorder: EventRecorder
     private var isOpen = true

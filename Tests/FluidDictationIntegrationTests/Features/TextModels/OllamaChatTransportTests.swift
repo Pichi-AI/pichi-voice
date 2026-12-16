@@ -359,6 +359,37 @@ final class OllamaChatTransportTests: XCTestCase {
         XCTAssertEqual((body["tools"] as? [[String: Any]])?.count, 1)
     }
 
+    /// Command Mode sends OpenAI content parts. The native chat API takes text content and
+    /// base64 images, so the parts are converted before the request leaves the app.
+    func testNativeImagePartsBecomeTextContentAndBase64Images() throws {
+        let context = OllamaTransportContext()
+        defer { context.cleanup() }
+        func imageMessage(_ url: String) -> [String: Any] {
+            ["role": "user", "content": [
+                ["type": "text", "text": "Что на экране?"],
+                ["type": "image_url", "image_url": ["url": url]],
+            ] as [[String: Any]]]
+        }
+        func config(_ messages: [[String: Any]]) -> LLMClient.Config {
+            LLMClient.Config(messages: messages, model: "synthetic-vision:latest", baseURL: "http://localhost:11434/v1",
+                             apiKey: "", streaming: false)
+        }
+        let request = try context.client.buildRequest(config([
+            ["role": "system", "content": "Отвечай кратко."], imageMessage("data:image/jpeg;base64,U3ludGhldGlj"),
+        ]))
+        XCTAssertEqual(request.url?.path, "/api/chat")
+        let messages = try XCTUnwrap(OllamaTransportFixture.body(request)["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages[0]["content"] as? String, "Отвечай кратко.")
+        XCTAssertNil(messages[0]["images"], "A text message carries no images field")
+        XCTAssertEqual(messages[1]["content"] as? String, "Что на экране?")
+        XCTAssertEqual(messages[1]["images"] as? [String], ["U3ludGhldGlj"], "The payload is sent without the data URL prefix")
+
+        // A remote or malformed image is refused locally; nothing is sent.
+        for url in ["https://example.invalid/screen.jpg", "data:image/jpeg,U3ludGhldGlj", "data:image/jpeg;base64,"] {
+            XCTAssertThrowsError(try context.client.buildRequest(config([imageMessage(url)]))) { self.assertInvalidRequest($0) }
+        }
+    }
+
     func testNativeStructuredOutputKeepsTheCallerSchema() throws {
         let context = OllamaTransportContext()
         defer { context.cleanup() }

@@ -5,7 +5,7 @@ import Darwin
 
 /// Diagnostic process counters, never a scheduling policy. User plus system CPU
 /// covers every thread in this app, including work outside the measured phase.
-nonisolated struct DiagnosticProcessCPUTime: Sendable, Equatable {
+nonisolated struct DiagnosticProcessCPUTime: Equatable {
     let userSeconds: Double
     let systemSeconds: Double
 
@@ -21,18 +21,18 @@ nonisolated struct DiagnosticProcessCPUTime: Sendable, Equatable {
     }
 
     var totalMilliseconds: Int64? {
-        guard userSeconds.isFinite, systemSeconds.isFinite, userSeconds >= 0, systemSeconds >= 0 else { return nil }
-        return Self.milliseconds(userSeconds + systemSeconds)
+        guard self.userSeconds.isFinite, self.systemSeconds.isFinite, self.userSeconds >= 0, self.systemSeconds >= 0 else { return nil }
+        return Self.milliseconds(self.userSeconds + self.systemSeconds)
     }
 
     func milliseconds(since earlier: Self) -> Int64? {
-        guard totalMilliseconds != nil, earlier.totalMilliseconds != nil,
-              userSeconds >= earlier.userSeconds, systemSeconds >= earlier.systemSeconds else { return nil }
-        return Self.milliseconds((userSeconds - earlier.userSeconds) + (systemSeconds - earlier.systemSeconds))
+        guard self.totalMilliseconds != nil, earlier.totalMilliseconds != nil,
+              self.userSeconds >= earlier.userSeconds, self.systemSeconds >= earlier.systemSeconds else { return nil }
+        return Self.milliseconds((self.userSeconds - earlier.userSeconds) + (self.systemSeconds - earlier.systemSeconds))
     }
 
     private static func milliseconds(_ seconds: Double) -> Int64? {
-        let value = seconds * 1_000
+        let value = seconds * 1000
         guard value.isFinite, value >= 0, value < Double(Int64.max) else { return nil }
         return Int64(value)
     }
@@ -131,7 +131,7 @@ final nonisolated class DebugLogger: @unchecked Sendable {
     }
 }
 
-// Convenience functions for easier logging
+/// Convenience functions for easier logging
 nonisolated extension DebugLogger {
     func info(_ message: String, source: String = "App") {
         self.log(message, level: .info, source: source)

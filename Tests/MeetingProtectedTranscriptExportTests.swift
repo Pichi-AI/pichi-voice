@@ -129,6 +129,17 @@ extension MeetingSessionStoreCheckpointTests {
         try rejects(invalid, .protectedTranscriptRequired, "PII-off recordings cannot claim protected speech")
         invalid.piiRedactionEnabled = nil
         try rejects(invalid, .protectedTranscriptRequired, "Old unprotected archives cannot claim protected speech")
+        // Notes (#1432) are the user's own markdown, outside the protected speech contract: the full
+        // exports carry them, the portable hand-off never does.
+        var annotated = session
+        annotated.notes = "## Private agenda\n- call back"
+        let annotatedExport = try MeetingTranscriptExporter.protectedTranscriptJSON(for: annotated)
+        check(annotatedExport == exported && !String(decoding: annotatedExport, as: UTF8.self).contains("Private agenda"),
+              "Notes never enter the portable protected transcript")
+        let annotatedJSON = try JSONSerialization.jsonObject(with: MeetingTranscriptExporter.json(for: annotated)) as! [String: Any]
+        check(annotatedJSON["notes"] as? String == annotated.notes
+              && MeetingTranscriptExporter.markdown(for: annotated).contains("## Notes\n\n## Private agenda"),
+              "The full JSON and markdown exports keep the notes")
         var located = session
         located.defaultTitleBase = "In-room meeting"
         located.location = .init(latitude: 37, longitude: -122, horizontalAccuracy: 10,

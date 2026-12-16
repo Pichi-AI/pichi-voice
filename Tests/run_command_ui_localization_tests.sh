@@ -94,7 +94,7 @@ python3 -S -B Tests/Support/write_private_profile_standalone_types.py "$task_tes
 xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/AppleCore.swift" "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift \
     Tests/Support/StandaloneGuestProfileDefaults.swift \
-    "$task_test_dir/CommandMessageModel.swift" "$task_test_dir/ChatModels.swift" \
+    "$task_test_dir/CommandMessageModel.swift" Sources/Fluid/Services/CommandImageAttachment.swift "$task_test_dir/ChatModels.swift" \
     "$task_test_dir/CommandSessionProjection.swift" "$task_test_dir/ThemeEnvironment.swift" \
     Sources/Fluid/Localization/AppLocalization.swift Tests/Support/FixedScaleSnapshot.swift \
     Sources/Fluid/Branding/AppBrand.swift "$task_test_dir/BrandPackage.swift" \
@@ -104,7 +104,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
     Sources/Fluid/Theme/Components/FluidGlassControls.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidEditControls.swift \
-    Sources/Fluid/Theme/Components/EditableTitle.swift \
+    Sources/Fluid/Theme/Components/EditableTitle.swift Sources/Fluid/Theme/Components/FluidScrollView.swift \
     "$task_test_dir/CommandMarkdownContent.swift" Sources/Fluid/Views/CommandMessageView.swift \
     Sources/Fluid/Views/CommandSessionSidebar.swift Tests/CommandUILocalizationTests.swift \
     -o "$task_bundle_dir/Contents/MacOS/tests"

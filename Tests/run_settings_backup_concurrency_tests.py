@@ -13,15 +13,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-
-def declaration(source: str, marker: str) -> str:
-    start = source.index(marker)
-    brace = source.index("{", start)
-    depth, end = 1, brace + 1
-    while depth:
-        depth += (source[end] == "{") - (source[end] == "}")
-        end += 1
-    return source[start:end]
+from swift_source import declaration
 
 
 def credential_probe(source: str, settings_source: str) -> str:
@@ -197,6 +189,8 @@ final class SettingsStore {
 }
 typealias TranscriptionHistoryEntry = String
 typealias PronunciationDictionaryProfile = String
+// The parent's backups carry saved file transcripts (#1325); like the history above, an inert value here.
+typealias FileTranscriptionEntry = String
 DOCUMENT
 @MainActor final class BackupService {
 MEMBERS
@@ -215,6 +209,7 @@ MEMBERS
         && redacted.settings.visualizerNoiseThreshold == original.settings.visualizerNoiseThreshold, "unrelated settings preserved")
     expect(redacted.promptProfiles == original.promptProfiles && redacted.appPromptBindings == original.appPromptBindings, "prompt profiles and bindings preserved")
     expect(redacted.transcriptionHistory == original.transcriptionHistory && redacted.pronunciationProfiles == original.pronunciationProfiles, "history and pronunciation payload preserved")
+    expect(redacted.fileTranscriptionHistory == original.fileTranscriptionHistory, "file transcript payload preserved")
     expect(redacted.settings.savedProviders.count == original.settings.savedProviders.count, "provider order and count preserved")
     for (before, after) in zip(original.settings.savedProviders, redacted.settings.savedProviders) {
         expect(after.apiKey.isEmpty, "every saved-provider key redacted")
@@ -232,7 +227,8 @@ MEMBERS
         let original = AppBackupDocument(schemaVersion: .init(major: 1, minor: 7), appVersion: "fixture-1.2.3",
             exportedAt: Date(timeIntervalSince1970: 1_700_000_000), settings: .init(savedProviders: providers),
             promptProfiles: ["Keep user prompt: ёж"], appPromptBindings: ["fixture.app"],
-            transcriptionHistory: ["User transcript: Do not translate 42"], pronunciationProfiles: ["synthetic voice metadata"])
+            transcriptionHistory: ["User transcript: Do not translate 42"], pronunciationProfiles: ["synthetic voice metadata"],
+            fileTranscriptionHistory: ["File transcript: ёж 42"])
         let originalProfile = PrivateProfileStorage.current
         let syntheticRoot = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("SyntheticBackup-" + UUID().uuidString)
         let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: syntheticRoot)
@@ -473,6 +469,7 @@ struct AppBackupDocument {
     var appPromptBindings: [String] = []
     var transcriptionHistory: [String] = []
     var pronunciationProfiles: [String]?
+    var fileTranscriptionHistory: [String]? = nil
 }
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
@@ -543,6 +540,13 @@ actor PronunciationDictionaryStore {
         if let gate = loadGate { loadGate = nil; await gate.pause() }
         if !loaded { throw ProbeFailure.storage }
     }
+    func makeBackupPayload() -> [String] { history }
+    func restore(from payload: [String]) { writes += 1; history = payload }
+}
+@MainActor final class FileTranscriptionHistoryStore {
+    static let shared = FileTranscriptionHistoryStore()
+    var history = ["original-file"]
+    var writes = 0
     func makeBackupPayload() -> [String] { history }
     func restore(from payload: [String]) { writes += 1; history = payload }
 }
@@ -651,6 +655,8 @@ MEMBERS
     TranscriptionHistoryStore.shared.loaded = true
     TranscriptionHistoryStore.shared.loads = 0; TranscriptionHistoryStore.shared.writes = 0
     TranscriptionHistoryStore.shared.loadGate = nil
+    FileTranscriptionHistoryStore.shared.history = ["original-file"]
+    FileTranscriptionHistoryStore.shared.writes = 0
     NotificationCenter.default.snapshots = []; NotificationCenter.default.onPost = nil
     await PronunciationDictionaryStore.shared.setup(exportGate: exportGate, restoreGate: restoreGate)
     await PrivateAIIntegrationService.idleUnloader.setup(gate: idleGate)
@@ -662,10 +668,11 @@ func awaitGate(_ gate: Gate) async {
         try? await Task.sleep(for: .milliseconds(1))
     }
 }
-@MainActor func document(_ owner: String, idle: Int? = 60) -> AppBackupDocument {
+@MainActor func document(_ owner: String, idle: Int? = 60, files: [String]? = nil) -> AppBackupDocument {
     .init(settings: .init(owner: owner, privateAIIdleUnload: idle),
           promptProfiles: [owner], appPromptBindings: [owner],
-          transcriptionHistory: [owner], pronunciationProfiles: [owner])
+          transcriptionHistory: [owner], pronunciationProfiles: [owner],
+          fileTranscriptionHistory: files)
 }
 @main struct Run {
     @MainActor static func main() async throws {
@@ -729,6 +736,20 @@ func awaitGate(_ gate: Gate) async {
         expect(freshExport.pronunciationProfiles == ["B"] && freshExport.settings.owner == "B", "import and export can retry after owner finishes")
 ''')
         swift = swift.replace("CURRENT_TESTS", r'''
+        // File transcripts travel with the backup. A backup written before they were
+        // included leaves the current file transcripts in place.
+        await reset()
+        let withFiles = try await service.makeBackupDocument()
+        expect(withFiles.fileTranscriptionHistory == ["original-file"], "export includes file transcription history")
+        try await service.restore(document("legacy-backup"))
+        expect(FileTranscriptionHistoryStore.shared.history == ["original-file"] && FileTranscriptionHistoryStore.shared.writes == 0, "backup without file transcripts preserves current ones")
+        AppServices.shared.asr = ASRService()
+        try await service.restore(document("file-backup", files: ["restored-file"]))
+        expect(FileTranscriptionHistoryStore.shared.history == ["restored-file"] && FileTranscriptionHistoryStore.shared.writes == 1, "backup with file transcripts restores them")
+        AppServices.shared.asr = ASRService()
+        try await service.restore(document("empty-file-backup", files: []))
+        expect(FileTranscriptionHistoryStore.shared.history.isEmpty, "backup with an empty file list clears file transcripts")
+
         // Reject complete imports before any profile/settings/history mutation when
         // existing capture, processing, preparation, download or cleanup owns the app.
         for blocker in 0..<21 {

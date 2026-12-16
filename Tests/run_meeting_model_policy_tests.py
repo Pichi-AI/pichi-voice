@@ -8,6 +8,8 @@ from Standalone.ProbeContractDependencies import (
     brand_text, declaration, meeting_checkpoint_failure, meeting_metadata, parakeet_metadata, speech_model_cases,
 )
 
+from swift_source import declaration
+
 ROOT = Path(__file__).resolve().parents[1]
 
 

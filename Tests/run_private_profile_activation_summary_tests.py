@@ -60,9 +60,7 @@ def main():
     prefixes = []
     for marker, first_effect in [
         ("    func download()", "        self.downloading = true"),
-        ("    func deleteModel(asr:", "        self.generation = UUID()"),
-        ("    func summarize(session:", "        self.generating = true"),
-        ("    func summarizeOnDevice(", "        self.generating = true"),
+        ("    func deleteModel()", "        self.generation = UUID()"),
     ]:
         body = declaration(summary, marker)
         prefix = body[:body.index(first_effect)]
@@ -71,6 +69,16 @@ def main():
             prefix += "        MeetingSummaryActivityCoordinator.shared.unlockSelection(selectionLock)\n"
         prefix += "    }\n"
         prefixes.append(prefix)
+    # Summaries run in the app-wide job. Both entry paths go through start(), which holds the admission.
+    job = declaration(summary, "final class MeetingSummaryGeneration:")
+    for marker in ("    func summarize(session:", "    func summarizeOnDevice("):
+        entry = declaration(job, marker)
+        assert entry[entry.index("{") + 1:].lstrip().startswith(
+            "self.start(session: session, kind: kind, customPrompt: customPrompt)"), marker
+    start = declaration(job, "    private func start(").replace("private ", "", 1)
+    job_prefix = start[:start.index("        let instructions")] + "        self.admittedEffects += 1\n"
+    assert "let selectionLock" in job_prefix, "The summary job takes the model selection lease only after admission"
+    job_prefix += "        self.activity.unlockSelection(selectionLock)\n    }\n"
 
     generated = ("import Foundation\n" + r'''
 @MainActor final class Gate {
@@ -115,7 +123,6 @@ def main():
 }
 struct MeetingSession {}
 enum MeetingSummaryKind { case executive }
-struct MeetingSummaryRoute {}
 struct SyntheticModel {}
 @MainActor final class ASRService {}
 @MainActor final class MeetingSummaryActivityCoordinator {
@@ -131,7 +138,12 @@ struct SyntheticModel {}
     var installed = true
     var model: SyntheticModel? = SyntheticModel()
     var admittedEffects = 0
-''' + "\n".join(prefixes) + "}\n" + (ROOT / "Tests/PrivateProfileActivationSummaryTests.swift").read_text())
+''' + "\n".join(prefixes) + "}\n" + r'''
+@MainActor final class SummaryJobAdmissionProbe {
+    let activity = MeetingSummaryActivityCoordinator.shared
+    var isRunning = false
+    var admittedEffects = 0
+''' + job_prefix + "}\n" + (ROOT / "Tests/PrivateProfileActivationSummaryTests.swift").read_text())
 
     with tempfile.TemporaryDirectory(prefix="pichi-profile-activation-summary-") as directory:
         temporary = Path(directory)

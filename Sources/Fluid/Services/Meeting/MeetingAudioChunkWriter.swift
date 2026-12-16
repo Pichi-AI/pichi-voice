@@ -110,7 +110,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         eventHandler: @escaping EventHandler,
         // PCM persistence owns a serialized queue. Command count, bytes and duration are all
         // bounded; temporary pressure never permanently closes admission for later buffers.
-        pendingSlotLimit: Int = 1_024,
+        pendingSlotLimit: Int = 1024,
         diagnosticSampleObserver: (@Sendable (CMSampleBuffer, UInt64) -> Void)? = nil,
         sampleAdmission: (@Sendable (CMSampleBuffer) -> Bool)? = nil,
         clockContext: MeetingRecordingClockContext? = nil,
@@ -695,12 +695,14 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         if DebugLogger.diagnosticsEnabled {
             var diagnosticLayoutSize = 0
             let layout = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &diagnosticLayoutSize)
-            FileLogger.shared.appendSync(line:
+            FileLogger.shared.appendSync(
+                line:
                 "[MeetingPCMProbe] before-format track=\(self.track.kind.rawValue) chunk=\(sequence) " +
                     "rate=\(asbd.mSampleRate) channels=\(asbd.mChannelsPerFrame) flags=\(asbd.mFormatFlags) " +
                     "bits=\(asbd.mBitsPerChannel) bytesPerFrame=\(asbd.mBytesPerFrame) bytesPerPacket=\(asbd.mBytesPerPacket) " +
                     "layoutBytes=\(diagnosticLayoutSize) layoutTag=\(layout?.pointee.mChannelLayoutTag ?? 0) " +
-                    "frames=\(CMSampleBufferGetNumSamples(sampleBuffer))")
+                    "frames=\(CMSampleBufferGetNumSamples(sampleBuffer))"
+            )
         }
         let clientFormat = try MeetingPCMFormatResolver.resolve(formatDescription)
         if DebugLogger.diagnosticsEnabled {
@@ -756,8 +758,11 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 captureEras: relevant.isEmpty ? nil : relevant)
             try chunk.sink.writeRecoveryMetadata(JSONEncoder().encode(capsule))
         } catch {
-            self.eventHandler(.interrupted(kind: .metadataPersistenceDelayed, trackID: self.track.id,
-                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")))
+            self.eventHandler(.interrupted(
+                kind: .metadataPersistenceDelayed,
+                trackID: self.track.id,
+                detail: AppLocalization.text("Audio recording continues. Metadata recovery is pending.")
+            ))
         }
         do { try chunk.sink.sealForRecovery() }
         catch { self.reportWriterFailure(detail: "Audio container close will be retried during recovery.") }
@@ -802,12 +807,14 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
            let description = CMSampleBufferGetFormatDescription(sampleBuffer),
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee
         {
-            FileLogger.shared.appendSync(line:
+            FileLogger.shared.appendSync(
+                line:
                 "[MeetingPCMProbe] rejected-format track=\(self.track.kind.rawValue) " +
                     "formatID=\(asbd.mFormatID) rate=\(asbd.mSampleRate) channels=\(asbd.mChannelsPerFrame) " +
                     "flags=\(asbd.mFormatFlags) bits=\(asbd.mBitsPerChannel) " +
                     "bytesPerFrame=\(asbd.mBytesPerFrame) bytesPerPacket=\(asbd.mBytesPerPacket) " +
-                    "framesPerPacket=\(asbd.mFramesPerPacket)")
+                    "framesPerPacket=\(asbd.mFramesPerPacket)"
+            )
         }
         self.track.health.status = .degraded
         self.track.health.detail = detail
@@ -835,9 +842,13 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
 
     private func writeCheckpoint(for activeChunk: inout ActiveChunk) throws {
         guard activeChunk.framesWritten > 0 else { return }
-        self.latestCheckpoint = MeetingAudioChunkLedgerCheckpoint(chunkID: activeChunk.id,
-            expectedFrames: activeChunk.framesWritten, writtenFrames: activeChunk.framesWritten,
-            lastCanonicalPTS: Self.mediaTime(activeChunk.end), updatedAt: Date())
+        self.latestCheckpoint = MeetingAudioChunkLedgerCheckpoint(
+            chunkID: activeChunk.id,
+            expectedFrames: activeChunk.framesWritten,
+            writtenFrames: activeChunk.framesWritten,
+            lastCanonicalPTS: Self.mediaTime(activeChunk.end),
+            updatedAt: Date()
+        )
         self.publishJournal()
         activeChunk.lastCheckpointFrames = activeChunk.framesWritten
     }

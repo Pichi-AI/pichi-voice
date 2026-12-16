@@ -1,0 +1,496 @@
+import AppKit
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+/// Pichi: the parent's file transcription page over the shared history store. Search, rename, the
+/// delete-all confirmation, a dropped file, a revealed transcript with speakers and its export menu
+/// are driven through the hosted page, never by calling its private state.
+@MainActor
+final class PichiFileTranscriptionPageTests: XCTestCase {
+    private final class ClickWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
+
+    private final class ClickHostingView: NSHostingView<AnyView> {
+        override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+    }
+
+    private final class Box<Value> {
+        var value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    /// A file dragged from Finder: one file URL on a private pasteboard.
+    private final class FileDrag: NSObject, NSDraggingInfo {
+        let draggingPasteboard: NSPasteboard
+        let draggingLocation: NSPoint
+        weak var draggingDestinationWindow: NSWindow?
+        var draggingFormation: NSDraggingFormation = .default
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+
+        init(url: URL, location: NSPoint, window: NSWindow) {
+            self.draggingPasteboard = NSPasteboard(name: NSPasteboard.Name("ai.pichi.tests.drop.\(UUID().uuidString)"))
+            self.draggingPasteboard.clearContents()
+            self.draggingPasteboard.writeObjects([url as NSURL])
+            self.draggingLocation = location
+            self.draggingDestinationWindow = window
+        }
+
+        var draggingSourceOperationMask: NSDragOperation { [.copy, .generic, .link] }
+        var draggedImageLocation: NSPoint { self.draggingLocation }
+        var draggedImage: NSImage? { nil }
+        var draggingSource: Any? { nil }
+        var draggingSequenceNumber: Int { 1 }
+        var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+        func slideDraggedImage(to _: NSPoint) {}
+        func resetSpringLoading() {}
+
+        func enumerateDraggingItems(
+            options _: NSDraggingItemEnumerationOptions = [], for _: NSView?, classes classArray: [AnyClass],
+            searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+            using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+        ) {
+            var stop: ObjCBool = false
+            for (index, object) in (self.draggingPasteboard.readObjects(forClasses: classArray, options: searchOptions) ?? []).enumerated() {
+                guard let writer = object as? NSPasteboardWriting else { continue }
+                block(NSDraggingItem(pasteboardWriter: writer), index, &stop)
+                if stop.boolValue { break }
+            }
+        }
+    }
+
+    private var eventNumber = 0
+    /// Resolved on each use, as the page resolves it when it is built. XCTest creates every test case before
+    /// the run, and a profile transition in an earlier class empties the per-profile object cache, so a store
+    /// kept from that moment can be another instance than the one the page shows.
+    private var store: FileTranscriptionHistoryStore { FileTranscriptionHistoryStore.shared }
+    private let tag = String(UUID().uuidString.prefix(8)).lowercased()
+
+    // MARK: - Hosting
+
+    /// A titled window, so alerts and sheets attach to it as sheets, ordered in off screen.
+    private func host(_ view: some View, size: NSSize = NSSize(width: 900, height: 700), theme: AppTheme = .light) -> (NSWindow, NSView) {
+        let host = ClickHostingView(rootView: AnyView(view.frame(width: size.width, height: size.height).appTheme(theme)))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        return (window, host)
+    }
+
+    private func close(_ window: NSWindow) {
+        if let sheet = window.attachedSheet { _ = try? self.press(53, "\u{1b}", in: sheet) }
+        window.contentView = nil
+        window.close()
+    }
+
+    /// Lays the view out until the condition holds. A wait for a condition returns as soon as it holds, so its
+    /// timeout only matters on a slow or busy machine, where SwiftUI can take seconds to render a change.
+    private func settle(_ view: NSView, timeout: TimeInterval = 10, until condition: () -> Bool = { false }) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// A SwiftUI alert run as an app-modal panel would block the test; stop such a session instead.
+    private func modalGuard() -> Timer {
+        let timer = Timer(timeInterval: 3, repeats: true) { _ in
+            MainActor.assumeIsolated { if NSApp.modalWindow != nil { NSApp.abortModal() } }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        var found: [T] = []
+        func walk(_ view: NSView) {
+            if let match = view as? T { found.append(match) }
+            view.subviews.forEach(walk)
+        }
+        walk(view)
+        return found
+    }
+
+    private func frame(of view: NSView, in host: NSView) -> CGRect {
+        view.convert(view.bounds, to: host)
+    }
+
+    /// Row and toolbar menus of the page that is on screen; the library slides left while a transcript is open,
+    /// and a lazy list may keep a removed row's views hidden for reuse.
+    private func visibleMenus(in host: NSView) -> [NSPopUpButton] {
+        self.all(NSPopUpButton.self, in: host)
+            .filter { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 && self.frame(of: $0, in: host).minX >= 0 }
+            .sorted { self.frame(of: $0, in: host).minY < self.frame(of: $1, in: host).minY }
+    }
+
+    /// A transcript text as the page shows it: a selectable field before macOS 27, text that macOS 27 draws
+    /// itself (see `PichiDrawnText`). The library keeps its hidden rows left of the page.
+    private func shownText(_ value: String, in host: NSView) -> NSView? {
+        let fields: [NSView] = self.all(NSTextField.self, in: host).filter { !$0.isEditable && $0.stringValue == value }
+        return (fields + PichiDrawnText.views(showing: value, editable: false, in: host))
+            .first { !$0.isHiddenOrHasHiddenAncestor && self.frame(of: $0, in: host).minX >= 0 }
+    }
+
+    private func menuDump(_ host: NSView) -> String {
+        self.all(NSPopUpButton.self, in: host).map {
+            "\(self.frame(of: $0, in: host)) hidden=\($0.isHiddenOrHasHiddenAncestor) alpha=\($0.alphaValue)"
+        }.joined(separator: "; ")
+    }
+
+    private func click(_ point: NSPoint, in window: NSWindow, host: NSView) throws {
+        let location = host.convert(point, to: nil)
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+            self.eventNumber += 1
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
+                windowNumber: window.windowNumber, context: nil, eventNumber: self.eventNumber, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            )))
+            for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        }
+    }
+
+    /// The menu AppKit asks the hosting view for on a right click, built from the row's `.contextMenu`.
+    private func contextMenu(at point: NSPoint, in window: NSWindow, host: NSView) throws -> NSMenu {
+        self.eventNumber += 1
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: host.convert(point, to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: self.eventNumber, clickCount: 1, pressure: 1
+        ))
+        return try XCTUnwrap(host.menu(for: event), "No context menu at \(point)")
+    }
+
+    @discardableResult
+    private func press(_ keyCode: UInt16, _ characters: String, in window: NSWindow) throws -> Bool {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+        if window.performKeyEquivalent(with: event) { return true }
+        window.sendEvent(event)
+        return false
+    }
+
+    private func enter(_ text: String, into field: NSTextField, in window: NSWindow) throws {
+        XCTAssertTrue(window.makeFirstResponder(field), "The field takes keyboard focus")
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        // As ParticipantInputContrastTests does: SwiftUI's field takes an edit through its delegate.
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field,
+                                                           userInfo: ["NSFieldEditor": editor]))
+    }
+
+    private func waitForSheet(on window: NSWindow, host: NSView, present: Bool = true) async throws -> NSWindow? {
+        try await self.settle(host) { (window.attachedSheet != nil) == present }
+        return window.attachedSheet
+    }
+
+    /// The number of visible menus once it has held still for half a second: a busy machine lays rows out one by one.
+    private func steadyMenuCount(in host: NSView, timeout: TimeInterval = 5) async throws -> Int {
+        var count = self.visibleMenus(in: host).count
+        var since = Date()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, Date().timeIntervalSince(since) < 0.5 {
+            try await self.settle(host, timeout: 0.05)
+            let now = self.visibleMenus(in: host).count
+            if now != count { count = now; since = Date() }
+        }
+        return count
+    }
+
+    /// A sheet focuses a field when it appears; typing before that lets the focus change land mid-edit.
+    private func awaitInitialFocus(in sheet: NSWindow) async throws {
+        guard let content = sheet.contentView else { return }
+        try await self.settle(content, timeout: 3) { sheet.firstResponder is NSTextView }
+    }
+
+    /// Presses a key on the sheet until it closes. SwiftUI enables the default button only once it has rendered
+    /// the edit, which a busy machine can delay past the first press.
+    private func dismiss(_ sheet: NSWindow, on window: NSWindow, host: NSView, keyCode: UInt16, characters: String) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while window.attachedSheet === sheet, Date() < deadline {
+            if let content = sheet.contentView { try await self.settle(content, timeout: 0.1) }
+            try self.press(keyCode, characters, in: sheet)
+            try await self.settle(host, timeout: 0.5) { window.attachedSheet !== sheet }
+        }
+    }
+
+    /// SwiftUI's `.onDrop` target view; a click on the zone itself would open a file panel.
+    private func dropZones(in host: NSView) -> [NSView] {
+        self.all(NSView.self, in: host).filter { String(describing: type(of: $0)).contains("DraggingDestination") }
+    }
+
+    private func editableFields(in window: NSWindow) -> [NSTextField] {
+        guard let content = window.contentView else { return [] }
+        return self.all(NSTextField.self, in: content).filter(\.isEditable)
+    }
+
+    private func buttonDump(_ window: NSWindow) -> String {
+        guard let content = window.contentView else { return "no content" }
+        return self.all(NSButton.self, in: content).map { "\(type(of: $0)) key=\($0.keyEquivalent.debugDescription)" }.joined(separator: ", ")
+    }
+
+    // MARK: - Entries
+
+    private func addEntry(_ name: String, text: String, speakers: [SpeakerTranscriptSegment] = []) -> TranscriptionResult {
+        let result = TranscriptionResult(text: text, confidence: 0.9, duration: 65, processingTime: 1,
+                                         fileName: "pichi-\(self.tag)-\(name).wav", speakerSegments: speakers)
+        self.store.addEntry(result)
+        return result
+    }
+
+    private func entry(_ id: UUID) -> FileTranscriptionEntry? {
+        self.store.entries.first { $0.id == id }
+    }
+
+    private func withLanguage(_ language: PichiInterfaceLanguage, _ body: () throws -> Void) rethrows {
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
+        try body()
+    }
+
+    // MARK: - Library page
+
+    func testSearchRenameAndDeleteAllConfirmationOnTheLibraryPage() async throws {
+        let previousSelection = self.store.selectedEntryID
+        let interview = self.addEntry("interview", text: "Alpha words in the interview.")
+        let lecture = self.addEntry("lecture", text: "Beta words in the lecture.")
+        defer {
+            self.store.deleteEntry(id: interview.id)
+            self.store.deleteEntry(id: lecture.id)
+            self.store.selectedEntryID = previousSelection
+        }
+        let guardTimer = self.modalGuard()
+        defer { guardTimer.invalidate() }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let service = FileTranscriptionService(asrService: asr)
+        let (window, host) = self.host(FileTranscriptionView(asrService: asr, transcriptionService: service))
+        defer { self.close(window) }
+        try await self.settle(host) { self.visibleMenus(in: host).count >= 2 }
+        let total = try await self.steadyMenuCount(in: host)
+        XCTAssertGreaterThanOrEqual(total, 2, "Both transcripts are listed: \(self.menuDump(host))")
+
+        // Search narrows the library to the matching transcript.
+        let search = try XCTUnwrap(self.all(NSTextField.self, in: host).first(where: \.isEditable), "The library has a search field")
+        try self.enter("\(self.tag)-interview", into: search, in: window)
+        try await self.settle(host) { self.visibleMenus(in: host).count == 1 }
+        XCTAssertEqual(self.visibleMenus(in: host).count, 1, "Only the matching transcript stays listed: \(self.menuDump(host))")
+
+        // Renaming from the row's context menu saves the new title for that transcript only.
+        let row = self.frame(of: try XCTUnwrap(self.visibleMenus(in: host).first), in: host)
+        let menu = try self.contextMenu(at: NSPoint(x: 200, y: row.midY), in: window, host: host)
+        XCTAssertGreaterThanOrEqual(menu.items.count, 4, "Rename, copy, export and delete")
+        menu.performActionForItem(at: 0)
+        let renameAlert = try await self.waitForSheet(on: window, host: host)
+        let alert = try XCTUnwrap(renameAlert, "Rename asks for the new title in an alert")
+        let titleField = try XCTUnwrap(self.editableFields(in: alert).first, "The rename alert has a title field")
+        let newTitle = "Renamed \(self.tag)"
+        try self.enter(newTitle, into: titleField, in: alert)
+        try await self.settle(host, timeout: 0.2)
+        let confirm = try XCTUnwrap(self.all(NSButton.self, in: try XCTUnwrap(alert.contentView)).first { $0.keyEquivalent == "\r" },
+                                    "The alert has a default button: \(self.buttonDump(alert))")
+        confirm.performClick(nil)
+        try await self.settle(host) { self.entry(interview.id)?.displayTitle == newTitle && window.attachedSheet == nil }
+        XCTAssertEqual(self.entry(interview.id)?.displayTitle, newTitle)
+        XCTAssertEqual(self.entry(lecture.id)?.displayTitle, lecture.fileName, "The other transcript keeps its name")
+        XCTAssertNil(window.attachedSheet)
+
+        // The clear button beside the narrowed field lists every transcript again.
+        let narrowed = self.frame(of: search, in: host)
+        for x in stride(from: narrowed.maxX + 2, through: narrowed.maxX + 40, by: 3) where self.visibleMenus(in: host).count != total {
+            try self.click(NSPoint(x: x, y: narrowed.midY), in: window, host: host)
+            try await self.settle(host, timeout: 0.3) { self.visibleMenus(in: host).count == total }
+        }
+        XCTAssertEqual(self.visibleMenus(in: host).count, total, "Clearing the search lists every transcript")
+        XCTAssertEqual(search.stringValue, "", "The clear button empties the search")
+
+        // Delete all asks first; cancelling keeps every transcript. Clicks stay above the drop zone,
+        // which would open a file panel.
+        let dropZone = try XCTUnwrap(self.dropZones(in: host).first, "The library offers a drop zone")
+        let safeBottom = self.frame(of: dropZone, in: host).minY - 4
+        var confirmation: NSWindow?
+        for y in [38.0, 32, 44, 26, 50] where confirmation == nil && y < safeBottom {
+            for x in stride(from: host.bounds.width - 30, through: host.bounds.width - 160, by: -10) where confirmation == nil {
+                try self.click(NSPoint(x: x, y: y), in: window, host: host)
+                try await self.settle(host, timeout: 0.3) { window.attachedSheet != nil }
+                confirmation = window.attachedSheet
+            }
+        }
+        let deleteAll = try XCTUnwrap(confirmation, "Delete all asks for confirmation")
+        let cancel = try XCTUnwrap(self.all(NSButton.self, in: try XCTUnwrap(deleteAll.contentView)).first { $0.keyEquivalent == "\u{1b}" },
+                                   "The confirmation can be cancelled: \(self.buttonDump(deleteAll))")
+        cancel.performClick(nil)
+        _ = try await self.waitForSheet(on: window, host: host, present: false)
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertNotNil(self.entry(interview.id), "Cancelling keeps the transcripts")
+        XCTAssertNotNil(self.entry(lecture.id))
+    }
+
+    func testDroppedAudioFileReplacesTheDropZone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pichi-drop-\(self.tag)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("voice-note.wav")
+        try Data().write(to: file)
+
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let service = FileTranscriptionService(asrService: asr)
+        service.error = "Earlier failure \(self.tag)"
+        let (window, host) = self.host(FileTranscriptionView(asrService: asr, transcriptionService: service), theme: .dark)
+        defer { self.close(window) }
+        try await self.settle(host) { !self.dropZones(in: host).isEmpty }
+        let zonesBefore = self.dropZones(in: host).count
+        let zone = try XCTUnwrap(self.dropZones(in: host).last, "The empty page offers a drop zone")
+        let drag = FileDrag(url: file, location: zone.convert(NSPoint(x: zone.bounds.midX, y: zone.bounds.midY), to: nil), window: window)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        let destination = zone as NSDraggingDestination
+        let entered = destination.draggingEntered?(drag) ?? []
+        _ = destination.draggingUpdated?(drag)
+        XCTAssertNotEqual(entered, [], "The page accepts a dragged file")
+        XCTAssertTrue(destination.prepareForDragOperation?(drag) ?? true)
+        XCTAssertTrue(destination.performDragOperation?(drag) ?? false, "The page takes the dropped file")
+        destination.concludeDragOperation?(drag)
+        try await self.settle(host) { service.error == nil && self.dropZones(in: host).count < zonesBefore }
+        XCTAssertNil(service.error, "A dropped file starts over from a clean state")
+        XCTAssertLessThan(self.dropZones(in: host).count, zonesBefore, "The selected file replaces the drop zone")
+    }
+
+    // MARK: - Transcript page
+
+    func testRevealOpensTheTranscriptWithItsSpeakersExportFormatsAndNameEditor() async throws {
+        let previousSelection = self.store.selectedEntryID
+        let meeting = self.addEntry("meeting", text: "Hello there. Hi.", speakers: [
+            SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 2, text: "Hello there."),
+            SpeakerTranscriptSegment(speaker: "Speaker 2", startSeconds: 2, endSeconds: 3, text: "Hi."),
+        ])
+        defer {
+            self.store.deleteEntry(id: meeting.id)
+            self.store.selectedEntryID = previousSelection
+        }
+        let guardTimer = self.modalGuard()
+        defer { guardTimer.invalidate() }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let service = FileTranscriptionService(asrService: asr)
+        service.error = "Synthetic failure \(self.tag)"
+        let reveal = Box<AppSearchHit.Target?>(.transcript(meeting.id))
+        let binding = Binding(get: { reveal.value }, set: { reveal.value = $0 })
+        let (window, host) = self.host(FileTranscriptionView(asrService: asr, transcriptionService: service, revealTarget: binding),
+                                       theme: .dark)
+        defer { self.close(window) }
+
+        // A search hit opens its transcript once and clears the request. The library slides away, so the only
+        // menu left on screen is the transcript's actions menu. macOS 27 can draw that menu in SwiftUI without a
+        // pop-up button, as it does others (see NativePaletteAppearanceTests); CI run 48990880602 counted none.
+        let firstSegment = "Hello there."
+        func showsOnlyTheTranscriptMenu() -> Bool {
+            let menus = self.visibleMenus(in: host).count
+            return PichiMeetingUIHost.menusMayBeDrawnInSwiftUI ? menus <= 1 : menus == 1
+        }
+        try await self.settle(host) {
+            reveal.value == nil && showsOnlyTheTranscriptMenu() && self.shownText(firstSegment, in: host) != nil
+        }
+        XCTAssertNil(reveal.value, "The reveal request is consumed")
+        XCTAssertEqual(self.store.selectedEntryID, meeting.id, "The revealed transcript is the selected one")
+        XCTAssertNotNil(service.error, "Opening a transcript keeps the failed upload's error for its header action")
+        XCTAssertTrue(showsOnlyTheTranscriptMenu(), "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertNotNil(self.shownText(firstSegment, in: host),
+                        "The transcript shows its first segment\n\(PichiMeetingUIHost.viewTree(host))")
+
+        // A speaker name opens the editor; saving renames that speaker in every segment. The name sits on the
+        // line above its segment's text. The transcript can still be laying out when the scan starts on a busy
+        // machine, so find the text again before each scan and scan until a sheet opens.
+        func openSpeakerEditor() async throws -> NSWindow {
+            let deadline = Date().addingTimeInterval(20)
+            while window.attachedSheet == nil, Date() < deadline {
+                try await self.settle(host, timeout: 0.2)
+                if let text = self.shownText(firstSegment, in: host).map({ self.frame(of: $0, in: host) }) {
+                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where window.attachedSheet == nil {
+                        for x in [text.minX + 8, text.minX + 26] where window.attachedSheet == nil {
+                            try self.click(NSPoint(x: x, y: y), in: window, host: host)
+                        }
+                    }
+                }
+                try await self.settle(host, timeout: 2) { window.attachedSheet != nil }
+            }
+            let presented = try XCTUnwrap(window.attachedSheet, "A speaker name opens the speakers sheet")
+            try await self.awaitInitialFocus(in: presented)
+            return presented
+        }
+        let sheet = try await openSpeakerEditor()
+        let fields = self.editableFields(in: sheet)
+        XCTAssertEqual(fields.count, 2, "One name field per speaker")
+        let name = "Ada \(self.tag)"
+        let nameField = try XCTUnwrap(fields.first)
+        try self.enter(name, into: nameField, in: sheet)
+        try await self.dismiss(sheet, on: window, host: host, keyCode: 36, characters: "\r")
+        XCTAssertNil(window.attachedSheet, "Saving closes the sheet (the field holds \(nameField.stringValue.debugDescription))")
+        XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
+        XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 2"), "Speaker 2")
+
+        // Cancelling the editor keeps the saved names.
+        let again = try await openSpeakerEditor()
+        try self.enter("Discarded", into: try XCTUnwrap(self.editableFields(in: again).first), in: again)
+        try await self.dismiss(again, on: window, host: host, keyCode: 53, characters: "\u{1b}")
+        XCTAssertNil(window.attachedSheet, "Escape closes the sheet")
+        XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
+    }
+
+    // MARK: - Library list
+
+    func testRowContextMenuExportsTheChosenFormatAndRowTimesFollowTheInterfaceLanguage() async throws {
+        let entries = (1...2).map { index in
+            FileTranscriptionEntry(timestamp: Date().addingTimeInterval(-Double(index) * 60), fileName: "row-\(index).wav",
+                                   duration: 65, processingTime: 1, confidence: 0.9, text: "Привет, Ёж! Row \(index)")
+        }
+        var exported: [(UUID, FileTranscriptionView.ExportFormat)] = []
+        let list = FileTranscriptionHomeList(
+            sections: [FileTranscriptDaySection(date: Calendar.current.startOfDay(for: Date()), entries: entries)],
+            previews: [:], isSearching: false,
+            onOpen: { _ in }, onRename: { _, _ in }, onCopy: { _ in },
+            onExport: { exported.append(($0.id, $1)) }, onDelete: { _ in }
+        )
+        let (window, host) = self.host(list, size: NSSize(width: 700, height: 500))
+        defer { self.close(window) }
+        try await self.settle(host) { self.visibleMenus(in: host).count == 2 }
+        let rows = self.visibleMenus(in: host).map { self.frame(of: $0, in: host) }
+        XCTAssertEqual(rows.count, 2)
+
+        let menu = try self.contextMenu(at: NSPoint(x: 200, y: try XCTUnwrap(rows.first).midY), in: window, host: host)
+        let export = try XCTUnwrap(menu.items.first { $0.submenu != nil }?.submenu, "The row menu has an export submenu")
+        XCTAssertEqual(export.items.count, FileTranscriptionView.ExportFormat.allCases.count)
+        let json = try XCTUnwrap(FileTranscriptionView.ExportFormat.allCases.firstIndex(of: .json))
+        export.performActionForItem(at: json)
+        try await self.settle(host) { !exported.isEmpty }
+        XCTAssertEqual(exported.map(\.0), [entries[0].id], "The row exports itself")
+        XCTAssertEqual(exported.map(\.1), [.json], "in the chosen format")
+
+        // A row's time uses the interface locale, never the system one.
+        var afternoon = DateComponents()
+        afternoon.year = 2026; afternoon.month = 3; afternoon.day = 4; afternoon.hour = 15; afternoon.minute = 5
+        let date = try XCTUnwrap(Calendar.current.date(from: afternoon))
+        var times: [PichiInterfaceLanguage: String] = [:]
+        for language in [PichiInterfaceLanguage.english, .russian] {
+            self.withLanguage(language) {
+                times[language] = FileTranscriptDaySection.time(of: date)
+                XCTAssertEqual(times[language], date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale)))
+            }
+        }
+        XCTAssertNotEqual(times[.english], times[.russian], "English and Russian show the time differently")
+    }
+}

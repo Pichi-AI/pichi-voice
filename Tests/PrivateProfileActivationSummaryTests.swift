@@ -103,9 +103,10 @@
 
     @MainActor static func allActions(_ controller: SummaryAdmissionProbe) {
         controller.download()
-        controller.deleteModel(asr: ASRService())
-        controller.summarize(session: MeetingSession(), kind: .executive, route: MeetingSummaryRoute())
-        controller.summarizeOnDevice(session: MeetingSession(), kind: .executive, thinking: false, asr: ASRService())
+        controller.deleteModel()
+    }
+    @MainActor static func startJob(_ job: SummaryJobAdmissionProbe) {
+        job.start(session: MeetingSession(), kind: .executive, customPrompt: "") { _, _ in }
     }
     @MainActor static func summary(a: PrivateProfileSnapshot, b: PrivateProfileSnapshot) throws {
         PrivateProfileStorage.select(a)
@@ -113,28 +114,35 @@
         PrivateProfileStorage.select(b)
         let locks = MeetingSummaryActivityCoordinator.shared.selectionLocks
         allActions(old)
-        check(old.admittedEffects == 0, "Retained A commands cannot download, delete or process text under B")
+        check(old.admittedEffects == 0, "Retained A model commands cannot download or delete under B")
         check(MeetingSummaryActivityCoordinator.shared.selectionLocks == locks,
               "Rejected old commands acquire no model selection lease")
 
         PrivateProfileStorage.select(a)
         let closed = SummaryAdmissionProbe()
+        let job = SummaryJobAdmissionProbe()
         PrivateProfileStorage.closeAdmission()
         allActions(closed)
-        check(closed.admittedEffects == 0, "A profile with closed admission cannot start any summary command")
+        startJob(job)
+        check(closed.admittedEffects == 0 && job.admittedEffects == 0, "A profile with closed admission cannot start any summary command")
+        check(MeetingSummaryActivityCoordinator.shared.selectionLocks == locks,
+              "Closed admission rejects the summary job before it takes a model selection lease")
 
         PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: a.context, generation: UUID(), legacyRootDirectory: a.legacyRootDirectory))
         allActions(old)
         check(old.admittedEffects == 0, "A new generation cannot revive a retained summary controller")
         let current = SummaryAdmissionProbe()
         allActions(current)
-        check(current.admittedEffects == 4, "A current committed profile retains all four summary entry paths")
+        startJob(job)
+        check(current.admittedEffects == 2 && job.admittedEffects == 1,
+              "A current committed profile retains the model commands and the summary job")
         current.busy = true
         allActions(current)
-        check(current.admittedEffects == 4, "Existing busy admission remains in force")
+        job.isRunning = true
+        startJob(job)
+        check(current.admittedEffects == 2 && job.admittedEffects == 1, "Existing busy and running admission remains in force")
         current.busy = false; current.model = nil
-        current.download(); current.deleteModel(asr: ASRService())
-        current.summarizeOnDevice(session: MeetingSession(), kind: .executive, thinking: false, asr: ASRService())
-        check(current.admittedEffects == 4, "Missing local model still rejects local model operations")
+        current.download(); current.deleteModel()
+        check(current.admittedEffects == 2, "Missing local model still rejects local model operations")
     }
 }

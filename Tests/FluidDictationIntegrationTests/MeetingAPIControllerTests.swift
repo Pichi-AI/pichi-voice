@@ -1,7 +1,9 @@
 @testable import FluidVoice_Debug
 import Foundation
-import AVFoundation
-import Network
+import HTTPTypes
+import Hummingbird
+import Logging
+import NIOEmbedded
 import XCTest
 
 @MainActor
@@ -15,7 +17,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             let router = LocalAPIRouter(meetingStore: store)
 
             for limit in ["1", "0", "-1"] {
-                let response = await router.route(self.request(path: "/v1/meetings", query: ["limit": limit]))
+                let response = try await router.route(self.request(path: "/v1/meetings", query: ["limit": limit]))
                 XCTAssertEqual(response.status, 200)
                 let body = try self.json(response)
                 XCTAssertEqual(body["count"] as? Int, 1)
@@ -28,7 +30,7 @@ final class MeetingAPIControllerTests: XCTestCase {
                 XCTAssertNil(items.first?["audioTracks"])
             }
 
-            let response = await router.route(self.request(path: "/v1/meetings"))
+            let response = try await router.route(self.request(path: "/v1/meetings"))
             let items = try XCTUnwrap(self.json(response)["items"] as? [[String: Any]])
             XCTAssertEqual(items.compactMap { $0["id"] as? String }, [newer.id.uuidString, older.id.uuidString])
         }
@@ -47,13 +49,32 @@ final class MeetingAPIControllerTests: XCTestCase {
             ))
             try await store.create(session)
             let router = LocalAPIRouter(meetingStore: store)
-            let list = await router.route(self.request(path: "/v1/meetings"))
+            let list = try await router.route(self.request(path: "/v1/meetings"))
             let items = try XCTUnwrap(self.json(list)["items"] as? [[String: Any]])
             XCTAssertEqual(items.first?["applicationAudioScope"] as? String, "systemAudio")
-            let transcript = await router.route(self.request(query: ["id": session.id.uuidString]))
+            let transcript = try await router.route(self.request(query: ["id": session.id.uuidString]))
             let body = try self.json(transcript)
             XCTAssertEqual(body["applicationAudioScope"] as? String, "systemAudio")
             XCTAssertNil(body["applicationDisplayName"])
+        }
+    }
+
+    func testListFlagsMeetingsWithNotes() async throws {
+        try await self.withStore { store in
+            var withNotes = self.makeSession(startedAt: Date(timeIntervalSince1970: 1_700_000_120))
+            withNotes.notes = "# Decisions\n- [ ] Follow up"
+            let withoutNotes = self.makeSession()
+            try await store.create(withNotes)
+            try await store.create(withoutNotes)
+
+            let response = try await LocalAPIRouter(meetingStore: store).route(self.request(path: "/v1/meetings"))
+            XCTAssertEqual(response.status, 200)
+            let items = try XCTUnwrap(self.json(response)["items"] as? [[String: Any]])
+            let hasNotes = Dictionary(uniqueKeysWithValues: items.compactMap { item in
+                (item["id"] as? String).map { ($0, item["hasNotes"] as? Bool) }
+            })
+            XCTAssertEqual(hasNotes[withNotes.id.uuidString], true)
+            XCTAssertEqual(hasNotes[withoutNotes.id.uuidString], false)
         }
     }
 
@@ -78,7 +99,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             try await store.create(session)
 
             let router = LocalAPIRouter(meetingStore: store)
-            let response = await router.route(self.request(query: ["id": session.id.uuidString.lowercased()]))
+            let response = try await router.route(self.request(query: ["id": session.id.uuidString.lowercased()]))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(response.headers["Content-Type"], "application/json; charset=utf-8")
             let body = try self.json(response)
@@ -118,7 +139,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             var session = self.makeSession()
             try await store.create(session)
             let router = LocalAPIRouter(meetingStore: store)
-            _ = await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
+            _ = try await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
 
             session.speakers[0].displayName = "Renée"
             session.transcriptSegments[0].text = "Corrected words 👋"
@@ -129,7 +150,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             session.transcriptSegments.append(echo)
             try await store.save(session)
 
-            let response = await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
+            let response = try await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(response.headers["Content-Type"], "text/plain; charset=utf-8")
             XCTAssertEqual(String(data: response.body, encoding: .utf8), "[00:01] Renée: Corrected words 👋")
@@ -149,7 +170,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             try await store.create(session)
             let router = LocalAPIRouter(meetingStore: store)
 
-            let response = await router.route(self.request(query: ["id": session.id.uuidString, "format": "markdown"]))
+            let response = try await router.route(self.request(query: ["id": session.id.uuidString, "format": "markdown"]))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(response.headers["Content-Type"], "text/markdown; charset=utf-8")
             let body = try XCTUnwrap(String(data: response.body, encoding: .utf8))
@@ -170,7 +191,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             try await store.create(session)
             let router = LocalAPIRouter(meetingStore: store)
 
-            let response = await router.route(self.request(query: ["id": session.id.uuidString, "format": "markdown"]))
+            let response = try await router.route(self.request(query: ["id": session.id.uuidString, "format": "markdown"]))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(response.headers["Content-Type"], "text/markdown; charset=utf-8")
             let body = try XCTUnwrap(String(data: response.body, encoding: .utf8))
@@ -190,10 +211,10 @@ final class MeetingAPIControllerTests: XCTestCase {
             try await store.create(session)
             let router = LocalAPIRouter(meetingStore: store)
 
-            let response = await router.route(self.request(query: ["id": session.id.uuidString]))
+            let response = try await router.route(self.request(query: ["id": session.id.uuidString]))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(try (self.json(response)["segments"] as? [Any])?.count, 0)
-            let text = await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
+            let text = try await router.route(self.request(query: ["id": session.id.uuidString, "format": "text"]))
             XCTAssertEqual(text.status, 200)
             XCTAssertTrue(text.body.isEmpty)
         }
@@ -207,13 +228,13 @@ final class MeetingAPIControllerTests: XCTestCase {
                 ["id": UUID().uuidString, "format": "xml"],
             ]
             for query in queries {
-                let response = await router.route(self.request(query: query))
+                let response = try await router.route(self.request(query: query))
                 XCTAssertEqual(response.status, 400)
                 XCTAssertNotNil(try self.json(response)["error"] as? String)
             }
 
             for format in ["xml", "html", "md", "Markdown"] {
-                let response = await router.route(self.request(query: ["id": UUID().uuidString, "format": format]))
+                let response = try await router.route(self.request(query: ["id": UUID().uuidString, "format": format]))
                 XCTAssertEqual(response.status, 400, format)
                 let message = try XCTUnwrap(self.json(response)["error"] as? String)
                 XCTAssertTrue(message.contains("markdown"), message)
@@ -228,12 +249,12 @@ final class MeetingAPIControllerTests: XCTestCase {
             let session = self.makeSession()
             let router = LocalAPIRouter(meetingStore: store)
             let request = self.request(query: ["id": session.id.uuidString])
-            let missing = await router.route(request)
+            let missing = try await router.route(request)
             XCTAssertEqual(missing.status, 404)
 
             try await store.create(session)
             try await store.delete(id: session.id)
-            let deleted = await router.route(request)
+            let deleted = try await router.route(request)
             XCTAssertEqual(deleted.status, 404)
         }
     }
@@ -243,13 +264,13 @@ final class MeetingAPIControllerTests: XCTestCase {
             let router = LocalAPIRouter(meetingStore: store)
             for path in ["/v1/meetings", "/v1/meetings/transcript"] {
                 for method in ["POST", "DELETE", "PUT"] {
-                    let response = await router.route(self.request(method: method, path: path))
+                    let response = try await router.route(self.request(method: method, path: path))
                     XCTAssertEqual(response.status, 405)
                 }
             }
-            let unknown = await router.route(self.request(path: "/v1/meetings/unknown"))
+            let unknown = try await router.route(self.request(path: "/v1/meetings/unknown"))
             XCTAssertEqual(unknown.status, 404)
-            let health = await router.route(self.request(path: "/v1/health"))
+            let health = try await router.route(self.request(path: "/v1/health"))
             XCTAssertEqual(health.status, 200)
         }
     }
@@ -260,7 +281,7 @@ final class MeetingAPIControllerTests: XCTestCase {
             try await store.create(session)
             let directory = try await store.sessionDirectory(for: session.id)
             try Data("invalid private manifest".utf8).write(to: directory.appendingPathComponent("session.json"))
-            let response = await LocalAPIRouter(meetingStore: store).route(self.request(query: ["id": session.id.uuidString]))
+            let response = try await LocalAPIRouter(meetingStore: store).route(self.request(query: ["id": session.id.uuidString]))
             XCTAssertEqual(response.status, 503)
             let body = try XCTUnwrap(String(data: response.body, encoding: .utf8))
             XCTAssertFalse(body.contains(directory.path))
@@ -269,7 +290,7 @@ final class MeetingAPIControllerTests: XCTestCase {
 
     func testEmptyListAndUnavailableStore() async throws {
         try await self.withStore { store in
-            let response = await LocalAPIRouter(meetingStore: store).route(self.request(path: "/v1/meetings"))
+            let response = try await LocalAPIRouter(meetingStore: store).route(self.request(path: "/v1/meetings"))
             XCTAssertEqual(response.status, 200)
             XCTAssertEqual(try self.json(response)["count"] as? Int, 0)
         }
@@ -278,7 +299,7 @@ final class MeetingAPIControllerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try Data().write(to: root)
         let store = MeetingSessionStore(rootDirectory: root)
-        let response = await LocalAPIRouter(meetingStore: store).route(self.request(path: "/v1/meetings"))
+        let response = try await LocalAPIRouter(meetingStore: store).route(self.request(path: "/v1/meetings"))
         XCTAssertEqual(response.status, 503)
     }
 
@@ -519,287 +540,6 @@ final class TranscriptionExecutorCancellationTests: XCTestCase {
 }
 
 @MainActor
-final class LocalAPIRequestLifetimeTests: XCTestCase {
-    private final class Route: LocalAPIRouteHandler {
-        let body: (LocalAPI.Request) async -> LocalAPI.Response
-        init(_ body: @escaping (LocalAPI.Request) async -> LocalAPI.Response) { self.body = body }
-        func handle(_ request: LocalAPI.Request) async -> LocalAPI.Response { await self.body(request) }
-    }
-
-    @MainActor private final class Transport {
-        let handler: LocalAPIConnectionHandler
-        let port: UInt16
-        var receives: [LocalAPIConnectionHandler.ReceiveCompletion] = []
-        var responses: [Data] = []
-        var cancellationCount = 0
-
-        init(router: LocalAPIRouter, server: LocalAPIServer) {
-            self.port = server.port
-            self.handler = LocalAPIConnectionHandler(
-                connection: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), router: router, port: server.port
-            )
-            self.handler.receiveForTesting = { [weak self] completion in self?.receives.append(completion) }
-            self.handler.sendForTesting = { [weak self] data, completion in
-                self?.responses.append(data)
-                completion(nil)
-            }
-            self.handler.cancelForTesting = { [weak self] in self?.cancellationCount += 1 }
-            server.retainConnectionForTesting(self.handler)
-            self.handler.startForTesting()
-        }
-
-        func deliver(_ data: Data? = nil, complete: Bool = false, error: NWError? = nil) throws {
-            let completion = try XCTUnwrap(self.receives.first)
-            self.receives.removeFirst()
-            completion(data, complete, error)
-        }
-
-        func request(_ path: String, method: String = "GET", body: Data = Data(), complete: Bool = false) throws {
-            var bytes = Data("\(method) \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(self.port)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n".utf8)
-            bytes.append(body)
-            try self.deliver(bytes, complete: complete)
-        }
-    }
-
-    private final class BlockingProvider: TranscriptionProvider {
-        let name = "Synthetic noncooperative API provider"
-        let isAvailable = true
-        let isReady = true
-        let gate: APIRequestGate
-        var entered = false
-        var observedCancellation = false
-        var callCount = 0
-        init(gate: APIRequestGate) { self.gate = gate }
-        func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {}
-        func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
-            self.callCount += 1
-            self.entered = true
-            await self.gate.wait()
-            self.observedCancellation = Task.isCancelled
-            return ASRTranscriptionResult(text: "late-result")
-        }
-    }
-
-    func testServerStopJoinsNativeOwnerAndRetainsASRLeaseUntilInferenceDrains() async throws {
-        let settings = SettingsStore.shared
-        let oldModel = settings.selectedSpeechModel
-        settings.selectedSpeechModel = .gigaam
-        let gate = APIRequestGate()
-        let provider = BlockingProvider(gate: gate)
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.modelProvidersForTesting[.gigaam] = provider
-        asr.isAsrReady = true
-        let router = LocalAPIRouter()
-        router.register(method: "GET", path: "/v1/wait", handler: Route { _ in
-            do {
-                let result = try await asr.transcribeSamplesForAPI([Float](repeating: 0.125, count: 16_000))
-                return LocalAPI.Response(status: 200, body: Data(result.text.utf8))
-            } catch { return LocalAPI.error("cancelled", status: 503) }
-        })
-        let server = LocalAPIServer(router: router)
-        let transport = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in
-            gate.open()
-            await server.stop().value
-            await asr.shutdownForTermination()
-            settings.selectedSpeechModel = oldModel
-        }
-        try transport.request("/v1/wait")
-        try await waitForAPICondition { provider.entered }
-        XCTAssertEqual(asr.activeExclusiveActivity, .localAPI)
-        let drain = server.stop()
-        XCTAssertEqual(transport.cancellationCount, 1)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 1)
-        XCTAssertEqual(asr.activeExclusiveActivity, .localAPI, "The retiring request still owns native inference")
-        XCTAssertThrowsError(try asr.acquireExclusiveActivity(.dictation))
-        gate.open()
-        await drain.value
-        XCTAssertTrue(provider.observedCancellation)
-        XCTAssertTrue(transport.responses.isEmpty)
-        XCTAssertNil(asr.activeExclusiveActivity)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-    }
-
-    func testDefinitePeerFailureCancelsOnlyItsRouteAndSuppressesLateResponse() async throws {
-        let gate = APIRequestGate()
-        var entered = false
-        var cancelled = false
-        let router = LocalAPIRouter()
-        router.register(method: "GET", path: "/v1/wait", handler: Route { _ in
-            entered = true
-            await gate.wait()
-            cancelled = Task.isCancelled
-            return LocalAPI.Response(status: 200)
-        })
-        let server = LocalAPIServer(router: router)
-        let waiting = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in gate.open(); await server.stop().value }
-        try waiting.request("/v1/wait")
-        try await waitForAPICondition { entered }
-        try waiting.deliver(error: .posix(.ECONNRESET))
-        try await waitForAPICondition { waiting.cancellationCount == 1 }
-        XCTAssertEqual(server.activeConnectionCountForTesting, 1)
-
-        let healthy = Transport(router: router, server: server)
-        try healthy.request("/v1/health")
-        try await waitForAPICondition { healthy.responses.count == 1 && healthy.cancellationCount == 1 }
-        XCTAssertEqual(server.activeConnectionCountForTesting, 1)
-        gate.open()
-        await waiting.handler.waitForPendingRequest()
-        XCTAssertTrue(cancelled)
-        XCTAssertTrue(waiting.responses.isEmpty)
-        XCTAssertEqual(waiting.cancellationCount, 1)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-    }
-
-    func testCompleteRequestWithFinalBytesAndEOFStillReceivesResponse() async throws {
-        var calls = 0
-        let router = LocalAPIRouter()
-        router.register(method: "GET", path: "/v1/final", handler: Route { _ in
-            calls += 1
-            return LocalAPI.Response(status: 200, body: Data("complete".utf8))
-        })
-        let server = LocalAPIServer(router: router)
-        let transport = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in await server.stop().value }
-        try transport.request("/v1/final", complete: true)
-        try await waitForAPICondition { transport.responses.count == 1 && transport.cancellationCount == 1 }
-        XCTAssertEqual(calls, 1)
-        XCTAssertTrue(transport.handler.readEndedForTesting)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-        XCTAssertTrue(String(data: transport.responses[0], encoding: .utf8)?.hasSuffix("complete") == true)
-    }
-
-    func testSendHalfCloseWhileRouteRunsDoesNotCancelValidHTTPWork() async throws {
-        let gate = APIRequestGate()
-        var entered = false
-        var cancelled = false
-        let router = LocalAPIRouter()
-        router.register(method: "GET", path: "/v1/wait", handler: Route { _ in
-            entered = true
-            await gate.wait()
-            cancelled = Task.isCancelled
-            return LocalAPI.Response(status: 200)
-        })
-        let server = LocalAPIServer(router: router)
-        let transport = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in gate.open(); await server.stop().value }
-        try transport.request("/v1/wait")
-        try await waitForAPICondition { entered }
-        try transport.deliver(complete: true)
-        try await waitForAPICondition { transport.handler.readEndedForTesting }
-        XCTAssertEqual(transport.cancellationCount, 0)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 1)
-        gate.open()
-        await transport.handler.waitForPendingRequest()
-        try await waitForAPICondition { transport.cancellationCount == 1 }
-        XCTAssertFalse(cancelled)
-        XCTAssertEqual(transport.responses.count, 1)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-    }
-
-    func testCancellingFileRequestDoesNotStartAnotherChunkAfterNoncooperativeInference() async throws {
-        let settings = SettingsStore.shared
-        let oldModel = settings.selectedSpeechModel
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("APIFileCancellation-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        settings.selectedSpeechModel = .gigaam
-        let file = directory.appendingPathComponent("synthetic.wav")
-        let gate = APIRequestGate()
-        let provider = BlockingProvider(gate: gate)
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.modelProvidersForTesting[.gigaam] = provider
-        asr.isAsrReady = true
-        let router = LocalAPIRouter()
-        let controller = InferenceAPIController { url in
-            let output = try await asr.transcribeFileForAPI(url)
-            return .init(text: output.result.text, confidence: output.result.confidence,
-                         sampleCount: output.sampleCount, provider: provider.name)
-        }
-        router.register(method: "POST", path: "/v1/transcribe", handler: controller)
-        let server = LocalAPIServer(router: router)
-        let transport = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in
-            gate.open()
-            await server.stop().value
-            await asr.shutdownForTermination()
-            settings.selectedSpeechModel = oldModel
-            try? FileManager.default.removeItem(at: directory)
-        }
-        try Self.writeLongAudio(to: file)
-        let body = try JSONSerialization.data(withJSONObject: ["path": file.path])
-        try transport.request("/v1/transcribe", method: "POST", body: body)
-        try await waitForAPICondition { provider.entered }
-        let drain = server.stop()
-        XCTAssertEqual(asr.activeExclusiveActivity, .localAPI)
-        gate.open()
-        await drain.value
-        XCTAssertEqual(provider.callCount, 1, "A cancelled first chunk must not dispatch the remaining tail")
-        XCTAssertTrue(provider.observedCancellation)
-        XCTAssertTrue(transport.responses.isEmpty)
-        XCTAssertNil(asr.activeExclusiveActivity)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-    }
-
-    private static func writeLongAudio(to url: URL) throws {
-        let format = try XCTUnwrap(AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
-        ))
-        let file = try AVAudioFile(forWriting: url, settings: format.settings)
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
-        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-        channel.update(repeating: 0.125, count: 16_000)
-        var remaining = 20 * 60 * 16_000 + 4_000
-        while remaining > 0 {
-            let count = min(16_000, remaining)
-            buffer.frameLength = AVAudioFrameCount(count)
-            try file.write(from: buffer)
-            remaining -= count
-        }
-    }
-
-    func testOldListenerCallbacksCannotRetireNewGenerationOrConnection() async throws {
-        let router = LocalAPIRouter()
-        let server = LocalAPIServer(router: router)
-        let old = server.beginListenerGenerationForTesting()
-        await server.stop().value
-        let current = server.beginListenerGenerationForTesting()
-        let transport = Transport(router: router, server: server)
-        self.addTeardownBlock { @MainActor in await server.stop().value }
-        server.handleStateForTesting(.cancelled, generation: old)
-        server.handleStateForTesting(.failed(.posix(.ECONNRESET)), generation: old)
-        server.handleConnectionForTesting(NWConnection(host: "127.0.0.1", port: 9, using: .tcp), generation: old)
-        XCTAssertEqual(server.listenerGenerationForTesting, current)
-        XCTAssertEqual(transport.cancellationCount, 0)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 1)
-        try transport.request("/v1/health")
-        try await waitForAPICondition { transport.responses.count == 1 }
-    }
-
-    func testLateReceiveAfterCloseCannotDispatchAndRepeatedCloseIsHarmless() async throws {
-        var calls = 0
-        let router = LocalAPIRouter()
-        router.register(method: "GET", path: "/v1/late", handler: Route { _ in
-            calls += 1
-            return LocalAPI.Response(status: 200)
-        })
-        let server = LocalAPIServer(router: router)
-        let transport = Transport(router: router, server: server)
-        transport.handler.cancel()
-        transport.handler.cancel()
-        try transport.request("/v1/late")
-        await server.stop().value
-        // Let the already-delivered transport callback reach its production closed guard.
-        await Task { @MainActor in }.value
-        XCTAssertEqual(calls, 0)
-        XCTAssertEqual(transport.cancellationCount, 1)
-        XCTAssertTrue(transport.responses.isEmpty)
-        XCTAssertEqual(server.activeConnectionCountForTesting, 0)
-    }
-}
-
-@MainActor
 final class MeetingLiveAPIControllerTests: XCTestCase {
     private let sessionID = UUID()
 
@@ -813,7 +553,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         snapshot.revision = 12
         let router = self.router(MeetingLiveTranscriptReading(sessionID: self.sessionID, snapshot: snapshot))
 
-        let response = await router.route(self.request())
+        let response = try await router.route(self.request())
 
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(response.headers["Content-Type"], "application/json; charset=utf-8")
@@ -840,7 +580,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
     func test_live_sinceAndSessionMatch_returns304() async throws {
         let router = self.router(self.reading(revision: 5))
 
-        let response = await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString.lowercased()]))
+        let response = try await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString.lowercased()]))
 
         XCTAssertEqual(response.status, 304)
         XCTAssertTrue(response.body.isEmpty)
@@ -849,7 +589,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
     func test_live_sinceMatchesButSessionMissing_returns200() async throws {
         let router = self.router(self.reading(revision: 5))
 
-        let response = await router.route(self.request(query: ["since": "5"]))
+        let response = try await router.route(self.request(query: ["since": "5"]))
 
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(try self.json(response)["revision"] as? Int, 5)
@@ -858,7 +598,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
     func test_live_sessionMatchesButSinceMissing_returns200() async throws {
         let router = self.router(self.reading(revision: 5))
 
-        let response = await router.route(self.request(query: ["session": self.sessionID.uuidString]))
+        let response = try await router.route(self.request(query: ["session": self.sessionID.uuidString]))
 
         XCTAssertEqual(response.status, 200)
     }
@@ -866,7 +606,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
     func test_live_sinceBehindCurrentRevision_returns200() async throws {
         let router = self.router(self.reading(revision: 6))
 
-        let response = await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString]))
+        let response = try await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString]))
 
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(try self.json(response)["revision"] as? Int, 6)
@@ -878,7 +618,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         let oldSessionID = UUID()
         let router = self.router(self.reading(revision: 3))
 
-        let response = await router.route(self.request(query: ["since": "3", "session": oldSessionID.uuidString]))
+        let response = try await router.route(self.request(query: ["since": "3", "session": oldSessionID.uuidString]))
 
         XCTAssertEqual(response.status, 200)
         let body = try self.json(response)
@@ -890,7 +630,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         let router = self.router(.idle)
 
         for query in [[:], ["since": "0"], ["since": "0", "session": self.sessionID.uuidString]] {
-            let response = await router.route(self.request(query: query))
+            let response = try await router.route(self.request(query: query))
             XCTAssertEqual(response.status, 200, "\(query)")
             let body = try self.json(response)
             XCTAssertTrue(body["sessionID"] is NSNull)
@@ -905,7 +645,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         let router = self.router(self.reading(revision: 1))
 
         for since in ["abc", "-1", "", "1.5", "18446744073709551616"] {
-            let response = await router.route(self.request(query: ["since": since, "session": self.sessionID.uuidString]))
+            let response = try await router.route(self.request(query: ["since": since, "session": self.sessionID.uuidString]))
             XCTAssertEqual(response.status, 400, "since=\(since)")
             let message = try XCTUnwrap(self.json(response)["error"] as? String)
             XCTAssertTrue(message.contains("since"), message)
@@ -916,7 +656,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         let router = self.router(self.reading(revision: 1))
 
         for session in ["not-a-uuid", "", "../session.json"] {
-            let response = await router.route(self.request(query: ["since": "1", "session": session]))
+            let response = try await router.route(self.request(query: ["since": "1", "session": session]))
             XCTAssertEqual(response.status, 400, "session=\(session)")
             let message = try XCTUnwrap(self.json(response)["error"] as? String)
             XCTAssertTrue(message.contains("session"), message)
@@ -927,7 +667,7 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         let router = self.router(self.reading(revision: 1))
 
         for method in ["POST", "DELETE", "PUT"] {
-            let response = await router.route(self.request(method: method))
+            let response = try await router.route(self.request(method: method))
             XCTAssertEqual(response.status, 405, method)
         }
     }
@@ -935,45 +675,35 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
     func test_live_responsesAreNotCached() async throws {
         let router = self.router(self.reading(revision: 5))
 
-        let full = await router.route(self.request())
+        let full = try await router.route(self.request())
         XCTAssertEqual(full.status, 200)
         XCTAssertEqual(full.headers["Cache-Control"], "no-store")
-        let notModified = await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString]))
+        let notModified = try await router.route(self.request(query: ["since": "5", "session": self.sessionID.uuidString]))
         XCTAssertEqual(notModified.status, 304)
         XCTAssertEqual(notModified.headers["Cache-Control"], "no-store")
-        let badQuery = await router.route(self.request(query: ["since": "-1"]))
+        XCTAssertNil(notModified.headers["Content-Length"])
+        XCTAssertTrue(notModified.body.isEmpty)
+        let badQuery = try await router.route(self.request(query: ["since": "-1"]))
         XCTAssertEqual(badQuery.status, 400)
         XCTAssertEqual(badQuery.headers["Cache-Control"], "no-store")
-        let wrongMethod = await router.route(self.request(method: "POST"))
+        let wrongMethod = try await router.route(self.request(method: "POST"))
         XCTAssertEqual(wrongMethod.status, 405)
         XCTAssertEqual(wrongMethod.headers["Cache-Control"], "no-store")
-    }
-
-    func test_wireHeaders_omitContentLengthWithoutBody() {
-        for status in [204, 304] {
-            let headers = LocalAPI.wireHeaders(for: LocalAPI.Response(status: status))
-            XCTAssertNil(headers["Content-Length"], "\(status)")
-            XCTAssertEqual(headers["Connection"], "close")
-        }
-        let ok = LocalAPI.wireHeaders(for: LocalAPI.Response(status: 200, headers: ["X": "1"], body: Data("{}".utf8)))
-        XCTAssertEqual(ok["Content-Length"], "2")
-        XCTAssertEqual(ok["Connection"], "close")
-        XCTAssertEqual(ok["X"], "1")
     }
 
     func test_untrustedRequestRejection_allowsLoopbackHostsWithoutOrigin() {
         for host in ["127.0.0.1:47733", "localhost:47733", "LOCALHOST:47733", "[::1]:47733"] {
             let request = self.request(headers: ["host": host])
-            XCTAssertNil(LocalAPI.untrustedRequestRejection(for: request, port: 47733), host)
+            XCTAssertNil(LocalAPI.untrustedRequestRejection(host: request.headers["host"], hasOrigin: request.headers["origin"] != nil, port: 47733), host)
         }
     }
 
     func test_untrustedRequestRejection_onPort80AllowsHostsWithoutPort() throws {
         for host in ["127.0.0.1", "localhost", "[::1]", "127.0.0.1:80"] {
             let request = self.request(headers: ["host": host])
-            XCTAssertNil(LocalAPI.untrustedRequestRejection(for: request, port: 80), host)
+            XCTAssertNil(LocalAPI.untrustedRequestRejection(host: request.headers["host"], hasOrigin: false, port: 80), host)
         }
-        let foreign = try XCTUnwrap(LocalAPI.untrustedRequestRejection(for: self.request(headers: ["host": "evil.example"]), port: 80))
+        let foreign = try XCTUnwrap(LocalAPI.untrustedRequestRejection(host: "evil.example", hasOrigin: false, port: 80))
         XCTAssertEqual(foreign.status, 403)
     }
 
@@ -989,13 +719,9 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
         ]
         for headers in cases {
             let request = self.request(headers: headers)
-            let response = try XCTUnwrap(LocalAPI.untrustedRequestRejection(for: request, port: 47733), "\(headers)")
+            let response = try XCTUnwrap(LocalAPI.untrustedRequestRejection(host: request.headers["host"], hasOrigin: request.headers["origin"] != nil, port: 47733), "\(headers)")
             XCTAssertEqual(response.status, 403, "\(headers)")
         }
-    }
-
-    func test_notModified_hasReasonPhrase() {
-        XCTAssertEqual(LocalAPI.reasonPhrase(for: 304), "Not Modified")
     }
 
     private func router(_ reading: MeetingLiveTranscriptReading) -> LocalAPIRouter {
@@ -1030,5 +756,224 @@ private struct FixedLiveTranscriptProvider: MeetingLiveTranscriptProviding {
 
     func currentLiveTranscript() async -> MeetingLiveTranscriptReading {
         self.reading
+    }
+}
+
+private extension LocalAPIRouter {
+    func route(_ request: LocalAPI.Request) async throws -> LocalAPI.Response {
+        var target = URLComponents()
+        target.path = request.path
+        if !request.query.isEmpty {
+            target.queryItems = request.query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        let head = HTTPRequest(
+            method: try XCTUnwrap(HTTPRequest.Method(request.method)),
+            scheme: "http",
+            authority: "127.0.0.1:\(LocalAPI.defaultPort)",
+            path: target.string
+        )
+        let input = Request(head: head, body: .init(buffer: ByteBuffer(bytes: request.body)))
+        let channel = NIOAsyncTestingChannel()
+        let context = BasicRequestContext(source: .init(channel: channel, logger: Logger(label: "LocalAPIRouterTests")))
+        let response = try await self.respond(to: input, context: context)
+        var body = Data()
+        try await response.body.write(TestResponseWriter { body.append(contentsOf: $0.readableBytesView) })
+        return LocalAPI.Response(
+            status: response.status.code,
+            headers: Dictionary(uniqueKeysWithValues: response.headers.map { ($0.name.rawName, $0.value) }),
+            body: body
+        )
+    }
+}
+
+private struct TestResponseWriter: ResponseBodyWriter {
+    let append: (ByteBuffer) -> Void
+
+    func write(_ buffer: ByteBuffer) async throws {
+        self.append(buffer)
+    }
+
+    func finish(_ trailingHeaders: HTTPFields?) async throws {}
+}
+
+@MainActor
+final class LocalAPIServerTests: XCTestCase {
+    func testServesBothLoopbackAddressesAndReleasesPortOnStop() async throws {
+        let port = try Self.availablePort()
+        let server = LocalAPIServer()
+        server.start(configuration: .init(enabled: true, port: port))
+        defer { server.stop() }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        for host in ["127.0.0.1", "[::1]"] {
+            let url = try XCTUnwrap(URL(string: "http://\(host):\(port)/v1/health"))
+            var request = URLRequest(url: url, timeoutInterval: 2)
+            let (body, response) = try await self.waitUntilReady(session: session, request: request)
+            XCTAssertEqual(response.statusCode, 200)
+            XCTAssertEqual(response.value(forHTTPHeaderField: "Connection"), "close")
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+            XCTAssertEqual(json["status"], "ok")
+            XCTAssertFalse(try XCTUnwrap(json["version"]).isEmpty)
+
+            request.setValue("https://example.com", forHTTPHeaderField: "Origin")
+            let (_, rejected) = try await session.data(for: request)
+            XCTAssertEqual((rejected as? HTTPURLResponse)?.statusCode, 403)
+        }
+
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/postprocess"))
+        var request = URLRequest(url: url, timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"{"text":42}"#.utf8)
+        let (body, response) = try await session.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+        let error = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+        XCTAssertEqual(error["error"], "Invalid JSON text payload.")
+
+        let rejected = try await self.sendRawRequest(
+            "GET /v1/health HTTP/1.1\r\nHost: example.com:\(port)\r\n\r\n",
+            port: port
+        )
+        XCTAssertTrue(rejected.hasPrefix("HTTP/1.1 403 "), rejected)
+        XCTAssertTrue(rejected.contains("Host not allowed."), rejected)
+
+        // An oversized Content-Length must get a response without sending the body.
+        let oversized = try await self.sendRawRequest(
+            "POST /v1/transcribe HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nContent-Length: \(LocalAPI.maxRequestBytes + 1)\r\n\r\n",
+            port: port
+        )
+        XCTAssertTrue(oversized.hasPrefix("HTTP/1.1 413 "), oversized)
+        XCTAssertTrue(oversized.contains("Request too large."), oversized)
+
+        server.stop()
+        for _ in 0..<40 {
+            do {
+                _ = try await session.data(for: request)
+            } catch let error as URLError where error.code == .cannotConnectToHost {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTFail("Local API still accepts connections after stop()")
+    }
+
+    func testRecoversWhenAnOccupiedPortIsReleased() async throws {
+        let blocker = try Self.bindLoopbackSocket()
+        defer { blocker.release() }
+        XCTAssertEqual(listen(blocker.descriptor, 1), 0)
+
+        let server = LocalAPIServer()
+        defer { server.stop() }
+        server.start(configuration: .init(enabled: true, port: blocker.port))
+        try await Task.sleep(for: .milliseconds(650))
+        blocker.release()
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        for host in ["127.0.0.1", "[::1]"] {
+            let url = try XCTUnwrap(URL(string: "http://\(host):\(blocker.port)/v1/health"))
+            let (body, response) = try await self.waitUntilReady(session: session, request: URLRequest(url: url, timeoutInterval: 2))
+            XCTAssertEqual(response.statusCode, 200)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+            XCTAssertEqual(json["status"], "ok")
+        }
+    }
+
+    func testStopCancelsPendingBindRetry() async throws {
+        let blocker = try Self.bindLoopbackSocket()
+        defer { blocker.release() }
+        XCTAssertEqual(listen(blocker.descriptor, 1), 0)
+
+        let server = LocalAPIServer()
+        server.start(configuration: .init(enabled: true, port: blocker.port))
+        try await Task.sleep(for: .milliseconds(650))
+        server.stop()
+        try await Task.sleep(for: .milliseconds(250))
+        blocker.release()
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(blocker.port)/v1/health"))
+        do {
+            _ = try await self.waitUntilReady(session: session, request: URLRequest(url: url, timeoutInterval: 2))
+            XCTFail("The server restarted after stop()")
+        } catch let error as URLError where error.code == .cannotConnectToHost {
+            // The port stayed closed through the next scheduled attempts.
+        }
+    }
+
+    private func sendRawRequest(_ request: String, port: UInt16) async throws -> String {
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        process.arguments = ["-w", "2", "127.0.0.1", String(port)]
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        defer { try? input.fileHandleForWriting.close() }
+        try input.fileHandleForWriting.write(contentsOf: Data(request.utf8))
+        let data = await Task.detached { output.fileHandleForReading.readDataToEndOfFile() }.value
+        return try XCTUnwrap(String(data: data, encoding: .utf8))
+    }
+
+    private func waitUntilReady(session: URLSession, request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        for _ in 0..<40 {
+            do {
+                let (body, response) = try await session.data(for: request)
+                return (body, try XCTUnwrap(response as? HTTPURLResponse))
+            } catch let error as URLError where error.code == .cannotConnectToHost {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
+    private static func availablePort() throws -> UInt16 {
+        let socket = try Self.bindLoopbackSocket()
+        socket.release()
+        return socket.port
+    }
+
+    private static func bindLoopbackSocket() throws -> BoundSocket {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let status = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                guard Darwin.bind(descriptor, $0, length) == 0 else { return Int32(-1) }
+                return getsockname(descriptor, $0, &length)
+            }
+        }
+        guard status == 0 else {
+            close(descriptor)
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        return BoundSocket(descriptor: descriptor, port: UInt16(bigEndian: address.sin_port))
+    }
+
+    private final class BoundSocket {
+        let descriptor: Int32
+        let port: UInt16
+        private var isOpen = true
+
+        init(descriptor: Int32, port: UInt16) {
+            self.descriptor = descriptor
+            self.port = port
+        }
+
+        deinit { self.release() }
+
+        func release() {
+            guard self.isOpen else { return }
+            self.isOpen = false
+            close(self.descriptor)
+        }
     }
 }

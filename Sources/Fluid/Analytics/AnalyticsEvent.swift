@@ -2,18 +2,16 @@ import Foundation
 
 /// Allowed analytics event names.
 nonisolated enum AnalyticsEvent: String {
+    /// Only queued by older versions; still read so their buffered rows keep the weekly hold.
     case activeUser = "active_user"
     case installationFirstLaunch = "installation_first_launch"
     case installationGuestStatusChanged = "installation_guest_status_changed"
-    case usageDailySummary = "usage_daily_summary"
-    case modelUsageDailySummary = "model_usage_daily_summary"
-    case insertionLatencyDailySummary = "insertion_latency_daily_summary"
+    case dailySummary = "daily_summary"
     case onboardingStarted = "onboarding_started"
     case onboardingStepViewed = "onboarding_step_viewed"
     case onboardingStepCompleted = "onboarding_step_completed"
     case onboardingCompleted = "onboarding_completed"
     case onboardingTryoutFinished = "onboarding_tryout_finished"
-    case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
 
@@ -23,9 +21,9 @@ nonisolated enum AnalyticsEvent: String {
 }
 
 enum AnalyticsBuildPolicy {
-    // Release artifacts identify the beta cohort in their installed version
-    // (e.g. 1.6.10-beta.1). The updater preference only selects future updates;
-    // enabling it on a stable installation must not turn on beta telemetry.
+    /// Release artifacts identify the beta cohort in their installed version
+    /// (e.g. 1.6.10-beta.1). The updater preference only selects future updates;
+    /// enabling it on a stable installation must not turn on beta telemetry.
     static func automaticallyCollectsDictationPerformance(appVersion: String) -> Bool {
         appVersion
             .lowercased()
@@ -115,7 +113,7 @@ enum AnalyticsInsertionOutcome: String {
     case partialInsertion = "partial_insertion"
 }
 
-nonisolated struct AnalyticsModelDescriptor: Equatable, Sendable {
+nonisolated struct AnalyticsModelDescriptor: Equatable {
     let provider: String
     let model: String
 
@@ -126,10 +124,10 @@ nonisolated struct AnalyticsModelDescriptor: Equatable, Sendable {
         self.model = Self.approvedModels.contains(model) ? model : "custom_model"
     }
 
-    // Custom endpoint labels, locally served model names and paths can contain
-    // customer names or private project data. Only shipped public identifiers
-    // are analytics dimensions. New providers/models require explicit review.
-    // "pichi" is GigaAM's provider in rows recorded before it was credited to its publisher.
+    /// Custom endpoint labels, locally served model names and paths can contain
+    /// customer names or private project data. Only shipped public identifiers
+    /// are analytics dimensions. New providers/models require explicit review.
+    /// "pichi" is GigaAM's provider in rows recorded before it was credited to its publisher.
     private static let approvedProviders: Set<String> = [
         "salutedevices", "pichi", "nvidia", "apple", "openai", "qwen", "cohere", "fluid_audio",
         "anthropic", "xai", "groq", "cerebras", "google", "openrouter", "ollama", "lmstudio",

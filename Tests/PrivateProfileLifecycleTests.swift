@@ -93,6 +93,7 @@ extension MeetingSessionStoreCheckpointTests {
         }
         try await checkPrivateProfileCancelledJoins(root: root, context: context, check: check)
         try await checkPrivateProfileSourceFailure(root: root, context: context, check: check)
+        try await checkPrivateProfileSavesBeforeAdmissionCloses(root: root, context: context, check: check)
         await checkPrivateCaptureCallerWiring(check: check)
     }
 
@@ -393,6 +394,42 @@ extension MeetingSessionStoreCheckpointTests {
         check(service.isPrivateDataVisible && PrivateProfileStorage.current.isGuest && state.preparations == 2
             && state.activations == 1, "A resolved concrete source failure allows explicit joined guest retry")
     }
+
+    /// Edits typed just before a switch, such as meeting notes, are saved in the outgoing profile
+    /// while it still admits writes, before any participant is joined. Plain readers are not asked.
+    @MainActor private static func checkPrivateProfileSavesBeforeAdmissionCloses(root: URL, context: AccountContext,
+        check: (Bool, String) -> Void) async throws {
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(),
+            legacyRootDirectory: root.appendingPathComponent("save-before-switch"))
+        PrivateProfileStorage.select(guest)
+        let state = SyntheticProfileState()
+        let service = PrivateProfileService()
+        try service.configure(isBusy: { state.busy }, prepare: {}, activate: { _ in })
+        let editor = SyntheticSavingParticipant(state: state)
+        let reader = SyntheticProfileParticipant { state.events.append("reader-joined") }
+        service.register(editor)
+        service.register(reader)
+
+        try await service.transition(from: nil, to: context, generation: context.generation)
+        check(state.events == ["saved:\(guest.id):admitted", "editor-joined", "reader-joined"],
+            "A switch saves pending edits in the outgoing profile before admission closes and before joining")
+        check(PrivateProfileStorage.current.context == context && service.isPrivateDataVisible,
+            "Saving first still completes the switch")
+
+        let account = PrivateProfileStorage.current
+        state.events.removeAll()
+        state.busy = true
+        do { try await service.transition(from: context, to: nil, generation: UUID()); check(false, "Busy logout keeps the recorder") }
+        catch { check(error as? AccountError == .busy, "Busy logout still reports the active recorder") }
+        check(state.events == ["saved:\(account.id):admitted", "editor-joined", "reader-joined"],
+            "A logout during capture also saves the account's pending edits before admission closes")
+
+        state.events.removeAll()
+        state.busy = false
+        try await service.transition(from: nil, to: nil, generation: UUID())
+        check(state.events == ["editor-joined", "reader-joined"] && PrivateProfileStorage.current.isGuest,
+            "The cleanup retry finds admission closed and saves nothing into the hidden profile")
+    }
 }
 
 @MainActor private final class SyntheticProfileState {
@@ -421,6 +458,18 @@ extension MeetingSessionStoreCheckpointTests {
         calls += 1
         try await action()
     }
+}
+
+/// Stands in for the meeting notes editor: it records which profile its save reached and whether
+/// that profile still admitted writes.
+@MainActor private final class SyntheticSavingParticipant: PrivateProfileTransitionSaving {
+    private let state: SyntheticProfileState
+    init(state: SyntheticProfileState) { self.state = state }
+    func saveBeforePrivateProfileTransition() async {
+        let admission = PrivateProfileStorage.acceptsNewWork ? "admitted" : "closed"
+        state.events.append("saved:\(PrivateProfileStorage.current.id):\(admission)")
+    }
+    func prepareForPrivateProfileTransition() async throws { state.events.append("editor-joined") }
 }
 
 private actor SyntheticProfileGate {

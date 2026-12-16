@@ -4,84 +4,32 @@ import CoreMedia
 import Foundation
 import UniformTypeIdentifiers
 
-/// One speaker-attributed portion of a file transcription.
-nonisolated struct SpeakerTranscriptSegment: Identifiable, Sendable, Codable, Equatable {
-    let speaker: String
-    let startSeconds: Double
-    let endSeconds: Double
-    let text: String
-
-    var id: String {
-        "\(self.speaker)-\(self.startSeconds)"
-    }
-
-    var timestampText: String {
-        let total = Int(self.startSeconds.rounded(.down))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
-    }
-
-    var plainText: String {
-        "[\(self.timestampText)] \(self.speaker): \(self.text)"
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case speaker, startSeconds, endSeconds, text
-    }
-}
-
-/// An audio interval for which speaker-attributed ASR produced no usable text.
-nonisolated struct SpeakerTranscriptGap: Sendable, Codable, Equatable {
-    let startSeconds: Double
-    let endSeconds: Double
-
-    var durationSeconds: Double {
-        max(0, self.endSeconds - self.startSeconds)
-    }
-
-    var timestampRangeText: String {
-        "\(Self.timestamp(self.startSeconds))-\(Self.timestamp(self.endSeconds))"
-    }
-
-    private static func timestamp(_ seconds: Double) -> String {
-        let safeSeconds = max(0, seconds)
-        let wholeMinutes = Int(safeSeconds) / 60
-        let remainingSeconds = safeSeconds - Double(wholeMinutes * 60)
-        return String(format: "%d:%04.1f", wholeMinutes, remainingSeconds)
-    }
-}
-
-nonisolated struct SpeakerChunkTranscription: Sendable, Equatable {
+nonisolated struct SpeakerChunkTranscription: Equatable {
     let text: String
     let confidence: Float
 }
 
-nonisolated struct SpeakerTurnTranscription: Sendable, Equatable {
+nonisolated struct SpeakerTurnTranscription: Equatable {
     let text: String
     let confidence: Float
     let gaps: [SpeakerTranscriptGap]
 }
 
-nonisolated struct SpeakerRecognizedTurn: Sendable, Equatable {
+nonisolated struct SpeakerRecognizedTurn: Equatable {
     let speaker: String
     let startSeconds: Double
     let endSeconds: Double
     let transcription: SpeakerTurnTranscription
 }
 
-nonisolated struct SpeakerLabeledTranscript: Sendable, Equatable {
+nonisolated struct SpeakerLabeledTranscript: Equatable {
     let segments: [SpeakerTranscriptSegment]
     let confidence: Float
     let gaps: [SpeakerTranscriptGap]
     let notice: String?
 }
 
-nonisolated struct SpeakerLabelingCoverage: Sendable, Equatable {
+nonisolated struct SpeakerLabelingCoverage: Equatable {
     let gapCount: Int
     let skippedDurationSeconds: Double
     let maxGapDurationSeconds: Double
@@ -225,115 +173,12 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
     }
 }
 
-/// Result of a transcription operation
-nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
-    let id: UUID
-    let text: String
-    let confidence: Float
-    let duration: TimeInterval
-    let processingTime: TimeInterval
-    let fileName: String
-    let timestamp: Date
-    /// Speaker-attributed segments when diarization was enabled; empty otherwise.
-    let speakerSegments: [SpeakerTranscriptSegment]
-    /// Persisted explanation when speaker labeling was partial or unavailable.
-    let speakerLabelingNotice: String?
-    /// Exact intervals omitted from an otherwise accepted speaker-attributed transcript.
-    let speakerLabelingGaps: [SpeakerTranscriptGap]
-
-    init(
-        id: UUID = UUID(),
-        text: String,
-        confidence: Float,
-        duration: TimeInterval,
-        processingTime: TimeInterval,
-        fileName: String,
-        timestamp: Date = Date(),
-        speakerSegments: [SpeakerTranscriptSegment] = [],
-        speakerLabelingNotice: String? = nil,
-        speakerLabelingGaps: [SpeakerTranscriptGap] = []
-    ) {
-        self.id = id
-        self.text = text
-        self.confidence = confidence
-        self.duration = duration
-        self.processingTime = processingTime
-        self.fileName = fileName
-        self.timestamp = timestamp
-        self.speakerSegments = speakerSegments
-        self.speakerLabelingNotice = speakerLabelingNotice
-        self.speakerLabelingGaps = speakerLabelingGaps
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text, confidence, duration, processingTime, fileName, timestamp, speakerSegments
-        case speakerLabelingNotice, speakerLabelingGaps
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = UUID()
-        self.text = try c.decode(String.self, forKey: .text)
-        self.confidence = try c.decode(Float.self, forKey: .confidence)
-        self.duration = try c.decode(TimeInterval.self, forKey: .duration)
-        self.processingTime = try c.decode(TimeInterval.self, forKey: .processingTime)
-        self.fileName = try c.decode(String.self, forKey: .fileName)
-        self.timestamp = try c.decode(Date.self, forKey: .timestamp)
-        self.speakerSegments = try c.decodeIfPresent([SpeakerTranscriptSegment].self, forKey: .speakerSegments) ?? []
-        self.speakerLabelingNotice = try c.decodeIfPresent(String.self, forKey: .speakerLabelingNotice)
-        self.speakerLabelingGaps = try c.decodeIfPresent([SpeakerTranscriptGap].self, forKey: .speakerLabelingGaps) ?? []
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(self.text, forKey: .text)
-        try c.encode(self.confidence, forKey: .confidence)
-        try c.encode(self.duration, forKey: .duration)
-        try c.encode(self.processingTime, forKey: .processingTime)
-        try c.encode(self.fileName, forKey: .fileName)
-        try c.encode(self.timestamp, forKey: .timestamp)
-        if !self.speakerSegments.isEmpty {
-            try c.encode(self.speakerSegments, forKey: .speakerSegments)
-        }
-        try c.encodeIfPresent(self.speakerLabelingNotice, forKey: .speakerLabelingNotice)
-        if !self.speakerLabelingGaps.isEmpty {
-            try c.encode(self.speakerLabelingGaps, forKey: .speakerLabelingGaps)
-        }
-    }
-
-    var jsonExport: Data {
-        get throws {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            return try encoder.encode(self)
-        }
-    }
-
-    var textExport: String {
-        var metadata = [
-            "Transcription: \(self.fileName)",
-            "Date: \(self.timestamp.formatted())",
-            "Duration: \(String(format: "%.1f", self.duration))s",
-            "Processing Time: \(String(format: "%.1f", self.processingTime))s",
-            "Confidence: \(String(format: "%.1f%%", self.confidence * 100))",
-        ]
-        if let speakerLabelingNotice {
-            metadata.append("Speaker labeling: \(speakerLabelingNotice)")
-        }
-        if !self.speakerLabelingGaps.isEmpty {
-            metadata.append("Unlabeled audio ranges: \(self.speakerLabelingGaps.map(\.timestampRangeText).joined(separator: ", "))")
-        }
-        return metadata.joined(separator: "\n") + "\n\n---\n\n" + self.text
-    }
-}
-
 /// Service for transcribing complete audio/video files with optional speaker diarization
 /// NOTE: This service shares the ASR models with ASRService to avoid duplicate memory usage
 @MainActor
 final class FileTranscriptionService: ObservableObject, PrivateProfileTransitionParticipant {
     private let privateOperations = PrivateProfileOperationOwner()
-    private nonisolated final class CallerCancellation: @unchecked Sendable {
+    private final nonisolated class CallerCancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var canceled = false
         var isCanceled: Bool { self.lock.withLock { self.canceled } }
@@ -417,7 +262,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     func prepareForPrivateProfileTransition() async throws {
         self.presentation = Presentation()
         self.historyStore.concealPrivateProjections()
-        await privateOperations.retireAndJoin()
+        await self.privateOperations.retireAndJoin()
         self.presentation = Presentation()
     }
 
@@ -610,8 +455,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             // Speaker-labeled path: diarize first, then transcribe each speaker turn.
             // Any diarization failure falls back to the standard paths below.
             if speakerLabelsEnabled,
-               SpeakerDiarizationService.isSupported,
-               !isVideoContainer
+               SpeakerDiarizationService.isSupported
             {
                 if let labeledResult = try await self.transcribeFileWithSpeakerLabels(
                     fileURL,
@@ -631,11 +475,6 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 labelingNotice = "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
                 self.fallbackNotice = labelingNotice
                 self.progress = 0.3
-            } else if speakerLabelsEnabled, isVideoContainer {
-                DebugLogger.shared.info(
-                    "Speaker labeling skipped for video container; using standard transcription",
-                    source: "FileTranscriptionService"
-                )
             }
 
             if provider.prefersNativeFileTranscription && !isVideoContainer {
@@ -926,7 +765,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             .joined(separator: "\n\n")
         let processingTime = Date().timeIntervalSince(startTime)
 
-        let result = TranscriptionResult(
+        return TranscriptionResult(
             id: entryID,
             text: labeledText,
             confidence: labeledTranscript.confidence,
@@ -937,8 +776,6 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             speakerLabelingNotice: labeledTranscript.notice,
             speakerLabelingGaps: labeledTranscript.gaps
         )
-
-        return result
     }
 
     /// Transcribe a single speaker turn, splitting overlong turns into bounded chunks.

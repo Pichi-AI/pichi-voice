@@ -121,7 +121,10 @@ func resumeAutoDismiss() {}
             output.append(declaration(source, "func hide()"))
         if index == 0:
             hide = declaration(source, "private func hideOverlay()")
-            require("self.panel?.orderOut(nil)" in hide and "MeetingFloatingCaptionsController.shared.hide()" in hide,
+            # The parent moved the panel's orderOut into orderOutPill(); accept either shape.
+            order_out = declaration(source, "private func orderOutPill()")
+            require(("self.panel?.orderOut(nil)" in hide or ("self.orderOutPill()" in hide and "self.panel?.orderOut(nil)" in order_out))
+                    and "MeetingFloatingCaptionsController.shared.hide()" in hide,
                     "pill hides both live surfaces")
             output.append("func hideOverlay() { panel?.orderOut(nil) }")
         output.append("func attemptReopen() {\n" + guard_body + "\nreopens += 1\n}\n}\n")

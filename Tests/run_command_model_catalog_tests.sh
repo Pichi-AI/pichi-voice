@@ -30,14 +30,26 @@ Path(sys.argv[1]).write_bytes(plistlib.dumps({
 PY
 xcrun xcstringstool compile Sources/Fluid/Localization/Localizable.xcstrings \
     --output-directory "$task_catalog_bundle/Contents/Resources" --language en --language ru
+# Capability stores read the in-memory defaults double; no profile is selected or bound here.
+cat > "$task_test_dir/CatalogProfileDefaults.swift" <<'SWIFT'
+nonisolated struct PrivateProfileSnapshot {}
+nonisolated enum PrivateProfileDefaults {
+    static var shared: UserDefaults { .standard }
+    var selectedProfile: PrivateProfileSnapshot { preconditionFailure("Unexpected profile selection") }
+    static func bound(to profile: PrivateProfileSnapshot) -> UserDefaults { preconditionFailure("Unexpected profile binding") }
+}
+SWIFT
 xcrun swiftc -parse-as-library \
     -module-cache-path "$task_test_dir/ModuleCache" \
+    "$task_test_dir/CatalogProfileDefaults.swift" \
     "$task_test_dir/ModelRepository.swift" \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
     Sources/Fluid/UI/ModelDisplayName.swift \
     Sources/Fluid/Views/CommandModelCatalog.swift \
+    Sources/Fluid/Services/ModelImageSupport.swift \
+    Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Tests/AppleIntelligenceAvailabilityDouble.swift \
     Sources/Fluid/Persistence/SettingsStore+CommandMode.swift \
     Tests/CommandModelCatalogTests.swift \
@@ -58,6 +70,11 @@ fixture_marker = '@main @MainActor enum CommandModelCatalogTests {'
 assert fixture_source.count(fixture_marker) == 1
 fixture = fixture_source.split(fixture_marker, 1)[0]
 fixture = fixture.replace('final class UserDefaults {', 'class UserDefaults {')
+# The admission tests extend the defaults double with the same dictionary reader.
+dictionary_reader = ('    // swiftlint:disable:next discouraged_optional_collection\n'
+    '    func dictionary(forKey key: String) -> [String: Any]? { self.values[key] as? [String: Any] }\n')
+assert fixture.count(dictionary_reader) == 1
+fixture = fixture.replace(dictionary_reader, '')
 marker = '    var credentials: [String: String] = [:]'
 assert fixture.count(marker) == 1
 fixture = fixture.replace(marker, marker + '\n    let keychain: KeychainService\n    init(keychain: KeychainService) { self.keychain = keychain }')
@@ -94,11 +111,6 @@ extension AppBrand {
 }
 ''')
 settings = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
-getter_start = settings.index('    var loadedProviderAPIKeys:')
-getter_end = settings.index('\n', getter_start)
-key_start = settings.index('    func getAPIKey(for providerID: String)')
-key_end = settings.index('\n    }', key_start) + len('\n    }')
-(out / 'AdmissionCredentials.swift').write_text('extension SettingsStore {\n' + settings[getter_start:getter_end] + '\n' + settings[key_start:key_end] + '\n}\n')
 def declaration(text, marker):
     start = text.index(marker)
     brace = text.index('{', start)
@@ -107,6 +119,11 @@ def declaration(text, marker):
         depth += (text[end] == '{') - (text[end] == '}')
         end += 1
     return text[start:end]
+# The getter's body may span several lines, so take its whole braced declaration.
+getter = declaration(settings, '    var loadedProviderAPIKeys:')
+key_start = settings.index('    func getAPIKey(for providerID: String)')
+key_end = settings.index('\n    }', key_start) + len('\n    }')
+(out / 'AdmissionCredentials.swift').write_text('extension SettingsStore {\n' + getter + '\n' + settings[key_start:key_end] + '\n}\n')
 backend_key = next(line for line in settings.splitlines()
     if line.strip().startswith('static let privateAIBackendPreferenceDefaultsKey ='))
 update_keys = declaration(settings, '    enum UpdateKeys {')
@@ -134,7 +151,12 @@ language_input = ('nonisolated enum MeetingSummaryInput {\n'
 (out / 'AdmissionRoute.swift').write_text('import Combine\nimport CryptoKit\nimport Foundation\n' + selection + route + kind + language_input + remote)
 # Exercise the current production prompt even when admission uses an earlier
 # resolver as its negative control. This fixture performs no HTTP or inference.
-current_prompt = declaration(Path('Sources/Fluid/Services/Meeting/MeetingSummaryProvider.swift').read_text(), '    static func prompt(for kind:')
+provider_source = Path('Sources/Fluid/Services/Meeting/MeetingSummaryProvider.swift').read_text()
+current_prompt = declaration(provider_source, '    static func prompt(for kind:')
+# The prompt includes the parent's notes rule (#1432), a plain string the projection keeps verbatim.
+notes_start = provider_source.index('    private static let notesRule = """')
+notes_end = provider_source.index('\n    """\n', notes_start) + len('\n    """\n')
+current_prompt = provider_source[notes_start:notes_end] + current_prompt
 (out / 'LanguageProjectionTests.swift').write_text('import Foundation\n' + kind + language_input
     + '\nnonisolated enum MeetingSummaryRemotePromptProjection {\n' + current_prompt + '\n}\n' + '''
 @main enum LanguageProjectionTests {
@@ -170,6 +192,25 @@ resolve = declaration(ui, 'private func resolveRoute()').replace('private ', '',
     + '\n@MainActor extension TemplateSummaryAdmissionOwner {\n' + generate + '\n' + resolve + '\n}\n')
 command = Path('Sources/Fluid/Services/CommandModeService.swift').read_text()
 message = declaration(command, '    struct Message:')
+# The system prompt's screen sections are pure text from the current source.
+screen_without = command.index('    private static let screenWithoutImagesPrompt = """')
+screen_prompts = (declaration(command, '    private static func screenWithImagesPrompt(') + '\n\n'
+    + command[screen_without:command.index('\n    """\n', screen_without) + len('\n    """\n')])
+# Admission sends text only: no attachment, chat folder or image rejection takes part.
+(out / 'AdmissionImageInputs.swift').write_text('''import Foundation
+extension Bundle { nonisolated var fluidAppDisplayName: String { "Synthetic Voice" } }
+enum CommandScreenshots {
+    static func screenPath(forChat id: String) -> String { "/synthetic-command-screenshots/" + id + "/screen.png" }
+}
+@MainActor extension CommandAdmissionOwner {
+    var currentChatID: String? { nil }
+    var attachment: CommandImageAttachment? { nil }
+    var selectedModelDoesAcceptImages: Bool? { nil }
+    func noteImagesUnsupported(model _: String) { preconditionFailure("Credential admission never sends an image") }
+    var commandImageSharing: Bool? { nil }
+    static var screenWithoutImageSharingPrompt: String { preconditionFailure("An unasked profile keeps the parent's screen prompt") }
+}
+''')
 apple = Path('Sources/Fluid/Services/AppleIntelligenceCommandProvider.swift').read_text()
 pure_apple = apple[apple.index('struct AppleIntelligenceCall:'):apple.index('// MARK: - FoundationModels')]
 (out / 'AdmissionAppleCore.swift').write_text('import Foundation\n' + pure_apple + '''
@@ -201,7 +242,8 @@ command = command[command.index('    private struct LLMResponse {'):command.rind
 # configuration, transport and result handling can be exercised together.
 command = command.replace('private struct LLMResponse', 'struct LLMResponse', 1).replace('private func callLLM', 'func callLLM', 1)
 composer = declaration(Path('Sources/Fluid/Views/CommandModeView.swift').read_text(), '    private var canSubmitCommand: Bool {').replace('private var', 'var', 1)
-(out / 'AdmissionCommand.swift').write_text('import Foundation\n@MainActor extension CommandAdmissionOwner {\n' + message + '\n' + command + '\n' + composer + '\n}\n')
+(out / 'AdmissionCommand.swift').write_text('import Foundation\n@MainActor extension CommandAdmissionOwner {\n' + message + '\n'
+    + screen_prompts + '\n' + command + '\n' + composer + '\n}\n')
 dictation = Path('Sources/Fluid/Services/DictationPostProcessingService.swift').read_text()
 normal_baseline = os.environ.get('PICHI_NORMAL_DICTATION_ADMISSION_BASELINE_REF')
 if normal_baseline:
@@ -328,6 +370,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
     "$task_test_dir/AdmissionCredentials.swift" "$task_test_dir/AdmissionRoute.swift" "$task_test_dir/AdmissionCommand.swift" \
+    "$task_test_dir/AdmissionImageInputs.swift" Sources/Fluid/Services/CommandImageAttachment.swift \
     "$task_test_dir/AdmissionTemplateUI.swift" \
     "$task_test_dir/AdmissionDictation.swift" "$task_test_dir/AdmissionErrors.swift" \
     "$task_test_dir/AdmissionStopSnapshot.swift" "$task_test_dir/AdmissionNormalProcessor.swift" \
@@ -344,6 +387,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Persistence/SettingsStore+CommandMode.swift \
     Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
+    Sources/Fluid/Services/ModelImageSupport.swift \
+    Sources/Fluid/Services/ModelImageSupport+Pichi.swift \
     Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Sources/Fluid/Services/OllamaChatAdapter.swift \
     Sources/Fluid/Services/LLMClient.swift \

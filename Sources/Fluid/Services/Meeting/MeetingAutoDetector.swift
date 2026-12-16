@@ -9,7 +9,7 @@ import PichiCallObservation
 /// Every ambiguity resolves to no prompt: a false negative here is free, a false positive is not.
 @MainActor
 final class MeetingAutoDetector {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     // MARK: - Tunables (Phase A plan v2)
@@ -54,9 +54,9 @@ final class MeetingAutoDetector {
         return MeetingCommunicationModuleHost.serviceName(host: host, path: path)
     }
 
-    enum PromptCTA: String, Equatable, Sendable { case record, setup }
+    enum PromptCTA: String, Equatable { case record, setup }
 
-    enum Health: String, Equatable, Sendable {
+    enum Health: String, Equatable {
         case ready
         case zoomWindowTitleUnreadable
     }
@@ -734,7 +734,7 @@ final class MeetingAutoDetector {
             }
             self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now)
         }
-        if let url, url.callState == .ended, (MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil) {
+        if let url, url.callState == .ended, MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil {
             self.records[pid]?.windowEvidenceAt = nil
             let key = "pid:\(pid)|url:\(url.host)\(url.path)"
             if let episode = self.episodesByKey[key], !episode.consumed {

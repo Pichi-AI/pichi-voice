@@ -102,7 +102,8 @@ nonisolated enum MeetingCommunicationModuleHost {
 }
 
 nonisolated enum MeetingCommunicationProfiles {
-    static let browsers = ["com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "ru.yandex.desktop.yandex-browser"]
+    /// Every browser the parent registry reads call addresses from, plus browsers only Pichi supports.
+    static let browsers = ["com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "net.imput.helium", "ru.yandex.desktop.yandex-browser"]
     static func button(_ labels: [String], id: String? = nil) -> CommunicationControlSelector {
         .init(identifier: id, labels: labels, allowsShortcutSuffix: true)
     }

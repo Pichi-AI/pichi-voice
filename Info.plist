@@ -28,6 +28,8 @@
 	<string>public.app-category.productivity</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>$(PICHI_PRODUCT_NAME) needs Accessibility permission to listen for global hotkeys and type text into other apps when you stop recording.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>$(PICHI_PRODUCT_NAME) reads your calendar on this Mac to name meeting recordings and suggest attendee names. It never changes your calendar. Names it adds stay with the meeting and go only where you share that meeting, such as an AI provider you configure.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(PICHI_PRODUCT_NAME) needs microphone access to record your voice for speech-to-text transcription. Speech recognition runs on this Mac. AI enhancement may use a provider you configure.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

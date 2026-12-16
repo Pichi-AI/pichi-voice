@@ -41,12 +41,15 @@ private extension AnalyticsCore {
             checks += 1
             if try !value() { throw NSError(domain: code, code: 1) }
         }
+        // A day's activity waits in daily_activity until the day ends, then moves to the outbox
+        // as that day's summary. Both tables are counted, so the day's activity counts once.
         func rows(_ url: URL) throws -> Int {
             var db: OpaquePointer?
             guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { throw NSError(domain: "read-db", code: 1) }
             defer { sqlite3_close(db) }
             var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM outbox", -1, &statement, nil) == SQLITE_OK else { throw NSError(domain: "read-count", code: 1) }
+            let count = "SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM daily_activity)"
+            guard sqlite3_prepare_v2(db, count, -1, &statement, nil) == SQLITE_OK else { throw NSError(domain: "read-count", code: 1) }
             defer { sqlite3_finalize(statement) }
             guard sqlite3_step(statement) == SQLITE_ROW else { throw NSError(domain: "read-row", code: 1) }
             return Int(sqlite3_column_int(statement, 0))

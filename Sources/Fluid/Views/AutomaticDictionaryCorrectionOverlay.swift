@@ -24,13 +24,27 @@ final class DictionaryCorrectionOverlayController {
     private var manualTopLeft: CGPoint?
     private var isDragging = false
 
-
     #if DEBUG
-    var presentedCandidateIDs: [UUID] { self.state.sessions.map(\.candidate.id) }
-    var presentedSessions: [AutomaticDictionaryTrainingSession] { self.state.sessions }
-    var presentedCandidateID: UUID? { self.state.sessions.first?.candidate.id }
-    var displayDeadline: ContinuousClock.Instant? { self.deadline }
-    var progressGeneration: UInt64 { self.state.progressGeneration }
+    var presentedCandidateIDs: [UUID] {
+        self.state.sessions.map(\.candidate.id)
+    }
+
+    var presentedSessions: [AutomaticDictionaryTrainingSession] {
+        self.state.sessions
+    }
+
+    var presentedCandidateID: UUID? {
+        self.state.sessions.first?.candidate.id
+    }
+
+    var displayDeadline: ContinuousClock.Instant? {
+        self.deadline
+    }
+
+    var progressGeneration: UInt64 {
+        self.state.progressGeneration
+    }
+
     var onPresentation: ((AutomaticDictionaryTrainingSession) -> Void)?
     var onDismissal: (() -> Void)?
     #endif
@@ -61,7 +75,9 @@ final class DictionaryCorrectionOverlayController {
         self.hostingView = nil; self.panel = nil
     }
 
-    var isPresented: Bool { self.panel?.isVisible == true }
+    var isPresented: Bool {
+        self.panel?.isVisible == true
+    }
 
     func transientOverlayLayoutDidChange() {
         guard !self.state.sessions.isEmpty else { return }
@@ -98,8 +114,10 @@ final class DictionaryCorrectionOverlayController {
         self.remove(id: id)
     }
 
-    func show(candidate: AutomaticDictionaryCorrectionCandidate,
-              onOutcome: @escaping (AutomaticDictionarySuggestionOutcome) -> Void) {
+    func show(
+        candidate: AutomaticDictionaryCorrectionCandidate,
+        onOutcome: @escaping (AutomaticDictionarySuggestionOutcome) -> Void
+    ) {
         guard PrivateProfileStorage.isReadable(PrivateProfileStorage.current), PrivateProfileStorage.acceptsNewWork else { return }
         let retained = self.state.sessions.reduce(0) { total, session in
             total + (session.candidate.audioEvidence.map(DictionaryAudioLearningService.retainedBytes) ?? 0)
@@ -147,7 +165,7 @@ final class DictionaryCorrectionOverlayController {
         session.onSuccess = { [weak self, weak session] in
             guard let session else { return }
             self?.outcomes.removeValue(forKey: id)?(.accepted)
-            if session.screen == .success && session.archiveWarning == nil && (!session.isSavedCorrection || session.didUndoSavedCorrection) {
+            if session.screen == .success, session.archiveWarning == nil, !session.isSavedCorrection || session.didUndoSavedCorrection {
                 self?.remove(id: id)
             } else {
                 self?.rowDidChange()
@@ -183,7 +201,9 @@ final class DictionaryCorrectionOverlayController {
               !self.state.sessions.contains(where: {
                   $0.isUndoingSavedCorrection || $0.capturePhase != .idle || $0.screen == .training || $0.hasError || $0.archiveWarning != nil
               }) else { return }
-        for id in Array(self.outcomes.keys) { self.outcomes.removeValue(forKey: id)?(.timedOut) }
+        for id in Array(self.outcomes.keys) {
+            self.outcomes.removeValue(forKey: id)?(.timedOut)
+        }
         self.hide()
     }
 
@@ -210,7 +230,9 @@ final class DictionaryCorrectionOverlayController {
 
     func dismiss() {
         guard !self.state.sessions.contains(where: \.isUndoingSavedCorrection) else { return }
-        for id in Array(self.outcomes.keys) { self.outcomes.removeValue(forKey: id)?(.dismissed) }
+        for id in Array(self.outcomes.keys) {
+            self.outcomes.removeValue(forKey: id)?(.dismissed)
+        }
         self.hide()
     }
 
@@ -268,7 +290,8 @@ final class DictionaryCorrectionOverlayController {
                 guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
                 SettingsStore.shared.automaticDictionaryLearningEnabled = false; self?.hideSuggestion()
             },
-            onLayout: { [weak self] in DispatchQueue.main.async { self?.resizeAndPositionPanel(animated: true) } })
+            onLayout: { [weak self] in DispatchQueue.main.async { self?.resizeAndPositionPanel(animated: true) } }
+        )
         if let hostingView = self.hostingView { hostingView.rootView = PichiLocalizedContent { DictionaryCorrectionOverlayRoot(content: view) } }
         else { self.createPanel(rootView: view) }
         self.resizeAndPositionPanel(animated: true)
@@ -297,13 +320,15 @@ final class DictionaryCorrectionOverlayController {
         self.languageCancellable = NotificationCenter.default.publisher(for: AppLocalization.languageChanged).receive(on: RunLoop.main)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.transientOverlayLayoutDidChange() } }
     }
+
     private func resizeAndPositionPanel(animated: Bool) {
         guard !self.isDragging, let panel, let hostingView else { return }
         guard let editor = self.editorGeometry.frame(),
               let editorScreen = NSScreen.screens.max(by: {
                   let a = $0.frame.intersection(editor), b = $1.frame.intersection(editor)
                   return (a.isNull ? 0 : a.width * a.height) < (b.isNull ? 0 : b.width * b.height)
-              }), editorScreen.frame.intersects(editor) else {
+              }), editorScreen.frame.intersects(editor)
+        else {
             // If the editor cannot provide geometry, avoid guessing over its text.
             panel.orderOut(nil); return
         }
@@ -331,7 +356,6 @@ final class DictionaryCorrectionOverlayController {
         panel.alphaValue = 1
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
-
 }
 
 enum MicrophoneChangePresentation: Hashable {
@@ -768,8 +792,13 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
     @State private var isDismissHovered = false
     @State private var progress: CGFloat = 1
 
-    private var accent: Color { self.theme.palette.accent }
-    private var accentText: Color { self.theme.palette.accentText }
+    private var accent: Color {
+        self.theme.palette.accent
+    }
+
+    private var accentText: Color {
+        self.theme.palette.accentText
+    }
 
     var body: some View {
         Group {
@@ -1239,7 +1268,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                 .font(.fluidSystem(size: 10.5, weight: .medium))
                 .foregroundStyle(self.theme.palette.secondaryText)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(self.session.variants, id: \.self) { variant in
                         CorrectionOverlayVariantChip(variant: variant) {

@@ -252,9 +252,17 @@ struct ContentView: View {
         case onboardingSandbox
         case historyOnly
 
-        var savesHistory: Bool { self != .onboardingSandbox }
-        var deliversText: Bool { self == .normal }
-        var publishesEditorResult: Bool { self != .historyOnly }
+        var savesHistory: Bool {
+            self != .onboardingSandbox
+        }
+
+        var deliversText: Bool {
+            self == .normal
+        }
+
+        var publishesEditorResult: Bool {
+            self != .historyOnly
+        }
 
         /// Final transcription needs visible feedback even when AI enhancement is off.
         func hidesOverlayOnStop(isCancelled: Bool) -> Bool {
@@ -264,6 +272,8 @@ struct ContentView: View {
 
     @EnvironmentObject private var appServices: AppServices
     @StateObject private var meetingHistorySnapshot = MeetingHistorySnapshot()
+    @State private var requestedMeetingRoute: MeetingRoute?
+    @State private var meetingSummaryToResume: MeetingSessionID?
     @StateObject private var mouseTracker = MousePositionTracker()
     @StateObject private var commandModeService = CommandModeService()
     @StateObject private var rewriteModeService = RewriteModeService()
@@ -285,7 +295,9 @@ struct ContentView: View {
     }
 
     @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var accessibilityReduceTransparency
     @State private var hotkeyManager: GlobalHotkeyManager? = nil
     @State private var hotkeyManagerInitialized: Bool = false
     @State private var processingDictationLifecycleID: UInt64?
@@ -309,11 +321,17 @@ struct ContentView: View {
     @State private var isRecordingForCommand: Bool = false // Track if current recording is for command mode
     @State private var promptModeOverrideText: String? // System prompt text to use when in prompt mode
     @State private var activeDictationShortcutSlot: SettingsStore.DictationShortcutSlot? = nil
+    @State private var activeDictationAutoSend = false
     @State private var activeRecordingMode: ActiveRecordingMode = .none
     @State private var privateCaptureStopID: UUID?
     @State private var privateCaptureOutput: PrivateDictationCaptureOutput?
     @State private var privateOutputOperations = PrivateProfileOperationOwner(registerForTransitions: true)
-    @State private var pendingAIReprocessText: String? = nil
+    private struct PendingAIReprocess {
+        let text: String
+        let initialDictionaryRule: DictionaryReplacementRule?
+    }
+
+    @State private var pendingAIReprocess: PendingAIReprocess?
     @State private var activeShortcutRecordingTarget: ShortcutRecordingTarget? = nil
     @State private var currentRecordingModifierKeyCodes: Set<UInt16> = []
     @State private var pendingModifierKeyCodes: Set<UInt16> = []
@@ -326,6 +344,8 @@ struct ContentView: View {
 
     @State private var selectedSidebarItem: SidebarItem?
     @State private var previousSidebarItem: SidebarItem? = nil // Track previous for mode transitions
+    @State private var toolbarActions = MainToolbarActions()
+    @State private var pageToolbarStore = FluidPageToolbarStore()
     @State private var settingsNavigation = SettingsNavigationState()
     @State private var settingsSearchQuery = ""
     @State private var settingsSearchScrollRequest = 0
@@ -341,9 +361,6 @@ struct ContentView: View {
     @StateObject private var dictionaryTrainingWindow = DictionaryTrainingWindowReference()
     @State private var appSearchExpanded: Set<AppSearchKind> = []
 
-    @State private var isHelpEntryHovered = false
-    @State private var isSettingsEntryHovered = false
-    @State private var isSettingsBackHovered = false
     @FocusState private var isSettingsSearchFocused: Bool
     @State private var playgroundUsed: Bool = SettingsStore.shared.playgroundUsed
     @State private var showsFluidIntelligenceDemo = false
@@ -426,9 +443,7 @@ struct ContentView: View {
 
     @State private var savedProviders: [SettingsStore.SavedProvider] = []
     @State private var selectedProviderID: String = SettingsStore.shared.selectedProviderID
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var toolbarTrailingInset: CGFloat = 80
-
+    @State private var isSidebarCollapsed = false
     #if DEBUG
     private var dictationModeSwitchASRForTesting: ASRService?
     private var dictationModeSwitchOnReadyForTesting: ((ContentView) -> Void)?
@@ -480,7 +495,6 @@ struct ContentView: View {
     }
     #endif
 
-    @ViewBuilder
     var body: some View {
         #if DEBUG
         if let onReady = self.dictationModeSwitchOnReadyForTesting {
@@ -499,22 +513,21 @@ struct ContentView: View {
                 if self.settings.shouldShowOnboarding {
                     self.onboardingOnlyView
                 } else {
-                    NavigationSplitView(columnVisibility: self.$columnVisibility) {
+                    HStack(spacing: 0) {
                         self.sidebarContent
-                            .fluidViewport()
-                            .frame(minWidth: 264, maxWidth: 360)
-                            .navigationSplitViewColumnWidth(min: 264, ideal: 300, max: 360)
-                            .toolbar(removing: .sidebarToggle)
-                    } detail: {
+                            .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : MainSidebarLayout.expandedWidth)
+                            .clipped()
                         self.detailView
-                            .fluidViewport()
-                            .onGeometryChange(for: CGFloat.self) { geometry in
-                                (geometry.size.width * 0.1).rounded()
-                            } action: { inset in
-                                self.toolbarTrailingInset = inset
-                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .mainWindowContentPanel()
                     }
-                    .navigationSplitViewStyle(.balanced)
+                    .background {
+                        // One surface under the sidebar and, via the safe area, the title-bar strip.
+                        // Pichi: the palette's sidebar surface replaces the wallpaper-tinted material,
+                        // because brand text roles are validated against palette surfaces only.
+                        self.theme.palette.sidebarBackground
+                            .ignoresSafeArea()
+                    }
                 }
             }
         )
@@ -525,12 +538,15 @@ struct ContentView: View {
             self.handleMenuBarNavigation(destination)
         }
         let sized = nav.fluidWindowSizing(self.windowSizing)
+            .background(MainWindowChromeConfigurator(
+                enabled: !self.settings.shouldShowOnboarding,
+                reduceTransparency: self.accessibilityReduceTransparency
+            ))
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
 
         return withToolbar
-            .environment(\.fluidToolbarTrailingInset, self.toolbarTrailingInset)
             .background(DictionaryTrainingWindowReader(reference: self.dictionaryTrainingWindow))
             .onReceive(self.dictionaryTrainingWindow.objectWillChange) { _ in self.handleDictionaryWordTrainingRequest() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
@@ -563,6 +579,13 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .appNavigationRequested)) { _ in
                 self.handlePendingAppNavigation()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .sidebarSearchFocusRequested)) { _ in
+                guard self.isSidebarCollapsed else { return }
+                self.isSidebarCollapsed = false
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .sidebarSearchFocusRequested, object: nil)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .dictationPromptShortcutsChanged)) { _ in
                 self.hotkeyManager?.updatePromptShortcutAssignments(SettingsStore.shared.dictationPromptShortcutAssignments())
@@ -681,7 +704,11 @@ struct ContentView: View {
                     )
                 }
             }
-            .onChange(of: self.selectedSidebarItem) { _, newValue in
+            .onChange(of: self.selectedSidebarItem) { oldValue, newValue in
+                if oldValue == .meetingTranscription {
+                    let generation = self.appServices.meetingSummaryGeneration
+                    self.meetingSummaryToResume = generation.isRunning ? generation.request?.sessionID : nil
+                }
                 self.handleModeTransition(from: self.previousSidebarItem, to: newValue)
                 self.previousSidebarItem = newValue
             }
@@ -1344,6 +1371,18 @@ struct ContentView: View {
         self.selectedSidebarItem = destination == .meetingTranscription && !self.settings.fluidMeetEnabled ? .welcome : destination
     }
 
+    private func selectSettingsSection(_ section: SettingsSection) {
+        if self.settingsNavigation.isLeaving(.shortcuts, for: section) {
+            self.clearShortcutRecordingMode()
+        }
+        self.settingsNavigation.selectedSection = section
+        if self.isSidebarCollapsed {
+            self.resetSettingsSearch()
+        } else {
+            self.settingsSearchScrollRequest += 1
+        }
+    }
+
     private func resetSettingsSearch() {
         self.settingsSearchQuery = ""
         self.settingsRevealTarget = nil
@@ -1542,8 +1581,26 @@ struct ContentView: View {
         NSWorkspace.shared.open(AppBrand.issueReportURL)
     }
 
-
     private var sidebarContent: some View {
+        VStack(spacing: 0) {
+            Button(action: self.toggleSidebar) {
+                MainSidebarLabel(title: "", systemImage: "sidebar.left", isCollapsed: true)
+                    .frame(width: 40)
+            }
+            .buttonStyle(MainSidebarButtonStyle())
+            .help(self.isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")
+            .accessibilityLabel(self.isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")
+            .accessibilityIdentifier("FluidVoice.SidebarToggle")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+
+            self.sidebarNavigationContent
+        }
+        .clipped()
+    }
+
+    private var sidebarNavigationContent: some View {
         ZStack {
             // Keep both sidebars mounted so navigation feedback never waits on view construction.
             self.appSidebarView
@@ -1566,18 +1623,10 @@ struct ContentView: View {
 
     private var appSidebarView: some View {
         VStack(spacing: 0) {
-            SidebarSearchField(
-                text: self.$appSearch.query,
-                placeholder: "Search",
-                isActive: !self.settingsNavigation.isPresented,
-                onCommand: self.handleAppSearchCommand
-            )
-            .padding(.horizontal, self.theme.metrics.spacing.md)
-            .padding(.top, self.theme.metrics.spacing.sm)
-            .padding(.bottom, self.theme.metrics.spacing.sm)
+            self.appSidebarSearch
 
             Group {
-                if self.isAppSearchActive {
+                if self.isAppSearchActive && !self.isSidebarCollapsed {
                     AppSearchResultsView(
                         service: self.appSearch,
                         cursor: self.$appSearchCursor,
@@ -1591,17 +1640,56 @@ struct ContentView: View {
             .frame(maxHeight: .infinity)
             .clipped()
 
-            // Reserve real layout space for the footer. A safe-area inset can let
-            // the native sidebar list draw its last rows beneath these controls.
-            VStack(spacing: 0) {
-                self.helpEntryButton
-                self.settingsEntryButton
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            self.appSidebarFooter
         }
         .onChange(of: self.appSearch.groups) {
             self.appSearchCursor = nil
             self.appSearchExpanded = []
+        }
+    }
+
+    private var appSidebarFooter: some View {
+        let outline = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(spacing: 4) {
+            self.helpEntryButton
+            self.settingsEntryButton
+        }
+        .padding(.vertical, 4)
+        // Pichi: card roles instead of primary-color tints, so the labels keep validated contrast.
+        .background {
+            outline.fill(self.theme.palette.cardBackground)
+        }
+        .overlay {
+            outline.strokeBorder(self.theme.palette.cardBorder, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(8)
+        .frame(width: self.isSidebarCollapsed ? MainSidebarLayout.collapsedWidth : nil)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var appSidebarSearch: some View {
+        if self.isSidebarCollapsed {
+            Button(action: self.expandSidebarForSearch) {
+                MainSidebarLabel(title: "Search", systemImage: "magnifyingglass", isCollapsed: true)
+            }
+            .buttonStyle(MainSidebarButtonStyle())
+            .help("Search")
+            .accessibilityLabel("Search")
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+        } else {
+            SidebarSearchField(
+                text: self.$appSearch.query,
+                placeholder: "Search",
+                isActive: !self.settingsNavigation.isPresented,
+                onCommand: self.handleAppSearchCommand
+            )
+            .frame(height: 34)
+            .padding(.horizontal, self.theme.metrics.spacing.md)
+            .padding(.top, self.theme.metrics.spacing.sm)
+            .padding(.bottom, self.theme.metrics.spacing.sm)
         }
     }
 
@@ -1610,46 +1698,50 @@ struct ContentView: View {
     }
 
     private var appSidebarSections: some View {
-        List(selection: self.$selectedSidebarItem) {
-            Section {
-                self.sidebarNavigationLink(.welcome, systemImage: "house.fill")
-                self.sidebarNavigationLink(.history, systemImage: "clock.arrow.circlepath")
-                self.sidebarNavigationLink(.stats, systemImage: "chart.bar.fill")
-            } header: {
-                self.sidebarSectionHeader(AppLocalization.text("Activity"))
-            }
-
-            Section {
-                self.sidebarNavigationLink(.voiceEngine, systemImage: "waveform")
-                self.sidebarNavigationLink(.aiEnhancements, systemImage: "cpu")
-                self.sidebarNavigationLink(.cleanupStyles, systemImage: "wand.and.stars")
-                self.sidebarNavigationLink(.customDictionary, systemImage: "text.book.closed.fill")
-            } header: {
-                self.sidebarSectionHeader(AppLocalization.text("navigation.configure.section", defaultValue: "Configure"))
-            }
-
-            Section {
-                self.sidebarNavigationLink(.commandMode, systemImage: "terminal.fill")
-                self.sidebarNavigationLink(.fileTranscription, systemImage: "doc.text.fill")
-                if self.settings.fluidMeetEnabled {
-                    self.sidebarNavigationLink(
-                        .meetingTranscription,
-                        systemImage: "person.2.fill"
-                    )
+        FluidScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Section {
+                    self.sidebarNavigationLink(.welcome, systemImage: "house.fill")
+                    self.sidebarNavigationLink(.history, systemImage: "clock.arrow.circlepath")
+                    self.sidebarNavigationLink(.stats, systemImage: "chart.bar.fill")
+                } header: {
+                    self.sidebarSectionHeader(AppLocalization.text("Activity"))
                 }
-            } header: {
-                self.sidebarSectionHeader(AppLocalization.text("Use"))
-            }
 
-            Section {
-                self.sidebarNavigationLink(.changelog, systemImage: "doc.text.magnifyingglass")
-                self.sidebarNavigationLink(.feedback, systemImage: "envelope.fill")
-            } header: {
-                self.sidebarSectionHeader(AppLocalization.text("Help"))
+                Section {
+                    self.sidebarNavigationLink(.voiceEngine, systemImage: "waveform")
+                    self.sidebarNavigationLink(.aiEnhancements, systemImage: "cpu")
+                    self.sidebarNavigationLink(.cleanupStyles, systemImage: "wand.and.stars")
+                    self.sidebarNavigationLink(.customDictionary, systemImage: "text.book.closed.fill")
+                } header: {
+                    self.sidebarSectionHeader(AppLocalization.text("navigation.configure.section", defaultValue: "Configure"))
+                }
+
+                Section {
+                    self.sidebarNavigationLink(.commandMode, systemImage: "terminal.fill")
+                    self.sidebarNavigationLink(.fileTranscription, systemImage: "doc.text.fill")
+                    if self.settings.fluidMeetEnabled {
+                        self.sidebarNavigationLink(
+                            .meetingTranscription,
+                            systemImage: "person.2.fill"
+                        )
+                    }
+                } header: {
+                    self.sidebarSectionHeader(AppLocalization.text("Use"))
+                }
+
+                Section {
+                    self.sidebarNavigationLink(.changelog, systemImage: "doc.text.magnifyingglass")
+                    self.sidebarNavigationLink(.feedback, systemImage: "envelope.fill")
+                } header: {
+                    self.sidebarSectionHeader(AppLocalization.text("Help"))
+                }
             }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
         }
-        .listStyle(.sidebar)
-        .accentColor(self.theme.palette.accent)
+        .scrollIndicators(self.isSidebarCollapsed ? .hidden : .automatic)
+        .scrollContentBackground(.hidden)
         .animation(nil, value: self.selectedSidebarItem)
     }
 
@@ -1701,74 +1793,63 @@ struct ContentView: View {
 
     private var settingsSidebarView: some View {
         VStack(spacing: 0) {
-            Button {
-                self.closeSettings()
-            } label: {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Image(systemName: "chevron.left")
-                        .font(.fluidSystem(size: 11, weight: .semibold))
-                        .frame(width: 18, height: 28)
-
-                    Text("Back to app")
-                        .font(self.theme.typography.sidebarItem)
-
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.horizontal, self.theme.metrics.spacing.md)
-                .padding(.top, self.theme.metrics.spacing.sm)
-                .padding(.bottom, self.theme.metrics.spacing.xs)
-                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                .contentShape(Rectangle())
+            Button(action: self.closeSettings) {
+                MainSidebarLabel(title: AppLocalization.text("Back to app"), systemImage: "chevron.left", isCollapsed: self.isSidebarCollapsed)
             }
-            .buttonStyle(SidebarChromeButtonStyle(
-                isHovered: self.isSettingsBackHovered,
-                reduceMotion: self.accessibilityReduceMotion
-            ))
-            .onHover { self.isSettingsBackHovered = $0 }
+            .buttonStyle(MainSidebarButtonStyle())
             .help(AppBrand.text("Back to FluidVoice"))
             .accessibilityLabel(AppBrand.text("Back to FluidVoice"))
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
 
-            SidebarSearchField(
-                text: Binding(
-                    get: { self.settingsSearchQuery },
-                    set: { self.updateSettingsSearchQuery($0) }
-                ),
-                placeholder: "Search Settings",
-                isActive: self.settingsNavigation.isPresented
-            )
-            .padding(.horizontal, self.theme.metrics.spacing.md)
-            .padding(.top, self.theme.metrics.spacing.xs)
-            .padding(.bottom, self.theme.metrics.spacing.sm)
-
-            List(selection: Binding(
-                get: { self.settingsNavigation.selectedSection },
-                set: { newValue in
-                    guard let newValue else { return }
-                    if self.settingsNavigation.isLeaving(.shortcuts, for: newValue) {
-                        self.clearShortcutRecordingMode()
-                    }
-                    self.settingsNavigation.selectedSection = newValue
-                    self.settingsSearchScrollRequest += 1
+            if self.isSidebarCollapsed {
+                Button(action: self.expandSidebarForSearch) {
+                    MainSidebarLabel(title: "Search Settings", systemImage: "magnifyingglass", isCollapsed: true)
                 }
-            )) {
-                ForEach(self.filteredSettingsSections) { section in
-                    let isSelected = self.settingsNavigation.selectedSection == section
-                    NavigationLink(value: section) {
-                        self.sidebarLabel(section.title, isSelected: isSelected) {
-                            Image(systemName: section.systemImage)
-                                .symbolRenderingMode(.hierarchical)
-                                .frame(width: 18)
-                        }
-                    }
-                    .sidebarOptionHover(
-                        isSelected: isSelected,
-                        reduceMotion: self.accessibilityReduceMotion
-                    )
-                }
+                .buttonStyle(MainSidebarButtonStyle())
+                .help("Search Settings")
+                .accessibilityLabel("Search Settings")
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+            } else {
+                SidebarSearchField(
+                    text: Binding(
+                        get: { self.settingsSearchQuery },
+                        set: { self.updateSettingsSearchQuery($0) }
+                    ),
+                    placeholder: "Search Settings",
+                    isActive: self.settingsNavigation.isPresented
+                )
+                .frame(height: 34)
+                .padding(.horizontal, self.theme.metrics.spacing.md)
+                .padding(.bottom, 8)
             }
-            .listStyle(.sidebar)
-            .accentColor(self.theme.palette.accent)
+
+            FluidScrollView {
+                VStack(spacing: 4) {
+                    ForEach(self.isSidebarCollapsed ? SettingsSection.allCases : self.filteredSettingsSections) { section in
+                        let isSelected = self.settingsNavigation.selectedSection == section
+                        Button {
+                            self.selectSettingsSection(section)
+                        } label: {
+                            MainSidebarLabel(
+                                title: section.title,
+                                systemImage: section.systemImage,
+                                isCollapsed: self.isSidebarCollapsed,
+                                isSelected: isSelected
+                            )
+                        }
+                        .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
+                        .help(section.title)
+                        .accessibilityLabel(section.title)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+            }
+            .scrollIndicators(self.isSidebarCollapsed ? .hidden : .automatic)
+            .scrollContentBackground(.hidden)
             .animation(nil, value: self.settingsNavigation.selectedSection)
         }
     }
@@ -1821,30 +1902,9 @@ struct ContentView: View {
         Button {
             self.openSettings(.general)
         } label: {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Image(systemName: "gearshape")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(width: 18)
-
-                Text("Settings")
-
-                Spacer(minLength: self.theme.metrics.spacing.sm)
-
-                Image(systemName: "chevron.right")
-                    .font(.fluidSystem(size: 10, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-            }
-            .font(self.theme.typography.sidebarItem)
-            .padding(.horizontal, self.theme.metrics.spacing.md)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .contentShape(Rectangle())
+            MainSidebarLabel(title: AppLocalization.text("Settings"), systemImage: "gearshape", isCollapsed: self.isSidebarCollapsed)
         }
-        .buttonStyle(SidebarChromeButtonStyle(
-            isHovered: self.isSettingsEntryHovered,
-            reduceMotion: self.accessibilityReduceMotion
-        ))
-        .onHover { self.isSettingsEntryHovered = $0 }
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help("Settings")
         .accessibilityLabel("Settings")
     }
@@ -1865,32 +1925,11 @@ struct ContentView: View {
             }
             .disabled(self.asr.isRunning || self.asr.isStarting || NotchContentState.shared.isProcessing)
         } label: {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Image(systemName: "questionmark.circle")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(width: 18)
-
-                Text("Help")
-
-                Spacer(minLength: self.theme.metrics.spacing.sm)
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.fluidSystem(size: 10, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-            }
-            .font(self.theme.typography.sidebarItem)
-            .padding(.horizontal, self.theme.metrics.spacing.md)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .contentShape(Rectangle())
+            MainSidebarLabel(title: AppLocalization.text("Help"), systemImage: "questionmark.circle", isCollapsed: self.isSidebarCollapsed)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(SidebarChromeButtonStyle(
-            isHovered: self.isHelpEntryHovered,
-            reduceMotion: self.accessibilityReduceMotion
-        ))
-        .onHover { self.isHelpEntryHovered = $0 }
+        .buttonStyle(MainSidebarButtonStyle(highlightInset: 3))
         .help(AppBrand.text("Open FluidVoice Help"))
         .accessibilityLabel("Help")
         .accessibilityHint(AppBrand.text("What’s new, documentation, Fluid Intelligence demo, and replay onboarding"))
@@ -1907,83 +1946,60 @@ struct ContentView: View {
         self.accessibilityReduceMotion ? 0 : 8
     }
 
+    @ViewBuilder
     private func sidebarSectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(self.theme.typography.sidebarSection)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .textCase(nil)
-            .padding(.top, self.theme.metrics.spacing.sm)
-            .padding(.bottom, self.theme.metrics.spacing.xs)
-    }
-
-    /// Native sidebar labels must pair their ink with the selected brand's
-    /// surfaces, independently of the application's system appearance.
-    private func sidebarLabel<Icon: View>(_ title: String, isSelected: Bool, @ViewBuilder icon: () -> Icon) -> some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            icon()
-                .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.secondaryText)
+        if self.isSidebarCollapsed {
+            Color.clear.frame(height: 28).accessibilityHidden(true)
+        } else {
             Text(title)
-                .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.primaryText)
+                .font(self.theme.typography.sidebarSection)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .lineLimit(1)
+                .padding(.leading, 10)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .bottomLeading)
         }
-        .font(self.theme.typography.sidebarItem)
     }
 
     private func sidebarNavigationLink(_ item: SidebarItem, systemImage: String) -> some View {
         let isSelected = self.selectedSidebarItem == item
-        return NavigationLink(value: item) {
-            self.sidebarLabel(item.title, isSelected: isSelected) {
-                Image(nsImage: SidebarSymbolCache.image(named: systemImage))
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 16, height: 16)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, self.theme.metrics.spacing.xs / 2)
-        }
-        .sidebarOptionHover(
-            isSelected: isSelected,
-            reduceMotion: self.accessibilityReduceMotion
-        )
-    }
-
-    private var themePreferenceButton: some View {
-        Button {
-            self.settings.themePreference = self.nextThemePreference(after: self.settings.themePreference)
+        let title = item.title
+        return Button {
+            self.selectedSidebarItem = item
         } label: {
-            Image(systemName: self.settings.themePreference.systemImageName)
-                .fluidToolbarIcon()
+            MainSidebarLabel(title: title, systemImage: systemImage, isCollapsed: self.isSidebarCollapsed, isSelected: isSelected)
         }
-        .help(AppLocalization.format("Theme: %@", AppLocalization.text(self.settings.themePreference.displayName)))
-        .accessibilityLabel("Theme")
+        .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func nextThemePreference(after preference: SettingsStore.ThemePreference) -> SettingsStore.ThemePreference {
-        switch preference {
-        case .system: return .light
-        case .light: return .dark
-        case .dark: return .system
-        }
-    }
-
-    private var todayStatsButton: some View {
-        TodayStatsToolbarButton(typingWPM: self.settings.userTypingWPM) {
-            self.navigateToApp(.stats)
-        }
+    private func configureToolbarActions() {
+        self.toolbarActions.openStats = { self.navigateToApp(.stats) }
+        self.toolbarActions.reportIssue = self.openIssueReportingPage
     }
 
     private var detailView: some View {
         ZStack {
-            self.theme.palette.contentBackground
-                .ignoresSafeArea()
-
             // Preserve the app destination so Back never waits on expensive detail initialization.
-            self.appDetailContent
-                .environment(\.fluidPageToolbarVisible, self.pagePresentation.showsPageActions)
-                .opacity(self.settingsNavigation.isPresented ? 0 : 1)
-                .offset(x: self.settingsNavigation.isPresented ? -6 : 0)
-                .allowsHitTesting(!self.settingsNavigation.isPresented)
-                .accessibilityHidden(self.settingsNavigation.isPresented)
+            AppPageHost(
+                page: self.selectedSidebarItem ?? .welcome,
+                inputs: AppPageInputs(
+                    colorScheme: self.colorScheme,
+                    accentColor: self.settings.accentColorOption,
+                    accessibilityEnabled: self.accessibilityEnabled,
+                    isSettingsPresented: self.settingsNavigation.isPresented,
+                    customAccentHex: self.settings.customAccentColorHex,
+                    brandRevision: BrandPackageStore.shared.revision
+                ),
+                prewarmPages: SidebarItem.prewarmedPages,
+                canPrewarm: {
+                    !self.asr.isRunningOrStarting
+                        // Pichi: no new private page readers while the profile is concealed or closing.
+                        && PichiPageRoot<EmptyView>.admitsPrewarm(privateOutputIsCurrent: self.privateOutputOperations.isCurrent)
+                },
+                content: self.pageContent(for:prewarmState:)
+            )
 
             if self.settingsNavigation.isPresented {
                 self.preferencesView
@@ -2005,8 +2021,27 @@ struct ContentView: View {
         return .offset(x: 8).combined(with: .opacity)
     }
 
-    private var appDetailContent: AnyView {
-        switch self.selectedSidebarItem ?? .welcome {
+    /// Pages get their own hosting view, which inherits none of the window's custom environment.
+    private func pageContent(for page: SidebarItem, prewarmState: FluidPagePrewarmState) -> AnyView {
+        AnyView(
+            PichiPageRoot {
+                self.detailContent(for: page)
+                    .appTheme(self.theme)
+                    // Pichi: the window root's brand tint, as `AdaptiveAppTheme` applies it.
+                    .tint(self.theme.palette.accent)
+                    .environmentObject(self.appServices)
+                    .environmentObject(self.menuBarManager)
+                    .environmentObject(self.mouseTracker)
+                    .environment(\.fluidPageToolbarVisible, self.pagePresentation.showsPageActions)
+                    .environment(\.fluidPageToolbarStore, self.pageToolbarStore)
+                    .environment(\.fluidPageToolbarPage, page)
+                    .environment(\.fluidPagePrewarmState, prewarmState)
+            }
+        )
+    }
+
+    private func detailContent(for page: SidebarItem) -> AnyView {
+        switch page {
         case .welcome:
             return AnyView(self.welcomeView)
         case .voiceEngine:
@@ -2018,7 +2053,7 @@ struct ContentView: View {
             return AnyView(AIEnhancementSettingsScreen(
                 menuBarManager: self.menuBarManager,
                 theme: self.theme,
-                selectedConfigurationSection: self.aiEnhancementConfigurationSectionBinding,
+                selectedConfigurationSection: self.aiEnhancementConfigurationSectionBinding(for: page),
                 activeShortcutRecordingTarget: self.$activeShortcutRecordingTarget,
                 shortcutRecordingMessage: self.$shortcutRecordingMessage,
                 revealTarget: self.$appSearchRevealTarget
@@ -2044,13 +2079,14 @@ struct ContentView: View {
         }
     }
 
-    private var aiEnhancementConfigurationSectionBinding: Binding<AIEnhancementConfigurationSection> {
+    /// Each cached page keeps its own section; reading the current selection would go stale.
+    private func aiEnhancementConfigurationSectionBinding(for page: SidebarItem) -> Binding<AIEnhancementConfigurationSection> {
         Binding(
             get: {
-                self.selectedSidebarItem?.aiEnhancementConfigurationSection ?? .providers
+                page.aiEnhancementConfigurationSection ?? .providers
             },
             set: { section in
-                guard self.selectedSidebarItem != section.sidebarItem else { return }
+                guard page != section.sidebarItem else { return }
                 self.navigateToApp(section.sidebarItem)
             }
         )
@@ -2089,7 +2125,9 @@ struct ContentView: View {
 
     private var welcomeView: some View {
         WelcomeView(
+            meetingHistory: self.meetingHistorySnapshot,
             selectedSidebarItem: self.$selectedSidebarItem,
+            requestedMeetingRoute: self.$requestedMeetingRoute,
             accessibilityEnabled: self.accessibilityEnabled,
             openAccessibilitySettings: self.openAccessibilitySettings,
             openFluidIntelligenceDemo: { self.showsFluidIntelligenceDemo = true },
@@ -2177,8 +2215,15 @@ struct ContentView: View {
     }
 
     private func toggleSidebar() {
-        withAnimation(self.accessibilityReduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            self.columnVisibility = self.columnVisibility == .detailOnly ? .all : .detailOnly
+        withAnimation(self.accessibilityReduceMotion ? nil : MainSidebarLayout.transition) {
+            self.isSidebarCollapsed.toggle()
+        }
+    }
+
+    private func expandSidebarForSearch() {
+        if self.isSidebarCollapsed { self.toggleSidebar() }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .sidebarSearchFocusRequested, object: nil)
         }
     }
 
@@ -2199,39 +2244,16 @@ struct ContentView: View {
         } else {
             content
                 .toolbar {
-                    // Keep one navigation control alive in both sidebar states. An overlay
-                    // belongs to the sidebar content and shifts below AppKit-hosted title bars.
-                    ToolbarItem(placement: .navigation) {
-                        Button(action: self.toggleSidebar) {
-                            Image(systemName: "sidebar.left")
-                                .fluidToolbarIcon()
-                        }
-                        .buttonStyle(.automatic)
-                        .help(self.columnVisibility == .detailOnly ? "Show sidebar" : "Hide sidebar")
-                        .accessibilityLabel(self.columnVisibility == .detailOnly ? "Show sidebar" : "Hide sidebar")
-                    }
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        UpdateAvailableToolbarButton()
-
-                        self.todayStatsButton
-                            .buttonStyle(.automatic)
-
-                        self.themePreferenceButton
-                            .buttonStyle(.automatic)
-
-                        Button(action: self.openIssueReportingPage) {
-                            Image(systemName: "ladybug.fill")
-                                .fluidToolbarIcon()
-                        }
-                        .buttonStyle(.automatic)
-                        .help("Report an issue")
-                        .accessibilityLabel("Report an issue")
-                    }
-                    if !self.hasPageToolbarActions {
-                        FluidToolbarEdgeSpace(width: self.toolbarTrailingInset)
-                    }
+                    MainWindowToolbar(
+                        pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
+                        actions: self.toolbarActions,
+                        pageToolbarStore: self.pageToolbarStore
+                    )
                 }
                 .toolbar(removing: .sidebarToggle)
+                .toolbarBackground(.hidden, for: .windowToolbar)
+                .onAppear { self.configureToolbarActions() }
+                .onChange(of: self.accessibilityReduceMotion) { _, _ in self.configureToolbarActions() }
         }
     }
 
@@ -2401,10 +2423,14 @@ struct ContentView: View {
     }
 
     private var meetingTranscriptionView: some View {
-        MeetingTranscriptionView(
+        let generation = self.appServices.meetingSummaryGeneration
+        let runningSessionID = generation.isRunning ? generation.request?.sessionID : nil
+        return MeetingTranscriptionView(
             coordinator: self.appServices.meetingSessionCoordinator,
             asrService: self.asr,
             historySnapshot: self.meetingHistorySnapshot,
+            requestedRoute: self.$requestedMeetingRoute,
+            resumingSummarySessionID: runningSessionID ?? self.meetingSummaryToResume,
             onOpenVoiceEngine: { self.selectedSidebarItem = .voiceEngine }
         )
     }
@@ -2528,15 +2554,32 @@ struct ContentView: View {
         toggleStopRequestedAt: TimeInterval?,
         preserveTranscriptOnClipboard: Bool,
         stopSnapshot: DictationStopSnapshot? = nil,
+        sendKey: SettingsStore.SpokenSendKey? = nil,
+        waitsBeforeAutoSend: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
         let sendsExistingDraft = outputPlan.plainText.isEmpty
+        let beforeSend: (@MainActor () async -> Void)?
+        if waitsBeforeAutoSend {
+            beforeSend = {
+                guard isOutputValid() else { return }
+                NotchContentState.shared.beginSpokenSendCountdown(duration: DictationAutoSendPolicy.sendDelay)
+                NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Sending in 1 second · Esc to cancel"))
+                try? await Task.sleep(for: .seconds(DictationAutoSendPolicy.sendDelay))
+                guard isOutputValid() else { return }
+                NotchContentState.shared.setSpokenSendIndicatorState(.sending)
+                NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Sending"))
+            }
+        } else {
+            beforeSend = nil
+        }
         let outcome = await self.asr.typeOutputPlanToActiveFieldAndWait(
             outputPlan,
             preferredTargetPID: targetPID,
             textReadyAt: textReadyAt,
             toggleStopRequestedAt: toggleStopRequestedAt,
-            postInsertionKey: self.settings.spokenSendKey,
+            postInsertionKey: sendKey ?? self.settings.spokenSendKey,
+            beforePostInsertionAction: beforeSend,
             requiredFocusTarget: stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             isOutputValid: isOutputValid
@@ -2544,7 +2587,7 @@ struct ContentView: View {
         guard isOutputValid() else { return outcome }
         if outcome.didDispatchAction {
             NotchContentState.shared.setSpokenSendIndicatorState(.sent)
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            if !waitsBeforeAutoSend { try? await Task.sleep(nanoseconds: 350_000_000) }
             return outcome
         }
 
@@ -2951,11 +2994,6 @@ struct ContentView: View {
         stopSnapshot: DictationStopSnapshot? = nil,
         client: LLMClient = .shared
     ) async throws -> AITextProcessingResult {
-        guard let summaryActivity = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
-            throw MeetingModelResidencyError.busy
-        }
-        defer { MeetingSummaryActivityCoordinator.shared.endProcessing(summaryActivity) }
-
         let routeStartedAt = ProcessInfo.processInfo.systemUptime
         let appInfo = stopSnapshot?.appInfo ?? self.recordingAppInfo ?? self.getCurrentAppInfo()
         let route: DictationProviderRoute
@@ -3001,6 +3039,15 @@ struct ContentView: View {
 
         let isDictationCall = overrideSystemPrompt != nil || dictationSlot != nil
         let isPrivateAIProvider = route.usesPrivateAI
+        // Only the local LLM is unloaded during an on-device meeting summary; other providers keep working.
+        var summaryActivity: UUID?
+        if isPrivateAIProvider || PrivateAIIntegrationService.shouldHandleDictation(model: derivedSelectedModel) {
+            guard let token = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
+                throw MeetingModelResidencyError.busy
+            }
+            summaryActivity = token
+        }
+        defer { if let summaryActivity { MeetingSummaryActivityCoordinator.shared.endProcessing(summaryActivity) } }
         let usePrivateAIProvider = !(stopSnapshot?.hasCustomPrompt ?? (overrideSystemPrompt != nil)) &&
             isDictationCall &&
             (isPrivateAIProvider || PrivateAIIntegrationService.shouldHandleDictation(model: derivedSelectedModel))
@@ -3283,12 +3330,6 @@ struct ContentView: View {
                 self.cancelDictationContextCapture()
             }
         }
-        guard let summaryActivity = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
-            MeetingSummaryActivityCoordinator.presentBusyError()
-            return
-        }
-        defer { MeetingSummaryActivityCoordinator.shared.endProcessing(summaryActivity) }
-
         let pipelineStartedAt = ProcessInfo.processInfo.systemUptime
         let expectedOverlayLifecycleID = self.overlayLifecycleID
         self.appBench("pipeline_begin id=\(pipelineID) route=\(route.rawValue) toggleStopRequestedAt=\(toggleStopRequestedAt.map { String($0) } ?? "nil") loadAvg1m=\(self.benchmarkLoadAverage())")
@@ -3304,6 +3345,7 @@ struct ContentView: View {
         let wasRewriteMode = modeAtStop == .edit || self.isRecordingForRewrite
         let wasCommandMode = modeAtStop == .command || self.isRecordingForCommand
         let activeDictationSlot = self.currentDictationShortcutSlot(for: modeAtStop)
+        let autoSendAtStop = self.activeDictationAutoSend && activeDictationSlot != nil
         let promptOverride = self.promptModeOverrideText
         let promptTest = DictationPromptTestCoordinator.shared
         let promptTestSessionID = promptTest.isActive ? promptTest.sessionID : nil
@@ -3329,11 +3371,13 @@ struct ContentView: View {
         // Play the stop cue as soon as the audio engine has stopped, before the
         // (potentially slow) final transcription pass. Scoped to dictation only —
         // Command/Edit modes call asr.stop() without this callback.
+        var initialDictionaryRule: DictionaryReplacementRule?
         let transcribedText = await asr.stop(
             onCaptureStopped: {
                 TranscriptionSoundPlayer.shared.playStopSound()
             },
-            onFinalTranscriptionStarted: stopOverlay.onFinalTranscriptionStarted
+            onFinalTranscriptionStarted: stopOverlay.onFinalTranscriptionStarted,
+            onInitialDictionaryReplacement: { initialDictionaryRule = $0 }
         )
         self.appBench("asr_stop_return elapsedMs=\(Int(((ProcessInfo.processInfo.systemUptime - asrStopStartedAt) * 1000).rounded()))")
         if privateOutput?.isVisible == true, self.privateOutputOperations.isCurrent {
@@ -3393,7 +3437,7 @@ struct ContentView: View {
         if cancelledAtASRStop, promptTestSessionID != nil || route == .onboardingSandbox { return }
 
         // Prompt Test Mode: reroute dictation hotkey output into the prompt editor (no typing/clipboard/history).
-        if !cancelledAtASRStop, await self.routePromptTestResult(transcribedText, sessionID: promptTestSessionID, lifecycleID: expectedOverlayLifecycleID) {
+        if !cancelledAtASRStop, await self.routePromptTestResult(transcribedText, initialDictionaryRule: initialDictionaryRule, sessionID: promptTestSessionID, lifecycleID: expectedOverlayLifecycleID) {
             return
         }
 
@@ -3451,8 +3495,16 @@ struct ContentView: View {
             wasArmed: self.spokenSendArming.wasArmed
         )
         self.updateSpokenSendIndicatorForFinalParse(shouldSend: spokenSendParse.shouldSend)
+        let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: spokenSendParse.text)
         let normalizedTranscribedText = textNormalizer.normalize(spokenSendParse.text, phase: .beforeCleanup)
+        let autoSendRequested = DictationAutoSendPolicy.shouldSend(
+            enabled: autoSendAtStop && !promptTest.isActive,
+            route: route,
+            cancelled: cancelledAtASRStop,
+            text: normalizedTranscribedText
+        )
+        if autoSendRequested { self.updateSpokenSendIndicatorForFinalParse(shouldSend: true) }
         var sendsExistingDraft = spokenSendParse.shouldSend &&
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -3550,6 +3602,7 @@ struct ContentView: View {
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: stopSnapshot?.precedingText ?? self.recordingPrecedingText)
         // Run after smart capitalization too: a continued sentence must not turn 5B into 5b.
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
+        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
             finalText,
             appName: appInfo.name,
@@ -3614,7 +3667,7 @@ struct ContentView: View {
             fallbackReason: aiFallbackReason
         )
         if !shouldShowAIProcessingFailure {
-            self.pendingAIReprocessText = nil
+            self.pendingAIReprocess = nil
         }
 
         let isFluidFrontmost = stopSnapshot
@@ -3653,8 +3706,8 @@ struct ContentView: View {
             SettingsStore.shared.copyTranscriptionToClipboard
         let shouldTypeExternally = shouldDeliverOutputs && !isFluidFrontmost
 
-        // Send-only stops normally have no History row. Recover their words if
-        // Escape arrives after the output decision but before delivery completes.
+        /// Send-only stops normally have no History row. Recover their words if
+        /// Escape arrives after the output decision but before delivery completes.
         func saveCancelledSendOnlyHistory() {
             guard sendsExistingDraft, let privateOutput, let admission = privateOutput.admission else { return }
             let timestamp = Date()
@@ -3694,7 +3747,7 @@ struct ContentView: View {
         if shouldTypeExternally {
             let typingTarget = stopSnapshot.map { (pid: $0.target?.pid, shouldRestoreOriginalFocus: true) }
                 ?? self.resolveTypingTargetPID(returnToStartingField: self.settings.returnDictationToStartingField)
-            let spokenSendRequested = spokenSendParse.shouldSend
+            let spokenSendRequested = spokenSendParse.shouldSend || autoSendRequested
             let sendFocus = stopSnapshot == nil ? self.recordingFocusTarget : stopSnapshot?.focusTarget
             let targetMatchesRecordingFocus = typingTarget.pid != nil
                 && typingTarget.pid == sendFocus?.pid
@@ -3719,9 +3772,9 @@ struct ContentView: View {
                 return
             }
 
-            if spokenSendAllowed {
+            if spokenSendAllowed, !autoSendRequested {
                 NotchContentState.shared.setSpokenSendIndicatorState(.sending)
-                NotchOverlayManager.shared.updateTranscriptionText("Sending")
+                NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Sending"))
             }
 
             let deliveryResult: TextDeliveryResult
@@ -3738,6 +3791,8 @@ struct ContentView: View {
                     toggleStopRequestedAt: toggleStopRequestedAt,
                     preserveTranscriptOnClipboard: shouldCopyToClipboard,
                     stopSnapshot: stopSnapshot,
+                    sendKey: autoSendRequested ? self.settings.spokenSendKey : nil,
+                    waitsBeforeAutoSend: autoSendRequested,
                     isOutputValid: { privateOutput?.isVisible == true && self.cancelledOutputLifecycleID != expectedOverlayLifecycleID }
                 )
                 self.logPipelineCompletion(
@@ -3834,7 +3889,7 @@ struct ContentView: View {
         // Submit raw fallback delivery before failure UI or notification work can
         // compete with it on the main actor. Sandbox runs never present either.
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocessText = spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText
+            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -3855,7 +3910,7 @@ struct ContentView: View {
         }
     }
 
-    private func processDictationPromptTest(_ transcribedText: String, lifecycleID: UInt64) async {
+    private func processDictationPromptTest(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?, lifecycleID: UInt64) async {
         let promptTest = DictationPromptTestCoordinator.shared
         let sessionID = promptTest.sessionID
         promptTest.lastTranscriptionText = transcribedText
@@ -3881,6 +3936,7 @@ struct ContentView: View {
             if promptTest.sessionID == sessionID { promptTest.isProcessing = false }
         }
         do {
+            let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
             let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: transcribedText)
             let preparedText = textNormalizer.normalize(transcribedText, phase: .beforeCleanup)
             let result = try await self.processTextWithAI(
@@ -3898,7 +3954,7 @@ struct ContentView: View {
                 windowTitle: appInfo.windowTitle
             )
             guard promptTest.acceptsResult(for: sessionID), self.cancelledOutputLifecycleID != lifecycleID else { return }
-            promptTest.lastOutputText = ASRService.applyGAAVFormatting(literalFormattedResult)
+            promptTest.lastOutputText = ASRService.applyCaseSensitiveDictionary(ASRService.applyGAAVFormatting(literalFormattedResult), rules: finalDictionaryRules, initialRule: initialDictionaryRule)
         } catch {
             guard promptTest.acceptsResult(for: sessionID), self.cancelledOutputLifecycleID != lifecycleID else { return }
             DebugLogger.shared.error("Prompt test AI call failed: \(error.localizedDescription)", source: "ContentView")
@@ -3906,14 +3962,14 @@ struct ContentView: View {
         }
     }
 
-    private func routePromptTestResult(_ text: String, sessionID: UUID?, lifecycleID: UInt64) async -> Bool {
+    private func routePromptTestResult(_ text: String, initialDictionaryRule: DictionaryReplacementRule?, sessionID: UUID?, lifecycleID: UInt64) async -> Bool {
         guard let sessionID else { return false }
         // A closed/replaced practice session must never fall through to external typing.
         guard DictationPromptTestCoordinator.shared.acceptsResult(for: sessionID) else {
             if self.overlayLifecycleID == lifecycleID { self.menuBarManager.setProcessing(false) }
             return true
         }
-        await self.processDictationPromptTest(text, lifecycleID: lifecycleID)
+        await self.processDictationPromptTest(text, initialDictionaryRule: initialDictionaryRule, lifecycleID: lifecycleID)
         return true
     }
 
@@ -4154,13 +4210,6 @@ struct ContentView: View {
             phrase: self.settings.spokenSendPhrase
         )
 
-        guard self.settings.spokenSendImmediatelyEnabled else {
-            if isEligible {
-                NotchContentState.shared.setSpokenSendIndicatorState(isArmed ? .detected : .hidden)
-            }
-            return
-        }
-
         guard isArmed else {
             self.spokenSendAutoStopTask?.cancel()
             self.spokenSendAutoStopTask = nil
@@ -4183,10 +4232,16 @@ struct ContentView: View {
         self.spokenSendCountdownStartedAt = countdownStartedAt
         self.spokenSendLastVoiceActivityAt = countdownStartedAt
         self.startSpokenSendVoiceActivityMonitoring()
-        let expectedCountdownID = NotchContentState.shared.beginSpokenSendCountdown()
+        // Read once, so changing the setting mid-countdown can't make the ring and the send disagree.
+        let wait = self.settings.spokenSendWait.seconds
+        let expectedCountdownID = NotchContentState.shared.beginSpokenSendCountdown(duration: wait)
         self.spokenSendAutoStopTask = Task { @MainActor in
             // Keep one countdown across harmless streaming refinements such as punctuation or casing.
-            try? await Task.sleep(nanoseconds: SpokenSendParser.immediateStopSettleNanoseconds)
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            // Audio at the tail of the phrase can overlap the shortest wait.
+            let silenceStillNeeded = SpokenSendParser.remainingSilence(since: self.spokenSendLastVoiceActivityAt, now: ProcessInfo.processInfo.systemUptime)
+            if silenceStillNeeded > 0 { try? await Task.sleep(for: .seconds(silenceStillNeeded)) }
             let quietDuration = ProcessInfo.processInfo.systemUptime - self.spokenSendLastVoiceActivityAt
             guard !Task.isCancelled,
                   self.overlayLifecycleID == expectedOverlayLifecycleID,
@@ -4199,7 +4254,6 @@ struct ContentView: View {
                       self.asr.partialTranscription,
                       phrase: self.settings.spokenSendPhrase,
                       spokenSendEnabled: self.settings.spokenSendEnabled,
-                      sendImmediatelyEnabled: self.settings.spokenSendImmediatelyEnabled,
                       quietDuration: quietDuration,
                       armedText: self.spokenSendArming.armedText
                   )
@@ -4311,12 +4365,12 @@ struct ContentView: View {
     }
 
     private func reprocessLastDictation() {
-        if let pendingText = self.pendingAIReprocessText?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !pendingText.isEmpty
+        if let pending = self.pendingAIReprocess,
+           !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pendingText)
+                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
             }
             return
         }
@@ -4512,7 +4566,7 @@ struct ContentView: View {
     }
 
     private func applyHistoryTextOutput(_ text: String, saveToHistory: Bool) async {
-        _ = try? await privateOutputOperations.perform { await self.applyHistoryTextOutputBound(text, saveToHistory: saveToHistory) }
+        _ = try? await self.privateOutputOperations.perform { await self.applyHistoryTextOutputBound(text, saveToHistory: saveToHistory) }
     }
 
     private func applyHistoryTextOutputBound(_ text: String, saveToHistory: Bool) async {
@@ -4600,11 +4654,11 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ transcribedText: String) async {
-        _ = try? await privateOutputOperations.perform { await self.reprocessDictationTextBound(transcribedText) }
+    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
+        _ = try? await self.privateOutputOperations.perform { await self.reprocessDictationTextBound(transcribedText, initialDictionaryRule: initialDictionaryRule) }
     }
 
-    private func reprocessDictationTextBound(_ transcribedText: String) async {
+    private func reprocessDictationTextBound(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?) async {
         let history = TranscriptionHistoryStore.shared
         let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
         guard isOutputValid() else { return }
@@ -4635,6 +4689,7 @@ struct ContentView: View {
             bundleID: appInfo.bundleId,
             windowTitle: appInfo.windowTitle
         )
+        let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
@@ -4682,6 +4737,7 @@ struct ContentView: View {
             : ""
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
+        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
             finalText,
             appName: appInfo.name,
@@ -4714,7 +4770,7 @@ struct ContentView: View {
             fallbackReason: aiFallbackReason
         )
         if !shouldShowAIProcessingFailure {
-            self.pendingAIReprocessText = nil
+            self.pendingAIReprocess = nil
         }
 
         let targetContext = TypingService.captureRecordingTargetContext()
@@ -4756,7 +4812,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocessText = transcribedText
+            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -4854,6 +4910,7 @@ struct ContentView: View {
 
     private func setActiveRecordingMode(_ mode: ActiveRecordingMode) {
         if mode == .command || mode == .edit { self.cancelDictationContextCapture() }
+        if mode == .command || mode == .edit { NotchContentState.shared.isAutoSendArmed = false }
         if mode != .dictate, mode != .promptMode {
             self.clearActiveDictationShortcutState()
         }
@@ -4979,7 +5036,7 @@ struct ContentView: View {
     }
 
     /// Capture app context at start to avoid mismatches if the user switches apps mid-session
-    private func startRecording() -> Task<Void, Never>? {
+    private func startRecording(autoSend: Bool = false) -> Task<Void, Never>? {
         guard self.privateOutputOperations.isCurrent, PrivateProfileStorage.acceptsNewWork, !self.isSavingCancelledRecording, self.processingDictationLifecycleID == nil else { return nil }
         // Browsing the demo must not send dictation to a previously focused app.
         guard !self.showsFluidIntelligenceDemo || (DictationPromptTestCoordinator.shared.isActive && !DictationPromptTestCoordinator.shared.isProcessing) else { return nil }
@@ -4993,6 +5050,8 @@ struct ContentView: View {
             DebugLogger.shared.debug("ContentView: start ignored because capture is already active", source: "ContentView")
             return nil
         }
+        self.activeDictationAutoSend = autoSend
+        NotchContentState.shared.isAutoSendArmed = autoSend
         self.advanceOverlayLifecycle()
         self.setActiveRecordingMode(.dictate)
         let shouldShowDictationOverlay = !self.isRecordingForCommand
@@ -5040,6 +5099,10 @@ struct ContentView: View {
                 return
             }
             if startOutcome == .failed {
+                if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    self.activeDictationAutoSend = false
+                    NotchContentState.shared.isAutoSendArmed = false
+                }
                 self.cancelDictationContextCapture()
                 self.clearCancelledCaptureStart(lifecycleID: captureOverlayLifecycleID, mode: self.activeRecordingMode)
                 self.menuBarManager.hideRecordingOverlayImmediately(reason: "asr_start_failed")
@@ -5047,9 +5110,9 @@ struct ContentView: View {
         }
 
         // Pre-load model in background while recording (avoids 10s freeze on stop)
-        let warmupGeneration = MeetingModelResidencyCoordinator.shared.warmupGeneration
+        let warmupGeneration = MeetingModelResidencyCoordinator.shared.warmupGeneration(for: "speech")
         Task {
-            guard MeetingModelResidencyCoordinator.shared.canRunWarmup(warmupGeneration) else { return }
+            guard MeetingModelResidencyCoordinator.shared.canRunWarmup(warmupGeneration, for: "speech") else { return }
             do {
                 DebugLogger.shared.debug("ContentView: pre-load model task started", source: "ContentView")
                 try await self.asr.ensureAsrReady()
@@ -5487,7 +5550,7 @@ struct ContentView: View {
             rewriteModeShortcutEnabled: self.isRewriteModeShortcutEnabled,
             startRecordingCallback: {
                 DebugLogger.shared.debug("ContentView: startRecordingCallback invoked by hotkey", source: "ContentView")
-                await self.awaitCaptureStart(self.startRecording())
+                await self.awaitCaptureStart(self.startRecording(autoSend: self.autoSendForCurrentHotkey(.transcription)))
             },
             dictationModeCallback: {
                 DebugLogger.shared.info("Dictate mode triggered", source: "ContentView")
@@ -5495,7 +5558,7 @@ struct ContentView: View {
                     "ContentView: selected model for dictate hotkey=\(SettingsStore.shared.selectedSpeechModel.displayName)",
                     source: "ContentView"
                 )
-                await self.awaitCaptureStart(self.beginDictationRecording(for: .primary, mode: .dictate))
+                await self.awaitCaptureStart(self.beginDictationRecording(for: .primary, mode: .dictate, autoSend: self.autoSendForCurrentHotkey(.transcription)))
             },
             stopAndProcessCallback: { toggleStopRequestedAt in
                 let route = self.currentDictationOutputRouteForHotkeyStop()
@@ -5507,11 +5570,11 @@ struct ContentView: View {
             },
             promptModeCallback: {
                 DebugLogger.shared.info("Prompt mode triggered", source: "ContentView")
-                await self.awaitCaptureStart(self.beginDictationRecording(for: .secondary, mode: .promptMode))
+                await self.awaitCaptureStart(self.beginDictationRecording(for: .secondary, mode: .promptMode, autoSend: self.autoSendForCurrentHotkey(.promptMode)))
             },
             promptSelectionCallback: { selection in
                 DebugLogger.shared.info("Prompt selection shortcut triggered", source: "ContentView")
-                await self.awaitCaptureStart(self.beginDictationRecording(for: selection, mode: .promptMode))
+                await self.awaitCaptureStart(self.beginDictationRecording(for: selection, mode: .promptMode, autoSend: self.autoSendForCurrentHotkey(.promptAssignment)))
             },
             commandModeCallback: {
                 await self.beginCommandRecording()
@@ -5821,8 +5884,13 @@ extension ContentView {
         }
     }
 
+    private func autoSendForCurrentHotkey(_ type: HotkeyHoldModeType) -> Bool {
+        self.settings.autoSendEnabled(for: self.hotkeyManager?.shortcutForCurrentRecordingAction(type))
+    }
+
     private func clearActiveDictationShortcutState() {
         self.activeDictationShortcutSlot = nil
+        self.activeDictationAutoSend = false
         self.promptModeOverrideText = nil
         NotchContentState.shared.activeDictationShortcutSlot = nil
         NotchContentState.shared.promptModeOverrideProfileName = nil
@@ -5885,11 +5953,16 @@ extension ContentView {
     private func beginDictationRecording(
         for slot: SettingsStore.DictationShortcutSlot,
         mode: ActiveRecordingMode,
-        startMethod: AnalyticsOnboardingTryoutStartMethod = .hotkey
+        startMethod: AnalyticsOnboardingTryoutStartMethod = .hotkey,
+        autoSend: Bool = false
     ) -> Task<Void, Never>? {
         guard self.canBeginDictationRecording() else { return nil }
         let switchesOwnedCapture = self.canSwitchActiveDictationCaptureMode
         let previousMode = self.activeRecordingMode
+        if !switchesOwnedCapture {
+            self.activeDictationAutoSend = autoSend
+            NotchContentState.shared.isAutoSendArmed = autoSend
+        }
         DebugLogger.shared.debug("Begin dictation recording for slot \(slot.rawValue)", source: "ContentView")
         DebugLogger.shared.debug("CLOSE_DETAIL nextStartRequested uptime=\(ProcessInfo.processInfo.systemUptime)", source: "StopTiming")
         self.appBench("begin_recording slot=\(slot.rawValue) mode=\(mode.rawValue)")
@@ -5953,6 +6026,10 @@ extension ContentView {
                 return
             }
             if startOutcome == .failed {
+                if self.overlayLifecycleID == captureOverlayLifecycleID {
+                    self.activeDictationAutoSend = false
+                    NotchContentState.shared.isAutoSendArmed = false
+                }
                 self.cancelDictationContextCapture()
                 self.clearCancelledCaptureStart(lifecycleID: captureOverlayLifecycleID, mode: self.activeRecordingMode)
                 self.menuBarManager.hideRecordingOverlayImmediately(reason: "asr_start_failed")
@@ -5971,11 +6048,11 @@ extension ContentView {
         }
     }
 
-    private func beginDictationRecording(for selection: SettingsStore.DictationPromptSelection, mode: ActiveRecordingMode) -> Task<Void, Never>? {
+    private func beginDictationRecording(for selection: SettingsStore.DictationPromptSelection, mode: ActiveRecordingMode, autoSend: Bool = false) -> Task<Void, Never>? {
         guard self.canBeginDictationRecording() else { return nil }
         let settings = SettingsStore.shared
         settings.setDictationPromptSelection(selection, for: .secondary)
-        return self.beginDictationRecording(for: .secondary, mode: mode)
+        return self.beginDictationRecording(for: .secondary, mode: mode, autoSend: autoSend)
     }
 
     private func benchmarkLoadAverage() -> String {
@@ -6451,73 +6528,6 @@ extension ContentView {
 
 // swiftlint:enable type_body_length
 
-@MainActor
-private enum SidebarSymbolCache {
-    private static let symbolNames = [
-        "waveform",
-        "brain",
-        "cpu",
-        "wand.and.stars",
-        "text.book.closed.fill",
-        "terminal.fill",
-        "doc.text.fill",
-        "person.2.fill",
-        "clock.arrow.circlepath",
-        "chart.bar.fill",
-        "house.fill",
-        "doc.text.magnifyingglass",
-        "envelope.fill",
-    ]
-
-    private static let images: [String: NSImage] = {
-        let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-            .applying(.preferringHierarchical())
-        var images: [String: NSImage] = [:]
-
-        for name in symbolNames {
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(configuration)
-            else { continue }
-
-            image.isTemplate = true
-            image.cacheMode = .always
-            images[name] = image
-        }
-
-        return images
-    }()
-
-    static func image(named name: String) -> NSImage {
-        self.images[name] ?? NSImage(systemSymbolName: "questionmark", accessibilityDescription: nil) ?? NSImage()
-    }
-}
-
-private struct SidebarChromeButtonStyle: ButtonStyle {
-    @Environment(\.theme) private var theme
-    let isHovered: Bool
-    let reduceMotion: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        let scale = self.reduceMotion || !configuration.isPressed ? 1 : 0.985
-        let highlighted = configuration.isPressed || self.isHovered
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-
-        configuration.label
-            .foregroundStyle(self.theme.palette.primaryText)
-            .background(
-                shape.fill(highlighted ? self.theme.palette.elevatedCardBackground : .clear)
-            )
-            .overlay {
-                shape.strokeBorder(highlighted ? self.theme.palette.secondaryText : .clear, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .scaleEffect(scale)
-            .animation(.easeOut(duration: self.reduceMotion ? 0.08 : 0.1), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.1), value: self.isHovered)
-    }
-
-}
-
 extension View {
     func sidebarOptionHover(isSelected: Bool, reduceMotion: Bool) -> some View {
         modifier(SidebarOptionHoverModifier(isSelected: isSelected, reduceMotion: reduceMotion))
@@ -6739,6 +6749,106 @@ private extension ContentView {
     }
 }
 
+/// Pichi: a cached page's own hosting view inherits neither the window root's interface
+/// language and direction nor the private-profile concealment applied above it.
+struct PichiPageRoot<Content: View>: View {
+    @ObservedObject private var profiles: PrivateProfileService
+    private let content: Content
+
+    init(profiles: PrivateProfileService = .shared, @ViewBuilder content: () -> Content) {
+        self._profiles = ObservedObject(wrappedValue: profiles)
+        self.content = content()
+    }
+
+    /// No new private page readers while the profile is concealed or its private output is closing.
+    static func admitsPrewarm(privateOutputIsCurrent: Bool, profiles: PrivateProfileService = .shared) -> Bool {
+        privateOutputIsCurrent && profiles.isPrivateDataVisible
+    }
+
+    var body: some View {
+        PichiLocalizedContent { self.content }
+            .disabled(!self.profiles.isPrivateDataVisible)
+            .accessibilityHidden(!self.profiles.isPrivateDataVisible)
+    }
+}
+
+/// A stable reference, so page switches leave `MainWindowToolbar`'s inputs unchanged.
+@MainActor
+private final class MainToolbarActions {
+    var openStats: () -> Void = {}
+    var reportIssue: () -> Void = {}
+}
+
+private struct MainWindowToolbar: ToolbarContent {
+    let pageWithActions: SidebarItem?
+    let actions: MainToolbarActions
+    let pageToolbarStore: FluidPageToolbarStore
+
+    var body: some ToolbarContent {
+        self.blended {
+            ToolbarItemGroup(placement: .primaryAction) {
+                UpdateAvailableToolbarButton()
+
+                TodayStatsToolbarButton { self.actions.openStats() }
+                    .buttonStyle(.automatic)
+
+                ThemePreferenceToolbarButton()
+                    .buttonStyle(.automatic)
+
+                Button {
+                    self.actions.reportIssue()
+                } label: {
+                    Image(systemName: "ladybug.fill")
+                        .fluidToolbarIcon()
+                }
+                .buttonStyle(.automatic)
+                .help("Report an issue")
+                .accessibilityLabel("Report an issue")
+            }
+        }
+        if let pageWithActions {
+            self.blended {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    FluidPageToolbarActions(store: self.pageToolbarStore, page: pageWithActions)
+                }
+            }
+        }
+    }
+
+    /// The title bar is already the chrome. A shared glass pill would float a second container on it.
+    @ToolbarContentBuilder
+    private func blended(@ToolbarContentBuilder content: () -> some ToolbarContent) -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            content().sharedBackgroundVisibility(.hidden)
+        } else {
+            content()
+        }
+    }
+}
+
+private struct ThemePreferenceToolbarButton: View {
+    @ObservedObject private var settings = SettingsStore.shared
+
+    var body: some View {
+        Button {
+            self.settings.themePreference = self.nextPreference(after: self.settings.themePreference)
+        } label: {
+            Image(systemName: self.settings.themePreference.systemImageName)
+                .fluidToolbarIcon()
+        }
+        .help(AppLocalization.format("Theme: %@", AppLocalization.text(self.settings.themePreference.displayName)))
+        .accessibilityLabel("Theme")
+    }
+
+    private func nextPreference(after preference: SettingsStore.ThemePreference) -> SettingsStore.ThemePreference {
+        switch preference {
+        case .system: return .light
+        case .light: return .dark
+        case .dark: return .system
+        }
+    }
+}
+
 private struct UpdateAvailableToolbarButton: View {
     @Environment(\.theme) private var theme
     @ObservedObject private var updater = SimpleUpdater.shared
@@ -6762,13 +6872,13 @@ private struct UpdateAvailableToolbarButton: View {
 
 private struct TodayStatsToolbarButton: View {
     @ObservedObject private var historyStore = TranscriptionHistoryStore.shared
+    @ObservedObject private var settings = SettingsStore.shared
 
-    let typingWPM: Int
     let action: () -> Void
 
     var body: some View {
         let summary = self.historyStore.todaySummary
-        let timeSaved = summary.formattedTimeSaved(typingWPM: self.typingWPM)
+        let timeSaved = summary.formattedTimeSaved(typingWPM: self.settings.userTypingWPM)
         let hasActivity = summary.words > 0
 
         return Button(action: self.action) {
