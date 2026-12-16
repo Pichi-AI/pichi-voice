@@ -115,6 +115,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
         XCTAssertEqual(AnalyticsCrashReport(FakeCrashDiagnostic(json: "crash")).objcException, "none")
     }
 
+    @MainActor
     func testReceivedCrashesAreRecordedInOrder() async {
         let recorded = expectation(description: "both crashes are recorded")
         recorded.expectedFulfillmentCount = 2
@@ -139,6 +140,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
         ])
     }
 
+    @MainActor
     func testStartRegistersWithMetricKitOnce() {
         var registrations = 0
         let subscriber = AnalyticsCrashReportSubscriber(
