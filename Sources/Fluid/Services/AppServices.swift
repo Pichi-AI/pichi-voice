@@ -593,14 +593,26 @@ final class AppServices: ObservableObject {
     }
 
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
-        guard SettingsStore.shared.fluidMeetEnabled,
-              let detector = self._meetingAutoDetector,
-              let target = detector.resolvedTarget(for: episodeID),
-              detector.canStart(episodeID: episodeID)
-        else {
+        guard SettingsStore.shared.fluidMeetEnabled, let detector = self._meetingAutoDetector else {
             throw MeetingAutoDetector.StartError.cannotStart
         }
-        let coordinator = self.meetingSessionCoordinator
+        try await Self.startAutoDetectedRecording(
+            episodeID: episodeID, detector: detector, coordinator: { self.meetingSessionCoordinator }
+        )
+        AppNavigationRouter.shared.request(.meetingTranscription)
+    }
+
+    /// The detection prompt's Start records the app the prompt named, never a saved fixed source.
+    /// The coordinator is materialized only once the episode can still start.
+    static func startAutoDetectedRecording(
+        episodeID: UUID,
+        detector: MeetingAutoDetector,
+        coordinator makeCoordinator: () -> MeetingSessionCoordinator
+    ) async throws {
+        guard let target = detector.resolvedTarget(for: episodeID), detector.canStart(episodeID: episodeID) else {
+            throw MeetingAutoDetector.StartError.cannotStart
+        }
+        let coordinator = makeCoordinator()
         let configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
             title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
@@ -615,7 +627,6 @@ final class AppServices: ObservableObject {
         }
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
-        AppNavigationRouter.shared.request(.meetingTranscription)
     }
 
     /// Read-only meeting check that does not initialize the meeting stack.

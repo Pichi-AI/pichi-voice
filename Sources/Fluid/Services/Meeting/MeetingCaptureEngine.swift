@@ -3111,6 +3111,43 @@ nonisolated enum MeetingCaptureSourceCatalog {
         throw MeetingCaptureError.applicationNotSelected
     }
 
+    /// Selected-application source of `MeetingSessionCoordinator.defaultConfiguration`.
+    /// `requirePreferredApplication` is the detection prompt's Start: the prompt named one call
+    /// app, so that exact process is recorded or the start fails. A saved fixed source still
+    /// chooses manual, menu bar and source-prompt starts, but it cannot replace the app the prompt
+    /// named: a saved Chrome must not record a silent Chrome track through a Zoom call.
+    /// Without the requirement a saved fixed source wins and Automatic follows the hint.
+    static func defaultApplication(
+        defaults: MeetingRecordingDefaults,
+        applications: [MeetingApplicationIdentity],
+        preferredBundleIdentifier: String?,
+        preferredWindowID: UInt32?,
+        preferredProcessID: Int32?,
+        requirePreferredApplication: Bool
+    ) throws -> MeetingApplicationIdentity {
+        var resolved: MeetingApplicationIdentity
+        if requirePreferredApplication || defaults.usesAutomaticApplication {
+            resolved = try self.resolveApplication(
+                from: applications,
+                preferredBundleIdentifier: preferredBundleIdentifier,
+                preferredProcessID: preferredProcessID,
+                requirePreferredApplication: requirePreferredApplication
+            )
+        } else {
+            guard let saved = try MeetingRecordingSourceResolver.resolve(
+                mode: .onlineCall,
+                source: MeetingRecordingSource(defaults: defaults),
+                target: nil,
+                applications: applications
+            ) else { throw MeetingCaptureError.applicationNotSelected }
+            resolved = saved
+        }
+        if let preferredWindowID, resolved.bundleIdentifier == preferredBundleIdentifier {
+            resolved.windowID = preferredWindowID
+        }
+        return resolved
+    }
+
     static func availableApplications() async throws -> [MeetingApplicationIdentity] {
         let content = try await SCShareableContent.current
         let ownBundleIdentifier = Bundle.main.bundleIdentifier
