@@ -29,7 +29,7 @@ final class PichiMeetingCoordinatorProfileTransitionTests: XCTestCase {
         let microphone = PichiMeetingUICoordinators.microphoneTrack()
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
-        let coordinator = PichiMeetingUICoordinators.make(store: store, capture: capture)
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture)
         let configuration = MeetingCaptureConfiguration(
             mode: .inRoom, title: "Planning", languageCode: "en",
             microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Mic")
