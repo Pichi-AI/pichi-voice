@@ -114,6 +114,55 @@ final class FluidServeTests: XCTestCase {
         XCTAssertFalse(status.output.contains("Meetings available"))
     }
 
+    /// Manifests with word-level provenance are large. Padding stands in for that weight.
+    private func saveHeavy(_ session: MeetingSession, megabytes: Int) throws {
+        let directory = self.directory(for: session)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var bytes = try encoder.encode(session)
+        bytes.append(Data(repeating: 0x20, count: megabytes * 1024 * 1024 - bytes.count))
+        try bytes.write(to: directory.appendingPathComponent("session.json"))
+    }
+
+    func testAHistoryLargerThanOneCommandMayReadIsShortenedNotRefused() throws {
+        // 24 meetings of 3 MiB each: 72 MiB against a 64 MiB read budget. Titles run Meeting 00 (oldest) to Meeting 23.
+        var sessions: [MeetingSession] = []
+        for index in 0..<24 {
+            let session = self.session(title: String(format: "Meeting %02d", index), startedAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 3600))
+            try self.saveHeavy(session, megabytes: 3)
+            sessions.append(session)
+        }
+
+        let status = FluidServeCommand.run(arguments: ["status", "--json"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(status.exitCode, 0)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(status.output.utf8)) as? [String: Any])
+        XCTAssertEqual(object["meetings"] as? Int, 24, "Meetings that are not held are still counted")
+        XCTAssertEqual(object["olderNotListed"] as? Int, 3, "21 of 24 fit in 64 MiB")
+
+        let list = FluidServeCommand.run(arguments: ["meet", "list", "--limit", "50"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(list.exitCode, 0, list.output)
+        XCTAssertTrue(list.output.contains("Meeting 23"), "The newest meeting is listed first")
+        XCTAssertTrue(list.output.contains("Meeting 03"))
+        XCTAssertFalse(list.output.contains("Meeting 02"), "The oldest are the ones left out")
+        XCTAssertTrue(list.output.contains("3 older meetings are not listed"), "The cut is announced, not silent")
+        let narrowed = FluidServeCommand.run(arguments: ["meet", "list", "--limit", "5"], root: self.root, accessEnabled: true)
+        XCTAssertFalse(narrowed.output.contains("older meetings are not listed"), "No notice when the requested count is already met")
+
+        let latest = FluidServeCommand.run(arguments: ["meet", "show", "latest"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(latest.exitCode, 0, latest.output)
+        XCTAssertTrue(latest.output.contains("Meeting 23"))
+
+        let oldest = sessions[0]
+        let byID = FluidServeCommand.run(arguments: ["meet", "show", String(oldest.id.uuidString.prefix(8))], root: self.root, accessEnabled: true)
+        XCTAssertEqual(byID.exitCode, 0, "A meeting outside the list is still opened by its id")
+        XCTAssertTrue(byID.output.contains("Meeting 00"))
+
+        let search = FluidServeCommand.run(arguments: ["meet", "search", "merged"], root: self.root, accessEnabled: true)
+        XCTAssertEqual(search.exitCode, 0)
+        XCTAssertTrue(search.output.contains("The search covered the newest 21 meetings"))
+    }
+
     func testUnknownPermissionStaysClosedWithoutClaimingSharingIsOff() throws {
         try self.save(self.session(title: "Private planning"))
         for arguments in [["meet", "list"], ["meet", "show", "latest"], ["meet", "search", "merged"], ["meet", "summary", "latest"]] {

@@ -349,7 +349,15 @@ struct FluidServeContainmentTests {
                 bytes.append(Data(repeating: 0x20, count: 3 * 1024 * 1024 - bytes.count))
                 try bytes.write(to: directory.appendingPathComponent("session.json"))
             }
-            return try self.reject(fixture.root, commands: [["status", "--json"], ["meet", "show", "latest"]], publicEntries: 0)
+            // A history larger than one command may hold is shortened, never refused: the newest
+            // meetings are read, the rest are counted, and nothing is read past the budget.
+            let status = try self.command(fixture.root, ["status", "--json"])
+            try self.require(status.commandExit == 0 && status.meetings == 22, "Every meeting is counted, even those not held")
+            let latest = try self.command(fixture.root, ["meet", "show", "latest"])
+            try self.require(latest.commandExit == 0 && latest.transcript && !latest.foreign, "The newest meeting stays readable")
+            let publicRead = try self.command(fixture.root, [], publicRead: true)
+            try self.require((publicRead.entries ?? 0) > 0 && (publicRead.entries ?? 22) < 22, "Convenience reads hold fewer than all 22")
+            return 6
         })
         let malformed: [(String, (inout MeetingSession) -> Void)] = [
             ("duplicate-speakers", { $0.speakers.append($0.speakers[0]) }),

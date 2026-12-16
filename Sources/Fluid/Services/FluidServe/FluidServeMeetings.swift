@@ -99,9 +99,10 @@ nonisolated enum FluidServeMeetings {
         var generatedAt: Date?
     }
 
-    // Word-level provenance can exceed 4 MiB in an ordinary long meeting. A single manifest
-    // may use the whole existing command-wide 64 MiB read budget; that aggregate cap, the
-    // session/entry limits and the no-follow descriptor checks remain unchanged.
+    // Word-level provenance can exceed 4 MiB in an ordinary long meeting, and a history of such
+    // meetings passes 64 MiB. A single manifest may use the whole 64 MiB budget; a command holds
+    // the newest meetings that fit in it and counts the rest (see `checkedListing`). The
+    // session/entry limits and the no-follow descriptor checks are unchanged.
     static let maximumManifestBytes = 64 * 1024 * 1024
     static let maximumSummaryBytes = 2 * 1024 * 1024
     static let maximumDirectoryEntries = 1024
@@ -234,32 +235,89 @@ nonisolated enum FluidServeMeetings {
         (try? self.checkedEntries(root: root, since: since)) ?? []
     }
 
+    /// What one command can hold at once. `omitted` counts the older meetings left out because the
+    /// newest ones already fill the read budget; they are still found by their id or by `--since`.
+    struct Listing {
+        var entries: [Entry]
+        var omitted: Int
+        var total: Int { self.entries.count + self.omitted }
+    }
+
     static func checkedEntries(root: URL, since: Date? = nil) throws -> [Entry] {
+        try self.checkedListing(root: root, since: since).entries
+    }
+
+    /// Reads meetings newest first until `maximumTotalReadBytes` of manifests are held. A long
+    /// history therefore shortens the list instead of failing it. Pass `reference` (an id or its
+    /// first characters) to hold exactly the meetings it names, however old.
+    static func checkedListing(root: URL, since: Date? = nil, reference: String? = nil) throws -> Listing {
         _ = try self.guestAccessToken(root: root)
         let owned: FluidServeFileBoundary.Directory
         do { owned = try .open(root) }
-        catch FluidServeFileBoundary.Rejection.missing { return [] }
-        let budget = FluidServeFileBoundary.Budget(maximumBytes: self.maximumTotalReadBytes)
+        catch FluidServeFileBoundary.Rejection.missing { return Listing(entries: [], omitted: 0) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
-        var entries: [Entry] = []
+
+        func load(_ name: String, id: UUID) throws -> (session: MeetingSession, bytes: Int, identity: FluidServeFileBoundary.Identity)? {
+            let directory = try owned.child(name)
+            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes),
+                  let session = try? decoder.decode(MeetingSession.self, from: file.data),
+                  session.id == id,
+                  (try? session.validateTranscriptStructure()) != nil,
+                  Meeting(source: session).isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { return nil }
+            return (session, file.data.count, directory.identity)
+        }
+
+        // First pass: every manifest is read alone and dropped, so only what it takes to order
+        // and size the meetings is kept.
+        struct Candidate { let name: String, id: UUID, startedAt: Date, bytes: Int }
+        var candidates: [Candidate] = []
         var inspected = 0
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
             guard let id = UUID(uuidString: name) else { continue }
             inspected += 1
             guard inspected <= self.maximumSessions else { throw FluidServeFileBoundary.Rejection.limitExceeded }
-            let directory = try owned.child(name)
-            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes, budget: budget),
-                  let session = try? decoder.decode(MeetingSession.self, from: file.data),
-                  session.id == id,
-                  (try? session.validateTranscriptStructure()) != nil else { continue }
-            let meeting = Meeting(source: session)
-            guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { continue }
-            if let since, meeting.startedAt < since { continue }
-            entries.append(Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
-                ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity, budget: budget))
+            guard let loaded = try load(name, id: id) else { continue }
+            if let since, loaded.session.startedAt < since { continue }
+            candidates.append(Candidate(name: name, id: id, startedAt: loaded.session.startedAt, bytes: loaded.bytes))
         }
-        return entries.sorted { $0.meeting.startedAt > $1.meeting.startedAt }
+        candidates.sort { $0.startedAt > $1.startedAt }
+
+        let wanted = reference?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let byReference = !wanted.isEmpty && wanted != "latest"
+        var chosen: [Candidate] = []
+        var held = 0
+        for candidate in candidates {
+            if byReference, !candidate.id.uuidString.lowercased().hasPrefix(wanted) { continue }
+            if held + candidate.bytes > self.maximumTotalReadBytes {
+                if byReference { throw FluidServeFileBoundary.Rejection.limitExceeded }
+                break
+            }
+            held += candidate.bytes
+            chosen.append(candidate)
+        }
+
+        // Second pass: hold the chosen ones. Summary files read later share one fresh budget.
+        let budget = FluidServeFileBoundary.Budget(maximumBytes: self.maximumTotalReadBytes)
+        var entries: [Entry] = []
+        for candidate in chosen {
+            guard let loaded = try load(candidate.name, id: candidate.id) else { continue }
+            entries.append(Entry(meeting: Meeting(source: loaded.session), directory: root.appendingPathComponent(candidate.name),
+                source: loaded.session, ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: loaded.identity, budget: budget))
+        }
+        return Listing(entries: entries, omitted: candidates.count - chosen.count)
+    }
+
+    static func olderNotice(_ count: Int) -> String {
+        "\(count) older meeting\(count == 1 ? " is" : "s are") not listed: the newest ones already fill what one command may read. "
+            + "Narrow the list with --since, or open one by its id."
+    }
+
+    /// The meeting a command was pointed at, found among all of them and not only the newest.
+    static func checkedEntry(root: URL, reference: String) throws -> Entry {
+        let listing = try self.checkedListing(root: root, reference: reference)
+        if listing.entries.isEmpty, listing.total > 0 { throw ReadError.notFound(reference) }
+        return try self.resolve(reference, in: listing.entries)
     }
 
     /// `reference` is `latest`, a full id, or the first characters of one.

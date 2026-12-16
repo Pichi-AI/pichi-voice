@@ -56,15 +56,22 @@ nonisolated enum FluidServeCommand {
                 return Result(output: "Meeting access: unknown\n\(message)", exitCode: 0)
             }
             let count: Int
-            do { count = accessEnabled ? try FluidServeMeetings.checkedEntries(root: root).count : 0 }
-            catch { return .failure(error.localizedDescription) }
+            var omitted = 0
+            do {
+                if accessEnabled {
+                    let listing = try FluidServeMeetings.checkedListing(root: root)
+                    count = listing.total
+                    omitted = listing.omitted
+                } else { count = 0 }
+            } catch { return .failure(error.localizedDescription) }
             if arguments == ["--json"] {
-                let object: [String: Any] = ["access": accessEnabled, "meetings": count]
+                let object: [String: Any] = ["access": accessEnabled, "meetings": count, "olderNotListed": omitted]
                 return Result(output: (try? self.json(object)) ?? "{}", exitCode: 0)
             }
             return Result(
                 output: accessEnabled
                     ? "Meeting access: on\nMeetings available: \(count)"
+                        + (omitted > 0 ? "\n\(FluidServeMeetings.olderNotice(omitted))" : "")
                     : "Meeting access: off\n\(FluidServeMeetings.ReadError.accessOff.localizedDescription)",
                 exitCode: 0
             )
@@ -159,19 +166,19 @@ nonisolated enum FluidServeCommand {
         switch action {
         case "list":
             let options = try self.parse(rest, valued: ["--since", "--limit"], flags: ["--json"])
-            let entries = try Array(FluidServeMeetings.checkedEntries(root: root, since: since(options))
-                .prefix(limit(options, default: 20)))
+            let held = try FluidServeMeetings.checkedListing(root: root, since: since(options))
+            let wantedCount = try limit(options, default: 20)
+            let entries = Array(held.entries.prefix(wantedCount))
             if options.flags.contains("--json") {
                 return try Result(output: self.json(try entries.map { try self.summaryObject($0, customPrompt: customPrompt, fileManager: fileManager) }), exitCode: 0)
             }
-            return Result(output: try FluidServeMeetings.listing(entries, customPrompt: customPrompt, timeZone: timeZone, fileManager: fileManager), exitCode: 0)
+            // The notice only matters when the cut-off meetings would have fitted the requested count.
+            let notice = held.omitted > 0 && held.entries.count < wantedCount ? "\n\n" + FluidServeMeetings.olderNotice(held.omitted) : ""
+            return Result(output: try FluidServeMeetings.listing(entries, customPrompt: customPrompt, timeZone: timeZone, fileManager: fileManager) + notice, exitCode: 0)
 
         case "show":
             let options = try self.parse(rest, valued: ["--from", "--to"], flags: ["--json"])
-            let entry = try FluidServeMeetings.resolve(
-                options.positional.first ?? "latest",
-                in: FluidServeMeetings.checkedEntries(root: root)
-            )
+            let entry = try FluidServeMeetings.checkedEntry(root: root, reference: options.positional.first ?? "latest")
             let from = try clock(options, "--from")
             let to = try clock(options, "--to")
             if let from, let to, from > to { throw UsageError(message: "--from must be earlier than --to.") }
@@ -189,10 +196,7 @@ nonisolated enum FluidServeCommand {
 
         case "summary":
             let options = try self.parse(rest, valued: ["--style"], flags: [])
-            let entry = try FluidServeMeetings.resolve(
-                options.positional.first ?? "latest",
-                in: FluidServeMeetings.checkedEntries(root: root)
-            )
+            let entry = try FluidServeMeetings.checkedEntry(root: root, reference: options.positional.first ?? "latest")
             var summaries = try FluidServeMeetings.checkedSavedSummaries(for: entry, customPrompt: customPrompt)
             if let style = options.values["--style"] {
                 summaries = summaries.filter { $0.style == style.lowercased() }
@@ -218,12 +222,10 @@ nonisolated enum FluidServeCommand {
             // Unquoted words are one phrase: `meet search budget review` looks for "budget review".
             let query = options.positional.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else { throw UsageError(message: "Say what to search for.") }
-            let hits = try FluidServeMeetings.search(
-                query,
-                in: FluidServeMeetings.checkedEntries(root: root, since: since(options)),
-                limit: limit(options, default: 30)
-            )
-            guard !hits.isEmpty else { return Result(output: "No transcript mentions \"\(query)\".", exitCode: 0) }
+            let held = try FluidServeMeetings.checkedListing(root: root, since: since(options))
+            let hits = try FluidServeMeetings.search(query, in: held.entries, limit: limit(options, default: 30))
+            let notice = held.omitted > 0 ? "\n\nThe search covered the newest \(held.entries.count) meetings. " + FluidServeMeetings.olderNotice(held.omitted) : ""
+            guard !hits.isEmpty else { return Result(output: "No transcript mentions \"\(query)\"." + notice, exitCode: 0) }
             var lines: [String] = []
             var lastID: UUID?
             for hit in hits {
@@ -237,7 +239,7 @@ nonisolated enum FluidServeCommand {
                 }
                 lines.append("  " + hit.line)
             }
-            return Result(output: lines.joined(separator: "\n"), exitCode: 0)
+            return Result(output: lines.joined(separator: "\n") + notice, exitCode: 0)
 
         default:
             throw UsageError(message: "Unknown meeting command \"\(action)\".")
