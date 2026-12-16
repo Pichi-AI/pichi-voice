@@ -551,6 +551,82 @@ class PublishTests(unittest.TestCase):
         self.assertIn("`Sources/Fluid/U.swift` (700), `Sources/Fluid/V.swift` (200)", self.written())
         self.assertNotIn("::error", "\n".join(lines))
 
+    ENGINE = "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift"
+    HARDWARE = {"status": "measured", "base": "origin/main", "mergeBase": "0123456789abcdef", "threshold": 80, "executable": 67, "covered": 67,
+                "percent": 100.0, "passed": True, "changedFiles": 17, "notMeasured": [], "files": [], "filesOmitted": 0, "hardwareBoundLines": 31,
+                "hardwareBoundTypes": [{"path": ENGINE, "type": "ScreenCaptureMeetingRuntime", "lines": 8, "ranges": [[1960, 1963], [2032, 2034], [2346, 2346]],
+                                        "reason": "Needs Screen Recording."},
+                                       {"path": ENGINE, "type": "VoiceProcessingMeetingRuntime", "lines": 23, "ranges": [[4991, 4991]], "rangesOmitted": 6,
+                                        "reason": "Needs the voice-processing microphone."}],
+                "hardwareBoundNotApplied": [{"path": ENGINE, "type": "InRoomMicrophoneCaptureRuntime",
+                                             "why": "not in Tests/changed-line-hardware-bound.json at the base origin/main yet"},
+                                            {"path": "Tests/changed-line-hardware-bound.json", "type": None, "why": "the copy at HEAD cannot be read"}]}
+
+    def test_hardware_bound_lines_are_a_notice_a_headline_note_and_a_paragraph_per_type(self):
+        self.changed(self.HARDWARE)
+        code, lines = self.publish()
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[1:], [
+            "Changed lines: 67 of 67 changed executable lines covered (100.0%), threshold 80%: met "
+            "(31 changed executable lines in 2 hardware-bound types were not gated and no test executes them).",
+            "::notice title=Changed lines not gated (hardware-bound)::31 changed executable lines in 2 hardware-bound types were not gated and no test "
+            "executes them. The types are listed in Tests/changed-line-hardware-bound.json, and the job summary names them with their lines."])
+        text = self.written()
+        self.assertIn("Hardware-bound types (listed in `Tests/changed-line-hardware-bound.json`): their changed executable lines were not gated, "
+                      "and no test executes them.\n\n"
+                      f"- `{self.ENGINE}` `ScreenCaptureMeetingRuntime`: 8 lines (1960-1963, 2032-2034, 2346). Needs Screen Recording.\n"
+                      f"- `{self.ENGINE}` `VoiceProcessingMeetingRuntime`: 23 lines (4991 and 6 more ranges). Needs the voice-processing microphone.\n", text)
+        self.assertIn("Entries of `Tests/changed-line-hardware-bound.json` that were not applied, so their changed lines were gated:\n\n"
+                      f"- `{self.ENGINE}` `InRoomMicrophoneCaptureRuntime`: not in Tests/changed-line-hardware-bound.json at the base origin/main yet\n"
+                      "- `Tests/changed-line-hardware-bound.json`: the copy at HEAD cannot be read\n", text)
+        self.assertLess(text.index("Hardware-bound types"), text.index("Base `origin/main`"))
+
+    def test_a_failed_gate_with_hardware_bound_lines_is_both_an_error_and_a_notice_and_the_job_still_exits_0(self):
+        self.changed({**self.HARDWARE, "executable": 10, "covered": 7, "percent": 70.0, "passed": False})
+        code, lines = self.publish()
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[1].startswith("::error title=Changed-line coverage below the threshold::7 of 10 changed executable lines covered (70.0%), "
+                                            "threshold 80%: not met (31 changed executable lines in 2 hardware-bound types"), lines)
+        self.assertTrue(lines[2].startswith("::notice title=Changed lines not gated (hardware-bound)::31 changed"), lines)
+
+    def test_when_every_gated_line_is_hardware_bound_the_headline_says_nothing_is_left_to_gate(self):
+        self.changed({**self.HARDWARE, "executable": 0, "covered": 0, "percent": None, "changedFiles": 2, "notMeasured": ["Sources/Mobile/M.swift"],
+                      "hardwareBoundLines": 1, "hardwareBoundNotApplied": [],
+                      "hardwareBoundTypes": [{"path": self.ENGINE, "type": "T", "lines": 1, "ranges": [[9, 9]], "reason": "r"}]})
+        _, lines = self.publish()
+        self.assertEqual(lines[1], "Changed lines: no changed executable lines left to gate under Sources/ "
+                                   "(1 changed executable line in 1 hardware-bound type was not gated and no test executes it).")
+        self.assertIn(f"- `{self.ENGINE}` `T`: 1 line (9). r", self.written())
+
+    def test_an_entry_without_the_hardware_keys_has_no_notice_and_no_paragraph(self):
+        self.changed({**self.CHANGED, "covered": 8, "percent": 80.0, "passed": True})
+        _, lines = self.publish()
+        self.assertFalse(any("::notice" in line for line in lines), lines)
+        self.assertNotIn("Hardware-bound", self.written())
+        self.assertEqual(SUMMARY.render_changed_lines(self.CHANGED),
+                         SUMMARY.render_changed_lines({**self.CHANGED, "hardwareBoundLines": 0, "hardwareBoundTypes": [], "hardwareBoundNotApplied": []}))
+        for broken in ({"hardwareBoundTypes": "x", "hardwareBoundNotApplied": ["x"]}, {"hardwareBoundLines": "many", "hardwareBoundTypes": None}):
+            shutil.rmtree(self.verify / "run", ignore_errors=True)
+            self.changed({**self.CHANGED, **broken})
+            self.assertEqual(self.publish()[0], 0, broken)
+
+    def test_the_three_headlines_say_the_same_for_the_same_entry(self):
+        loader = importlib.machinery.SourceFileLoader("changed_line_coverage", str(ROOT / "scripts/dev/changed-line-coverage.py"))
+        script = importlib.util.module_from_spec(importlib.util.spec_from_loader("changed_line_coverage", loader))
+        loader.exec_module(script)
+        one = {"path": self.ENGINE, "type": "T", "lines": 1, "ranges": [[9, 9]], "reason": "r"}
+        base = {"status": "measured", "threshold": 80, "executable": 4, "covered": 3, "percent": 75.0, "passed": False, "changedFiles": 2,
+                "notMeasured": [], "files": [], "mergedHistoryLines": 12, "mergedHistoryFiles": [{"path": "Sources/Fluid/U.swift", "lines": 12}]}
+        for entry in (base, {**base, "hardwareBoundLines": 1, "hardwareBoundTypes": [one]}, self.HARDWARE,
+                      {**base, "executable": 0, "covered": 0, "percent": None, "passed": True, "hardwareBoundLines": 3, "hardwareBoundTypes": [one, one]},
+                      {**base, "executable": 0, "covered": 0, "percent": None, "passed": True, "notMeasured": ["Sources/Mobile/M.swift"],
+                       "hardwareBoundLines": 1, "hardwareBoundTypes": [one]}):
+            headline = script.describe(entry)
+            self.assertEqual(VERIFY.changed_line_headline(entry), headline)
+            self.assertEqual(SUMMARY.changed_lines_headline(entry), headline)
+            self.assertEqual(script.hardware_note(entry), VERIFY.hardware_bound_note(entry))
+            self.assertEqual(script.hardware_note(entry), SUMMARY.hardware_bound_note(entry))
+
     def test_the_changed_lines_are_published_even_when_the_whole_tree_report_failed(self):
         self.changed(self.CHANGED, coverage={"status": "failed", "reason": "no data"})
         _, lines = self.publish()
@@ -596,7 +672,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(VERIFY.changed_line_gate_failed(receipt.value["changedLineCoverage"]),
                          SUMMARY.changed_lines_gate_failed(receipt.value["changedLineCoverage"]))
         for entry in (self.CHANGED, {**self.CHANGED, "passed": True}, {"status": "incomplete", "threshold": 80}, {"status": "incomplete", "threshold": None},
-                      {"status": "measured", "threshold": None, "passed": None}, {"status": "not requested"}):
+                      {"status": "measured", "threshold": None, "passed": None}, {"status": "not requested"}, self.HARDWARE,
+                      {**self.HARDWARE, "passed": False}):
             self.assertEqual(VERIFY.changed_line_gate_failed(entry), SUMMARY.changed_lines_gate_failed(entry), entry)
 
 

@@ -32,7 +32,7 @@ final class PichiCloudPublicationActionPolicyXCTests: XCTestCase {
         case .userRequested, .profileTransition, .uncertainDelivery,
              .retryBudgetExhausted, .retryAfterBeyondBudget, .transportUnavailable: true
         case .authenticationRequired, .accountReview, .permissionReview, .receiptReview,
-             .validationRejected, .sourceConflict, .storageUnavailable: false
+             .validationRejected, .sourceConflict, .storageUnavailable, .previousDelivery: false
         }
     }
 

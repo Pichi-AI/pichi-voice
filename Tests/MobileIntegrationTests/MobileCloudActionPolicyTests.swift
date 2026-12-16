@@ -46,6 +46,19 @@ final class MobileCloudActionPolicyTests: XCTestCase {
         }
     }
 
+    /// A saved free draft has no server analysis to refresh or assess: drafts-only mode leaves an
+    /// accepted recording without a control and keeps the shared action of every other status.
+    func testDraftsOnlyModeOffersNoControlForAcceptedRecordings() {
+        for status in Self.everyStatus(now: self.now) {
+            let control = MobileCloudRecordingControl.control(for: status, legacySend: false, draftsOnly: true, now: self.now)
+            switch status {
+            case .accepted, .acceptedNeedsReview: XCTAssertNil(control, "\(status)")
+            default:
+                XCTAssertEqual(control, MobileCloudRecordingControl.control(for: status, legacySend: false, now: self.now), "\(status)")
+            }
+        }
+    }
+
     /// One status of every case, every pause and withholding reason and every kind of gate.
     /// The switch has no default, so a new status case fails to compile here until it is listed.
     static func everyStatus(now: Date) -> [PichiCloudPublicationStatus] {
