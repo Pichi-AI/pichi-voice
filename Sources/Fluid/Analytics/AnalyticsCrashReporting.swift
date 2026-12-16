@@ -67,14 +67,27 @@ nonisolated extension AnalyticsCrashReport {
 }
 
 final class AnalyticsCrashReportSubscriber: NSObject, MXMetricManagerSubscriber {
-    static let shared = AnalyticsCrashReportSubscriber()
+    static let shared = AnalyticsCrashReportSubscriber(
+        register: { MXMetricManager.shared.add($0) },
+        record: { AnalyticsService.shared.recordCrash($0) }
+    )
 
+    private let register: (AnalyticsCrashReportSubscriber) -> Void
+    private let record: (AnalyticsCrashReport) -> Void
     private var started = false
+
+    init(
+        register: @escaping (AnalyticsCrashReportSubscriber) -> Void,
+        record: @escaping (AnalyticsCrashReport) -> Void
+    ) {
+        self.register = register
+        self.record = record
+    }
 
     func start() {
         guard !self.started else { return }
         self.started = true
-        MXMetricManager.shared.add(self)
+        self.register(self)
     }
 
     nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
@@ -83,7 +96,7 @@ final class AnalyticsCrashReportSubscriber: NSObject, MXMetricManagerSubscriber 
         Task { @MainActor in
             for report in reports {
                 DebugLogger.shared.info(AnalyticsCrashReportSubscriber.logLine(report), source: "Analytics")
-                AnalyticsService.shared.recordCrash(report)
+                self.record(report)
             }
         }
     }

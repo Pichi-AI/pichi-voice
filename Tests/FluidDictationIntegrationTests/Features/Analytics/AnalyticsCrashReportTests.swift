@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import MetricKit
 import XCTest
 
 final class AnalyticsCrashReportTests: XCTestCase {
@@ -91,6 +92,66 @@ final class AnalyticsCrashReportTests: XCTestCase {
         )
     }
 
+    func testDiagnosticIsReducedToCodesAndALocalIdentity() {
+        let diagnostic = FakeCrashDiagnostic(
+            json: "/Users/alice/Projects/Secret/App.swift",
+            objcExceptionName: NSExceptionName.rangeException.rawValue
+        )
+
+        let report = AnalyticsCrashReport(diagnostic)
+
+        XCTAssertEqual(report.exceptionType, "EXC_BAD_ACCESS")
+        XCTAssertEqual(report.signal, "SIGSEGV")
+        XCTAssertEqual(report.objcException, "NSRangeException")
+        XCTAssertEqual(report.appVersion, "1.0")
+        XCTAssertEqual(report.appBuild, "7")
+        XCTAssertEqual(report.identity.count, 64)
+        XCTAssertFalse(report.identity.contains("alice"))
+        XCTAssertEqual(report.identity, AnalyticsCrashReport(FakeCrashDiagnostic(json: diagnostic.json)).identity)
+        XCTAssertNotEqual(report.identity, AnalyticsCrashReport(FakeCrashDiagnostic(json: "other crash")).identity)
+    }
+
+    func testDiagnosticWithoutObjectiveCExceptionSendsNone() {
+        XCTAssertEqual(AnalyticsCrashReport(FakeCrashDiagnostic(json: "crash")).objcException, "none")
+    }
+
+    func testReceivedCrashesAreRecordedInOrder() async {
+        let recorded = expectation(description: "both crashes are recorded")
+        recorded.expectedFulfillmentCount = 2
+        var reports: [AnalyticsCrashReport] = []
+        let subscriber = AnalyticsCrashReportSubscriber(
+            register: { _ in XCTFail("receiving must not register") },
+            record: { report in
+                reports.append(report)
+                recorded.fulfill()
+            }
+        )
+
+        subscriber.didReceive([
+            FakeDiagnosticPayload(crashes: [FakeCrashDiagnostic(json: "first"), FakeCrashDiagnostic(json: "second")]),
+            FakeDiagnosticPayload(crashes: nil),
+        ])
+
+        await fulfillment(of: [recorded], timeout: 5)
+        XCTAssertEqual(reports.map(\.identity), [
+            AnalyticsCrashReport(FakeCrashDiagnostic(json: "first")).identity,
+            AnalyticsCrashReport(FakeCrashDiagnostic(json: "second")).identity,
+        ])
+    }
+
+    func testStartRegistersWithMetricKitOnce() {
+        var registrations = 0
+        let subscriber = AnalyticsCrashReportSubscriber(
+            register: { _ in registrations += 1 },
+            record: { _ in XCTFail("starting must not record") }
+        )
+
+        subscriber.start()
+        subscriber.start()
+
+        XCTAssertEqual(registrations, 1)
+    }
+
     func testEveryCrashIsQueuedOnceWithoutADailyLimit() throws {
         let database = try self.makeDatabase()
         let monday = Date(timeIntervalSince1970: 1_736_121_600)
@@ -173,4 +234,58 @@ final class AnalyticsCrashReportTests: XCTestCase {
             return (try XCTUnwrap(object["event"] as? String), try XCTUnwrap(object["properties"] as? [String: Any]))
         }
     }
+}
+
+private nonisolated final class FakeDiagnosticPayload: MXDiagnosticPayload {
+    private let crashes: [MXCrashDiagnostic]?
+
+    init(crashes: [MXCrashDiagnostic]?) {
+        self.crashes = crashes
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var crashDiagnostics: [MXCrashDiagnostic]? { self.crashes }
+}
+
+private nonisolated final class FakeCrashDiagnostic: MXCrashDiagnostic {
+    let json: String
+    private let reason: FakeExceptionReason?
+
+    init(json: String, objcExceptionName: String? = nil) {
+        self.json = json
+        self.reason = objcExceptionName.map { FakeExceptionReason(name: $0) }
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var exceptionType: NSNumber? { NSNumber(value: EXC_BAD_ACCESS) }
+    override var signal: NSNumber? { NSNumber(value: SIGSEGV) }
+    override var exceptionReason: MXCrashDiagnosticObjectiveCExceptionReason? { self.reason }
+    override var applicationVersion: String { "1.0" }
+    override var metaData: MXMetaData { FakeMetaData() }
+    override func jsonRepresentation() -> Data { Data(self.json.utf8) }
+}
+
+private nonisolated final class FakeExceptionReason: MXCrashDiagnosticObjectiveCExceptionReason {
+    private let name: String
+
+    init(name: String) {
+        self.name = name
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var exceptionName: String { self.name }
+    override var exceptionType: String { "Alice's private type" }
+}
+
+private nonisolated final class FakeMetaData: MXMetaData {
+    override var applicationBuildVersion: String { "7" }
 }
