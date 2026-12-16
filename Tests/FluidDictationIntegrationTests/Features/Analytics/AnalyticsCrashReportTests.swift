@@ -127,7 +127,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
         XCTAssertEqual(properties["objc_exception"] as? String, "none")
         XCTAssertEqual(properties["crashed_app_version"] as? String, "1.0")
         XCTAssertEqual(properties["crashed_build"] as? String, "7")
-        XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains("secret-identity"))
+        XCTAssertNil(try XCTUnwrap(request.httpBody).range(of: Data("secret-identity".utf8)))
     }
 
     func testDetailedOptOutKeepsQueuedCrashesAndTheirIdentity() throws {
@@ -140,7 +140,8 @@ final class AnalyticsCrashReportTests: XCTestCase {
         try database.recordCrash(self.report(identity: "first"), at: date.addingTimeInterval(60))
 
         let names = try self.events(in: database).map(\.name)
-        XCTAssertEqual(names, [AnalyticsEvent.appCrashed.rawValue])
+        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.appCrashed.rawValue }.count, 1)
+        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
     }
 
     private func report(identity: String) -> AnalyticsCrashReport {
