@@ -260,9 +260,9 @@ nonisolated enum FluidServeMeetings {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
 
-        func load(_ name: String, id: UUID) throws -> (session: MeetingSession, bytes: Int, identity: FluidServeFileBoundary.Identity)? {
+        func load(_ name: String, id: UUID, budget: FluidServeFileBoundary.Budget? = nil) throws -> (session: MeetingSession, bytes: Int, identity: FluidServeFileBoundary.Identity)? {
             let directory = try owned.child(name)
-            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes),
+            guard let file = try directory.read("session.json", maximumBytes: self.maximumManifestBytes, budget: budget),
                   let session = try? decoder.decode(MeetingSession.self, from: file.data),
                   session.id == id,
                   (try? session.validateTranscriptStructure()) != nil,
@@ -275,14 +275,13 @@ nonisolated enum FluidServeMeetings {
         struct Candidate { let name: String, id: UUID, startedAt: Date, bytes: Int }
         var candidates: [Candidate] = []
         var inspected = 0
-        var inspectedBytes = 0
+        // Charged on every read, before the manifest is judged, so rejected ones count too.
+        let inspection = FluidServeFileBoundary.Budget(maximumBytes: self.maximumInspectedBytes)
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
             guard let id = UUID(uuidString: name) else { continue }
             inspected += 1
             guard inspected <= self.maximumSessions else { throw FluidServeFileBoundary.Rejection.limitExceeded }
-            guard let loaded = try load(name, id: id) else { continue }
-            inspectedBytes += loaded.bytes
-            guard inspectedBytes <= self.maximumInspectedBytes else { throw FluidServeFileBoundary.Rejection.limitExceeded }
+            guard let loaded = try load(name, id: id, budget: inspection) else { continue }
             if let since, loaded.session.startedAt < since { continue }
             candidates.append(Candidate(name: name, id: id, startedAt: loaded.session.startedAt, bytes: loaded.bytes))
         }
