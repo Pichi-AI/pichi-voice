@@ -113,7 +113,7 @@ final class PichiMeetingUIHost {
     }
 
     /// A visible native text, editable or not, that holds exactly this value: a field or a text view, or on
-    /// macOS 27 a view that draws the text itself (see `PichiDrawnText`).
+    /// macOS 27 a view that draws read-only text itself (see `PichiDrawnText`).
     func textView(showing value: String, editable: Bool) -> NSView? {
         let fields = self.descendants(NSTextField.self)
             .filter { $0.isEditable == editable && $0.stringValue == value && !$0.isHiddenOrHasHiddenAncestor }
@@ -336,14 +336,15 @@ final class PichiMeetingUIHost {
 /// Selectable text that SwiftUI on macOS 27 draws itself, without the field that earlier systems put behind
 /// it: CI run 48990880602 found each transcript paragraph there in an `AppKitTextInteractionView` and no field.
 /// The macOS 27 SDK adds `NSView.textSelectionManager` for views that draw their own text, with a data source
-/// that holds the text, and this reads the text there. That SwiftUI's view uses this manager is an assumption,
-/// written without a macOS 27 machine to check it; on a failure, `describe` shows in the dump what each such
-/// view offered. Before macOS 27 this finds and reads nothing, and the tests read fields as before.
+/// that holds the text, and this reads the text there; CI run 49763349203 found each paragraph's text in its
+/// view's data source. Before macOS 27 this finds and reads nothing, and the tests read fields as before.
 @MainActor
 enum PichiDrawnText {
-    /// The text the view's selection manager covers and whether the user may edit it; nil for fields, text
-    /// views and views without a selection manager.
-    static func read(_ view: NSView) -> (text: String, editable: Bool)? {
+    /// The text the view's selection manager covers, and whether that manager's mode is editable; nil for
+    /// fields, text views and views without a selection manager. The mode does not tell whether the user may
+    /// edit the text: SwiftUI leaves it at the API's default, editable, on read-only text too (every transcript
+    /// paragraph and timestamp in CI run 49763349203).
+    static func read(_ view: NSView) -> (text: String, editableMode: Bool)? {
         guard #available(macOS 27, *), !(view is NSTextField), !(view is NSTextView),
               let manager = view.textSelectionManager, let source = manager.textSelectionDataSource else { return nil }
         var text = ""
@@ -353,18 +354,26 @@ enum PichiDrawnText {
         return (text, manager.textSelectionMode == .editable)
     }
 
-    /// The visible views below `root` that draw exactly this text.
+    /// The visible views below `root` that draw exactly this text. They stand only for read-only text: SwiftUI's
+    /// editable text on macOS 27 is still an AppKit field (CI run 49763349203 found a SwiftUI text field as an
+    /// `AppKitTextField`), the meeting notes editor is a text view of its own, and a drawn view's mode cannot
+    /// tell read-only text apart.
     static func views(showing value: String, editable: Bool, in root: NSView) -> [NSView] {
-        PichiMeetingUIHost.allDescendants(NSView.self, in: root).filter { view in
-            guard !view.isHiddenOrHasHiddenAncestor, let shown = self.read(view) else { return false }
-            return shown.text == value && shown.editable == editable
+        guard !editable else { return [] }
+        return PichiMeetingUIHost.allDescendants(NSView.self, in: root).filter { view in
+            !view.isHiddenOrHasHiddenAncestor && self.read(view)?.text == value
         }
     }
 
-    /// What a view tree dump shows for a view that draws its own text, so a failure on macOS 27 tells
-    /// whether the view had a selection manager and what its data source held.
+    /// What a view tree dump shows for a view that draws its own text, so a failure on macOS 27 tells whether
+    /// the view had a selection manager, what its data source held, and whether it takes typing or has focus.
     static func describe(_ view: NSView) -> String {
-        if let shown = self.read(view) { return " drawn=\"\(shown.text.prefix(40))\"\(shown.editable ? " editable" : "")" }
+        if let shown = self.read(view) {
+            let mode = shown.editableMode ? " mode=editable" : ""
+            let input = view is NSTextInputClient ? " input-client" : ""
+            let focus = view.window?.firstResponder === view ? " focused" : ""
+            return " drawn=\"\(shown.text.prefix(40))\"\(mode)\(input)\(focus)"
+        }
         guard #available(macOS 27, *), !(view is NSTextField), !(view is NSTextView) else { return "" }
         if view.textSelectionManager != nil { return " drawn=<no data source>" }
         if String(describing: type(of: view)).contains("Text") {
