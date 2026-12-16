@@ -38,9 +38,6 @@ struct SensitivePolicySettingsTests {
         let a = try account("a"), b = try account("b")
         let domains = [a, b].map { AppBrand.storageNamespace + ".private-profile." + $0.id }
         let allDomains = domains + [guestName]
-        if let path = ProcessInfo.processInfo.environment["PICHI_PRIVATE_SETTINGS_DOMAIN_MANIFEST"] {
-            try JSONEncoder().encode(allDomains).write(to: URL(fileURLWithPath: path), options: .atomic)
-        }
         defer {
             for name in allDomains {
                 let defaults = UserDefaults(suiteName: name)!
