@@ -84,6 +84,12 @@ final class AnalyticsService {
         }
     }
 
+    func recordCrash(_ report: AnalyticsCrashReport) {
+        self.submit { core, context in
+            await core.recordCrash(report, context: context)
+        }
+    }
+
     /// Counts accepted usage and attempted AI requests.
     func recordUsage(
         mode: AnalyticsUsageMode,
@@ -456,6 +462,12 @@ private actor AnalyticsCore {
     func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode, context: AnalyticsContext) async {
         await self.writeActivity(context: context) { database, date in
             try database.recordError(area: area, code: code, at: date)
+        }
+    }
+
+    func recordCrash(_ report: AnalyticsCrashReport, context: AnalyticsContext) async {
+        await self.writeActivity(context: context) { database, date in
+            try database.recordCrash(report, at: date)
         }
     }
 

@@ -18,6 +18,7 @@ nonisolated enum AnalyticsEvent: String {
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
     case feedbackSubmitted = "feedback_submitted"
     case errorOccurred = "error_occurred"
+    case appCrashed = "app_crashed"
 
     var isInstallationEvent: Bool {
         self == .installationFirstLaunch || self == .installationGuestStatusChanged
@@ -41,6 +42,15 @@ enum AnalyticsErrorArea: String {
 nonisolated struct AnalyticsErrorCode: Equatable, Sendable {
     let domain: String
     let code: String
+}
+
+nonisolated struct AnalyticsCrashReport: Equatable, Sendable {
+    let identity: String
+    let exceptionType: String
+    let signal: String
+    let objcException: String
+    let appVersion: String
+    let appBuild: String
 }
 
 enum AnalyticsBuildPolicy {

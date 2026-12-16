@@ -522,6 +522,19 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
+    func recordCrash(_ report: AnalyticsCrashReport, at date: Date) throws {
+        try self.transaction {
+            guard try self.insertDedupeKey("crash:\(report.identity)", date: date) else { return }
+            try self.enqueue(.appCrashed, at: date, properties: [
+                "exception_type": report.exceptionType,
+                "signal": report.signal,
+                "objc_exception": report.objcException,
+                "crashed_app_version": report.appVersion,
+                "crashed_build": report.appBuild,
+            ])
+        }
+    }
+
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
         let usageRows = try self.query(
@@ -730,15 +743,16 @@ nonisolated final class AnalyticsDatabase {
         try self.purgeDeletedPages()
     }
 
-    /// Removes detailed analytics while preserving the daily active-user signal, error reports and their dedupe keys.
+    /// Removes detailed analytics while preserving the daily active-user signal, error and crash reports and their dedupe keys.
     func purgeDetailedAnalytics() throws {
         try self.transaction {
             try self.run(
-                "DELETE FROM outbox WHERE event_name != ? AND event_name != ? AND event_name != ?",
+                "DELETE FROM outbox WHERE event_name NOT IN (?, ?, ?, ?)",
                 bindings: [
                     .text(AnalyticsEvent.activeUser.rawValue),
                     .text(AnalyticsEvent.dictationPerformanceDailySummary.rawValue),
                     .text(AnalyticsEvent.errorOccurred.rawValue),
+                    .text(AnalyticsEvent.appCrashed.rawValue),
                 ]
             )
             try self.execute("DELETE FROM daily_usage")
@@ -746,8 +760,9 @@ nonisolated final class AnalyticsDatabase {
             try self.execute("DELETE FROM daily_insertion_latency")
             try self.execute("DELETE FROM daily_clipboard_toggle_latency")
             try self.run(
-                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ?",
-                bindings: [.text("activity:%"), .text("error:%")]
+                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ? "
+                    + "AND dedupe_key NOT LIKE ?",
+                bindings: [.text("activity:%"), .text("error:%"), .text("crash:%")]
             )
             try self.execute("DELETE FROM onboarding_flows")
             try self.execute("DELETE FROM model_download_attempts")
