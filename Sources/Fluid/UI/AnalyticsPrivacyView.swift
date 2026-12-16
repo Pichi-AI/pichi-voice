@@ -31,7 +31,7 @@ struct AnalyticsPrivacyView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !AnalyticsConfig.fromBundle().isConfigured {
                         self.sectionTitle("No analytics are sent")
-                        self.bullet("This app does not send installation signals, daily activity, error reports, detailed metrics or beta timing summaries to an analytics service.")
+                        self.bullet("This app does not send installation signals, daily activity, error and crash reports, detailed metrics or beta timing summaries to an analytics service.")
                         self.bullet("Speech recognition runs on this Mac. AI enhancement may use a provider you configure.")
                     } else {
                     self.bullet(AppLocalization.format("Analytics destination: %@", AnalyticsConfig.fromBundle().postHogHost))
@@ -41,6 +41,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
                     self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
                     self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.")
+                    self.bullet("A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
                     self.sectionTitle("When detailed analytics is enabled")
@@ -61,12 +62,13 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("How it’s used")
                     self.bullet("Daily activity measures active app profiles and how often they return.")
                     self.bullet("Error reports show which meeting recording, summary and feedback steps fail and how often.")
+                    self.bullet("Crash reports show how often the app crashes and in which versions.")
                     self.bullet("Optional detailed analytics helps us understand feature adoption, insertion performance, onboarding completion, and model usage.")
                     self.bullet(AppBrand.text("Beta timing summaries help us compare ASR and Fluid Intelligence speed across Mac hardware and macOS versions."))
 
                     self.sectionTitle("Control")
                     self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error reports and beta timing summaries remain enabled.")
+                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled.")
                     }
                 }
                 .padding(.vertical, 6)
