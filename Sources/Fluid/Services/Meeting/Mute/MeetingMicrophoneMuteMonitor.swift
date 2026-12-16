@@ -34,21 +34,27 @@ nonisolated struct MeetingRenderedMicrophoneBinding: Sendable {
     }
 }
 
+nonisolated enum MeetingCallObservationStatus: Sendable {
+    case bound
+    case microphoneMuted
+}
+
 /// Best-effort observation of the selected conference's actual microphone control. It never
 /// opens an audio device, requests a permission or persists an image. Missing observations
 /// preserve the last state; a new attempt starts unmuted by the recording policy.
 /// The capture owner must apply its bounded quarantine before every microphone PCM sink.
 final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     typealias Handler = @Sendable (MeetingMicrophoneMuteObservation) -> Void
-    typealias BindingHandler = @Sendable () -> Void
+    typealias StatusHandler = @Sendable (MeetingCallObservationStatus) -> Void
     private static let nativeRequests = NativeRequestLease()
     private static let nativeTimeoutSeconds = 3.0
     private static let maximumSnapshotAge = 0.65
 
     private let application: MeetingApplicationIdentity?
     private let handler: Handler
-    private let onBound: BindingHandler
+    private let onStatus: StatusHandler
     private var reportedBinding: Bool
+    private var reportedMute = false
     private let queue = DispatchQueue(label: "meeting.microphone-mute.monitor", qos: .utility)
     private let locator = MeetingMuteControlLocator()
     private var timer: DispatchSourceTimer?
@@ -100,10 +106,10 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     init(application: MeetingApplicationIdentity?, controlPlatform: MeetingMuteControlLocator.Platform? = nil,
          renderedStatus: (any MeetingRenderedAudioStatusObserving)? = nil,
          pushToTalkChords: [CommunicationPushToTalkChord] = [.init()], binding: MeetingRenderedMicrophoneBinding? = nil,
-         onBound: @escaping BindingHandler = {}, handler: @escaping Handler) {
+         onStatus: @escaping StatusHandler = { _ in }, handler: @escaping Handler) {
         self.application = application
         self.handler = handler
-        self.onBound = onBound
+        self.onStatus = onStatus
         self.reportedBinding = binding != nil
         self.binding = binding
         self.boundWindowID = binding?.windowID
@@ -192,6 +198,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
             let snapshot = renderedStatus.sample(processID: pid, boundWindowID: self.boundWindowID)
             if let windowID = snapshot.callWindowID {
                 if snapshot.state != nil || snapshot.temporaryHUDVisible == true { self.bind(windowID: windowID) }
+                self.reportMuteIfShown(snapshot.state)
                 var changed = self.transition.observe(snapshot.state, at: began)
                 changed = self.transition.observeTemporaryHUD(snapshot.temporaryHUDVisible, at: began,
                     corroboratedUnmute: snapshot.state == .unmuted) || changed
@@ -275,11 +282,17 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         return control
     }
 
+    private func reportMuteIfShown(_ state: MeetingMicrophoneMuteState?) {
+        guard state == .muted, !self.reportedMute else { return }
+        self.reportedMute = true
+        self.onStatus(.microphoneMuted)
+    }
+
     private func bind(windowID: UInt32) {
         self.boundWindowID = windowID
         guard !self.reportedBinding else { return }
         self.reportedBinding = true
-        self.onBound()
+        self.onStatus(.bound)
     }
 
     private func refreshUnboundGeometryIfNeeded(processID: Int32) {
@@ -337,6 +350,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                 }
                 let visual = MeetingMuteIconProof.classify(rgb: sample)
                 let state = MeetingMuteObservationPolicy.state(before: control.semanticState, after: fresh.semanticState, visual: visual)
+                self.reportMuteIfShown(state)
                 if self.transition.observe(state, at: began) { self.publishTransition(at: began) }
             }
         }

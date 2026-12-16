@@ -116,7 +116,7 @@ static func primaryAction(for cta: String) -> PrimaryAction { .startRecording }
 static func startErrorMessage(from error: Error, appDisplayName: String) -> String { "private failure" }
 func isPointerInsidePanel() -> Bool { false }
 func resumeAutoDismiss() {}
-enum PromptOutcome { case setup, started }
+enum PromptOutcome { case setup, started, cancelled }
 func reportClosed(_ episodeID: UUID?, _ outcome: PromptOutcome) {}
 func reportStartFailed(_ episodeID: UUID) {}
 """)

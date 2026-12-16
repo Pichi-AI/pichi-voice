@@ -518,11 +518,11 @@ private final nonisolated class CallObservationTestMicrophone: MeetingMicrophone
     private var counts = (starts: 0, polls: 0, keys: 0, stops: 0)
     private var managed = false
     let handler: MeetingMicrophoneMuteMonitor.Handler
-    let onBound: MeetingMicrophoneMuteMonitor.BindingHandler
+    let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
     let stopBarrier: CallObservationBarrier?
-    init(handler: @escaping MeetingMicrophoneMuteMonitor.Handler, onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {},
+    init(handler: @escaping MeetingMicrophoneMuteMonitor.Handler, onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          stopBarrier: CallObservationBarrier? = nil) {
-        self.handler = handler; self.onBound = onBound; self.stopBarrier = stopBarrier
+        self.handler = handler; self.onStatus = onStatus; self.stopBarrier = stopBarrier
     }
     func start(externallyDriven: Bool) { self.lock.withLock { self.counts.starts += 1; self.managed = externallyDriven } }
     func requestPoll() { self.lock.withLock { self.counts.polls += 1 } }
@@ -555,8 +555,8 @@ private final nonisolated class CallObservationTestStore: @unchecked Sendable {
     private var states: [MeetingMicrophoneMuteState] = []
     var stopBarrier: CallObservationBarrier?
     func make(_ handler: @escaping MeetingMicrophoneMuteMonitor.Handler,
-              onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {}) -> CallObservationTestMicrophone {
-        let mic = CallObservationTestMicrophone(handler: handler, onBound: onBound, stopBarrier: self.stopBarrier)
+              onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in }) -> CallObservationTestMicrophone {
+        let mic = CallObservationTestMicrophone(handler: handler, onStatus: onStatus, stopBarrier: self.stopBarrier)
         self.lock.withLock { self.microphones.append(mic) }; return mic
     }
     func observe(_ observation: MeetingMicrophoneMuteObservation) { self.lock.withLock { self.states.append(observation.state) } }
@@ -577,7 +577,7 @@ private final class CallObservationTestDetection: MeetingCallDetectionDriving {
 final class MeetingCallObservationServiceTests: XCTestCase {
     private func service(store: CallObservationTestStore, keys: CallObservationTestKeys) -> MeetingCallObservationService {
         MeetingCallObservationService(automaticScheduling: false,
-            microphoneFactory: { _, onBound, handler in store.make(handler, onBound: onBound) },
+            microphoneFactory: { _, onStatus, handler in store.make(handler, onStatus: onStatus) },
             keyListenerFactory: { handler in keys.handler = handler; return keys })
     }
 
@@ -613,19 +613,20 @@ final class MeetingCallObservationServiceTests: XCTestCase {
         await service.shutdown()
     }
 
-    func testCallBindingReachesItsObservationOnlyWhileItRuns() async throws {
+    func testCallStatusReachesItsObservationOnlyWhileItRuns() async throws {
         let store = CallObservationTestStore(), keys = CallObservationTestKeys()
         keys.canListen = false
         let service = self.service(store: store, keys: keys)
-        let bindings = ModuleObserverTestLog()
-        let token = service.makeMicrophoneObservation(application: nil, onBound: { bindings.append("bound") }, handler: store.observe)
+        let statuses = ModuleObserverTestLog()
+        let token = service.makeMicrophoneObservation(application: nil, onStatus: { statuses.append("\($0)") }, handler: store.observe)
         try token.start()
         let microphone = try XCTUnwrap(store.drivers.first)
-        microphone.onBound()
+        microphone.onStatus(.bound)
+        microphone.onStatus(.microphoneMuted)
         await token.stop()
-        microphone.onBound()
-        XCTAssertEqual(bindings.lines, ["bound"])
-        XCTAssertTrue(store.delivered.isEmpty, "Binding is status only and publishes no mute state")
+        microphone.onStatus(.microphoneMuted)
+        XCTAssertEqual(statuses.lines, ["bound", "microphoneMuted"])
+        XCTAssertTrue(store.delivered.isEmpty, "Status publishes no mute state")
         await service.shutdown()
     }
 
@@ -643,9 +644,9 @@ final class MeetingCallObservationServiceTests: XCTestCase {
             let bindings = ModuleObserverTestLog()
             let monitor = MeetingCaptureEngine.makeMuteMonitor(
                 configuration: configuration, control: control, service: service,
-                logger: { lines.append($0) }, onBound: { bindings.append("bound") })
+                logger: { lines.append($0) }, onStatus: { bindings.append("\($0)") })
             try monitor?.start()
-            store.drivers.first?.onBound()
+            store.drivers.first?.onStatus(.bound)
 
             XCTAssertEqual(store.drivers.count, sync ? 1 : 0)
             XCTAssertEqual(bindings.lines, sync ? ["bound"] : [], "Only a followed call reports its binding")
@@ -825,7 +826,7 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
         if let mic, boundWindowID == nil || boundWindowID == window {
             let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier,
                 processID: application.processID ?? 42, windowID: window, documentURL: "https://call.example.com/room",
-                controls: [.init(role: "AXButton", labels: [phase == .prejoin ? "Join now" : "Leave call"]),
+                controls: [.init(role: "AXButton", labels: [Self.callLabel(phase)]),
                     .init(role: "AXButton", labels: [mic == .muted ? "Turn on microphone" : "Turn off microphone"])])
             var values = [MeetingCommunicationObservation(snapshot: snapshot,
                 evidence: modules.registry.resolve(snapshot: snapshot)!, acquiredAtHostTime: mach_absolute_time())]
@@ -838,6 +839,14 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
             completion(values)
         } else { completion([]) }
         handler?()
+    }
+    private static func callLabel(_ phase: CommunicationCallState) -> String {
+        switch phase {
+        case .prejoin: "Join now"
+        case .onHold: "Resume call"
+        case .ended: "Call ended"
+        default: "Leave call"
+        }
     }
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool {
         self.lock.withLock { self.focusDocuments.append(boundDocument); return self.focused }
@@ -983,7 +992,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe(), log = ModuleObserverTestLog()
         let bindings = ModuleObserverTestLog()
         let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: probe,
-            logger: { log.append($0) }, onBound: { bindings.append("bound") }) { capture.append($0) }
+            logger: { log.append($0) }, onStatus: { bindings.append("\($0)") }) { capture.append($0) }
         observer.start(externallyDriven: true)
         await self.fulfillment(of: [arrivals[0]], timeout: 2)
         observer.requestPoll()
@@ -993,13 +1002,13 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
             "Meeting mute_observation bound module=test.owned-call method=accessibility",
             "Meeting mute_observation summary bound=true module=test.owned-call polls=1 oneCall=1 severalCalls=0 probeFailures=0",
         ])
-        XCTAssertEqual(bindings.lines, ["bound"], "Binding to the call is reported once")
+        XCTAssertEqual(bindings.lines, ["bound", "microphoneMuted"], "Binding and the in-call mute are reported once each")
 
         let emptyProbe = ModuleObserverTestProbe(), emptyLog = ModuleObserverTestLog(), noBindings = ModuleObserverTestLog()
         let inspected = self.expectation(description: "no call inspected")
         emptyProbe.configure(microphone: nil, onRequest: { inspected.fulfill() })
         let unbound = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: emptyProbe,
-            logger: { emptyLog.append($0) }, onBound: { noBindings.append("bound") }) { _ in }
+            logger: { emptyLog.append($0) }, onStatus: { noBindings.append("\($0)") }) { _ in }
         unbound.start(externallyDriven: true)
         unbound.requestPoll()
         await self.fulfillment(of: [inspected], timeout: 2)
@@ -1008,6 +1017,35 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
             "Meeting mute_observation summary bound=false module=none polls=1 oneCall=0 severalCalls=0 probeFailures=0",
         ])
         XCTAssertEqual(noBindings.lines, [])
+    }
+
+    func testModuleObserverReportsOnlyAnInCallMicrophoneMute() async throws {
+        let module = try SemanticCommunicationModule(descriptor: .init(id: "test.owned-call", displayName: "Synthetic call",
+            browserBundleIdentifiers: ["com.google.Chrome"], urlRules: [.init(host: "call.example.com")],
+            callRules: .init(connected: [.init(labels: ["Leave call"])], ended: [.init(labels: ["Call ended"])],
+                             held: [.init(labels: ["Resume call"])]),
+            microphoneRules: .init(muted: [.init(labels: ["Turn on microphone"])], unmuted: [.init(labels: ["Turn off microphone"])]),
+            pushToTalkChords: [.init()]))
+        let snapshot = MeetingCommunicationModuleSnapshot(registry: try .init(modules: [module]), registrations: [.init(module: module)])
+        let application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser")
+        let arrivals = (0..<4).map { self.expectation(description: "microphone transition \($0)") }
+        let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe(), statuses = ModuleObserverTestLog()
+        let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: probe,
+            logger: { _ in }, onStatus: { statuses.append("\($0)") }) { capture.append($0) }
+        observer.start(externallyDriven: true)
+        await self.fulfillment(of: [arrivals[0]], timeout: 2)
+        probe.configure(microphone: .unmuted, callState: .onHold)
+        observer.requestPoll()
+        await self.fulfillment(of: [arrivals[1]], timeout: 2)
+        probe.configure(microphone: .unmuted)
+        observer.requestPoll()
+        await self.fulfillment(of: [arrivals[2]], timeout: 2)
+        probe.configure(microphone: .muted, callState: .ended)
+        observer.requestPoll()
+        await self.fulfillment(of: [arrivals[3]], timeout: 2)
+        await observer.stop()
+        XCTAssertEqual(capture.states, [.unmuted, .muted, .unmuted, .muted], "Hold and the ended call still pause the microphone")
+        XCTAssertEqual(statuses.lines, ["bound"], "Neither hold nor the ended call is the person's mute")
     }
 }
 

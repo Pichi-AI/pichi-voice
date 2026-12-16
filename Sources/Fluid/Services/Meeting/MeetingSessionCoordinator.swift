@@ -3502,11 +3502,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.microphoneMuteState = muteState
                 self.processingLogger("Meeting microphone_mute state=\(muteState.rawValue)")
             }
-            if muteState == .muted { self.recordingMute.callMuteSeen = true }
             if muteState == .manuallyMuted { self.recordingMute.manualMuteUsed = true }
             return // Ephemeral status only; no polling observations are written into meeting history.
         case .callMicrophoneObservationBound:
             if self.recordingMute.observation == .notBound { self.recordingMute.observation = .bound }
+            return
+        case .callMicrophoneMuteSeen:
+            self.recordingMute.callMuteSeen = true
             return
         #endif
         case let .audioComparisonProbeStarted(probe):

@@ -65,6 +65,7 @@ nonisolated enum AnalyticsMeetingPromptOutcome: String, Sendable {
     case timedOut = "timed_out"
     case callEnded = "call_ended"
     case replaced
+    case cancelled
 }
 
 nonisolated enum AnalyticsMeetingCaptureMode: String, Sendable {

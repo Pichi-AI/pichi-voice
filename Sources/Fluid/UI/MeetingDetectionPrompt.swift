@@ -133,6 +133,7 @@ final class MeetingDetectionPromptController: ObservableObject {
     private func concealPrivatePresentation() {
         // The start operation may already own capture. Conceal only its presentation;
         // the common recording owner retains the explicit Stop action.
+        self.reportClosed(self.request?.episodeID ?? self.pendingSuppressedRequest?.episodeID, .cancelled)
         self.presentationProfile = nil
         self.cancelSuppressionRetry()
         self.clearAutoDismiss()
@@ -282,6 +283,7 @@ final class MeetingDetectionPromptController: ObservableObject {
     }
 
     func cancelForFeatureDisable() {
+        self.reportClosed(self.request?.episodeID ?? self.pendingSuppressedRequest?.episodeID, .cancelled)
         self.hide()
     }
 

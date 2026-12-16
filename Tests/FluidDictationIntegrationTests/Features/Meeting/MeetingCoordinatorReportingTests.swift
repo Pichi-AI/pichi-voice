@@ -324,6 +324,12 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
 
     func testFailedStopReportsCallMuteFactsWithoutProcessing() async throws {
         self.settings.meetingFollowCallMicrophone = true
+        for callMuteSeen in [false, true] {
+            try await self.assertFailedStopReportsCallMuteFacts(callMuteSeen: callMuteSeen)
+        }
+    }
+
+    private func assertFailedStopReportsCallMuteFacts(callMuteSeen: Bool) async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let capture = ReportingCapture()
@@ -341,6 +347,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         configuration.application = MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", displayName: "Zoom")
         _ = try await coordinator.startRecording(configuration: configuration)
         capture.emit(.callMicrophoneObservationBound)
+        if callMuteSeen { capture.emit(.callMicrophoneMuteSeen) }
         capture.emit(.microphoneMuteStateChanged(.muted))
         capture.emit(.microphoneMuteStateChanged(.unmuted))
         capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
@@ -361,7 +368,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertNotNil(facts.duration)
         XCTAssertEqual(stop, .stopFailed)
         XCTAssertEqual(mute, MeetingRecordingMuteFacts(
-            followsCallMicrophone: true, observation: .bound, callMuteSeen: true, manualMuteUsed: true))
+            followsCallMicrophone: true, observation: .bound, callMuteSeen: callMuteSeen, manualMuteUsed: true),
+            "A paused call microphone alone is not the person's mute")
         await coordinator.shutdownForTermination()
     }
 

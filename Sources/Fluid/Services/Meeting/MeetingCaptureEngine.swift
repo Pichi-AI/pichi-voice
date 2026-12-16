@@ -105,7 +105,12 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             muteMonitor = await Self.makeMuteMonitor(
                 configuration: configuration,
                 control: microphoneControl,
-                onBound: { eventHandler(.callMicrophoneObservationBound) }
+                onStatus: { status in
+                    switch status {
+                    case .bound: eventHandler(.callMicrophoneObservationBound)
+                    case .microphoneMuted: eventHandler(.callMicrophoneMuteSeen)
+                    }
+                }
             )
         } else {
             muteMonitor = nil
@@ -289,7 +294,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
                                 service: MeetingCallObservationService = .shared,
                                 logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") },
-                                onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {})
+                                onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in })
         -> MeetingCallMicrophoneObservation? {
         guard configuration.followCallMicrophone != false else {
             logger("Meeting mute_observation enabled=false reason=setting_off")
@@ -300,7 +305,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var application = scope == .selectedApplication ? configuration.application : nil
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
-        return service.makeMicrophoneObservation(application: application, onBound: onBound, handler: control.observe)
+        return service.makeMicrophoneObservation(application: application, onStatus: onStatus, handler: control.observe)
     }
 
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {

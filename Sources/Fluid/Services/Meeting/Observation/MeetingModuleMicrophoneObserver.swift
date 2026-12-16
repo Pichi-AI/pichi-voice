@@ -11,7 +11,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private let modules: MeetingCommunicationModuleSnapshot
     private let probe: any MeetingCommunicationObservationReading
     private let handler: MeetingMicrophoneMuteMonitor.Handler
-    private let onBound: MeetingMicrophoneMuteMonitor.BindingHandler
+    private let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
+    private var reportedMute = false
     private let queue = DispatchQueue(label: "meeting.communication.microphone", qos: .utility)
     private var running = false
     private var stopped = false
@@ -36,12 +37,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
-         onBound: @escaping MeetingMicrophoneMuteMonitor.BindingHandler = {},
+         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
-        self.onBound = onBound
+        self.onStatus = onStatus
         if application?.processID != nil, application?.capturesAllInstances != true { self.application = application }
         self.modules = snapshot; self.probe = probe; self.handler = handler
     }
@@ -123,11 +124,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.windowID = source.windowID
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
-            self.onBound()
+            self.onStatus(.bound)
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
-                let rendered = factory(bound, binding, {}, self.handler)
+                self.reportMuteIfShown(observation.evidence)
+                let rendered = factory(bound, binding, self.onStatus, self.handler)
                 self.rendered = rendered
                 self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
                 rendered.start(externallyDriven: true)
@@ -135,6 +137,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
         }
+        self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?
         switch observation.evidence.callState {
         case .ringing, .onHold, .ended: state = .muted
@@ -149,6 +152,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
+    }
+
+    private func reportMuteIfShown(_ evidence: CommunicationModuleEvidence) {
+        guard evidence.callState == .inCall, evidence.microphoneState == .muted, !self.reportedMute else { return }
+        self.reportedMute = true
+        self.onStatus(.microphoneMuted)
     }
 
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {

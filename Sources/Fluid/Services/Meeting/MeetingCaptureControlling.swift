@@ -118,6 +118,7 @@ nonisolated enum MeetingCaptureEvent: Sendable {
     /// Effective microphone recording status after local intent and conference transitions.
     case microphoneMuteStateChanged(MeetingMicrophoneMuteState)
     case callMicrophoneObservationBound
+    case callMicrophoneMuteSeen
     #endif
     case chunkFinalized(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk, format: MeetingAudioFormat)
     case interrupted(kind: MeetingInterruptionKind, trackID: MeetingAudioTrackID?, detail: String?)

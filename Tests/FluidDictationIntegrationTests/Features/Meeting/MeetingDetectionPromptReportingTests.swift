@@ -54,6 +54,16 @@ final class MeetingDetectionPromptReportingTests: XCTestCase {
         await self.waitForStart(of: prompt)
         XCTAssertNil(prompt.request)
         XCTAssertEqual(reports.map(\.outcome), [.started])
+
+        reports.removeAll()
+        let cancelled = self.zoomRequest()
+        prompt.present(cancelled)
+        XCTAssertEqual(prompt.request?.episodeID, cancelled.episodeID, "The prompt must be visible")
+        prompt.cancelForFeatureDisable()
+        XCTAssertNil(prompt.request)
+        XCTAssertEqual(reports.map(\.outcome), [.cancelled])
+        prompt.dismissTapped()
+        XCTAssertEqual(reports.map(\.outcome), [.cancelled], "A closed suggestion is reported once")
     }
 
     private func zoomRequest() -> MeetingAutoDetector.PromptRequest {
