@@ -132,6 +132,14 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             .sorted { self.frame(of: $0, in: host).minY < self.frame(of: $1, in: host).minY }
     }
 
+    /// A transcript text as the page shows it: a selectable field before macOS 27, text that macOS 27 draws
+    /// itself (see `PichiDrawnText`). The library keeps its hidden rows left of the page.
+    private func shownText(_ value: String, in host: NSView) -> NSView? {
+        let fields: [NSView] = self.all(NSTextField.self, in: host).filter { !$0.isEditable && $0.stringValue == value }
+        return (fields + PichiDrawnText.views(showing: value, editable: false, in: host))
+            .first { !$0.isHiddenOrHasHiddenAncestor && self.frame(of: $0, in: host).minX >= 0 }
+    }
+
     private func menuDump(_ host: NSView) -> String {
         self.all(NSPopUpButton.self, in: host).map {
             "\(self.frame(of: $0, in: host)) hidden=\($0.isHiddenOrHasHiddenAncestor) alpha=\($0.alphaValue)"
@@ -386,26 +394,36 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
                                        theme: .dark)
         defer { self.close(window) }
 
-        // A search hit opens its transcript once and clears the request.
-        try await self.settle(host) { reveal.value == nil && self.visibleMenus(in: host).count == 1 }
+        // A search hit opens its transcript once and clears the request. The library slides away, so the only
+        // menu left on screen is the transcript's actions menu. macOS 27 can draw that menu in SwiftUI without a
+        // pop-up button, as it does others (see NativePaletteAppearanceTests); CI run 48990880602 counted none.
+        let firstSegment = "Hello there."
+        func showsOnlyTheTranscriptMenu() -> Bool {
+            let menus = self.visibleMenus(in: host).count
+            return PichiMeetingUIHost.menusMayBeDrawnInSwiftUI ? menus <= 1 : menus == 1
+        }
+        try await self.settle(host) {
+            reveal.value == nil && showsOnlyTheTranscriptMenu() && self.shownText(firstSegment, in: host) != nil
+        }
         XCTAssertNil(reveal.value, "The reveal request is consumed")
         XCTAssertEqual(self.store.selectedEntryID, meeting.id, "The revealed transcript is the selected one")
         XCTAssertNotNil(service.error, "Opening a transcript keeps the failed upload's error for its header action")
+        XCTAssertTrue(showsOnlyTheTranscriptMenu(), "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertNotNil(self.shownText(firstSegment, in: host),
+                        "The transcript shows its first segment\n\(PichiMeetingUIHost.viewTree(host))")
 
-        // The library slid away: the only menu on screen is the transcript's actions menu. Its items, like
-        // the export formats beside it, exist only inside a modal menu loop, so the row is a landmark here.
-        XCTAssertEqual(self.visibleMenus(in: host).count, 1, "The transcript page replaces the library rows")
-        let header = self.frame(of: try XCTUnwrap(self.visibleMenus(in: host).first), in: host)
-
-        // A speaker name opens the editor; saving renames that speaker in every segment.
-        // The transcript can still be laying out when the scan starts on a busy machine, so scan until a sheet opens.
+        // A speaker name opens the editor; saving renames that speaker in every segment. The name sits on the
+        // line above its segment's text. The transcript can still be laying out when the scan starts on a busy
+        // machine, so find the text again before each scan and scan until a sheet opens.
         func openSpeakerEditor() async throws -> NSWindow {
             let deadline = Date().addingTimeInterval(20)
             while window.attachedSheet == nil, Date() < deadline {
                 try await self.settle(host, timeout: 0.2)
-                for y in stride(from: header.maxY + 12, through: header.maxY + 220, by: 6) where window.attachedSheet == nil {
-                    for x in [52.0, 70.0] where window.attachedSheet == nil {
-                        try self.click(NSPoint(x: x, y: y), in: window, host: host)
+                if let text = self.shownText(firstSegment, in: host).map({ self.frame(of: $0, in: host) }) {
+                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where window.attachedSheet == nil {
+                        for x in [text.minX + 8, text.minX + 26] where window.attachedSheet == nil {
+                            try self.click(NSPoint(x: x, y: y), in: window, host: host)
+                        }
                     }
                 }
                 try await self.settle(host, timeout: 2) { window.attachedSheet != nil }
