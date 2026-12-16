@@ -242,7 +242,7 @@ final class AppServices: ObservableObject {
                 ? self.accountSession.configuration.flatMap { try? PichiPublicationHTTPClient(configuration: $0) }
                 : publicationHTTP
             let service = PichiCloudPublicationService(account: self.accountSession, meetings: publicationStore,
-                profiles: self.privateProfiles, http: http,
+                profiles: self.privateProfiles, http: http, savesDraftsOnly: true,
                 recordingCipher: { profile in
                     guard let cipher = try await resolveRecordingCipher(profile, true) else { throw MeetingRecordingCipher.Failure.unavailableKey }
                     return cipher

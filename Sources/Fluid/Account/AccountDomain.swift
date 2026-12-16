@@ -120,6 +120,15 @@ nonisolated protocol AccountTransporting: Sendable {
 @MainActor protocol AccountSessionLifecycle: AnyObject {
     var isAccountIsolationReady: Bool { get }
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws
+    /// Startup restoration has ended, whether or not it selected an account.
+    func accountSessionDidRestore()
+    /// The process is quitting; no further account will be selected.
+    func accountSessionWillTerminate()
+}
+
+extension AccountSessionLifecycle {
+    func accountSessionDidRestore() {}
+    func accountSessionWillTerminate() {}
 }
 
 /// Only the transport consumer receives the bearer; it is bound to a frozen owner/generation.
