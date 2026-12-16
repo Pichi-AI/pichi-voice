@@ -565,6 +565,10 @@
    "layer": "L4-hardware-or-manual",
    "reason": "Opt in with PICHI_NATIVE_HTTP_ACCEPTANCE=1"
   },
+  "PichiVoiceMobileIntegrationTests/MobileProtectedDeliveryHTTPTests/testFreeDraftOverHTTPS()": {
+   "layer": "L4-hardware-or-manual",
+   "reason": "Enable the isolated draft backend fixture"
+  },
   "PichiVoiceMobileIntegrationTests/MobileProtectedDeliveryHTTPTests/testLostCommittedResponseRetainsSourceWithDeletionOnUntilDurableReceipt()": {
    "layer": "L4-hardware-or-manual",
    "reason": "Opt in with PICHI_NATIVE_HTTP_ACCEPTANCE=1"
