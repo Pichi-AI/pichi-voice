@@ -54,12 +54,13 @@ struct PichiDictionaryRowActions {
     }
 }
 
-/// Live privacy filtering hides phrases before saved replacements can match them.
+/// Saved replacements leave words that data cleanup hides alone, and changes made during a recording
+/// apply from the next recording.
 private struct PichiDictionaryPrivacyNote: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(AppLocalization.text("Phrases already hidden by live privacy filtering cannot be matched by saved replacements."))
+        Text(AppLocalization.text("Saved replacements do not change words you asked data cleanup to hide and do not apply when they match only part of a hidden phrase. Replacements added or edited during a recording apply from the next recording."))
             .font(self.theme.typography.caption)
             .foregroundStyle(self.theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)

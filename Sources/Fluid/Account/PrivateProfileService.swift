@@ -21,6 +21,7 @@ import Foundation
     @Published private(set) var isTransitioning = false
     @Published private(set) var isPrivateDataVisible = true
     private var installed = false
+    private var isTerminating = false
     private var isBusy: @MainActor () -> Bool = { true }
     private var prepareSources: @MainActor () async throws -> Void = {}
     private var concealSources: @MainActor () async throws -> Void = {}
@@ -34,6 +35,20 @@ import Foundation
     var isAccountIsolationReady: Bool {
         installed && !isTransitioning && isPrivateDataVisible && !isBusy()
     }
+
+    /// The meeting helper sees only the marker on disk. Repeat there what this launch shows,
+    /// because an interrupted transition can have left the previous marker hidden.
+    func accountSessionDidRestore() {
+        let current = PrivateProfileStorage.current
+        guard !isTransitioning, isPrivateDataVisible, current.isReadable else { return }
+        try? PrivateProfileStorage.persistAccessMarker(current)
+    }
+
+    func accountSessionWillTerminate() { isTerminating = true }
+
+    /// Quitting as a guest hands the data to no one else, and the process may end before the
+    /// transition does. An account profile is still hidden.
+    private var keepsGuestAccessMarker: Bool { isTerminating && PrivateProfileStorage.current.isGuest }
 
     /// Called once by the app composition after every concrete private store hook is installed.
     func configure(isBusy: @escaping @MainActor () -> Bool,
@@ -139,7 +154,7 @@ import Foundation
             // until N1 performs its explicit joined guest rollback/logout cleanup retry.
             PrivateProfileStorage.conceal(generation: generation)
             isPrivateDataVisible = false; isTransitioning = false
-            try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current)
+            if !keepsGuestAccessMarker { try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current) }
             throw error
         }
     }
@@ -172,6 +187,7 @@ import Foundation
     }
 
     private func persistHiddenMarker(generation: UUID) throws {
+        guard !keepsGuestAccessMarker else { return }
         let profile = PrivateProfileStorage.current
         try PrivateProfileStorage.persistAccessMarker(.init(id: profile.id, context: profile.context,
             generation: generation, rootDirectory: profile.rootDirectory,

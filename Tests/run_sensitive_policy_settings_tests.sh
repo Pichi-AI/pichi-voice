@@ -14,7 +14,7 @@ cat > "$task_test_dir/Synthetic.swift" <<'SWIFT'
 import Foundation
 import Combine
 nonisolated enum AppBrand {
-    static let storageNamespace = "synthetic-sensitive-policy-" + UUID().uuidString
+    static let storageNamespace = SyntheticPreferences.namespace
     static let keychainService = "synthetic-unused-service"
     static let applicationSupportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(storageNamespace)
 }
@@ -54,6 +54,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Privacy/SensitiveBusinessGroupCatalog.swift \
     Sources/Fluid/Services/Privacy/SensitiveTopicClassifier.swift \
     Sources/Fluid/Persistence/SettingsStore+SensitiveDataDictionary.swift \
-    Tests/Standalone/SensitivePolicySettingsTests.swift -o "$task_test_dir/tests"
-PICHI_PRIVATE_SETTINGS_DOMAIN_MANIFEST="$task_test_dir/domains.json" "$task_test_dir/tests" "$task_artifact"
-python3 -S Tests/Support/remove_empty_synthetic_preferences.py "$task_test_dir/domains.json"
+    Tests/Support/SyntheticPreferences.swift Tests/Standalone/SensitivePolicySettingsTests.swift \
+    -o "$task_test_dir/tests"
+# The helper removes every preference domain of the run after the tests exit, also on failure.
+python3 -S Tests/Support/synthetic_preferences.py --namespace synthetic-sensitive-policy- -- \
+    "$task_test_dir/tests" "$task_artifact"
