@@ -61,6 +61,15 @@ source += 'nonisolated enum MeetingSpeakerVoiceSamples {\n' + voice_bound + '\n}
 source += section('Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceMatcher.swift', 'nonisolated struct MeetingSpeakerVoiceProfile:', '/// Explicit identity evidence across resets.')
 config = Path('Sources/Fluid/Services/Meeting/MeetingProcessingConfiguration.swift').read_text()
 source += config[:config.index('/// Immutable value snapshot')]
+# The rule-hit ledger of the live privacy context (issue #182) reads only the dictionary entry value,
+# the reading separator and the normalizer's text bound. Extract these owner declarations unchanged
+# instead of compiling the settings store, the transcript exporter or the normalizer.
+source += 'nonisolated enum SettingsStore {\n' + section('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift', '    nonisolated struct CustomDictionaryEntry:', '    var customDictionaryEntries:') + '}\n'
+source += ('nonisolated enum MeetingTranscriptExporter {\n    struct DisplayParagraph {\n'
+           + section('Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift', '        static let closingPunctuation', '    /// A reading turn uses the selected participant') + '}\n')
+normalizer_bound = next(line for line in Path('Sources/Fluid/TextNormalization/FluidTextNormalizer.swift').read_text().splitlines()
+                        if line.strip().startswith('static let maximumUTF8Length ='))
+source += 'nonisolated struct FluidTextNormalizer {\n' + normalizer_bound + '\n}\n'
 Path(sys.argv[1]).write_text(source)
 PY
 task_morphology_dir="$PWD/.build/privacy-morphology"
@@ -84,6 +93,10 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Privacy/TranscriptSensitiveDictionary.swift \
     Sources/Fluid/Services/Privacy/SensitiveBusinessGroupCatalog.swift \
     Sources/Fluid/Services/Privacy/SensitiveTopicClassifier.swift \
+    Sources/Fluid/Services/DictionaryReplacementRule.swift \
+    Sources/Fluid/Services/DictionaryReplacementProtection.swift \
+    Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHits.swift \
+    Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHitTracker.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift \
     "$task_test_dir/EvidenceTypes.swift" Tests/MeetingPrivacyContextTests.swift Tests/TranscriptSensitiveDictionaryTests.swift \
     -o "$task_test_dir/privacy-context-tests"

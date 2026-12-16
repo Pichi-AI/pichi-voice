@@ -129,6 +129,8 @@ Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift
 Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift
 Sources/Fluid/Services/Meeting/MeetingPlaybackDuplicateDetector.swift
 Sources/Fluid/Services/Meeting/MeetingPostProcessing.swift
+Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHitTracker.swift
+Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHits.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingConfiguration.swift
 Sources/Fluid/Services/Meeting/MeetingRetainedProcessingCheckpoint.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift
