@@ -610,6 +610,40 @@ final class MeetingCallObservationServiceTests: XCTestCase {
         await service.shutdown()
     }
 
+    func testCaptureMuteMonitorLogsWhetherItFollowsTheCall() async throws {
+        for sync in [true, false] {
+            let store = CallObservationTestStore(), keys = CallObservationTestKeys()
+            keys.canListen = false
+            let service = self.service(store: store, keys: keys)
+            let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions), automaticWatchdog: false)
+            let control = MeetingMicrophoneRecordingControl(gate: gate, publish: { _ in })
+            var configuration = MeetingCaptureConfiguration(
+                mode: .systemAudio,
+                title: "Fixture",
+                microphone: .init(captureDeviceID: "fixture", displayName: "Fixture")
+            )
+            configuration.followCallMicrophone = sync
+            var lines: [String] = []
+            let monitor = MeetingCaptureEngine.makeMuteMonitor(
+                configuration: configuration,
+                control: control,
+                service: service,
+                logger: { lines.append($0) }
+            )
+            try monitor?.start()
+
+            XCTAssertEqual(service.activeMicrophoneObservationCount, sync ? 1 : 0)
+            XCTAssertEqual(lines.count, 1, "\(lines)")
+            XCTAssertTrue(lines.first?.hasPrefix(sync ? "Meeting mute_observation enabled=true scope=systemAudio accessibilityTrusted="
+                                                      : "Meeting mute_observation enabled=false reason=setting_off") == true,
+                          "\(lines)")
+            await monitor?.stop()
+            control.finish()
+            await gate.stop()
+            await service.shutdown()
+        }
+    }
+
     func testRetiredObservationCannotPublishAfterStopAndCannotRestart() async throws {
         let store = CallObservationTestStore(), keys = CallObservationTestKeys()
         keys.canListen = false
@@ -956,6 +990,60 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
             "Meeting mute_observation summary bound=false module=none polls=1 oneCall=0 severalCalls=0 probeFailures=0",
         ])
     }
+
+    func testModuleObserverLogsRenderedBinding() async throws {
+        let module = try SemanticCommunicationModule(descriptor: .init(
+            id: "test.rendered-call",
+            displayName: "Synthetic call",
+            browserBundleIdentifiers: ["com.google.Chrome"],
+            urlRules: [.init(host: "call.example.com")],
+            callRules: .init(connected: [.init(labels: ["Leave call"])]),
+            microphoneRules: .init(muted: [.init(labels: ["Turn on microphone"])], unmuted: [.init(labels: ["Turn off microphone"])]),
+            pushToTalkChords: [.init()]
+        ))
+        let created = self.expectation(description: "rendered observer created")
+        let rendered = RenderedObserverBox()
+        let registration = MeetingCommunicationModuleRegistration(
+            module: module,
+            renderedFactory: { _, _, handler in
+                let observer = CallObservationTestMicrophone(handler: handler)
+                rendered.set(observer)
+                created.fulfill()
+                return observer
+            },
+            renderedBundleIdentifiers: ["com.google.Chrome"]
+        )
+        let snapshot = MeetingCommunicationModuleSnapshot(registry: try .init(modules: [module]), registrations: [registration])
+        let application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser")
+        let probe = ModuleObserverTestProbe(), log = ModuleObserverTestLog()
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: snapshot,
+            probe: probe,
+            logger: { log.append($0) }
+        ) { _ in }
+
+        observer.start(externallyDriven: true)
+        observer.requestPoll()
+        await self.fulfillment(of: [created], timeout: 2)
+        await observer.stop()
+
+        XCTAssertEqual(log.lines.first, "Meeting mute_observation bound module=test.rendered-call method=rendered")
+        XCTAssertFalse(log.lines.contains { $0.contains("method=accessibility") })
+        XCTAssertTrue(log.lines.last?.hasPrefix("Meeting mute_observation summary bound=true module=test.rendered-call ") == true,
+                      "\(log.lines)")
+        let (starts, _, _, stops, managed) = try XCTUnwrap(rendered.value).snapshot
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 1)
+        XCTAssertTrue(managed)
+    }
+}
+
+private final nonisolated class RenderedObserverBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var observer: CallObservationTestMicrophone?
+    func set(_ observer: CallObservationTestMicrophone) { self.lock.withLock { self.observer = observer } }
+    var value: CallObservationTestMicrophone? { self.lock.withLock { self.observer } }
 }
 
 private final nonisolated class ModuleObserverTestLog: @unchecked Sendable {
