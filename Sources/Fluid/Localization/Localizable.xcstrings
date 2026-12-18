@@ -18,23 +18,6 @@
         }
       }
     },
-    "Open bug report form": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open bug report form"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открыть форму сообщения об ошибке"
-          }
-        }
-      }
-    },
     "Open email draft": {
       "extractionState": "manual",
       "localizations": {
@@ -3349,6 +3332,23 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
+    "A moment of microphone audio was skipped. Recording continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A moment of microphone audio was skipped. Recording continues."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фрагмент звука с микрофона пропущен. Запись продолжается."
+          }
+        }
+      }
+    },
     "A one-time download. It stays on this Mac.": {
       "localizations": {
         "ru": {
@@ -6114,19 +6114,19 @@
         }
       }
     },
-    "Another fluidmeet skill is already there": {
+    "Another pichimeet skill is already there": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another fluidmeet skill is already there"
+            "value": "Another pichimeet skill is already there"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Здесь уже есть другой навык fluidmeet"
+            "value": "Здесь уже есть другой навык pichimeet"
           }
         }
       }
@@ -16172,6 +16172,40 @@
         }
       }
     },
+    "Error reports show which meeting recording, summary and feedback steps fail and how often.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error reports show which meeting recording, summary and feedback steps fail and how often."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По отчётам об ошибках видно, на каких этапах записи встреч, подготовки итогов и отправки отзывов случаются сбои и как часто."
+          }
+        }
+      }
+    },
+    "Crash reports show how often the app crashes and in which versions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Crash reports show how often the app crashes and in which versions."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По отчётам о падениях видно, как часто приложение аварийно завершается и в каких версиях."
+          }
+        }
+      }
+    },
     "Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.": {
       "extractionState": "manual",
       "localizations": {
@@ -17935,19 +17969,19 @@
         }
       }
     },
-    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled.": {
+    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity and beta timing summaries remain enabled."
+            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность и сводки времени бета-версий остаются включёнными."
+            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность, отчёты об ошибках и падениях и сводки времени бета-версий остаются включёнными."
           }
         }
       }
@@ -25499,23 +25533,6 @@
         }
       }
     },
-    "If we need more detail, we’ll reach you by email.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "If we need more detail, we’ll reach you by email."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Если потребуются подробности, мы свяжемся по почте."
-          }
-        }
-      }
-    },
     "If you retype a word FluidVoice got wrong, it asks to add the right spelling to your dictionary.": {
       "extractionState": "manual",
       "localizations": {
@@ -26210,23 +26227,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Для встреч в одной комнате нельзя выбирать звук приложения."
-          }
-        }
-      }
-    },
-    "Include app and macOS versions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Include app and macOS versions"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить версии приложения и macOS"
           }
         }
       }
@@ -30565,6 +30565,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Встреча недоступна. Повторите попытку в FluidMeet в приложении FluidVoice."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Fluid Speech Pro audio processor is missing from this app. Reinstall FluidVoice to restore it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудиопроцессор Fluid Speech Pro отсутствует в приложении. Переустановите FluidVoice, чтобы восстановить его."
           }
         }
       },
@@ -36356,6 +36374,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "Один сигнал использования за местный день после взаимодействия с приложением. Данные сохраняются на Mac и отправляются еженедельно."
+          }
+        }
+      }
+    },
+    "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи встреч: какая из поддерживаемых ВКС определилась, ваш ответ на предложение записать встречу, диапазон длительности записи, итог и этап обработки, заметило ли приложение выключенный микрофон в звонке."
+          }
+        }
+      }
+    },
+    "Meeting titles, participant names or meeting links.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting titles, participant names or meeting links."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Названия встреч, имена участников и ссылки на встречи."
+          }
+        }
+      }
+    },
+    "An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отчёт об ошибке, если не удалось начать, остановить, обработать или сохранить запись встречи, подготовить итоги или отправить отзыв: где произошёл сбой и код ошибки, не чаще раза в день для одного и того же сбоя. Текст ошибки не отправляется."
+          }
+        }
+      }
+    },
+    "A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отчёт о падении приложения при следующем запуске: тип падения, сигнал, имя стандартного системного исключения и версия, в которой оно произошло. Стек вызовов и текст падения не отправляются."
           }
         }
       }
@@ -43419,23 +43505,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Повторить начальную настройку"
-          }
-        }
-      }
-    },
-    "Report Bug": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Report Bug"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сообщить об ошибке"
           }
         }
       }
@@ -55012,19 +55081,19 @@
         }
       }
     },
-    "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service.": {
+    "This app does not send installation signals, daily activity, error and crash reports, detailed metrics or beta timing summaries to an analytics service.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This app does not send installation signals, daily activity, detailed metrics or beta timing summaries to an analytics service."
+            "value": "This app does not send installation signals, daily activity, error and crash reports, detailed metrics or beta timing summaries to an analytics service."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение не отправляет в сервис аналитики сигналы установки, ежедневную активность, подробные метрики или сводки времени бета-версий."
+            "value": "Приложение не отправляет в сервис аналитики сигналы установки, ежедневную активность, отчёты об ошибках и падениях, подробные метрики или сводки времени бета-версий."
           }
         }
       }
@@ -60836,19 +60905,19 @@
         }
       }
     },
-    "Window titles, app names, file names/paths, clipboard contents, or anything you type.": {
+    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window titles, app names, file names/paths, clipboard contents, or anything you type."
+            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заголовки окон, названия приложений, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
+            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
           }
         }
       }
@@ -71693,6 +71762,23 @@
         }
       }
     },
+    "The server couldn’t accept this message. Check its length. Your draft is still here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server couldn’t accept this message. Check its length. Your draft is still here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервер не принял сообщение. Проверьте его длину. Ваш черновик сохранён."
+          }
+        }
+      }
+    },
     "Feedback is temporarily unavailable. Please try again later. Your draft is still here.": {
       "extractionState": "manual",
       "localizations": {
@@ -73406,6 +73492,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Правая ⇧"
+          }
+        }
+      }
+    },
+    "Video call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видеоконференция"
+          }
+        }
+      }
+    },
+    "Not about a meeting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not about a meeting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не про встречу"
+          }
+        }
+      }
+    },
+    "Other video call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other video call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Другая ВКС"
+          }
+        }
+      }
+    },
+    "Filled in from today’s recording. Change it if it’s wrong.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filled in from today’s recording. Change it if it’s wrong."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заполнено по сегодняшней записи. Если неверно, выберите другую."
+          }
+        }
+      }
+    },
+    "Include app version, macOS and models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include app version, macOS and models"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить версии приложения, macOS и модели"
           }
         }
       }

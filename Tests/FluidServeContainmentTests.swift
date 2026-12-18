@@ -10,8 +10,9 @@ struct FluidServeContainmentTests {
     private static let summarySentinel = "ValidSyntheticGroundedSummaryA89C"
     private static let manifestLimit = FluidServeMeetings.maximumManifestBytes
     private static let summaryLimit = 2 * 1024 * 1024
-    private static let directoryLimit = 1024
-    private static let sessionLimit = 256
+    // Aggregate limits that once failed every command on an ordinary large library.
+    private static let formerDirectoryLimit = 1024
+    private static let formerSessionLimit = 256
     private static let manager = FileManager.default
 
     private struct Failure: Error, CustomStringConvertible { let description: String }
@@ -224,6 +225,47 @@ struct FluidServeContainmentTests {
     private static func emptyFiles(_ directory: URL, count: Int) throws {
         for index in 0..<count { try Data().write(to: directory.appendingPathComponent("ignored-\(index)")) }
     }
+    @discardableResult
+    private static func addSession(_ fixture: Fixture, padTo bytes: Int? = nil) throws -> URL {
+        var session = fixture.session
+        session.id = UUID()
+        let directory = fixture.root.appendingPathComponent(session.id.uuidString, isDirectory: true)
+        try self.manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        var data = try self.sessionBytes(session)
+        if let bytes { data.append(Data(repeating: 0x20, count: bytes - data.count)) }
+        try data.write(to: directory.appendingPathComponent("session.json"))
+        return directory
+    }
+    /// Every listed meeting stays readable and no foreign content is served.
+    private static func readable(_ root: URL, meetings: Int) throws -> Int {
+        let status = try self.command(root, ["status", "--json"])
+        try self.require(status.commandExit == 0 && status.meetings == meetings && !status.foreign,
+                         "Expected \(meetings) readable meetings, got \(String(describing: status.meetings)) with exit \(status.commandExit)")
+        let show = try self.command(root, ["meet", "show", "latest", "--json"])
+        try self.require(show.commandExit == 0 && show.transcript && !show.foreign, "The latest meeting must stay readable")
+        let publicReport = try self.command(root, [], publicRead: true)
+        try self.require(publicReport.entries == meetings && !publicReport.foreign, "Convenience entries must list every readable meeting")
+        return 3
+    }
+
+    /// An oversized summary is left out; the meeting and its other current summary stay readable.
+    private static func summarySkipped(_ fixture: Fixture, oversized name: String) throws -> Int {
+        let (otherName, otherData) = name == "pichi"
+            ? ("manual-summary-executive.json", try self.manualSummary(fixture, text: self.summarySentinel))
+            : ("pichi-meeting-summary.json", try self.artifact(fixture))
+        try otherData.write(to: fixture.directory.appendingPathComponent(otherName))
+        for arguments in [["meet", "list", "--json"], ["meet", "list"], ["meet", "show", "latest", "--json"]] {
+            let report = try self.command(fixture.root, arguments)
+            try self.require(report.commandExit == 0 && !report.foreign,
+                             "\(arguments.joined(separator: " ")) must skip only the oversized summary")
+        }
+        let summary = try self.command(fixture.root, ["meet", "summary", "latest"])
+        try self.require(summary.commandExit == 0 && summary.summary && !summary.foreign,
+                         "The other current summary stays readable next to an oversized one")
+        let publicReport = try self.command(fixture.root, [], publicRead: true)
+        try self.require(publicReport.entries == 1 && publicReport.summaries == 1, "Only the oversized summary is left out")
+        return 5 + (try self.readable(fixture.root, meetings: 1))
+    }
 
     private static func cases() -> [Case] {
         var cases: [Case] = []
@@ -287,8 +329,11 @@ struct FluidServeContainmentTests {
                     case "directory":
                         try self.manager.createDirectory(at: path, withIntermediateDirectories: false)
                     case "dense-oversized":
+                        // A single oversized manifest or summary is skipped while the rest of the library stays readable.
+                        if name == "manifest" { try self.addSession(fixture) }
                         try Data(repeating: 0x20, count: (name == "manifest" ? self.manifestLimit : self.summaryLimit) + 1).write(to: path)
                     case "sparse-oversized":
+                        if name == "manifest" { try self.addSession(fixture) }
                         try self.sparse(path, bytes: 1024 * 1024 * 1024)
                     case "hardlink":
                         let foreign = base.appendingPathComponent("foreign-hardlink.json")
@@ -298,58 +343,23 @@ struct FluidServeContainmentTests {
                         try self.require(link(foreign.path, path.path) == 0, "Create owned hardlink")
                     default: throw Failure(description: "Unknown fixture kind")
                     }
+                    if name == "manifest", kind.hasSuffix("oversized") { return try self.readable(fixture.root, meetings: 1) }
+                    if kind.hasSuffix("oversized") { return try self.summarySkipped(fixture, oversized: name) }
                     return try self.reject(fixture.root, commands: name == "manifest" ? self.manifestCommands : self.summaryCommands,
                                            publicEntries: name == "manifest" ? 0 : 1)
                 })
             }
         }
-        cases.append(Case(name: "root-directory-limit") { base in
+        cases.append(Case(name: "more-sessions-than-former-limit-are-listed") { base in
             let fixture = try self.fixture(base)
-            try self.emptyFiles(fixture.root, count: self.directoryLimit)
-            return try self.reject(fixture.root, commands: self.manifestCommands, publicEntries: 0)
+            for _ in 0..<(self.formerSessionLimit + 43) { try self.addSession(fixture) }
+            return try self.readable(fixture.root, meetings: self.formerSessionLimit + 44)
         })
-        cases.append(Case(name: "summary-directory-limit") { base in
+        cases.append(Case(name: "manifests-beyond-former-total-read-limit-are-readable") { base in
+            // 22 manifests of 3 MiB each pass the former 64 MiB command-wide budget.
             let fixture = try self.fixture(base)
-            try self.emptyFiles(fixture.directory, count: self.directoryLimit)
-            return try self.reject(fixture.root, commands: self.summaryCommands, publicEntries: 1)
-        })
-        cases.append(Case(name: "session-limit") { base in
-            let fixture = try self.fixture(base)
-            for _ in 0..<self.sessionLimit {
-                var session = fixture.session
-                session.id = UUID()
-                let directory = fixture.root.appendingPathComponent(session.id.uuidString, isDirectory: true)
-                try self.manager.createDirectory(at: directory, withIntermediateDirectories: false)
-                try self.save(session, to: directory.appendingPathComponent("session.json"))
-            }
-            return try self.reject(fixture.root, commands: self.manifestCommands, publicEntries: 0)
-        })
-        cases.append(Case(name: "exact-session-limit-is-readable") { base in
-            let fixture = try self.fixture(base)
-            for _ in 0..<(self.sessionLimit - 1) {
-                var session = fixture.session
-                session.id = UUID()
-                let directory = fixture.root.appendingPathComponent(session.id.uuidString, isDirectory: true)
-                try self.manager.createDirectory(at: directory, withIntermediateDirectories: false)
-                try self.save(session, to: directory.appendingPathComponent("session.json"))
-            }
-            let report = try self.command(fixture.root, ["status", "--json"])
-            try self.require(report.commandExit == 0 && report.meetings == self.sessionLimit,
-                             "The allowed session boundary must preserve every valid session")
-            return 1
-        })
-        cases.append(Case(name: "total-read-limit") { base in
-            let fixture = try self.fixture(base)
-            for index in 0..<22 {
-                var session = fixture.session
-                if index != 0 { session.id = UUID() }
-                let directory = fixture.root.appendingPathComponent(session.id.uuidString, isDirectory: true)
-                try self.manager.createDirectory(at: directory, withIntermediateDirectories: true)
-                var bytes = try self.sessionBytes(session)
-                bytes.append(Data(repeating: 0x20, count: 3 * 1024 * 1024 - bytes.count))
-                try bytes.write(to: directory.appendingPathComponent("session.json"))
-            }
-            return try self.reject(fixture.root, commands: [["status", "--json"], ["meet", "show", "latest"]], publicEntries: 0)
+            for _ in 0..<22 { try self.addSession(fixture, padTo: 3 * 1024 * 1024) }
+            return try self.readable(fixture.root, meetings: 23)
         })
         let malformed: [(String, (inout MeetingSession) -> Void)] = [
             ("duplicate-speakers", { $0.speakers.append($0.speakers[0]) }),
@@ -373,13 +383,14 @@ struct FluidServeContainmentTests {
                 return try self.reject(fixture.root, commands: [["meet", "show", "latest"], ["meet", "summary", "latest"]], publicEntries: 0)
             })
         }
-        cases.append(Case(name: "exact-directory-limit-is-readable") { base in
+        cases.append(Case(name: "directories-beyond-former-entry-limit-are-readable") { base in
             let fixture = try self.fixture(base)
-            try self.emptyFiles(fixture.root, count: self.directoryLimit - 1)
-            try self.emptyFiles(fixture.directory, count: self.directoryLimit - 1)
-            let report = try self.command(fixture.root, ["meet", "show", "latest", "--json"])
-            try self.require(report.commandExit == 0 && report.transcript, "The allowed directory boundary must not truncate valid data")
-            return 1
+            try self.emptyFiles(fixture.root, count: self.formerDirectoryLimit + 1)
+            try self.emptyFiles(fixture.directory, count: self.formerDirectoryLimit + 1)
+            try self.artifact(fixture).write(to: fixture.directory.appendingPathComponent("pichi-meeting-summary.json"))
+            let summary = try self.command(fixture.root, ["meet", "summary", "latest"])
+            try self.require(summary.commandExit == 0 && summary.summary, "A large meeting folder must keep its summary readable")
+            return try self.readable(fixture.root, meetings: 1) + 1
         })
         return cases
     }

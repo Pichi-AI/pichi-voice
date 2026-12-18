@@ -68,7 +68,8 @@ file_refs = {}
 def file_ref(path, label="Mobile file "):
     if path not in file_refs:
         kind = {".swift":"sourcecode.swift", ".xcstrings":"text.json.xcstrings", ".xcassets":"folder.assetcatalog",
-                ".strings":"text.plist.strings", ".xcprivacy":"text.xml", ".json":"text.json", ".xcconfig":"text.xcconfig"}.get(Path(path).suffix, "folder")
+                ".strings":"text.plist.strings", ".xcprivacy":"text.xml", ".json":"text.json", ".xcconfig":"text.xcconfig",
+                ".mlpackage":"folder.mlpackage"}.get(Path(path).suffix, "folder")
         file_refs[path] = obj(label + path, f"isa = PBXFileReference; lastKnownFileType = {kind}; path = {quoted(path)}; sourceTree = SOURCE_ROOT;")
         file_ids.append(file_refs[path])
     return file_refs[path]

@@ -569,11 +569,13 @@ struct ContentView: View {
             }
             // Local UI diagnostics, same defaults gate as GlobalHotkeyManager+DebugTrigger.
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.toggleSidebar"))) { _ in
-                guard UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled") else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.toggleSidebar()
             }
             .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("\(AppBrand.bundleIdentifier).debug.openSettings"))) { _ in
-                guard UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled") else { return }
+                guard GlobalHotkeyManager.debugTriggerAllowed(diagnosticsEnabled: DebugLogger.diagnosticsEnabled,
+                                                              flag: UserDefaults.standard.bool(forKey: "FluidDebugRemoteToggleEnabled")) else { return }
                 self.menuBarManager.openPreferencesFromUI()
             }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
@@ -1307,6 +1309,8 @@ struct ContentView: View {
             self.openSettings(.shortcuts)
         case .meetingTranscription:
             self.navigateToApp(.meetingTranscription)
+        case .feedback:
+            self.navigateToApp(.feedback)
         }
     }
 
@@ -1536,8 +1540,8 @@ struct ContentView: View {
         self.resetPendingShortcutState()
     }
 
-    private func openIssueReportingPage() {
-        NSWorkspace.shared.open(AppBrand.issueReportURL)
+    private func openFeedback() {
+        self.navigateToApp(.feedback)
     }
 
 
@@ -2217,7 +2221,7 @@ struct ContentView: View {
                         self.themePreferenceButton
                             .buttonStyle(.automatic)
 
-                        Button(action: self.openIssueReportingPage) {
+                        Button(action: self.openFeedback) {
                             Image(systemName: "ladybug.fill")
                                 .fluidToolbarIcon()
                         }

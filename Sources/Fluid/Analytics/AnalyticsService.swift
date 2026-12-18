@@ -78,6 +78,25 @@ final class AnalyticsService {
         }
     }
 
+    func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode) {
+        self.submit { core, context in
+            await core.recordError(area: area, code: code, context: context)
+        }
+    }
+
+    func recordMeetingEvent(_ write: @escaping @Sendable (AnalyticsDatabase, Date) throws -> Void) {
+        self.submit { core, context in
+            await core.recordMeetingEvent(write, context: context)
+        }
+    }
+
+    func recordCrash(_ report: AnalyticsCrashReport, stored: @escaping @MainActor @Sendable () -> Void) {
+        self.submit { core, context in
+            guard await core.recordCrash(report, context: context) else { return }
+            await stored()
+        }
+    }
+
     /// Counts accepted usage and attempted AI requests.
     func recordUsage(
         mode: AnalyticsUsageMode,
@@ -387,9 +406,11 @@ private actor AnalyticsCore {
     private var detailedPurgeGeneration: UInt64?
 
     private let batchSize = 50
+    private let log: @Sendable (String) -> Void
 
-    init(detailedConsentGate: DetailedAnalyticsConsentGate) {
+    init(detailedConsentGate: DetailedAnalyticsConsentGate, log: @escaping @Sendable (String) -> Void = AnalyticsFailureLog.write) {
         self.detailedConsentGate = detailedConsentGate
+        self.log = log
     }
 
     func suspendForProfileTransition() async {
@@ -427,6 +448,7 @@ private actor AnalyticsCore {
             self.startFlushLoopIfNeeded()
             await self.flushIfNeeded()
         } catch {
+            self.logStore("bootstrap", error)
             self.stopFlushLoop()
         }
     }
@@ -441,6 +463,22 @@ private actor AnalyticsCore {
     func recordActivity(_ kind: AnalyticsActivityKind, context: AnalyticsContext) async {
         await self.writeActivity(context: context) { database, date in
             try database.recordActivity(kind, at: date)
+        }
+    }
+
+    func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode, context: AnalyticsContext) async {
+        await self.writeActivity(context: context) { database, date in
+            try database.recordError(area: area, code: code, at: date)
+        }
+    }
+
+    func recordMeetingEvent(_ write: (AnalyticsDatabase, Date) throws -> Void, context: AnalyticsContext) async {
+        await self.writeDetailed(context: context, operation: write)
+    }
+
+    func recordCrash(_ report: AnalyticsCrashReport, context: AnalyticsContext) async -> Bool {
+        await self.writeActivity(context: context) { database, date in
+            try database.recordCrash(report, at: date)
         }
     }
 
@@ -489,7 +527,7 @@ private actor AnalyticsCore {
             )
             self.startFlushLoopIfNeeded()
         } catch {
-            return
+            self.logStore("record", error)
         }
     }
 
@@ -630,17 +668,20 @@ private actor AnalyticsCore {
         }
     }
 
+    @discardableResult
     private func writeActivity(
         context: AnalyticsContext,
         operation: (AnalyticsDatabase, Date) throws -> Void
-    ) async {
-        guard self.apply(context), context.config.isConfigured else { return }
+    ) async -> Bool {
+        guard self.apply(context), context.config.isConfigured else { return false }
         do {
             let database = try self.database(for: context)
             try operation(database, Date())
             self.startFlushLoopIfNeeded()
+            return true
         } catch {
-            return
+            self.logStore("record", error)
+            return false
         }
     }
 
@@ -663,7 +704,7 @@ private actor AnalyticsCore {
             }
             self.startFlushLoopIfNeeded()
         } catch {
-            return
+            self.logStore("record", error)
         }
     }
 
@@ -771,6 +812,7 @@ private actor AnalyticsCore {
             try database.finalizeDays(before: Date())
             items = try database.readyOutbox(limit: self.batchSize, at: Date())
         } catch {
+            self.logStore("flush", error)
             return
         }
         guard !items.isEmpty else { return }
@@ -785,9 +827,19 @@ private actor AnalyticsCore {
         }
         self.activeUploadTask = uploadTask
 
-        let status = try? await uploadTask.value
+        let result: Result<Int, any Error>
+        do { result = .success(try await uploadTask.value) } catch { result = .failure(error) }
         guard self.accepts(context) else { return }
-        try? database.completeUpload(ids: ids, status: status, at: Date())
+        if let line = AnalyticsFailureLog.upload(.profile, result) { self.log(line) }
+        do {
+            try database.completeUpload(ids: ids, status: try? result.get(), at: Date())
+        } catch {
+            self.logStore("complete_upload", error)
+        }
+    }
+
+    private func logStore(_ operation: String, _ error: any Error) {
+        if let line = AnalyticsFailureLog.store(.profile, operation: operation, error) { self.log(line) }
     }
 
     private func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
@@ -802,6 +854,7 @@ actor InstallationAnalytics {
     private let config: AnalyticsConfig
     private let appVersion: String
     private let send: @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int
+    private let log: @Sendable (String) -> Void
     private var database: AnalyticsDatabase?
     private var observation: (firstLaunchIsGuest: Bool, confirmedGuestMode: Bool?)?
     private var latestSequence = 0
@@ -814,11 +867,13 @@ actor InstallationAnalytics {
         appVersion: String,
         send: @escaping @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int = { items, config in
             try await AnalyticsUploadTransport.send(items: items, config: config)
-        }
+        },
+        log: @escaping @Sendable (String) -> Void = AnalyticsFailureLog.write
     ) {
         self.databaseURL = databaseURL
         self.config = config
         self.appVersion = appVersion
+        self.log = log
         self.send = send
     }
 
@@ -865,8 +920,10 @@ actor InstallationAnalytics {
             if !items.isEmpty {
                 self.isSending = true
                 defer { self.isSending = false }
-                let status = try? await self.send(items, self.config)
-                try database.completeUpload(ids: items.map(\.id), status: status, at: Date(), keepRejected: true)
+                let result: Result<Int, any Error>
+                do { result = .success(try await self.send(items, self.config)) } catch { result = .failure(error) }
+                if let line = AnalyticsFailureLog.upload(.installation, result) { self.log(line) }
+                try database.completeUpload(ids: items.map(\.id), status: try? result.get(), at: Date(), keepRejected: true)
             }
             if self.observation == nil, try !database.hasPendingOutboxItems() {
                 self.retryTask?.cancel()
@@ -875,6 +932,7 @@ actor InstallationAnalytics {
             }
         } catch {
             // Keep the pending observation or durable batch for a later attempt.
+            if let line = AnalyticsFailureLog.store(.installation, operation: "flush", error) { self.log(line) }
         }
     }
 }

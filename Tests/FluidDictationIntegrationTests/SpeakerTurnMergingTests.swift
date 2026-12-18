@@ -2750,6 +2750,15 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         coverage.observe(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil, detail: nil))
         XCTAssertFalse(coverage.transcriptionDeferred)
         XCTAssertTrue(coverage.liveCoverageIncomplete)
+        XCTAssertFalse(coverage.liveAudioShed, "A route coverage gap is not a shed interval")
+
+        // A shed interval leaves live recognition running and always implies incomplete coverage.
+        let shed = MeetingCaptureContinuityState()
+        XCTAssertFalse(shed.liveAudioShed)
+        shed.observe(.liveAudioShed(trackID: nil, detail: ""))
+        XCTAssertTrue(shed.liveAudioShed)
+        XCTAssertTrue(shed.liveCoverageIncomplete)
+        XCTAssertFalse(shed.transcriptionDeferred)
 
         let both = MeetingCaptureContinuityState()
         for _ in 0..<2 {

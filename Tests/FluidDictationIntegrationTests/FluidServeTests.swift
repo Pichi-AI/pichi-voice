@@ -363,9 +363,9 @@ final class FluidServeTests: XCTestCase {
 
         try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
         let file = FluidServeSkillInstaller.skillFile(for: agent, home: self.home)
-        XCTAssertEqual(file.path, self.home.path + "/.claude/skills/fluidmeet/SKILL.md")
+        XCTAssertEqual(file.path, self.home.path + "/.claude/skills/pichimeet/SKILL.md")
         let written = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertTrue(written.hasPrefix("---\nname: fluidmeet\ndescription: \""))
+        XCTAssertTrue(written.hasPrefix("---\nname: pichimeet\ndescription: \""))
         let description = try XCTUnwrap(written.split(separator: "\n").dropFirst(2).first)
         XCTAssertTrue(description.hasSuffix("\""), "The description is one quoted line, so a colon inside it cannot break the header")
         XCTAssertEqual(description.filter { $0 == "\"" }.count, 2)
@@ -390,7 +390,7 @@ final class FluidServeTests: XCTestCase {
     func testASkillInstalledByAnEarlierBuildIsStillOursAndJustNeedsUpdating() throws {
         let file = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let earlier = "---\nname: fluidmeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOld text.\n"
+        let earlier = "---\nname: pichimeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOld text.\n"
         try Data(earlier.utf8).write(to: file)
 
         XCTAssertEqual(FluidServeSkillInstaller.status(for: .claudeCode, toolPath: "/x/fv-serve", home: self.home), .needsUpdate)
@@ -399,11 +399,55 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(FluidServeSkillInstaller.marker))
     }
 
+    func testTheSkillIsNamedPichimeetEverywhereItIsShown() throws {
+        XCTAssertEqual(FluidServeSkill.name, "pichimeet")
+        let document = FluidServeSkillInstaller.skillDocument(toolPath: "/x/fv-serve")
+        XCTAssertTrue(document.hasPrefix("---\nname: pichimeet\n"))
+        XCTAssertTrue(FluidServeSkill.agentInstructions(toolPath: "/x/fv-serve", appName: "Pichi Voice").contains("a skill named \"pichimeet\""))
+        XCTAssertEqual(FluidServeSkillInstaller.starterPrompt, "Use the pichimeet skill to list my recent meetings.")
+        for text in [document, FluidServeSkill.agentInstructions(toolPath: "/x/fv-serve", appName: "Pichi Voice")] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("fluid"), "No text an agent reads names the upstream product")
+        }
+    }
+
+    func testTheSkillAnEarlierBuildAddedUnderTheOldNameIsReplacedNotDuplicated() throws {
+        let agent = FluidServeSkillInstaller.Agent.claudeCode
+        let tool = "/x/fv-serve"
+        let legacy = FluidServeSkillInstaller.skillFile(for: agent, home: self.home, name: FluidServeSkill.legacyName)
+        XCTAssertEqual(legacy.path, self.home.path + "/.claude/skills/fluidmeet/SKILL.md")
+        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("---\nname: fluidmeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOld text.\n".utf8).write(to: legacy)
+
+        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .needsUpdate,
+                       "The old copy shows as an update, not as missing")
+        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
+        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .installed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path), "Only one skill answers to meetings")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: FluidServeSkillInstaller.skillFile(for: agent, home: self.home).path))
+        let kept = try FileManager.default.contentsOfDirectory(atPath: legacy.deletingLastPathComponent().path)
+        XCTAssertEqual(kept.count, 1, "The old text is parked for recovery, never deleted")
+    }
+
+    func testRemovingTheSkillAlsoRemovesTheOldNameButNeverSomeoneElsesCopy() throws {
+        let agent = FluidServeSkillInstaller.Agent.codex
+        let tool = "/x/fv-serve"
+        let legacy = FluidServeSkillInstaller.skillFile(for: agent, home: self.home, name: FluidServeSkill.legacyName)
+        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let theirs = "---\nname: fluidmeet\ndescription: mine\n---\nHand written.\n"
+        try Data(theirs.utf8).write(to: legacy)
+
+        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .notInstalled,
+                       "A hand-written skill under the old name is not ours to update")
+        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
+        try FluidServeSkillInstaller.remove(for: agent, home: self.home)
+        XCTAssertEqual(try String(contentsOf: legacy, encoding: .utf8), theirs, "Install and removal leave it untouched")
+    }
+
     func testSomeoneElsesSkillOfTheSameNameIsLeftAlone() throws {
         let agent = FluidServeSkillInstaller.Agent.codex
         let file = FluidServeSkillInstaller.skillFile(for: agent, home: self.home)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: fluidmeet\ndescription: mine\n---\nHand written.\n"
+        let theirs = "---\nname: pichimeet\ndescription: mine\n---\nHand written.\n"
         try Data(theirs.utf8).write(to: file)
 
         XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: "/x/fv-serve", home: self.home), .foreign)
@@ -442,7 +486,7 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(self.sharing.value, "Copying instructions for another agent starts sharing too")
         XCTAssertEqual(clipboard, FluidServeSkill.agentInstructions(toolPath: tool.path, appName: AppBrand.appName))
         XCTAssertEqual(clipboard?.contains("'/Applications/Fluid Voice.app/Contents/Helpers/fv-serve' skill"), true, "The path is quoted, so a space in it still works")
-        XCTAssertEqual(clipboard?.contains("fluidmeet"), true)
+        XCTAssertEqual(clipboard?.contains("pichimeet"), true)
 
         let refused = self.model(tool: tool, check: { _ in .working(meetings: 0) }, copy: { _ in false })
         self.sharing.value = false
@@ -471,7 +515,7 @@ final class FluidServeTests: XCTestCase {
         try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         let theirs = FluidServeSkillInstaller.skillFile(for: .codex, home: self.home)
         try FileManager.default.createDirectory(at: theirs.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("---\nname: fluidmeet\n---\nHand written.\n".utf8).write(to: theirs)
+        try Data("---\nname: pichimeet\n---\nHand written.\n".utf8).write(to: theirs)
         let model = self.model(tool: URL(fileURLWithPath: "/x/fv-serve"), check: { _ in .working(meetings: 0) }, copy: { _ in true })
         await model.refresh()
 
@@ -627,7 +671,7 @@ final class FluidServeTests: XCTestCase {
     func testAnAddThatCannotHappenIsReportedAndNotConfirmed() async throws {
         let file = FluidServeSkillInstaller.skillFile(for: .codex, home: self.home)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: fluidmeet\ndescription: mine\n---\nHand written.\n"
+        let theirs = "---\nname: pichimeet\ndescription: mine\n---\nHand written.\n"
         try Data(theirs.utf8).write(to: file)
         let model = self.model(tool: URL(fileURLWithPath: "/x/fv-serve"), check: { _ in .working(meetings: 0) })
 
@@ -773,7 +817,7 @@ final class FluidServeTests: XCTestCase {
                        "<!-- Installed by FluidVoice. Remove it in FluidVoice: Settings > Experimental > Fluid Server. -->",
                        FluidServeSkill.marker(ownerBundleIdentifier: "com.FluidApp.app"),
                        FluidServeSkill.marker(ownerBundleIdentifier: "ai.pichi.voice.other")] {
-            let bytes = Data(("---\nname: fluidmeet\n---\n" + marker + "\nForeign skill\n").utf8)
+            let bytes = Data(("---\nname: pichimeet\n---\n" + marker + "\nForeign skill\n").utf8)
             try bytes.write(to: file)
             XCTAssertEqual(FluidServeSkillInstaller.status(for: .codex, toolPath: "/x/fv-serve", home: self.home), .foreign)
             XCTAssertThrowsError(try FluidServeSkillInstaller.install(for: .codex, toolPath: "/x/fv-serve", home: self.home))

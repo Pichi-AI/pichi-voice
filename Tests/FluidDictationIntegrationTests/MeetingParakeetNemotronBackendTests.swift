@@ -3863,6 +3863,19 @@ extension MeetingParakeetNemotronBackendTests {
         XCTAssertEqual(runtime.evidence.count("scope-cleaned"), 1)
         XCTAssertEqual(runtime.evidence.count("replay"), 0)
         XCTAssertNil(fixture.pipeline.memoryAttempts[fixture.session.id])
+        // Progress repeats several times a second for every source, so its line is verbose
+        // diagnostics. Window, finish and transport lines stay in the support log.
+        let lines = await MeetingDiagnosticsLog.lines(containing: fixture.attempt.request.attemptID.uuidString)
+        let progressLines = lines.filter { $0.contains(" phase=progress ") }
+        XCTAssertEqual(progressLines.isEmpty, !DebugLogger.diagnosticsEnabled)
+        XCTAssertTrue(progressLines.allSatisfy { $0.contains("[DEBUG]") }, "Progress lines are verbose diagnostics")
+        let windowLines = lines.filter { $0.contains(" phase=window ") || $0.contains(" phase=finish ") }
+        XCTAssertFalse(windowLines.isEmpty)
+        XCTAssertTrue(windowLines.allSatisfy { $0.contains("[INFO]") }, "Window and finish lines stay in the support log")
+        let transportLines = lines.filter { $0.contains(" window offset=") }
+        XCTAssertFalse(transportLines.isEmpty)
+        XCTAssertTrue(transportLines.allSatisfy { $0.contains("[INFO]") }, "Each transport window line stays in the support log")
+        XCTAssertFalse(lines.contains { $0.contains("main_actor_stall") }, "A responsive main actor is not reported")
         }
     }
 

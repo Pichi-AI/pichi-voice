@@ -36,6 +36,38 @@ private final nonisolated class DebugAudioPCMProbe: MeetingMemoryAudioConsuming,
     func finish() async throws { }
 }
 
+/// Accepts every second packet and sheds the others, as a streaming consumer that is behind
+/// does. `enqueue` reports a shed packet as taken, exactly like the shared consumer.
+private final nonisolated class DebugAudioSheddingProbe: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var packets = 0
+    private var accepted = 0
+    private var shed = 0
+    var snapshot: (acceptedFrames: Int, shedFrames: Int) { self.lock.withLock { (self.accepted, self.shed) } }
+    var rejectionReason: String? { nil }
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool { self.admit(sampleBuffer) != .rejected }
+    func admit(_ sampleBuffer: CMSampleBuffer) -> MeetingMemoryAudioAdmission {
+        self.lock.withLock {
+            let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+            defer { self.packets += 1 }
+            guard self.packets.isMultiple(of: 2) else {
+                self.shed += frames
+                return .shed
+            }
+            self.accepted += frames
+            return .accepted
+        }
+    }
+    func finish() async throws { }
+}
+
+private final nonisolated class DebugAudioFrameCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var frames: Int { self.lock.withLock { self.count } }
+    func add(_ frames: Int) { self.lock.withLock { self.count += frames } }
+}
+
 @MainActor
 final class MobileDebugAudioInputTests: XCTestCase {
     private func withInput(seconds: Double, rate: Double = 48_000,
@@ -115,6 +147,31 @@ final class MobileDebugAudioInputTests: XCTestCase {
             let stopped = probe.snapshot.frames
             try await Task.sleep(for: .milliseconds(30))
             XCTAssertEqual(probe.snapshot.frames, stopped)
+            XCTAssertEqual(runtime.healthSnapshot().status, .stopped)
+        }
+    }
+
+    /// A consumer that is behind sheds packets without ending the capture. Those packets must
+    /// stay out of the live tee: source activity would otherwise wait for text of audio that
+    /// live recognition skipped.
+    func testShedPacketsStayOutOfTheLiveTeeAndDoNotStopTheInput() async throws {
+        try await self.withInput(seconds: 1) { input in
+            let probe = DebugAudioSheddingProbe()
+            let live = DebugAudioFrameCounter()
+            let runtime = try IOSMeetingDebugFileRuntime(input: input, trackID: UUID(),
+                originHostTime: mach_absolute_time(), writer: nil, memoryConsumer: probe,
+                eventHandler: { _ in },
+                liveAudioHandler: { _, sample in live.add(CMSampleBufferGetNumSamples(sample)) })
+            try await runtime.start()
+            for _ in 0..<300 where probe.snapshot.acceptedFrames + probe.snapshot.shedFrames < 16_000 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try await runtime.stop()
+            let result = probe.snapshot
+            XCTAssertEqual(result.acceptedFrames + result.shedFrames, 16_000, "The input keeps running through shed packets")
+            XCTAssertGreaterThan(result.shedFrames, 0)
+            XCTAssertGreaterThan(result.acceptedFrames, 0)
+            XCTAssertEqual(live.frames, result.acceptedFrames, "Only packets that live recognition took reach the live tee")
             XCTAssertEqual(runtime.healthSnapshot().status, .stopped)
         }
     }

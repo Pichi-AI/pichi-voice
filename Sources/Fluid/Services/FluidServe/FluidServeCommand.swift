@@ -56,7 +56,7 @@ nonisolated enum FluidServeCommand {
                 return Result(output: "Meeting access: unknown\n\(message)", exitCode: 0)
             }
             let count: Int
-            do { count = accessEnabled ? try FluidServeMeetings.checkedEntries(root: root).count : 0 }
+            do { count = accessEnabled ? try FluidServeMeetings.checkedEntryCount(root: root) : 0 }
             catch { return .failure(error.localizedDescription) }
             if arguments == ["--json"] {
                 let object: [String: Any] = ["access": accessEnabled, "meetings": count]

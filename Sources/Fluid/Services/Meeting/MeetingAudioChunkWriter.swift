@@ -842,6 +842,20 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         activeChunk.lastCheckpointFrames = activeChunk.framesWritten
     }
 
+    /// Input dropped before this writer, such as a packet the recording clock could not place,
+    /// is missing from the saved recording too. Counting it as dropped input keeps every later file
+    /// pass and retry from calling the transcript complete. The recording itself continues, so this
+    /// is neither backpressure nor a degraded track. Ordered with samples; ignored once Stop began.
+    func recordSkippedInput() {
+        self.stateLock.lock()
+        defer { self.stateLock.unlock() }
+        guard self.lifecycle == .accepting else { return }
+        self.queue.async { [self] in
+            self.track.health.droppedSampleCount += 1
+            self.emitHealthIfNeeded(force: true)
+        }
+    }
+
     private func recordDroppedSample(detail: String) {
         self.track.health.status = .degraded
         self.track.health.droppedSampleCount += 1

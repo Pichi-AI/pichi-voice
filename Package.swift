@@ -50,6 +50,7 @@ let package = Package(
                 .copy("Resources/speech-model-check.pcm"),
                 .copy("Resources/Notices"),
                 .copy("Models/local-text-models.json"),
+                .process("Resources/FluidSpeechProPreprocessor.mlpackage"),
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),

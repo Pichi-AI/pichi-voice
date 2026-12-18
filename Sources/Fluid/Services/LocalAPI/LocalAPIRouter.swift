@@ -53,7 +53,7 @@ final class LocalAPIRouter {
 
     private func dispatch(_ request: LocalAPI.Request) async -> LocalAPI.Response {
         let profile = PrivateProfileStorage.current
-        guard profile.isReadable, PrivateProfileStorage.acceptsNewWork else { return LocalAPI.error("Meetings are unavailable.", status: 503) }
+        guard profile.isReadable, PrivateProfileStorage.acceptsNewWork else { return Self.profileUnavailable() }
         let key = RouteKey(method: request.method.uppercased(), path: request.path)
         guard let handler = self.routes[key] else {
             if self.routes.keys.contains(where: { $0.path == request.path }) {
@@ -63,9 +63,16 @@ final class LocalAPIRouter {
         }
         let response = await handler.handle(request)
         guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else {
-            return LocalAPI.error("Meetings are unavailable.", status: 503)
+            return Self.profileUnavailable()
         }
         return response
+    }
+
+    /// The profile gate covers every route, not only meetings, and lifts once the profile change ends.
+    static func profileUnavailable() -> LocalAPI.Response {
+        let response = LocalAPI.error("The local API is unavailable while the profile changes. Retry shortly.", status: 503)
+        return LocalAPI.Response(status: response.status, headers: response.headers.merging(["Retry-After": "1"]) { _, new in new },
+                                 body: response.body)
     }
 }
 

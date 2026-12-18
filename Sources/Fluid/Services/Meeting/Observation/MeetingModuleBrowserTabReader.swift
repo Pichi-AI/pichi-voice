@@ -31,10 +31,13 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
             return url
         }
         // Preserve the previously supported paths while new modules require explicit controls.
-        if modules.registrations.contains(where: {
+        guard let legacy = modules.registrations.first(where: {
             $0.allowsLegacyURLDetection && $0.module.matches(bundleIdentifier: bundleIdentifier, documentURL: document)
-        }) { return url }
-        return nil
+        }) else { return nil }
+        if url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) {
+            url.communicationModuleID = legacy.module.descriptor.id
+        }
+        return url
     }
 }
 #endif
