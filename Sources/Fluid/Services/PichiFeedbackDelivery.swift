@@ -3,17 +3,20 @@ import Foundation
 import SwiftUI
 
 /// Chooses how the native feedback form reaches the team. A distribution with an HTTPS collector keeps
-/// the upstream POST. One with only a support address hands a mail draft to the user, who sends it.
-/// Only the HTTPS service can acknowledge receipt, so a mail handoff never claims delivery.
+/// the upstream POST. A build with analytics sends the message as one PostHog event. One with only a
+/// support address hands a mail draft to the user, who sends it.
+/// Only the HTTPS services can acknowledge receipt, so a mail handoff never claims delivery.
 enum FeedbackDelivery: Equatable {
-    case endpoint(URL), email(String), support
+    case endpoint(URL), analytics(AnalyticsConfig), email(String), support
 
     /// The delivery of the running distribution.
     static var configured: Self { Self(distribution: AppBrand.distribution) }
 
-    init(distribution: BrandDistribution) {
+    init(distribution: BrandDistribution, analytics: AnalyticsConfig = .fromBundle()) {
         if let endpoint = distribution.feedbackEndpoint.flatMap(URL.init(string:)) {
             self = .endpoint(endpoint)
+        } else if analytics.isConfigured {
+            self = .analytics(analytics)
         } else if let recipient = distribution.feedbackEmail {
             self = .email(recipient)
         } else {
@@ -25,19 +28,23 @@ enum FeedbackDelivery: Equatable {
     func accepts(_ submission: FeedbackSubmission) -> Bool {
         switch self {
         case .endpoint: submission.isValid
-        case .email: submission.hasValidMessage
+        case .analytics, .email: submission.hasValidMessage
         case .support: false
         }
     }
 
     enum Outcome: Equatable { case received, handedToMail }
 
-    /// Failures owned by the mail handoff; endpoint and validation failures keep the upstream client's errors.
+    /// Failures owned by the mail handoff and the PostHog delivery; endpoint and validation failures keep the upstream client's errors.
     enum Failure: LocalizedError, Equatable {
         case mailUnavailable
+        case messageRejected
 
         var errorDescription: String? {
-            AppLocalization.text("Couldn’t open your mail app. Your draft is still here.")
+            switch self {
+            case .mailUnavailable: AppLocalization.text("Couldn’t open your mail app. Your draft is still here.")
+            case .messageRejected: AppLocalization.text("The server couldn’t accept this message. Check its length. Your draft is still here.")
+            }
         }
     }
 
@@ -49,21 +56,30 @@ enum FeedbackDelivery: Equatable {
     /// A mail draft: recipient, subject and body. Returns false when no mail app can take it.
     typealias MailComposer = @MainActor (_ recipient: String, _ subject: String, _ body: String) -> Bool
 
+    /// The analytics token never follows a redirect or shares cookies with other requests.
+    var defaultSession: URLSession {
+        if case .analytics = self { AnalyticsUploadTransport.session } else { .shared }
+    }
+
     @MainActor
     func submit(
         _ submission: FeedbackSubmission,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
         language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft
     ) async throws -> Outcome {
+        let session = session ?? self.defaultSession
         switch self {
         case let .endpoint(url):
             try await FeedbackClient(session: session, endpoint: url).send(submission)
             return .received
+        case let .analytics(config):
+            guard submission.hasValidMessage else { throw FeedbackClient.Failure.invalid }
+            try await Self.send(submission, through: config, session: session)
+            return .received
         case let .email(recipient):
             guard submission.hasValidMessage else { throw FeedbackClient.Failure.invalid }
-            let body = [submission.trimmedMessage, submission.appDetails].compactMap { $0 }.joined(separator: "\n\n")
-            guard composeEmail(recipient, Self.subject(for: submission.category, language: language), body) else {
+            guard composeEmail(recipient, Self.subject(for: submission.category, language: language), submission.body) else {
                 throw Failure.mailUnavailable
             }
             return .handedToMail
@@ -78,9 +94,11 @@ enum FeedbackDelivery: Equatable {
     @MainActor
     func perform(
         _ submission: FeedbackSubmission,
-        session: URLSession = .shared,
+        session: URLSession? = nil,
         language: PichiInterfaceLanguage = AppLocalization.language,
-        composeEmail: MailComposer = FeedbackDelivery.openMailDraft
+        composeEmail: MailComposer = FeedbackDelivery.openMailDraft,
+        log: (String) -> Void = { DebugLogger.shared.info($0, source: "Feedback") },
+        reportError: @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .feedback) }
     ) async -> FormResult {
         do {
             switch try await self.submit(submission, session: session, language: language, composeEmail: composeEmail) {
@@ -88,7 +106,64 @@ enum FeedbackDelivery: Equatable {
             case .handedToMail: return .handedToMail
             }
         } catch {
+            if !(error is CancellationError) {
+                log("Feedback delivery outcome=failed method=\(self.method) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+                reportError(error)
+            }
             return .failed(error.localizedDescription)
+        }
+    }
+
+    private var method: String {
+        switch self {
+        case .endpoint: "endpoint"
+        case .analytics: "analytics"
+        case .email: "email"
+        case .support: "support"
+        }
+    }
+
+    /// One message as a PostHog event. With a survey ID it is a `survey sent` answer to that API survey
+    /// (text first, category second), so it appears in PostHog Surveys; otherwise a `feedback_submitted` event.
+    /// Both keep the plain feedback fields that the Slack destination reads.
+    static func analyticsItem(for submission: FeedbackSubmission, appVersion: String, surveyID: String? = nil) throws -> AnalyticsOutboxItem {
+        let eventID = UUID().uuidString.lowercased()
+        var properties: [String: Any] = [
+            "distinct_id": UUID().uuidString.lowercased(),
+            "platform": "macos",
+            "$os": "macOS",
+            "app_version": appVersion,
+            "feedback_category": submission.category.rawValue,
+            "feedback_text": submission.body,
+        ]
+        var event = AnalyticsEvent.feedbackSubmitted
+        if let surveyID {
+            event = .surveySent
+            properties["$survey_id"] = surveyID
+            properties["$survey_response"] = submission.body
+            properties["$survey_response_1"] = submission.category.rawValue
+            properties["$survey_submission_id"] = eventID
+            properties["$survey_completed"] = true
+        }
+        let payload: [String: Any] = ["uuid": eventID, "event": event.rawValue, "properties": properties]
+        return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
+    }
+
+    private static func send(_ submission: FeedbackSubmission, through config: AnalyticsConfig, session: URLSession) async throws {
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let item = try Self.analyticsItem(for: submission, appVersion: appVersion, surveyID: AppBrand.distribution.feedbackSurveyID)
+        let request = try AnalyticsUploadTransport.request(items: [item], config: config)
+        let response: URLResponse
+        do {
+            (_, response) = try await session.data(for: request)
+        } catch {
+            throw FeedbackClient.Failure.connection
+        }
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200...299: return
+        case 429: throw FeedbackClient.Failure.rateLimited
+        case 400...499: throw Failure.messageRejected
+        default: throw FeedbackClient.Failure.server
         }
     }
 
@@ -142,6 +217,8 @@ enum FeedbackDelivery: Equatable {
 
 extension FeedbackSubmission {
     var trimmedMessage: String { self.message.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: String { [self.trimmedMessage, self.appDetails].compactMap { $0 }.joined(separator: "\n\n") }
 
     /// A message the mail draft can carry: not blank, within the same limits as the HTTPS form.
     var hasValidMessage: Bool {

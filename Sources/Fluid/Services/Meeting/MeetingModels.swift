@@ -934,6 +934,79 @@ nonisolated struct MeetingSessionEvent: Codable, Identifiable, Equatable, Sendab
     var detail: String?
 }
 
+nonisolated enum MeetingFailureOperation: String, Sendable {
+    case start
+    case startConfiguration = "start_configuration"
+    case stop
+    case retry
+    case processing
+    case save
+    case unexpectedStop = "unexpected_stop"
+    case microphoneToggle = "microphone_toggle"
+}
+
+nonisolated enum MeetingRecordingStopKind: String, Sendable {
+    case stopped
+    case stopFailed = "stop_failed"
+    case unexpected
+}
+
+nonisolated enum MeetingProcessingOutcome: String, Sendable {
+    case completed
+    case failed
+    case cancelled
+    case partial
+    case superseded
+}
+
+nonisolated enum MeetingProcessingTrigger: String, Sendable {
+    case afterRecording = "after_recording"
+    case retry
+}
+
+nonisolated enum MeetingCallMuteObservation: String, Sendable {
+    case off
+    case notBound = "not_bound"
+    case bound
+}
+
+nonisolated struct MeetingRecordingFacts: Equatable, Sendable {
+    var communicationModuleID: String?
+    var mode: MeetingCaptureMode
+    var duration: TimeInterval?
+
+    init(communicationModuleID: String?, mode: MeetingCaptureMode, duration: TimeInterval?) {
+        self.communicationModuleID = communicationModuleID
+        self.mode = mode
+        self.duration = duration
+    }
+
+    init(_ session: MeetingSession) {
+        self.init(
+            communicationModuleID: session.communicationModuleID,
+            mode: session.mode,
+            duration: session.endedAt.map { $0.timeIntervalSince(session.startedAt) }
+        )
+    }
+}
+
+nonisolated struct MeetingRecordingMuteFacts: Equatable, Sendable {
+    var followsCallMicrophone = false
+    var observation = MeetingCallMuteObservation.off
+    var callMuteSeen = false
+    var manualMuteUsed = false
+}
+
+nonisolated enum MeetingActivityReport: Equatable, Sendable {
+    case recordingFinished(MeetingRecordingFacts, stop: MeetingRecordingStopKind, mute: MeetingRecordingMuteFacts)
+    case processingFinished(
+        MeetingRecordingFacts,
+        outcome: MeetingProcessingOutcome,
+        stage: MeetingProcessingStage,
+        trigger: MeetingProcessingTrigger
+    )
+}
+
 nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Sendable {
     var id: UUID
     var occurredAt: Date
@@ -941,6 +1014,29 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable, Send
     var code: String
     var message: String
     var recoverable: Bool
+
+    static func code(for error: Error) -> String {
+        let nsError = error as NSError
+        return "\(nsError.domain).\(nsError.code)"
+    }
+
+    static func diagnosticCode(for error: Error) -> String {
+        let nsError = error as NSError
+        return String("\(nsError.domain).\(Self.diagnosticCaseCode(for: error))".prefix(128))
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+    }
+
+    static func diagnosticCaseCode(for error: Error) -> String {
+        let code = String((error as NSError).code)
+        let errorType = type(of: error)
+        let mirror = Mirror(reflecting: error)
+        // Payloads can carry user-visible text, so only the case label is logged.
+        guard mirror.displayStyle == .enum,
+              !(errorType is CustomStringConvertible.Type), !(errorType is CustomDebugStringConvertible.Type)
+        else { return code }
+        return mirror.children.first.map { $0.label ?? code } ?? String(describing: error)
+    }
 }
 
 nonisolated struct MeetingIdentityCandidate: Codable, Identifiable, Equatable, Sendable {
@@ -1339,6 +1435,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     var automaticTitle: MeetingAutomaticTitle? = nil
     /// Optional for schema-1 history. A previous recording's location is never inferred.
     var location: MeetingLocation? = nil
+    var communicationModuleID: String? = nil
     var languageCode: String
     var mode: MeetingCaptureMode
     var platform: MeetingPlatformProfile?

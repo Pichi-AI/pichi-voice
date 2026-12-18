@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Tracks which coding agents have the `fluidmeet` skill and whether the meeting reader answers.
+/// Tracks which coding agents have the `pichimeet` skill and whether the meeting reader answers.
 /// File checks, writes and the command run happen off the main thread, and only when the page
 /// appears or the user presses a button; nothing polls.
 ///
@@ -249,7 +249,7 @@ final class FluidServeSettingsModel: ObservableObject {
     }
 }
 
-/// The coding-agent rows on FluidMeet settings > Integrations: add the `fluidmeet` skill to
+/// The coding-agent rows on Pichi Meet settings > Integrations: add the `pichimeet` skill to
 /// Claude Code or Codex, or copy instructions for any other agent.
 struct MeetingAgentIntegrations: View {
     @Environment(\.theme) private var theme
@@ -422,7 +422,7 @@ struct MeetingAgentIntegrations: View {
         case .notInstalled: return (AppLocalization.text("Not added", language: language, bundle: bundle), "circle", .neutral)
         case .installed: return (AppLocalization.text("Skill added", language: language, bundle: bundle), "checkmark.circle.fill", .good)
         case .needsUpdate: return (AppLocalization.text("Needs update", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
-        case .foreign: return (AppLocalization.text("Another fluidmeet skill is already there", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
+        case .foreign: return (AppLocalization.text("Another pichimeet skill is already there", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
         }
     }
 }

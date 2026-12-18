@@ -19,10 +19,13 @@ def main():
     controller = declaration(ui, 'final class MeetingRecordingSourcePromptController:')
     for marker, replacement in [
         ('private static func loadSnapshot(', 'private static func loadSnapshot(foreground: MeetingApplicationIdentity?) async throws -> MeetingRecordingSourceSnapshot { fatalError("Inject a loader") }'),
-        ('private static func startSnapshot(', 'private static func startSnapshot(_ snapshot: MeetingRecordingSourceSnapshot) async throws { fatalError("Inject a starter") }'),
         ('private func showPanel()', 'private func showPanel() -> Bool { false }'),
     ]:
         controller = controller.replace(declaration(controller, marker), replacement)
+    start = controller.index('static func startSnapshot(')
+    body = controller.index(') async throws {', start)
+    starter = controller[start:body] + declaration(controller[body:], ') async throws {')
+    controller = controller.replace(starter, 'static func startSnapshot(_ snapshot: MeetingRecordingSourceSnapshot, log: (String) -> Void = { _ in }) async throws { fatalError("Inject a starter") }')
     models = (ROOT / 'Sources/Fluid/Services/Meeting/MeetingModels.swift').read_text()
     source = (ROOT / 'Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift').read_text()
     swift = '''import AppKit
