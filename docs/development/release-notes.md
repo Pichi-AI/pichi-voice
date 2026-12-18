@@ -9,10 +9,35 @@ This guide owns the public release-description convention for Pichi Voice. The p
 - Start the body with links labelled `English` and `Русский`. Follow with visible `## English` and `## Русский` sections, in that order. Use version-scoped custom anchors so navigation also works on the page showing several releases.
 - Keep both language sections and their highlights expanded. Place any long supplementary details below the highlights.
 - Use matching `What's new` / `Что нового` and `Install` / `Установка` subsections. Cover the same changes, requirements, limitations and installation facts in both languages. Translate meaning naturally; do not add unsupported claims to one translation.
-- Lead with user-visible outcomes in short bullets. Include relevant limitations and migration steps. Keep internal build numbers, CI logs and implementation history out of the main narrative. Link to PRs or put necessary technical details after both language sections.
+- Lead with user-visible outcomes in short bullets. Include relevant limitations and migration steps. Keep internal build numbers, CI logs, implementation history and references to other versions out of the main narrative (see [One version on the screen](#one-version-on-the-screen)). Link to PRs or put necessary technical details after both language sections.
 - Keep product/provider names, file names, tags, URLs and source identifiers exact. Use the same download files in both translations. Country flags are unnecessary for identifying a language.
 
 GitHub's documented release model has one `body` string, not separate author-provided bodies selected by the visitor's locale. These navigation links select sections of the same description; they are not an automatic language switch. Browser translation is separate from the project's translations.
+
+## One version on the screen
+
+The post-update window and the top of the GitHub release name one version. Everything below that name describes what this version gives the user compared with what they had before. The product owner set this rule on December 18, 2026, after the 0.5.3 window said its changes had been "prepared for the unpublished version 0.5.2":
+
+> Если на экране в самом верху написана одна версия основная, то там потом не должны какие-то отсылки к предыдущим версиям каким-то быть. Особенно вот такие, что какие-то технические, да, что там что-то там не опубликовано в какой-то там версии там и так далее. То есть это путает пользователя.
+
+(If the top of the screen names one main version, nothing below it may refer to earlier versions, least of all technical remarks such as something not having been published in some version. It confuses users.)
+
+- Do not mention other version numbers in the introduction or the highlights: no earlier, skipped, unpublished or draft versions, and no "since", "carried over from" or "prepared for".
+- When work from an unpublished candidate ships later, describe it as part of the version that ships. The user never saw the unpublished version.
+- Keep release mechanics out of the user text: build numbers, tags, drafts, CI, notarization, merge or PR history, internal names of branches, tests and services. The `Install` section may state platform requirements, signing and the download file, as the template does.
+- A change that needs the user to act, such as renaming the meeting agent skill, says what to do in the app, not which version introduced the old behaviour.
+- Read the finished window in both languages as a user who skipped several versions. If a sentence only makes sense to someone who follows the repository, rewrite or remove it.
+
+## Highlight cards
+
+The first three bullets of `What's new` / `Что нового` become the cards of the [post-update window](../whats-new.md). Put the three changes users will notice most first, in that order. Each card follows the editorial contract of upstream FluidVoice (see its release highlights at commit `9912eca0`, where each card has its own illustration and an action such as "Explore Ripple" that opens the matching place in the app):
+
+- **Its own illustration.** A small static picture of the feature itself, such as a meeting transcript, the call-detection prompt or the feedback form. Never reuse one picture for several cards, and never show the Help menu as a stand-in.
+- **An action that opens the feature.** The button names the place, for example "Open Pichi Meet settings", and closes the window there. A card whose change has no place in the app has no button.
+- **No GitHub button on a card.** The full release text is already in Help > Change logs. The window has one link to release history at most, below the cards.
+- The bold title of the bullet is the card title. Keep it to one line where possible and the description to about three lines.
+
+The illustration and action of each card are chosen in `ReleaseHighlightsContent.presentation(for:)`. Add the entries for the new tag before freezing the source; a tag without entries falls back to a generic card and must not be released.
 
 ## Template
 
