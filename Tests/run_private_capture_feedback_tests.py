@@ -225,11 +225,12 @@ struct MeetingSession {
     var stops = 0
     var starts = 0
     var configurationOwners: [String] = []
+    var configurationLanguages: [String?] = []
     var captureGate: MenuStartGate?
     var captureWasCancelled = false
     func stopAndTranscribe() async throws { stops += 1 }
     func startRecording(configuration: MeetingCaptureConfiguration) async throws {
-        starts += 1; configurationOwners.append(configuration.owner)
+        starts += 1; configurationOwners.append(configuration.owner); configurationLanguages.append(configuration.languageCode)
         await captureGate?.hold()
         captureWasCancelled = Task.isCancelled
     }
@@ -250,7 +251,7 @@ struct MeetingSession {
     var starts: Int { meetingSessionCoordinator.starts }
     static func menuBarMeetingConfiguration(defaults: MeetingRecordingDefaults, target: MeetingAutoDetector.ResolvedTarget?,
         microphones: MeetingMicrophoneCatalogSnapshot, applications: [MeetingApplicationIdentity], preferredInputUID: String?) throws -> MeetingCaptureConfiguration {
-        MeetingCaptureConfiguration(owner: defaults.owner)
+        MeetingCaptureConfiguration(owner: defaults.owner, languageCode: defaults.languageCode)
     }
 ''' + service_start + r'''
 }
@@ -261,13 +262,19 @@ struct MeetingRecordingDefaults {
     var effectiveApplicationAudioScope: MeetingApplicationAudioScope = .selectedApplication
     var usesAutomaticApplication = false
     var owner = "synthetic"
+    var languageCode: String?
     var isConfigured = false
     var applicationBundleIdentifier: String?
     var applicationDisplayName: String?
     var applicationCapturesAllInstances: Bool?
 ''' + recent_application + r'''
 }
-struct MeetingCaptureConfiguration: Sendable { let owner: String }
+struct MeetingCaptureConfiguration: Sendable { let owner: String; var languageCode: String? }
+// The meeting window's language policy (saved language, else the selected model's default).
+@MainActor struct MeetingTranscriptionSetupDraft {
+    let languageCode: String
+    init(settings: SettingsStore) { self.languageCode = settings.meetingRecordingDefaults.languageCode ?? settings.selectedModelDefaultLanguage }
+}
 @MainActor final class UnownedDiscoveryDouble {
     func perform<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value { try await operation() }
 }
@@ -281,6 +288,7 @@ enum MeetingCoordinatorError: Error { case featureDisabled }
     var fluidMeetEnabled = true
     var showPasteCheckAlerts = true
     var meetingRecordingDefaults = MeetingRecordingDefaults()
+    var selectedModelDefaultLanguage = "ru"
     var meetingRecentApplication: MeetingApplicationIdentity?
     var preferredInputDeviceUID: String?
     // The production method (112) freezes storage and speaker policy into the configuration; this feedback

@@ -21,18 +21,42 @@ nonisolated enum S1MiniError: LocalizedError {
 /// No user-selected file is moved, replaced or returned as a removable app-owned file.
 nonisolated struct S1MiniModelStore: Sendable {
     typealias Download = @Sendable (URL, Int64, @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse)
+    typealias Digest = @Sendable (URL) throws -> String
     let directoryURL: URL
     let model: PrivateAIRegisteredModel
     let download: Download
+    let digest: Digest
 
     init(
         directoryURL: URL,
         model: PrivateAIRegisteredModel = S1MiniProviderFeature.modelDescriptor,
-        download: @escaping Download = Self.downloadArtifact
+        download: @escaping Download = Self.downloadArtifact,
+        digest: @escaping Digest = { try ParakeetArchiveInstaller.sha256(of: $0) }
     ) {
         self.directoryURL = directoryURL.standardizedFileURL
         self.model = model
         self.download = download
+        self.digest = digest
+    }
+
+    /// Device, inode, size and both change times of a regular file. A write, rename or
+    /// timestamp reset changes the status change time, which a process cannot set back.
+    struct FileIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modified: [Int]
+        let changed: [Int]
+
+        init?(_ url: URL) {
+            var status = stat()
+            guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return nil }
+            self.device = status.st_dev
+            self.inode = status.st_ino
+            self.size = status.st_size
+            self.modified = [status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec]
+            self.changed = [status.st_ctimespec.tv_sec, status.st_ctimespec.tv_nsec]
+        }
     }
 
     private struct Receipt: Codable, Equatable {
@@ -90,8 +114,8 @@ nonisolated struct S1MiniModelStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         try self.validateOwnedDirectory()
-        let stage = self.directoryURL.appendingPathComponent(".install-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        PichiStagedModelDirectory.removeStale(in: self.directoryURL, prefixes: [".install-"])
+        let stage = try PichiStagedModelDirectory.create(in: self.directoryURL, prefix: ".install-")
         defer { try? fm.removeItem(at: stage) }
 
         // An AsyncStream owns progress delivery. Drain its single consumer before returning,
@@ -134,7 +158,7 @@ nonisolated struct S1MiniModelStore: Sendable {
         try Task.checkCancellation()
         guard Self.hasExpectedFileSize(url, bytes: self.model.artifact.byteCount),
               let hash = self.model.artifact.sha256,
-              try ParakeetArchiveInstaller.sha256(of: url) == hash
+              try self.digest(url) == hash
         else { throw S1MiniError.integrity }
         try Task.checkCancellation()
     }
@@ -172,16 +196,7 @@ nonisolated struct S1MiniModelStore: Sendable {
         let fm = FileManager.default
         let target = self.modelURL.deletingLastPathComponent()
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let backup = self.directoryURL.appendingPathComponent(".replaced-\(UUID().uuidString)", isDirectory: true)
-        let replacesExisting = fm.fileExists(atPath: target.path)
-        if replacesExisting { try fm.moveItem(at: target, to: backup) }
-        do {
-            try fm.moveItem(at: stage, to: target)
-            if replacesExisting { try? fm.removeItem(at: backup) }
-        } catch {
-            if replacesExisting { try? fm.moveItem(at: backup, to: target) }
-            throw error
-        }
+        try PichiStagedModelDirectory.publish(stage, to: target)
     }
 
     private static func downloadArtifact(

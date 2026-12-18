@@ -168,3 +168,39 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         check(defaults, SettingsStore(defaults: defaults, initializeDesktop: false))
     }
 }
+
+/// Finding mobile-08: with no saved meeting language, a menu bar start fills the language from
+/// MeetingTranscriptionSetupDraft(settings:), as the source prompt does. That call in the menu
+/// body is checked by the private_capture_feedback probe, which stubs the draft; this test runs
+/// the production draft and the production freezing of the menu configuration.
+@MainActor
+final class MeetingMenuBarLanguageTests: XCTestCase {
+    func testMissingSavedLanguageFollowsTheSelectedModelThroughTheFrozenMenuConfiguration() throws {
+        let suite = "MeetingMenuBarLanguage.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.selectedSpeechModel = .gigaam
+        var recording = MeetingRecordingDefaults.unconfigured
+        recording.mode = .inRoom
+        recording.languageCode = nil
+        settings.meetingRecordingDefaults = recording
+        for (saved, expected) in [(String?.none, "ru"), ("en", "en")] {
+            var menuDefaults = settings.meetingRecordingDefaults
+            menuDefaults.languageCode = saved
+            settings.meetingRecordingDefaults = menuDefaults
+            let draftLanguage = MeetingTranscriptionSetupDraft(settings: settings).languageCode
+            XCTAssertEqual(draftLanguage, expected, "The Russian-only model's default, never a literal English fallback")
+            menuDefaults.languageCode = saved ?? draftLanguage
+            let configuration = settings.applyingMeetingRecordingPreferences(to: try AppServices.menuBarMeetingConfiguration(
+                defaults: menuDefaults,
+                target: nil,
+                microphones: MeetingMicrophoneCatalogSnapshot(
+                    identities: [MeetingMicrophoneIdentity(captureDeviceID: "system-mic", coreAudioUID: "system-mic", displayName: "Microphone")],
+                    defaultCoreAudioUID: "system-mic"),
+                applications: [],
+                preferredInputUID: nil))
+            XCTAssertEqual(configuration.languageCode, expected, "Freezing the recording preferences keeps the language")
+        }
+    }
+}

@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift"
+PROJECTION = ROOT / "Sources/Fluid/UI/MeetingViewPrivateProjection.swift"
 
 
 def declaration(source: str, marker: str) -> str:
@@ -95,12 +96,6 @@ def main() -> None:
     while profiles_marker in factory:
         begin = factory.index(profiles_marker)
         factory = factory[:begin] + factory[factory.index("\n        ]\n", begin) + len("\n        ]\n"):]
-    # Strict PCM/device admission is not consulted by these backup UI handlers.
-    # Omit its stored restriction payload as well as its callbacks, rather than
-    # introducing fake artifact identities, display names or admission validators.
-    while "pcmAdmissionRestrictions:" in factory:
-        clause = "pcmAdmissionRestrictions: " + array_literal(factory, "pcmAdmissionRestrictions:")
-        factory = factory.replace(clause + ",", "").replace(clause, "")
     factory += "\n" + declaration(factory_source, "extension MeetingBackendID {") + "\n"
     backend_source = (ROOT / "Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackend.swift").read_text()
     metadata = "\n".join(declaration(backend_source, marker) for marker in (
@@ -113,17 +108,11 @@ def main() -> None:
         "nonisolated struct MeetingBackendDescriptor:",
     ))
     # PCM admission is exercised by the native backend tests, not these UI handlers.
-    # Keep UI metadata fields/initializer; omit strict-PCM payload and validators below.
+    # Keep UI metadata fields/initializer; omit strict-PCM validators below.
     for marker in ("    func validatePCMInput(configuration:", "    func validatePCMInput(_ request:",
                    "    func validateSpeakerProcessingMode(configuration:"):
         while marker in metadata:
             metadata = metadata.replace(declaration(metadata, marker), "")
-    metadata = "\n".join(line for line in metadata.splitlines() if not any(
-        fragment in line for fragment in (
-            "let pcmAdmissionRestrictions:", "pcmAdmissionRestrictions: [MeetingPCMAdmissionRestriction]",
-            "self.pcmAdmissionRestrictions =",
-        )
-    ))
     language_source = (ROOT / "Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift").read_text()
     whisper_marker = "    nonisolated static let whisperSupportedLanguageCodes: Set<String> = "
     whisper_languages = array_literal(language_source, whisper_marker)
@@ -161,12 +150,10 @@ def main() -> None:
     ))
     source_refresh = declaration(source, "private func applyPendingSourceChoiceRefresh()")
     source_selection = declaration(source, "private func selectPreferredApplication(from")
-    capture = (ROOT / "Sources/Fluid/Services/Meeting/MeetingCaptureEngine.swift").read_text()
+    capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
     application_resolver = declaration(capture, "static func resolveRecordingApplication(")
     recording_start = declaration(source, "private func startRecording()")
-    private_projection = "@MainActor\n" + declaration(source, "private final class MeetingViewPrivateProjection:")
-    private_projection = private_projection.replace("private final class MeetingViewPrivateProjection:",
-                                                     "final class MeetingViewPrivateProjection:", 1)
+    private_projection = "@MainActor\n" + declaration(PROJECTION.read_text(), "final class MeetingViewPrivateProjection:")
     detection_save = "\n".join(declaration(source, marker) for marker in (
         "if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled",
         "if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled",

@@ -146,6 +146,63 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.descriptor.id])
     }
 
+    func testDownloadReplacesIncompleteFolderInPlaceAndRemovesOnlyStaleOwnStages() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let outside = fixture.directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let target = fixture.directory.appendingPathComponent(fixture.descriptor.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("incomplete".utf8).write(to: target.appendingPathComponent("leftover.bin"))
+        let leftovers = try StagedLeftovers(in: fixture.directory, stagePrefix: ".download-", backupPrefix: ".backup-", outside: outside)
+        let installed = try await fixture.store().ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.appendingPathComponent("leftover.bin").path),
+                       "The incomplete folder is replaced, not merged")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)),
+                       Set([fixture.descriptor.id] + leftovers.kept), "No stage or backup of this install, and no stale stage, remains")
+        leftovers.assertOutsideUntouched()
+    }
+
+    func testImportedModelLeftUnderAnEarlierBuildsBackupNameIsRestoredWithoutDownload() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        // An earlier build died between moving the installed import aside and moving its stage in.
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let installed = try await fixture.store().ensureInstalled()
+        XCTAssertEqual(installed.descriptor, fixture.importedDescriptor)
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.importedDescriptor.id])
+    }
+
+    @MainActor
+    func testLegacyBackupIsHashedOffTheMainActorWhenPreparationStartsThere() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) -> Bool = { descriptor, folder in
+            checks.record(Thread.isMainThread)
+            return (try? descriptor.verify(in: folder)) != nil
+        }
+        let store = PichiGigaAMModelStore(
+            directory: fixture.directory,
+            downloadDescriptor: fixture.descriptor,
+            importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences,
+            environment: [:],
+            isCompleteBackup: isCompleteBackup
+        )
+        let installed = try await store.ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        XCTAssertEqual(checks.values, [false], "The provider prepares from the main actor; the full digest must run elsewhere")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -387,6 +444,13 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             self.preferences.removePersistentDomain(forName: self.preferencesSuite)
         }
         private static func hash(_ bytes: Data) -> String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    private final class MainThreadChecks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [Bool] = []
+        func record(_ isMainThread: Bool) { self.lock.withLock { self.recorded.append(isMainThread) } }
+        var values: [Bool] { self.lock.withLock { self.recorded } }
     }
 
     private actor DownloadGate {
