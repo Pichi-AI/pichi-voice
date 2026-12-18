@@ -39,6 +39,7 @@ final class MeetingAutoDetector {
         var cta: PromptCTA = .record
         /// Browser tier only: the meeting service behind the tab, e.g. "Google Meet".
         var serviceName: String? = nil
+        var communicationModuleID: String? = nil
     }
 
     static func serviceName(forEvidenceKey key: String) -> String? {
@@ -74,6 +75,7 @@ final class MeetingAutoDetector {
     var onStillRecordingNudgeWithdrawn: (() -> Void)?
     var onSuggestDisablingAutoDetect: (() -> Void)?
     var onEpisodeInvalidated: ((UUID) -> Void)?
+    var onRecordingCommunicationModuleIdentified: ((MeetingSessionID, String) -> Void)?
     var onHealthChanged: ((Health) -> Void)?
     /// Independent of prompt presentation/consumption; selecting a source never starts capture.
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
@@ -100,6 +102,7 @@ final class MeetingAutoDetector {
         var hasLiveWindow = false
         var windowLostAt: Date?
         var communicationCallState: CommunicationCallState?
+        var communicationModuleID: String?
         /// The windows or tab the explicit phase was read from. The phase lapses with them.
         var communicationCallStateSources: Set<String> = []
         /// Last time a browser tab showed the explicit phase.
@@ -732,6 +735,12 @@ final class MeetingAutoDetector {
                 self.records[pid]?.communicationCallState = nil
                 self.records[pid]?.communicationCallStateSources = []
             }
+            if let moduleID = url.communicationModuleID, url.communicationCallState == .inCall || url.communicationCallState == nil {
+                self.records[pid]?.communicationModuleID = moduleID
+                self.reportRecordingCommunicationModule()
+            } else if url.callState == .ended || url.communicationCallState == .ended {
+                self.records[pid]?.communicationModuleID = nil
+            }
             self.noteBrowserCallState(url, pid: pid, bundleIdentifier: bundleIdentifier, at: now)
         }
         if let url, url.callState == .ended, (MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil) {
@@ -894,7 +903,9 @@ final class MeetingAutoDetector {
             pid: pid,
             tier: episode.tier,
             cta: cta,
-            serviceName: Self.serviceName(forEvidenceKey: evidenceKey)
+            serviceName: Self.serviceName(forEvidenceKey: evidenceKey),
+            communicationModuleID: record.communicationModuleID
+                ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: record.bundleIdentifier)
         ))
     }
 
@@ -1020,6 +1031,15 @@ final class MeetingAutoDetector {
             self.lastEndWatchStatus = nil
         }
         DebugLogger.shared.log("end-of-meeting-watch-started bundle=\(application.bundleIdentifier)", source: "MeetingAutoDetector")
+        self.reportRecordingCommunicationModule()
+    }
+
+    private func reportRecordingCommunicationModule() {
+        guard let watched = self.watchedRecording, let sessionID = watched.sessionID,
+              let moduleID = self.records[watched.pid]?.communicationModuleID
+                ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: watched.bundleIdentifier)
+        else { return }
+        self.onRecordingCommunicationModuleIdentified?(sessionID, moduleID)
     }
 
     /// Our recording is over, however it ended. Nothing is left to ask about.

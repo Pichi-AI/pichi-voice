@@ -9,6 +9,8 @@ import SQLite3
 actor SyntheticUploadGate {
     static let shared = SyntheticUploadGate()
     var started = false
+    var status = 200
+    func respond(with status: Int) { self.status = status }
     private var continuation: CheckedContinuation<Void, Never>?
     func wait() async {
         started = true
@@ -23,8 +25,27 @@ actor SyntheticUploadGate {
 nonisolated enum AnalyticsUploadTransport {
     static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
         await SyntheticUploadGate.shared.wait() // Deliberately ignores cancellation, with no network.
-        return 200
+        return await SyntheticUploadGate.shared.status
     }
+}
+nonisolated enum AnalyticsFailureLog {
+    enum Queue: String { case profile, installation }
+    static let write: @Sendable (String) -> Void = { _ in }
+    static func store(_ queue: Queue, operation: String, _ error: any Error) -> String? {
+        error is CancellationError ? nil : "store:\(queue.rawValue):\(operation)"
+    }
+    static func upload(_ queue: Queue, _ result: Result<Int, any Error>) -> String? {
+        switch result {
+        case let .success(status): (200..<300).contains(status) ? nil : "upload:\(queue.rawValue):\(status)"
+        case let .failure(error): error is CancellationError ? nil : "upload:\(queue.rawValue):error"
+        }
+    }
+}
+nonisolated final class SyntheticFailureLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    var all: [String] { self.lock.withLock { self.lines } }
+    func append(_ line: String) { self.lock.withLock { self.lines.append(line) } }
 }
 @MainActor final class Completion { var finished = false }
 private extension AnalyticsCore {
@@ -170,6 +191,82 @@ private extension AnalyticsCore {
             distinctID: restarted.distinctID, appVersion: restarted.appVersion, collectsBetaPerformance: false)
         await restartedCore.bootstrap(context: disabledAfterFailure)
         try require(restartedGate.canEnableDetails(for: reopenedAccount), "successful-purge-unblocks-opt-in")
+
+        let failingIdentity = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-failing", internalUserID: "f"),
+            organizationID: "org", workspaceID: "workspace", generation: UUID())
+        let failingProfile = try PrivateProfileStorage.proposed(context: failingIdentity, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(failingProfile)
+        let failingGate = DetailedAnalyticsConsentGate()
+        let failureLines = SyntheticFailureLines()
+        let failingCore = AnalyticsCore(detailedConsentGate: failingGate, log: { failureLines.append($0) })
+        let failingContext = AnalyticsContext(profile: failingProfile, detailedAnalyticsEnabled: true,
+            detailedConsentGeneration: failingGate.currentGeneration,
+            config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
+            distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
+        await SyntheticUploadGate.shared.respond(with: 503)
+        await failingCore.recordOnboardingStarted(origin: .firstRun, context: failingContext)
+        let failingURL = failingProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
+        try require(try rows(failingURL) == 2, "failing-profile-queued-onboarding-and-activity")
+        let failedUpload = Task { await failingCore.flushBeforeConsentTransitionCompletes() }
+        let failedDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < failedDeadline { await Task.yield() }
+        let failedUploadStarted = await SyntheticUploadGate.shared.started
+        await SyntheticUploadGate.shared.release()
+        await failedUpload.value
+        try require(failedUploadStarted && failureLines.all == ["upload:profile:503"],
+                    "rejected-upload-is-logged started=\(failedUploadStarted) lines=\(failureLines.all)")
+
+        let errorIdentity = AccountContext(
+            identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-errors", internalUserID: "e"),
+            organizationID: "org",
+            workspaceID: "workspace",
+            generation: UUID()
+        )
+        let errorProfile = try PrivateProfileStorage.proposed(context: errorIdentity, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(errorProfile)
+        let errorGate = DetailedAnalyticsConsentGate()
+        let errorCore = AnalyticsCore(detailedConsentGate: errorGate)
+        let withoutDetails = AnalyticsContext(
+            profile: errorProfile,
+            detailedAnalyticsEnabled: false,
+            detailedConsentGeneration: errorGate.currentGeneration,
+            config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
+            distinctID: "synthetic-errors",
+            appVersion: "1.0",
+            collectsBetaPerformance: false
+        )
+        await errorCore.recordOnboardingStarted(origin: .firstRun, context: withoutDetails)
+        await errorCore.recordError(
+            area: .meetingStart,
+            code: .init(domain: "MeetingCaptureError", code: "microphoneUnavailable"),
+            context: withoutDetails
+        )
+        let errorURL = errorProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
+        try require(try rows(errorURL) == 2, "error-is-queued-without-detailed-consent")
+
+        let crash = AnalyticsCrashReport(
+            identity: "synthetic-crash",
+            exceptionType: "EXC_BAD_ACCESS",
+            signal: "SIGSEGV",
+            objcException: "none",
+            appVersion: "1.0",
+            appBuild: "1"
+        )
+        let crashStored = await errorCore.recordCrash(crash, context: withoutDetails)
+        try require(crashStored && (try rows(errorURL)) == 3, "crash-is-stored-without-detailed-consent")
+        let repeatedCrashStored = await errorCore.recordCrash(crash, context: withoutDetails)
+        try require(repeatedCrashStored && (try rows(errorURL)) == 3, "repeated-crash-is-stored-once")
+        _ = errorGate.advance()
+        let suspendedCrash = AnalyticsCrashReport(
+            identity: "synthetic-suspended-crash",
+            exceptionType: "EXC_CRASH",
+            signal: "SIGABRT",
+            objcException: "none",
+            appVersion: "1.0",
+            appBuild: "1"
+        )
+        let suspendedCrashStored = await errorCore.recordCrash(suspendedCrash, context: withoutDetails)
+        try require(!suspendedCrashStored && (try rows(errorURL)) == 3, "crash-is-not-stored-after-suspension")
 
         print("Analytics private profiles: \(checks) synthetic stale-admission, consent and queue checks passed; transport is inert")
     }

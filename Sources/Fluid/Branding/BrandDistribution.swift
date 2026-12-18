@@ -13,6 +13,8 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
     var expectedSigningTeam: String?
     var feedbackEndpoint: String?
     var feedbackEmail: String?
+    /// PostHog API survey that Feedback form messages answer. Only used when analytics is configured.
+    var feedbackSurveyID: String?
     var privacyPolicyURL: String?
     var account: AccountConfiguration?
     var legacyAccount: LegacyAccountConfiguration?
@@ -50,6 +52,9 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
         if let feedbackEndpoint { try BrandProfile.validateHTTPS(feedbackEndpoint) }
         if let feedbackEmail, !Self.isValidFeedbackEmail(feedbackEmail) {
             throw BrandProfile.ValidationError.invalid("The feedback recipient must be one email address.")
+        }
+        if let feedbackSurveyID, UUID(uuidString: feedbackSurveyID) == nil {
+            throw BrandProfile.ValidationError.invalid("The feedback survey must be one PostHog survey ID.")
         }
         if let privacyPolicyURL { try BrandProfile.validateHTTPS(privacyPolicyURL) }
         if let expectedSigningTeam {
