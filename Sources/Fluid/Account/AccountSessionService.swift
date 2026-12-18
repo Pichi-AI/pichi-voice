@@ -605,11 +605,16 @@ extension AccountSessionService {
         return max(now, date)
     }
 
-    private func persistLegacySession(snapshot: AccountSnapshot, context expected: AccountContext) async throws {
+    private func persistLegacySession(snapshot: AccountSnapshot, context expected: AccountContext,
+                                      unlessStored: Bool = false) async throws {
         guard let legacyCredentials else { return }
         try check(expected.generation)
         guard context == expected, state == .signedIn else { throw AccountError.staleOperation }
         guard let saved = try await legacySessionEnvelope(snapshot: snapshot, context: expected) else { throw AccountError.credentialsUnavailable }
+        // Rewriting a stored envelope would change only its verification time, and the
+        // write fails while the Keychain is locked. Pending or changed data is still saved.
+        if unlessStored, pendingLegacySession == nil, !isAwaitingProtectedData, restoration.isAllowed,
+           legacyStoredSession?.holdsSameSession(as: saved) == true { return }
         pendingLegacySession = saved
         try await legacyCredentials.save(saved)
         try check(expected.generation)
@@ -797,7 +802,7 @@ extension AccountSessionService {
                 guard self.context == expected else { throw AccountError.staleOperation }
                 try self.validateLegacySelection(snapshot, saved: saved)
                 self.account = snapshot
-                try await self.persistLegacySession(snapshot: snapshot, context: expected)
+                try await self.persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
                 try self.check(captured)
                 self.isAwaitingLegacyServerValidation = false; self.presentationError = nil
             } catch is ProtectedDataAccessError {
@@ -910,7 +915,7 @@ extension AccountSessionService {
                   snapshot.contains(organizationID: organization, workspaceID: workspace) else { throw AccountError.permissionDenied }
             account = snapshot
             if fullRead { isAwaitingLegacyServerValidation = false }
-            try await persistLegacySession(snapshot: snapshot, context: expected)
+            try await persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             let response = try await legacyTransport.perform(request)
             // The caller may retain safe failure metadata from its already admitted

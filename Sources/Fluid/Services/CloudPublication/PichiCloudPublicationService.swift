@@ -12,8 +12,10 @@ nonisolated enum PichiCloudPublicationStatus: Equatable, Sendable {
     case waitingForSource
     case withheld(PichiPublicationWithholdingReason)
     case queued, sending
-    case retryScheduled(Date)
-    case paused(PichiPublicationPauseReason)
+    /// `retry` is the outbox store's explicit-retry gate for the record, projected with it so
+    /// the action table offers Retry exactly when the store admits it.
+    case retryScheduled(Date, retry: PichiPublicationExplicitRetryGate = .open)
+    case paused(PichiPublicationPauseReason, retry: PichiPublicationExplicitRetryGate = .open)
     case accepted(PichiPublicationReceipt)
     case acceptedNeedsReview(PichiPublicationReceipt, PichiPublicationPauseReason)
     case conflict
@@ -1268,15 +1270,16 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         return items.filter { retained.contains($0.key) }
     }
 
-    private static func status(_ record: PichiPublicationOutboxRecord) -> PichiCloudPublicationStatus {
+    static func status(_ record: PichiPublicationOutboxRecord) -> PichiCloudPublicationStatus {
         guard record.automaticConsent else { return .localOnly }
         switch record.state {
         case .retired: return .paused(.previousDelivery)
         case .waitingForSource: return .waitingForSource
         case .queued: return .queued
         case .sending: return .sending
-        case .retryScheduled: return .retryScheduled(record.nextAttemptAt ?? .distantFuture)
-        case .paused: return .paused(record.pauseReason ?? .receiptReview)
+        case .retryScheduled:
+            return .retryScheduled(record.nextAttemptAt ?? .distantFuture, retry: PichiPublicationOutboxStore.explicitRetryGate(record))
+        case .paused: return .paused(record.pauseReason ?? .receiptReview, retry: PichiPublicationOutboxStore.explicitRetryGate(record))
         case .accepted, .acceptedCleanupPending:
             guard let receipt = record.receipt else { return .paused(.receiptReview) }
             return record.receiptPauseReason.map { .acceptedNeedsReview(receipt, $0) } ?? .accepted(receipt)

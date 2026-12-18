@@ -694,6 +694,17 @@ extension AccountLegacySessionChecks {
         let owner = transfer.context!, beforeLock = await transferStore.session
         await transferStore.setLock(save: true)
         var request = URLRequest(url: config.apiBaseURL.appendingPathComponent("api/recordings/transcript")); request.httpMethod = "POST"; request.httpBody = Data("{}".utf8)
+        // Unchanged session data is not written again, so a locked Keychain does not hold the upload.
+        _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request)
+        expect(!transfer.isAwaitingProtectedData && LegacyHTTPFixtureProtocol.requests.contains { $0.url?.path == "/api/recordings/transcript" },
+               "unchanged session uploads while the Keychain is locked")
+        expect(await transferStore.session == beforeLock, "unchanged session keeps the stored envelope")
+        // A new editable workspace seen by the full read after an offline wait changes the
+        // stored data, so its locked save still holds the upload.
+        LegacyHTTPFixtureProtocol.configure(offline: true)
+        do { _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request); fatalError("offline request sent upload") }
+        catch is LegacyAccountConnectivityFailure { checks += 1 }
+        LegacyHTTPFixtureProtocol.configure(extraWorkspaces: [10])
         do { _ = try await transfer.performAuthorizedLegacyRequest(for: owner, request: request); fatalError("locked credential save sent upload") }
         catch is ProtectedDataAccessError { checks += 1 }
         expect(transfer.state == .signedIn && transfer.context == owner && transfer.isAwaitingProtectedData, "transfer save lock preserves safe owner for retry")
@@ -710,9 +721,20 @@ extension AccountLegacySessionChecks {
         LegacyHTTPFixtureProtocol.configure(offline: true)
         let reconnectStore = LegacyMemorySessionStore(saved), reconnectPolicy = AccountRestorationPolicy(), reconnect = try make(reconnectStore, restoration: reconnectPolicy)
         await reconnect.restore()
-        let offlineOwner = reconnect.context!
+        let offlineOwner = reconnect.context!, offlineStored = await reconnectStore.session
         LegacyHTTPFixtureProtocol.configure()
         await reconnectStore.setLock(save: true)
+        // Unchanged session data is not written again, so revalidation ends under a locked Keychain.
+        await reconnect.restoreAfterConnectivity()
+        expect(!reconnect.isAwaitingProtectedData && !reconnect.isAwaitingLegacyServerValidation && reconnect.context == offlineOwner,
+               "unchanged connectivity revalidation passes a locked Keychain")
+        expect(await reconnectStore.session == offlineStored, "unchanged connectivity revalidation keeps the stored envelope")
+        // A new editable workspace seen after another offline wait changes the stored data,
+        // so its locked save still holds the revalidation.
+        LegacyHTTPFixtureProtocol.configure(offline: true)
+        do { _ = try await reconnect.performAuthorizedLegacyRequest(for: offlineOwner, request: request); fatalError("offline request sent upload") }
+        catch is LegacyAccountConnectivityFailure { checks += 1 }
+        LegacyHTTPFixtureProtocol.configure(extraWorkspaces: [10])
         await reconnect.restoreAfterConnectivity()
         expect(reconnect.isAwaitingProtectedData && reconnect.state == .signedIn && reconnect.context == offlineOwner, "connectivity revalidation save lock remains retryable")
         expect(await reconnectStore.clearCalls == 0 && reconnectPolicy.isAllowed, "connectivity save lock preserves durable restore permission")

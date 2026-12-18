@@ -123,6 +123,24 @@ class BuildIdentityTests(unittest.TestCase):
                     else:
                         self.assertRegex(match.group(1), '[А-Яа-яЁё]')
 
+    def testMacAppThatAsksForLocationGetsTheHardenedRuntimeEntitlement(self):
+        info = plistlib.loads((ROOT / 'Info.plist').read_bytes())
+        if 'NSLocationWhenInUseUsageDescription' not in info:
+            self.skipTest('The Mac app does not ask for location')
+        entitlements = plistlib.loads((ROOT / 'Fluid.entitlements').read_bytes())
+        listed = entitlements.get('com.apple.security.personal-information.location') is True
+        project = PROJECT.read_text()
+        marker = 'CODE_SIGN_ENTITLEMENTS = Fluid.entitlements;'
+        positions = [match.start() for match in re.finditer(re.escape(marker), project)]
+        self.assertEqual(len(positions), 2, 'The Mac app has a Debug and a Release configuration')
+        for position in positions:
+            settings = project[project.rindex('buildSettings = {', 0, position):project.index('\n\t\t\t};', position)]
+            self.assertIn('ENABLE_HARDENED_RUNTIME = YES;', settings)
+            self.assertTrue(listed or 'ENABLE_RESOURCE_ACCESS_LOCATION = YES;' in settings,
+                            'Under the hardened runtime Core Location serves only an app that carries the location '
+                            'entitlement. Xcode generates it from ENABLE_RESOURCE_ACCESS_LOCATION; the parent keeps '
+                            'that setting without using location, so an upstream cleanup must not drop it here')
+
     def testMobileAppAndExtensionShareReleaseVersionOverrides(self):
         project = PROJECT.read_text()
         version_id = re.search(r'(\w+) /\* Mobile file Sources/Mobile/Version.xcconfig \*/', project).group(1)

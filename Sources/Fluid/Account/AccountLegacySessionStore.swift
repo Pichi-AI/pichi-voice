@@ -56,6 +56,12 @@ nonisolated struct LegacyAccountStoredSession: Codable, Equatable, Sendable {
         try value.validate(configuration: configuration, now: now)
         return value
     }
+
+    /// Equal except for `verifiedAt`, the time the server last confirmed the session.
+    func holdsSameSession(as other: Self) -> Bool {
+        self == Self(schemaVersion: other.schemaVersion, configuration: other.configuration, cookie: other.cookie,
+            snapshot: other.snapshot, verifiedAt: verifiedAt, organizationID: other.organizationID, workspaceID: other.workspaceID)
+    }
 }
 
 nonisolated protocol LegacyAccountSessionStoring: Sendable {

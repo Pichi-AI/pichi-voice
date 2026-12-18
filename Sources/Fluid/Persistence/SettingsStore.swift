@@ -2331,13 +2331,12 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Tier 2 browser-tab meeting auto-detection. It reads the frontmost tab's URL, which is never
-    /// stored or sent. Upstream treats a choice that was never made as on; Pichi does so only on an
-    /// installation whose first launch recorded that default, so earlier installations stay off.
+    /// Tier 2 browser-tab meeting auto-detection. On unless the user turned it off: Google Meet
+    /// only exists in a browser. It reads the frontmost tab's URL, which is never stored or sent.
     var meetingAutoDetectBrowserEnabled: Bool {
         get {
             let value = self.defaults.object(forKey: Keys.meetingAutoDetectBrowserEnabled)
-            if value == nil { return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserDefaultEnabled) }
+            if value == nil { return true }
             return self.defaults.bool(forKey: Keys.meetingAutoDetectBrowserEnabled)
         }
         set {
@@ -3262,10 +3261,6 @@ final class SettingsStore: ObservableObject {
                                          hasLegacyUsageSignals: Bool, defaultLanguageID: String) {
         guard defaults.object(forKey: Keys.onboardingCompleted) == nil else { return }
         let shouldShowForThisInstall = isTrueFirstOpen && !hasLegacyUsageSignals
-        // Only a new installation adopts upstream's browser meeting detection default.
-        if shouldShowForThisInstall {
-            defaults.set(true, forKey: Keys.meetingAutoDetectBrowserDefaultEnabled)
-        }
         defaults.set(!shouldShowForThisInstall, forKey: Keys.onboardingCompleted)
         defaults.set(0, forKey: Keys.onboardingCurrentStep)
         defaults.set(false, forKey: Keys.onboardingAISkipped)
