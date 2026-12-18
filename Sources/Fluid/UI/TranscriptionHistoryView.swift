@@ -772,7 +772,7 @@ struct TranscriptionHistoryView: View {
         guard self.projection.isVisible else { return }
         TranscriptionFeedbackReporter.presentReport(
             openExample: { self.projection.openReport(entry) },
-            openIssuePage: { NSWorkspace.shared.open($0) }
+            openFeedbackForm: { AppNavigationRouter.shared.request(.feedback) }
         )
     }
 

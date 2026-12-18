@@ -22,8 +22,10 @@ import Foundation
         }
         let a = try account("A"), b = try account("B")
         var suites = [a, b].map { AppBrand.storageNamespace + ".private-profile." + $0.id }
+        // The real AppBrand places these outside the run's namespace, so they are listed for removal.
+        for suite in suites { try SyntheticPreferences.record(suite) }
         func defaults(_ profile: PrivateProfileSnapshot) -> UserDefaults {
-            let suite = "synthetic.profile-stores.\(UUID())"
+            let suite = SyntheticPreferences.suiteName(UUID().uuidString)
             suites.append(suite)
             return UserDefaults(suiteName: suite)!
         }

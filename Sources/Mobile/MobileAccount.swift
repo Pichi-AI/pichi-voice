@@ -699,7 +699,7 @@ nonisolated enum MobileCloudCopy {
         text("availability." + value.rawValue)
     }
     static func pause(_ value: PichiPublicationPauseReason) -> String { text("pause." + value.rawValue) }
-    static func lines(_ value: PichiCloudPublicationStatus) -> [String] {
+    static func lines(_ value: PichiCloudPublicationStatus, draftsOnly: Bool = false) -> [String] {
         switch value {
         case .localOnly: return [text("status.localOnly")]
         case .waitingForSource: return [text("status.waitingForSource")]
@@ -710,8 +710,11 @@ nonisolated enum MobileCloudCopy {
             return [AppLocalization.format("cloud.status.retryScheduled",
                 date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
         case .paused(let reason): return [pause(reason)]
-        case .accepted(let receipt): return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
+        case .accepted(let receipt):
+            if draftsOnly { return [text(receipt.analysisState == .draft ? "analysis.draft" : "status.accepted")] }
+            return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
         case .acceptedNeedsReview(let receipt, let reason):
+            if draftsOnly { return [text(receipt.analysisState == .draft ? "analysis.draft" : "status.accepted"), pause(reason)] }
             return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue), pause(reason)]
         case .conflict: return [text("pause.sourceConflict")]
         }
@@ -738,12 +741,12 @@ struct MobileCloudSyncSettings: View {
     var body: some View {
         if interaction.publications.admit() != nil {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
-                Toggle(MobileCloudCopy.text(service.isLegacySession ? "automatic.compactTitle" : "title"), isOn: Binding(
+                Toggle(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.title" : (service.isLegacySession ? "automatic.compactTitle" : "title")), isOn: Binding(
                     get: { service.snapshot.cloudSyncEnabled },
                     set: { enabled in command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) } }))
                     .disabled(isBusy || unavailable)
                     .accessibilityIdentifier("cloud.sync.toggle")
-                Text(MobileCloudCopy.text(service.isLegacySession ? "automatic.summary" : "summary"))
+                Text(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.summary" : (service.isLegacySession ? "automatic.summary" : "summary")))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("cloud.sync.summary")
@@ -1016,7 +1019,7 @@ struct MobileCloudRecordingStatus: View {
             if let admission = interaction.publications.admit() {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
                     if let status = service.snapshot.items[recordingID] ?? currentLoaded(admission.context) {
-                        let lines = MobileCloudCopy.lines(status)
+                        let lines = MobileCloudCopy.lines(status, draftsOnly: service.savesDraftsOnly)
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                             Text(line).font(index == 0 ? theme.typography.captionStrong : theme.typography.caption)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1086,7 +1089,7 @@ struct MobileCloudRecordingStatus: View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
             switch status {
             case .queued:
-                if service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID) {
+                if !service.savesDraftsOnly && service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID) {
                     Button(MobileCloudCopy.text("action.send")) {
                         guard interaction.publications.admit() != nil else { return }
                         projection.legacyTarget = .init(recordingID: recordingID)
@@ -1104,6 +1107,8 @@ struct MobileCloudRecordingStatus: View {
                     cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
                 default: EmptyView()
                 }
+            case .accepted where service.savesDraftsOnly, .acceptedNeedsReview where service.savesDraftsOnly:
+                EmptyView()
             case .accepted(let receipt), .acceptedNeedsReview(let receipt, _):
                 cloudButton("action.refresh", action: .reconcile(recordingID)) { try await service.reconcile(recordingID) }
                 if receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria {

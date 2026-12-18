@@ -59,7 +59,225 @@ private final nonisolated class MultiTrackAdmissionProbe: @unchecked Sendable {
     var snapshot: (Int, Int, Int) { lock.withLock { (microphoneChecks, microphoneLiveFrames, applicationLiveFrames) } }
 }
 
+/// A consumer that withholds packets inside one presentation-time interval, and can hold the
+/// tee's conversion queue inside its first admission until the test releases it.
+private final nonisolated class SheddingSink: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    private let lock = NSLock()
+    private let shedInterval: Range<Double>?
+    private let stall: DispatchSemaphore?
+    private var stalled = false
+    private var accepted = 0
+    private var shed = 0
+    private var lastEnd: Double?
+    private var gaps: [Double] = []
+    private var finishes = 0
+    init(shedInterval: Range<Double>? = nil, stall: DispatchSemaphore? = nil) {
+        self.shedInterval = shedInterval; self.stall = stall
+    }
+    func enqueue(_ sample: CMSampleBuffer) -> Bool { self.admit(sample) != .rejected }
+    func admit(_ sample: CMSampleBuffer) -> MeetingMemoryAudioAdmission {
+        let first = lock.withLock { () -> Bool in defer { stalled = true }; return !stalled }
+        if first { stall?.wait() }
+        let frames = CMSampleBufferGetNumSamples(sample)
+        let start = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+        return lock.withLock {
+            if let shedInterval, shedInterval.contains(start) { shed += frames; return .shed }
+            if let lastEnd, start - lastEnd > 0.001 { gaps.append(start - lastEnd) }
+            lastEnd = start + Double(frames) / 16_000
+            accepted += frames
+            return .accepted
+        }
+    }
+    func finish() async throws { lock.withLock { finishes += 1 } }
+    var hasEntered: Bool { lock.withLock { stalled } }
+    var snapshot: (accepted: Int, shed: Int, gaps: [Double], finishes: Int) { lock.withLock { (accepted, shed, gaps, finishes) } }
+}
+
+private final nonisolated class CaptureEventProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kinds: [String] = []
+    func record(_ event: MeetingCaptureEvent) {
+        if case let .interrupted(kind, _, _) = event { lock.withLock { kinds.append(String(describing: kind)) } }
+        if case .liveAudioShed = event { lock.withLock { kinds.append("liveAudioShed") } }
+    }
+    var snapshot: [String] { lock.withLock { kinds } }
+}
+
+private final nonisolated class ShedTranscriptProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var windows: [(Double, Int)] = []
+    private var lines: [String] = []
+    private var lost = 0
+    private var failures = 0
+    private var completeness: [Bool] = []
+    func window(_ start: Double, frames: Int) { lock.withLock { windows.append((start, frames)) } }
+    func line(_ value: String) { lock.withLock { lines.append(value) } }
+    func coverageLost() { lock.withLock { lost += 1 } }
+    func failed() { lock.withLock { failures += 1 } }
+    func checkpointed(_ batch: MeetingPCMTranscriptBatch) { lock.withLock { completeness.append(batch.isComplete) } }
+    var snapshot: (windows: [(Double, Int)], lines: [String], lost: Int, failures: Int, completeness: [Bool]) {
+        lock.withLock { (windows, lines, lost, failures, completeness) }
+    }
+}
+
+private actor ShedStall {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var released = false
+    private(set) var entered = false
+    func wait() async {
+        self.entered = true
+        if self.released { return }
+        await withCheckedContinuation { self.waiter = $0 }
+    }
+    func release() { self.released = true; self.waiter?.resume(); self.waiter = nil }
+}
+
 extension MeetingCapturePCMTransportTests {
+    private static func awaitShed(_ detail: String, _ condition: @Sendable () async -> Bool) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        try require(false, detail)
+    }
+
+    /// The streaming shape of the desktop capture: a clock-mapped source timeline under the
+    /// progressive consumer. A stalled recognizer fills the budget, half a second is shed, and
+    /// the transcript continues after the gap on the compact clock with a measured boundary.
+    static func testStreamingConsumerShedsAndRecovers() async throws {
+        let timeline = try MeetingPCMSourceTimeline(originSeconds: 100, recordingTimePolicy: .hostMonotonicV1)
+        let stall = ShedStall(), probe = ShedTranscriptProbe()
+        let clockID = UUID(), sourceID = UUID()
+        func packet(start: Double, frames: Int) throws -> CMSampleBuffer {
+            let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: pcm(frames: frames),
+                presentationTime: CMTime(seconds: 100 + start, preferredTimescale: 1_000_000_000))
+            let end = start + Double(frames) / 16_000
+            try MeetingCaptureClockMetadata.attach(
+                mapping: .init(frameCount: Int64(frames), spans: [.init(frameStart: 0, frameEnd: Double(frames),
+                    hostStart: MeetingAudioClockMapping.mediaTime(100 + start), hostEnd: MeetingAudioClockMapping.mediaTime(100 + end))]),
+                clockID: clockID, sourceID: sourceID, producerEpoch: 1, to: sample)
+            return sample
+        }
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 0.5, maximumPendingSeconds: 1, initialPreviewSeconds: 0.25, previewIntervalSeconds: 0.25,
+            sourceTimeline: timeline,
+            recognize: { window, offset in
+                var frames = 0
+                while let update = try await window.next() { frames += update.samples.count }
+                await stall.wait()
+                probe.window(offset, frames: frames)
+                return MeetingPCMTranscriptBatch(segments: [], speakers: [])
+            }, checkpoint: { probe.checkpointed($0) },
+            finalize: { MeetingPCMTranscriptBatch(segments: ["joined tail"], speakers: []) },
+            diagnostic: { probe.line($0) }, liveCoverageLost: { probe.coverageLost() }, failure: { _ in probe.failed() })
+        try require(consumer.admit(try packet(start: 0, frames: 8_000)) == .accepted, "The first window is admitted")
+        try await awaitShed("The stalled recognizer owns the first window") { await stall.entered }
+        try require(consumer.admit(try packet(start: 0.5, frames: 8_000)) == .accepted, "The exact budget is admitted")
+        try require(consumer.admit(try packet(start: 1.0, frames: 4_000)) == .shed
+            && consumer.admit(try packet(start: 1.25, frames: 4_000)) == .shed,
+            "Audio above the budget is shed while the recognizer is stalled")
+        try require(probe.snapshot.lost == 1 && probe.snapshot.failures == 0,
+            "The first shed packet marks live coverage incomplete once without a failure")
+        await stall.release()
+        try await awaitShed("The recognizer drains both admitted windows") { probe.snapshot.windows.count == 2 }
+        try require(consumer.admit(try packet(start: 1.5, frames: 8_000)) == .accepted,
+            "A clock-mapped packet after the shed interval is admitted as a new measured span")
+        try await consumer.finish()
+        let result = probe.snapshot
+        try require(result.windows.count == 3 && result.windows.map(\.0) == [0, 0.5, 1.0]
+            && result.windows.map(\.1) == [8_000, 8_000, 8_000] && result.failures == 0,
+            "Later audio is transcribed on the contiguous compact clock after an overflow")
+        try require(timeline.hasGaps && timeline.mapEndTime(1.0) == 1.0 && timeline.mapTime(1.0) == 1.5
+            && timeline.mapInterval(start: 0.75, end: 1.25) == nil,
+            "The shed interval is a measured discontinuity that no word or VAD interval can cross")
+        let measured = try timeline.measuredIntervals(fromSample: 0, throughSample: 24_000)
+        try require(abs(measured.reduce(0) { $0 + $1.upperBound - $1.lowerBound } - 1.5) < 0.000_001
+            && measured.allSatisfy { $0.upperBound <= 1.0 + 0.000_001 || $0.lowerBound >= 1.5 - 0.000_001 },
+            "Exactly the half second that was shed is absent from the measured source time")
+        let overload = result.lines.filter { $0.hasPrefix("overload ") }
+        try require(overload.count == 2 && overload[0].contains("state=shedding")
+            && overload[1].contains("state=recovered") && overload[1].contains("shedFrames=8000 shedMs=500"),
+            "The gap is reported once with its exact frames and duration")
+        try require(result.lost == 1 && result.completeness.last == false,
+            "Coverage is reported incomplete once and the joined transcript is not labelled complete")
+        print("Streaming overload: bounded shed, low-water resume, measured discontinuity, one report and incomplete coverage passed.")
+    }
+
+    /// The tee's own intake gate and its consumers both shed without ending live transcription
+    /// for either source; an intake that never recovers still ends it.
+    static func testCaptureTeeShedsLiveAudio() async throws {
+        let originSeconds = 100.0
+        let origin = AVAudioTime.hostTime(forSeconds: originSeconds)
+        func input(start: Double, frames: Int) throws -> CMSampleBuffer {
+            try MeetingCapturePCMConverter.sampleBuffer(buffer: pcm(frames: frames),
+                presentationTime: CMTime(seconds: originSeconds + start, preferredTimescale: 1_000_000_000))
+        }
+        // A consumer that sheds: its packets reach neither recognition nor source activity.
+        let withheld = SheddingSink(shedInterval: (originSeconds + 0.29)..<(originSeconds + 0.41))
+        let other = MultiTrackSink(), live = MultiTrackAdmissionProbe(), consumerEvents = CaptureEventProbe()
+        let consumerShed = try MeetingMultiTrackCaptureTee(consumers: [.microphone: withheld, .applicationAudio: other],
+            originHostTime: origin, eventHandler: { consumerEvents.record($0) },
+            liveAudioHandler: { kind, sample in live.live(kind, sample: sample) })
+        for index in 0..<5 { consumerShed.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
+        consumerShed.offer(kind: .applicationAudio, sample: try input(start: 0.2, frames: 1_600))
+        try await consumerShed.finish()
+        try require(withheld.snapshot.shed > 0 && withheld.snapshot.accepted + withheld.snapshot.shed == 8_000,
+            "The consumer saw every converted packet and withheld the saturated interval")
+        try require(live.snapshot.1 == withheld.snapshot.accepted && live.snapshot.2 == 1_600 && other.snapshot.0 == 1_600,
+            "Source activity sees exactly the PCM its consumer admitted, and the other source is unaffected")
+        try require(consumerEvents.snapshot.isEmpty && withheld.snapshot.finishes == 1,
+            "A consumer shed is not a tee failure: the consumer reports its own coverage")
+
+        // A stalled conversion queue fills the two-second intake gate of one source.
+        let release = DispatchSemaphore(value: 0)
+        let stalled = SheddingSink(stall: release), application = MultiTrackSink(), events = CaptureEventProbe()
+        let tee = try MeetingMultiTrackCaptureTee(consumers: [.microphone: stalled, .applicationAudio: application],
+            originHostTime: origin, eventHandler: { events.record($0) }, liveAudioHandler: nil)
+        tee.offer(kind: .microphone, sample: try input(start: 0, frames: 1_600))
+        try await awaitShed("The conversion queue is held inside the first admission") { stalled.hasEntered }
+        for index in 1..<25 { tee.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
+        tee.offer(kind: .applicationAudio, sample: try input(start: 2.4, frames: 1_600))
+        try require(events.snapshot == ["liveAudioShed"],
+            "A full intake gate reports its shed interval once and does not defer live transcription")
+        release.signal()
+        await tee.drainEnqueuedPackets()
+        for index in 25..<27 { tee.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
+        try await tee.finish()
+        try require(stalled.snapshot.accepted == 22 * 1_600 && stalled.snapshot.gaps.count == 1
+            && abs(stalled.snapshot.gaps[0] - 0.5) < 0.000_1,
+            "Two seconds are admitted, half a second is shed as one source gap, and later audio is admitted again")
+        try require(application.snapshot.0 == 1_600 && application.snapshot.3 == 1 && stalled.snapshot.finishes == 1,
+            "The other source keeps its own intake, and Stop joins both consumers")
+        try require(events.snapshot == ["liveAudioShed"], "A recovered intake never ends live transcription")
+
+        // An intake that never drains ends live transcription at its shed bound.
+        let hold = DispatchSemaphore(value: 0)
+        let never = SheddingSink(stall: hold), terminalEvents = CaptureEventProbe()
+        let bounded = try MeetingMultiTrackCaptureTee(consumers: [.microphone: never], originHostTime: origin,
+            eventHandler: { terminalEvents.record($0) }, liveAudioHandler: nil, maximumShedSeconds: 0.2)
+        bounded.offer(kind: .microphone, sample: try input(start: 0, frames: 1_600))
+        try await awaitShed("The bounded intake is held") { never.hasEntered }
+        for index in 1..<22 { bounded.offer(kind: .microphone, sample: try input(start: Double(index) / 10, frames: 1_600)) }
+        try require(terminalEvents.snapshot == ["liveAudioShed"], "Audio up to the shed bound is withheld")
+        bounded.offer(kind: .microphone, sample: try input(start: 2.2, frames: 1_600))
+        try require(terminalEvents.snapshot == ["liveAudioShed", "liveTranscriptionDeferred"],
+            "One packet above the shed bound defers live transcription")
+        hold.signal()
+        do { try await bounded.finish(); try require(false, "An exhausted intake cannot complete") }
+        catch MeetingMemoryAudioError.overload { }
+        try require(never.snapshot.finishes == 1, "An exhausted intake still joins its consumer")
+        let malformed = SheddingSink(), malformedEvents = CaptureEventProbe()
+        let strict = try MeetingMultiTrackCaptureTee(consumers: [.microphone: malformed], originHostTime: origin,
+            eventHandler: { malformedEvents.record($0) }, liveAudioHandler: nil)
+        strict.offer(kind: .microphone, sample: try nativeSample(frames: 4_000, startFrame: 0, sampleRate: 4_000))
+        do { try await strict.finish(); try require(false, "A packet outside the format contract cannot complete") }
+        catch MeetingCapturePCMError.invalidBuffer { }
+        try require(malformedEvents.snapshot == ["liveTranscriptionDeferred"],
+            "A contract violation stays terminal and is never counted as overload")
+        print("Desktop capture overload: consumer shed, intake shed, source isolation, bounded exhaustion and contract violation passed.")
+    }
+
     static func testMultiTrackCaptureTee() async throws {
         let barrier = MultiTrackFinishBarrier()
         let microphone = MultiTrackSink(barrier: barrier), application = MultiTrackSink(barrier: barrier)

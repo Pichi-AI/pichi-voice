@@ -24,13 +24,15 @@ speaker_contract += '\n'.join(declaration(evidence, marker) for marker in (
     'nonisolated struct MeetingAnalysisEpochID:',
     'nonisolated struct MeetingBackendSpeakerToken:',
 ))
-memory_contract = declaration(contract, 'nonisolated protocol MeetingMemoryAudioConsuming:') + '\n' + declaration(contract, 'extension MeetingMemoryAudioConsuming {')
+memory_contract = '\n'.join(declaration(contract, marker) for marker in (
+    'nonisolated protocol MeetingMemoryAudioConsuming:', 'extension MeetingMemoryAudioConsuming {',
+    'nonisolated enum MeetingMemoryAudioAdmission:'))
 root.joinpath('Contracts.swift').write_text('import Foundation\nimport CoreMedia\n' + speaker_contract + '\n' + memory_contract + '\n'
     + 'class MeetingProcessingPipeline {}\n'
     + 'final class DebugLogger: Sendable { static let shared = DebugLogger(); func info(_ message: String, source: String) {} }\n'
     + 'struct MeetingPCMTranscriptBatch: Sendable { var segments: [String]; var speakers: [String]; var isComplete: Bool = true; var speakerRevisions: [String] = []; var protectedSourceThroughSample: Int? = nil; var protectedSourceIntervals: [Range<TimeInterval>] = [] }\n'
     + 'enum MeetingAudioTrackKind: Sendable { case microphone, applicationAudio }\n'
-    + 'enum MeetingCaptureEvent: Sendable { enum Kind: Sendable { case writerBackpressure, captureStoppedUnexpectedly, liveTranscriptionDeferred, transcriptCoverageIncomplete }; case interrupted(kind: Kind, trackID: UUID?, detail: String) }\n'
+    + 'enum MeetingCaptureEvent: Sendable { enum Kind: Sendable { case writerBackpressure, captureStoppedUnexpectedly, liveTranscriptionDeferred, transcriptCoverageIncomplete }; case interrupted(kind: Kind, trackID: UUID?, detail: String); case liveAudioShed(trackID: UUID?, detail: String) }\n'
     + 'struct MeetingBackendSpeakerActivity: Sendable {}\n'
     + 'final class MeetingMemoryAudioArchive: @unchecked Sendable { private let lock = NSLock(); private var count = 0; var totalSampleCount: Int { lock.withLock { count } }; func append(_ samples: UnsafeBufferPointer<Float>) throws { lock.withLock { count += samples.count } }; func seal() throws {} }\n')
 source = pathlib.Path('Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift').read_text()
@@ -53,7 +55,8 @@ inroom = declaration(engine, 'private final nonisolated class InRoomMicrophoneCa
 # clock-aware MeetingMultiTrackCaptureTee. It now hands each measured buffer to the writer and the live handler,
 # and defers live transcription (never the recording) when either sink rejects.
 callbacks = '\n'.join(declaration(inroom, marker) for marker in [
-    'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription('])
+    'func captureOutput(', 'private func deliverMeasuredSample(', 'private func failTranscription(',
+    'private func handleUnexpectedSessionEvent(', 'private func dropUntimedPacket('])
 probe = pathlib.Path('Tests/Support/MeetingMacCaptureTeeProbe.swift').read_text()
 tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:')
 # prepare(session:...) composes the session, consumer factory and privacy gate (120). This transport probe
@@ -61,6 +64,10 @@ tee = declaration(engine, 'final nonisolated class MeetingMultiTrackCaptureTee:'
 prepare = declaration(tee, '    static func prepare(')
 assert tee.count('    @MainActor\n' + prepare) == 1, 'prepare keeps its own main-actor attribute'
 tee = tee.replace('    @MainActor\n' + prepare, '')
+# The call-mode runtime reports VPIO tap and AVCapture component timing loss through one method.
+call_runtime = declaration(engine, 'private final nonisolated class VoiceProcessingMeetingRuntime:')
+call_loss = declaration(call_runtime, 'private func reportMicrophoneTimingLoss(')
+probe = probe.replace('// PRODUCTION_CALL_TIMING_LOSS', call_loss)
 root.joinpath('MacCaptureTee.swift').write_text(probe.replace('// PRODUCTION_CALLBACKS', callbacks) + '\n' + tee)
 ios = pathlib.Path('Sources/Fluid/Services/Meeting/Platform/IOSMeetingCaptureEngine.swift').read_text()
 stop_probe = pathlib.Path('Tests/Support/MeetingCaptureStopProbe.swift').read_text()

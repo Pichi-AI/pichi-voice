@@ -7,5 +7,6 @@
   "localizePackagedTagline": true,
   "updatesEnabled": true,
   "feedbackEmail": "hello@pichi.ai",
+  "feedbackSurveyID": "01a28ae1-7e90-0000-de07-585dc669e4e9",
   "expectedSigningTeam": "LU46F7HGJM"
 }

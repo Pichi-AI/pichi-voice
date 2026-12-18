@@ -24,12 +24,24 @@ nonisolated enum AnalyticsUploadTransport {
             "toggle_stop_to_dispatch_count", "toggle_stop_to_dispatch_total_ms", "toggle_stop_to_dispatch_average_ms",
             "toggle_stop_to_dispatch_min_ms", "toggle_stop_to_dispatch_max_ms",
             "performance_date", "measured_app_version", "measured_os_version", "histogram_schema_version",
+            "area", "error_domain", "error_code",
+            "meeting_app", "detection", "prompt_kind", "capture_mode", "stop_kind", "mute_sync", "mute_observation",
+            "call_mute_seen", "manual_mute_used", "stage", "trigger",
+            "exception_type", "signal", "objc_exception", "crashed_app_version", "crashed_build",
         ]
         for prefix in ["asr", "fluid_intelligence", "pico_tps", "mini_tps"] {
             for suffix in ["sample_count", "p50_bucket", "p95_bucket"] { keys.insert("\(prefix)_\(suffix)") }
         }
         return keys
     }()
+    /// The only event that carries free text: the message a person wrote and chose to send.
+    static let feedbackPropertyKeys: Set<String> = [
+        "distinct_id", "platform", "$os", "app_version", "feedback_category", "feedback_text",
+    ]
+    /// PostHog API survey fields a Feedback form message adds when the distribution names a survey.
+    static let surveyPropertyKeys: Set<String> = [
+        "$survey_id", "$survey_response", "$survey_response_1", "$survey_submission_id", "$survey_completed",
+    ]
     static let redirectPolicy = AnalyticsRedirectPolicy()
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -58,6 +70,11 @@ nonisolated enum AnalyticsUploadTransport {
                 properties = storedProperties.filter {
                     ["distinct_id", "is_guest", "platform", "$os", "app_version", "schema_version"].contains($0.key)
                 }
+            } else if eventType == .feedbackSubmitted {
+                properties = storedProperties.filter { self.feedbackPropertyKeys.contains($0.key) }
+            } else if eventType == .surveySent {
+                let keys = self.feedbackPropertyKeys.union(self.surveyPropertyKeys)
+                properties = storedProperties.filter { keys.contains($0.key) }
             } else {
                 properties = storedProperties.filter { self.approvedPropertyKeys.contains($0.key) }
             }

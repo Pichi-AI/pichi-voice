@@ -62,8 +62,12 @@ actor MeetingStreamingEchoAdmission {
     func cancel() {}
 }
 nonisolated final class MeetingStreamingTranscriptState: Sendable {}
+nonisolated struct MeetingDictionaryRuleSnapshot: Sendable { static let empty = MeetingDictionaryRuleSnapshot() }
+nonisolated final class MeetingPrivacyRuleHitLedger: Sendable {
+    init?(snapshot: MeetingDictionaryRuleSnapshot) { nil }
+}
 nonisolated final class MeetingTranscriptPrivacyContext: Sendable {
-    init(redactor: any TranscriptTextRedacting) {}
+    init(redactor: any TranscriptTextRedacting, ruleHits: MeetingPrivacyRuleHitLedger? = nil) {}
 }
 nonisolated enum MeetingRetainedProcessingCheckpoint {
     enum Failure: Error { case changedConfiguration }

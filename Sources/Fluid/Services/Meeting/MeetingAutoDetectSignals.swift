@@ -966,7 +966,7 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 
 /// Reads the frontmost tab/window URL via Accessibility. All AX calls run on a dedicated serial
 /// queue with a short messaging timeout so a frozen browser cannot stall detection; a 2-timeout
-/// circuit breaker disables further scanning of that bundle for the session.
+/// circuit breaker pauses scanning of that bundle for a cool-down, then a single probe decides.
 @MainActor
 final class AXBrowserTabReader: BrowserTabReading {
     private static let messagingTimeoutSeconds: Float = 0.3
@@ -979,19 +979,40 @@ final class AXBrowserTabReader: BrowserTabReading {
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private static let circuitBreakerThreshold = 2
 
+    /// Below the detector's 30 s confirm deadline minus a poll, so a breaker that trips while a
+    /// call page loads still gets its single probe in time to confirm that call.
+    static let circuitBreakerCooldownSeconds: TimeInterval = 15
+
     private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax", qos: .utility)
     private var timeoutCounts: [String: Int] = [:]
-    private var trippedBundleIdentifiers: Set<String> = []
+    private var trippedBundleIdentifiers: [String: Date] = [:]
+    private var lastLoggedRead: [String: String] = [:]
+    private let now: () -> Date
+    private let read: @Sendable (Int32) -> ReadOutcome
+    private let log: (String) -> Void
+
+    init(now: (() -> Date)? = nil, read: (@Sendable (Int32) -> ReadOutcome)? = nil, log: ((String) -> Void)? = nil) {
+        self.now = now ?? { Date() }
+        self.read = read ?? { Self.readFrontmostTabURL(processID: $0) }
+        self.log = log ?? { DebugLogger.shared.log($0, source: "MeetingAutoDetector") }
+    }
 
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
-        guard !self.trippedBundleIdentifiers.contains(bundleIdentifier) else {
-            DebugLogger.shared.log("browser-url-read outcome=tripped bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+        if let trippedAt = self.trippedBundleIdentifiers[bundleIdentifier],
+           self.now().timeIntervalSince(trippedAt) >= Self.circuitBreakerCooldownSeconds {
+            // Half-open: one probe. A browser that is still frozen trips the breaker at once.
+            self.trippedBundleIdentifiers[bundleIdentifier] = nil
+            self.timeoutCounts[bundleIdentifier] = Self.circuitBreakerThreshold - 1
+        }
+        guard self.trippedBundleIdentifiers[bundleIdentifier] == nil else {
+            self.logRead("browser-url-read outcome=tripped bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return nil
         }
 
+        let read = self.read
         let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<ReadOutcome, Never>) in
             self.queue.async {
-                continuation.resume(returning: Self.readFrontmostTabURL(processID: processID))
+                continuation.resume(returning: read(processID))
             }
         }
 
@@ -999,23 +1020,30 @@ final class AXBrowserTabReader: BrowserTabReading {
         case let .found(url):
             self.timeoutCounts[bundleIdentifier] = 0
             let inCall = MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path)
-            DebugLogger.shared.log("browser-url-read outcome=found host=\(inCall ? url.host : "other") in-call=\(inCall) bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            self.logRead("browser-url-read outcome=found host=\(inCall ? url.host : "other") in-call=\(inCall) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return url
         case let .notFound(detail):
-            DebugLogger.shared.log("browser-url-read outcome=not-found detail=\(detail) trusted=\(AXIsProcessTrusted()) bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            self.logRead("browser-url-read outcome=not-found detail=\(detail) trusted=\(AXIsProcessTrusted()) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return nil
         case .timedOut:
             let count = (self.timeoutCounts[bundleIdentifier] ?? 0) + 1
             self.timeoutCounts[bundleIdentifier] = count
             if count >= Self.circuitBreakerThreshold {
-                self.trippedBundleIdentifiers.insert(bundleIdentifier)
+                self.trippedBundleIdentifiers[bundleIdentifier] = self.now()
             }
-            DebugLogger.shared.log("browser-url-read outcome=timed-out count=\(count) bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            self.logRead("browser-url-read outcome=timed-out count=\(count) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return nil
         }
     }
 
-    private enum ReadOutcome {
+    /// A read repeats every poll; only a changed outcome is worth a log line.
+    private func logRead(_ line: String, bundleIdentifier: String) {
+        guard self.lastLoggedRead[bundleIdentifier] != line else { return }
+        self.lastLoggedRead[bundleIdentifier] = line
+        self.log(line)
+    }
+
+    nonisolated enum ReadOutcome: Sendable {
         case found(BrowserTabURL)
         case notFound(String)
         case timedOut

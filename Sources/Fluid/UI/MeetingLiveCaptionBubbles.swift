@@ -48,6 +48,8 @@ nonisolated enum MeetingLiveCaptionParagraphs {
         var id: UUID { rows[0].id }
         var speaker: MeetingLiveSpeaker { rows[0].speaker }
         var showsLabel: Bool { rows[0].showsLabel }
+        /// Only recognition hypotheses: no word of this paragraph is protected yet.
+        var isPartial: Bool { rows.allSatisfy(\.isPartial) }
         var participant: MeetingSpeakerPresentation? {
             guard let first = rows[0].participant else { return nil }
             return rows.contains { $0.participant?.isEstimated == true } ? first.markingEstimated() : first
@@ -121,6 +123,22 @@ extension MeetingLiveBubbleComposer.Row {
 
 extension MeetingLiveCaptionParagraphs.Paragraph {
     var captionLabel: String { rows[0].captionLabel }
+}
+
+extension MeetingLiveBubbleRow {
+    /// One bubble per reading paragraph, the counterpart of the parent's one bubble
+    /// per live utterance when streaming utterances are single words.
+    init(paragraph: MeetingLiveCaptionParagraphs.Paragraph, hidesPartialFromAccessibility: Bool,
+         interfaceLanguageID: String, isTail: Bool, pending: MeetingPendingSpeechSnapshot) {
+        self.init(
+            row: paragraph.rows[0],
+            hidesPartialFromAccessibility: hidesPartialFromAccessibility,
+            interfaceLanguageID: interfaceLanguageID,
+            isTail: isTail,
+            pending: pending,
+            continuation: Array(paragraph.rows.dropFirst())
+        )
+    }
 }
 
 /// Snapshot-to-row work changes with protected recognition, not the much more frequent
@@ -245,7 +263,9 @@ struct MeetingLiveBubbleScrollList: View {
 
     #if !os(iOS)
     private var legacyViewport: some View {
-        let insertionKey = RowInsertionKey(count: self.rows.count, lastID: self.rows.last?.id)
+        // Bubbles group word-sized rows into reading paragraphs like the document, so a
+        // new word grows the tail bubble and a new paragraph fades in.
+        let insertionKey = RowInsertionKey(count: self.paragraphs.count, lastID: self.paragraphs.last?.id)
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
@@ -262,13 +282,14 @@ struct MeetingLiveBubbleScrollList: View {
                                     .transition(.opacity)
                             }
                         } else {
-                            ForEach(self.rows) { row in
-                                MeetingLiveBubbleRow(row: row, hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
-                                                     interfaceLanguageID: self.locale.identifier,
-                                                     isTail: row.id == self.rows.last?.id,
-                                                     pending: row.id == self.rows.last?.id ? self.inlinePending : .empty)
+                            ForEach(self.paragraphs) { paragraph in
+                                MeetingLiveBubbleRow(paragraph: paragraph,
+                                    hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
+                                    interfaceLanguageID: self.locale.identifier,
+                                    isTail: paragraph.id == self.paragraphs.last?.id,
+                                    pending: paragraph.id == self.paragraphs.last?.id ? self.inlinePending : .empty)
                                     .equatable()
-                                    .id(row.id)
+                                    .id(paragraph.id)
                                     .transition(.opacity)
                             }
                         }
@@ -295,8 +316,7 @@ struct MeetingLiveBubbleScrollList: View {
                         }
                     }
                 }
-                .task(id: self.documentStyle ? self.presentationKey : nil) {
-                    guard self.documentStyle else { return }
+                .task(id: self.presentationKey) {
                     do {
                         let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
                         try Task.checkCancellation()
@@ -311,13 +331,10 @@ struct MeetingLiveBubbleScrollList: View {
                     viewport: self.scrollViewport, isPinnedToBottom: self.$isPinnedToBottom,
                     onLayoutChange: { self.scrollToBottomIfPinned(proxy: proxy) }
                 ))
-                .onChange(of: self.presentationKey) {
-                    if !self.documentStyle { self.scrollToBottomIfPinned(proxy: proxy) }
-                }
                 .onChange(of: self.renderedParagraphRevision) {
                     // Detached composition may finish after the source update's layout.
                     // Follow the newly rendered paragraph IDs, not the preceding document.
-                    if self.documentStyle { self.scrollToBottomIfPinned(proxy: proxy) }
+                    self.scrollToBottomIfPinned(proxy: proxy)
                 }
                 .onChange(of: self.pending) {
                     self.scrollToBottomIfPinned(proxy: proxy)
@@ -1046,6 +1063,10 @@ struct MeetingLiveBubbleRow: View, Equatable {
     var interfaceLanguageID = AppLocalization.language.rawValue
     var isTail = false
     var pending: MeetingPendingSpeechSnapshot = .empty
+    /// Later rows of the same reading paragraph, shown in this bubble after `row`.
+    /// Streaming publishes one row per word; one bubble per word would make every
+    /// follow scroll walk the whole meeting.
+    var continuation: [MeetingLiveBubbleComposer.Row] = []
 
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -1053,8 +1074,16 @@ struct MeetingLiveBubbleRow: View, Equatable {
     static func == (lhs: MeetingLiveBubbleRow, rhs: MeetingLiveBubbleRow) -> Bool {
         lhs.row == rhs.row && lhs.hidesPartialFromAccessibility == rhs.hidesPartialFromAccessibility
             && lhs.documentStyle == rhs.documentStyle && lhs.interfaceLanguageID == rhs.interfaceLanguageID
-            && lhs.isTail == rhs.isTail && lhs.pending == rhs.pending
+            && lhs.isTail == rhs.isTail && lhs.pending == rhs.pending && lhs.continuation == rhs.continuation
     }
+
+    private var rows: [MeetingLiveBubbleComposer.Row] { [self.row] + self.continuation }
+
+    private var paragraph: MeetingLiveCaptionParagraphs.Paragraph { .init(rows: self.rows) }
+
+    /// The composer orders protected words before partials, so a paragraph whose first
+    /// row is partial holds only partials and `fill` can keep reading the first row.
+    private var isPartial: Bool { self.paragraph.isPartial }
 
     private var isMicrophone: Bool { self.row.speaker == .you }
 
@@ -1081,9 +1110,11 @@ struct MeetingLiveBubbleRow: View, Equatable {
             }
             Group {
                 if self.isTail {
-                    MeetingInlineCaptionText(rows: [self.row], pending: self.pending, documentStyle: self.documentStyle)
-                } else {
+                    MeetingInlineCaptionText(rows: self.rows, pending: self.pending, documentStyle: self.documentStyle)
+                } else if self.continuation.isEmpty {
                     Text(self.row.text)
+                } else {
+                    self.flowingText
                 }
             }
                 // The partial→final color swap solidifies in place; it must never animate.
@@ -1095,14 +1126,29 @@ struct MeetingLiveBubbleRow: View, Equatable {
         .accessibilityElement(children: .combine)
         .accessibilityLabel([
             self.row.showsLabel ? self.sourceLabel : nil,
-            self.hidesPartialFromAccessibility && self.row.isPartial ? nil : self.row.text,
+            self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
             self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
         ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityHidden(self.hidesPartialFromAccessibility && self.row.isPartial && self.pending.tokens.isEmpty)
+        .accessibilityHidden(self.hidesPartialFromAccessibility && self.isPartial && self.pending.tokens.isEmpty)
+    }
+
+    /// Words of one paragraph flow in the bubble; a partial word keeps the partial color.
+    private var flowingText: Text {
+        // `rows` builds a new array on every read; bind it once so a long bubble stays linear.
+        let rows = self.rows
+        let allPartial = rows.allSatisfy(\.isPartial)
+        var text = AttributedString()
+        for (index, row) in rows.enumerated() {
+            var fragment = AttributedString(MeetingLiveCaptionParagraphs.Paragraph.separator(
+                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
+            if row.isPartial && !allPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
+            text.append(fragment)
+        }
+        return Text(text)
     }
 
     private var presentationStyle: MeetingBubbleStyle {
-        let foreground = self.row.isPartial ? self.theme.palette.secondaryText : self.theme.palette.primaryText
+        let foreground = self.isPartial ? self.theme.palette.secondaryText : self.theme.palette.primaryText
         guard self.documentStyle else { return .final(fill: self.fill, foreground: foreground) }
         return MeetingBubbleStyle(
             font: self.theme.typography.body,

@@ -5,6 +5,7 @@ enum AppNavigationDestination {
     case history
     case dictationShortcuts
     case meetingTranscription
+    case feedback
 }
 
 @MainActor

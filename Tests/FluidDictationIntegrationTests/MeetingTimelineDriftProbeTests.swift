@@ -463,9 +463,16 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
         let source = MeetingCaptureSourceClock(context: clock.source(UUID()))
         _ = try source.offer(sample(at: 0), producerGeneration: 1,
             acquisitionStart: CMTime(seconds: 100, preferredTimescale: 1_000), sourceFrameStart: 0)
-        XCTAssertThrowsError(try source.offer(sample(at: 0.01), producerGeneration: 1,
-            acquisitionStart: CMTime(seconds: 105, preferredTimescale: 1_000), sourceFrameStart: 160),
-            "Ten milliseconds of PCM cannot authorize five seconds of speech or silence evidence")
+        // Ten milliseconds of PCM cannot authorize five seconds of speech or silence evidence. The
+        // packet keeps its own duration and the next one starts a new segment after an explicit gap.
+        let closed = try XCTUnwrap(source.offer(sample(at: 0.01), producerGeneration: 1,
+            acquisitionStart: CMTime(seconds: 105, preferredTimescale: 1_000), sourceFrameStart: 160).first)
+        let closedSpan = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: closed)?.mapping.spans.last)
+        XCTAssertEqual(closedSpan.hostEnd.seconds, 100.01, accuracy: 1e-9)
+        let next = try XCTUnwrap(source.finish().first)
+        let nextSpan = try XCTUnwrap(MeetingCaptureClockMetadata.read(from: next)?.mapping.spans.first)
+        XCTAssertEqual(nextSpan.hostStart.seconds, 105, accuracy: 1e-9)
+        XCTAssertTrue(nextSpan.discontinuityBefore)
     }
 
     func testNinetyMinuteIndependentSourcesMapOneHostAxisWithoutFalseBoundariesOrUnboundedHistory() throws {

@@ -167,6 +167,36 @@ final class InstallationAnalyticsTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
+    func testFailedUploadsAndUnusableStoreAreLoggedWithCodesOnly() async throws {
+        let root = try self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lines = LoggedLines()
+        let outcomes: [Result<Int, URLError>] = [.success(503), .failure(URLError(.notConnectedToInternet)), .success(200)]
+        for (index, outcome) in outcomes.enumerated() {
+            let url = root.appendingPathComponent("installation-\(index).sqlite3")
+            let installation = InstallationAnalytics(databaseURL: url, config: self.config, appVersion: "0.4.2",
+                                                     send: { _, _ in try outcome.get() }, log: { lines.append($0) })
+            await installation.record(firstLaunchIsGuest: true, confirmedGuestMode: nil, sequence: 1)
+        }
+        XCTAssertEqual(lines.all, [
+            "Analytics upload outcome=failed queue=installation httpStatus=503",
+            "Analytics upload outcome=failed queue=installation errorCode=\(NSURLErrorDomain).\(URLError.notConnectedToInternet.rawValue)",
+        ])
+
+        let blocker = root.appendingPathComponent("not-a-directory")
+        try Data().write(to: blocker)
+        let unusable = InstallationAnalytics(databaseURL: blocker.appendingPathComponent("installation.sqlite3"), config: self.config,
+                                             appVersion: "0.4.2", send: { _, _ in
+            XCTFail("Nothing can be uploaded without a store")
+            return 200
+        }, log: { lines.append($0) })
+        await unusable.record(firstLaunchIsGuest: true, confirmedGuestMode: nil, sequence: 1)
+        XCTAssertEqual(lines.all.count, 3)
+        XCTAssertTrue(lines.all.last?.hasPrefix("Analytics store outcome=failed queue=installation operation=flush errorCode=") == true,
+                      lines.all.last ?? "")
+        XCTAssertFalse(lines.all.joined().contains(root.path), "Paths stay out of the log")
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -219,4 +249,13 @@ private actor CapturedInstallationBatches {
         self.bodies.append(try XCTUnwrap(request.httpBody))
         return 200
     }
+}
+
+private final class LoggedLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    var all: [String] { self.lock.withLock { self.lines } }
+
+    func append(_ line: String) { self.lock.withLock { self.lines.append(line) } }
 }

@@ -43,7 +43,9 @@ With retained streaming audio, echo admission, timestamp projection and PCM
 controller commands run off the UI executor. Protected text enters a bounded
 ordered mailbox. The model does not wait for a snapshot save or for the full
 reading-history projection. A single persistence owner saves the latest
-snapshot, and at most one live projection is active. Preview updates are
+snapshot, and at most one live projection is active. A window that only
+acknowledges source time queues no save, and no projection unless one is already
+pending: then it adds at most one coalesced pass. Preview updates are
 coalesced and yield to canonical checkpoints. If the text mailbox saturates,
 it drains the accepted checkpoints and defers the remaining inference. The PCM
 files are still authoritative.
@@ -55,9 +57,12 @@ files are still authoritative.
 | Recognizer preparation or inference fails | Continue | Mark deferred. Join the live owner and process finalized saved audio after Stop for retained streaming |
 | Metadata/index unavailable or slow | Continue | Keep audio and conservative in-memory provenance; retry metadata |
 | PCM queue temporarily saturated | Accept later valid audio | Record dropped-input health and measured gaps; never claim complete coverage |
+| A packet has an unproven timestamp or a non-finite sample, or the microphone handoff is momentarily full | Drop that packet (and its pending predecessor only when a backwards stamp leaves that predecessor's end unproven); the next accepted packet starts a new clock epoch after an explicit gap. Stop or downgrade the producer only after more than 2 s of audio without a published packet, or after 2 s in which no clock interval was plausible | Mark live coverage incomplete for each loss episode and count the loss as dropped input of the track, because the saved audio lacks those packets too: no later pass or retry may call the transcript complete. A loss of a microphone candidate whose audio still waits behind its commit gate is counted only when that candidate commits, so a discarded candidate leaves no count for its successor; mute admission still uses each packet's own measured interval |
 | Optional live queue saturated | Continue | Discard only optional copies; defer recognition |
+| Streaming recognizer falls behind its budget | Continue | Shed a counted interval of live audio, resume at half the budget, record it as a measured gap and mark live coverage incomplete; defer recognition only if one episode exceeds the shed bound. With retained files Stop processes the saved audio once |
+| Replacing the stream after an output route or default microphone change fails with a transient error | Hand the stopped stream to the rebuild loop, which re-elects the microphone on every attempt, and report the source lost; a non-transient error or a stream that may still run ends the recording | Settle the route again after the rebuild commits; the committed microphone replaces the failed candidate's capture era |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
-| User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Deferred retained streaming tries saved audio once. If recovery fails, keep the protected partial and offer retry |
+| User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,

@@ -183,11 +183,18 @@ final nonisolated class IOSMeetingDebugFileRuntime: IOSMeetingCaptureRuntime, @u
 
     private func deliver(_ sample: CMSampleBuffer) throws {
         if let writer, !writer.enqueue(sample) { throw MeetingCapturePCMError.transcriptionStopped }
-        if let memoryConsumer, !memoryConsumer.enqueue(sample) {
-            throw memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
-                ?? .transcriptionStopped
+        var liveRecognitionTookSample = true
+        if let memoryConsumer {
+            switch memoryConsumer.admit(sample) {
+            case .accepted: break
+            case .shed: liveRecognitionTookSample = false
+            case .rejected:
+                throw memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
+                    ?? .transcriptionStopped
+            }
         }
-        self.liveAudioHandler?(.microphone, sample)
+        // The same contract as the microphone runtime: a shed packet stays out of source activity.
+        if liveRecognitionTookSample { self.liveAudioHandler?(.microphone, sample) }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         let snapshot: MeetingTrackHealth? = self.lock.withLock {
             self.health.status = .healthy; self.health.lastSampleAt = Date()
