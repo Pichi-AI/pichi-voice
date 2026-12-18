@@ -486,7 +486,20 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             while let view = views.popLast() { found.append(view); views.append(contentsOf: view.subviews) }
             return found
         }
-        func renderedText() -> [String] { descendants().compactMap { ($0 as? NSTextField)?.stringValue } }
+        // SwiftUI draws Text without NSTextField subviews. Each laid-out row exposes its
+        // accessibility label "time, speaker, text", so the rows read back what is on screen.
+        func renderedText() -> [String] {
+            var pending: [Any] = [host], found: [String] = []
+            while let next = pending.popLast() {
+                guard let element = next as? NSAccessibilityProtocol else { continue }
+                if let label = element.accessibilityLabel(), label.contains("слово") {
+                    let parts = label.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+                    if parts.count == 3 { found.append(parts[2].trimmingCharacters(in: .whitespaces)) }
+                }
+                pending.append(contentsOf: (element.accessibilityChildren() ?? []).reversed())
+            }
+            return found
+        }
         func documentHeight() -> CGFloat {
             descendants().compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.max() ?? 0
         }
