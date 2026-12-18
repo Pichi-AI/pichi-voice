@@ -85,7 +85,7 @@ struct DebugLogger { static let shared = Self(); func log(_ value: String, sourc
 var panel: PanelDouble? = PanelDouble(); var hostingView: String? = "private"; var generation: UInt64 = 0
 var dismissTask: Task<Void, Never>?; var startTask: Task<Void, Never>?; var autoDismissTask: Task<Void, Never>?
 var suppressionRetryTask: Task<Void, Never>?; var autoDismissLegStartedAt: Date?; var remainingAutoDismissSeconds: TimeInterval = 10
-var isAutoDismissPaused = true; var pendingSuppressedRequest: String? = "private app"
+var isAutoDismissPaused = true; var pendingSuppressedRequest: PromptRequest? = PromptRequest()
 var request: PromptRequest? = PromptRequest(); var appIcon: String? = "private icon"; var appDisplayName = "private app"
 var startErrorMessage: String? = "private failure"; var isStarting = true; var hasLoggedCurrentSuppression = true
 var presentationProfile: PrivateProfileSnapshot?; var visibleAnchor: Int? = 1; var windowMoveObserver: NSObjectProtocol?
