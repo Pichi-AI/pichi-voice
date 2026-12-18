@@ -16,10 +16,157 @@ nonisolated enum AnalyticsEvent: String {
     case modelDownloadStarted = "model_download_started"
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
+    case feedbackSubmitted = "feedback_submitted"
+    /// A Feedback form message answered as a PostHog API survey, so it shows in PostHog Surveys.
+    case surveySent = "survey sent"
+    case errorOccurred = "error_occurred"
+    case meetingPromptClosed = "meeting_prompt_closed"
+    case meetingRecordingFinished = "meeting_recording_finished"
+    case meetingProcessingFinished = "meeting_processing_finished"
+    case appCrashed = "app_crashed"
 
     var isInstallationEvent: Bool {
         self == .installationFirstLaunch || self == .installationGuestStatusChanged
     }
+}
+
+enum AnalyticsErrorArea: String {
+    case meetingStart = "meeting_start"
+    case meetingStartConfiguration = "meeting_start_configuration"
+    case meetingSourceApplications = "meeting_source_applications"
+    case meetingStop = "meeting_stop"
+    case meetingRetry = "meeting_retry"
+    case meetingProcessing = "meeting_processing"
+    case meetingSave = "meeting_save"
+    case meetingUnexpectedStop = "meeting_unexpected_stop"
+    case meetingMicrophoneToggle = "meeting_microphone_toggle"
+    case summary
+    case feedback
+}
+
+nonisolated struct AnalyticsErrorCode: Equatable, Sendable {
+    let domain: String
+    let code: String
+}
+
+nonisolated enum AnalyticsMeetingDetection: String, Sendable {
+    case app
+    case browser
+}
+
+nonisolated enum AnalyticsMeetingPromptKind: String, Sendable {
+    case record
+    case setup
+}
+
+nonisolated enum AnalyticsMeetingPromptOutcome: String, Sendable {
+    case started
+    case startFailed = "start_failed"
+    case setup
+    case dismissed
+    case dontShowAgain = "dont_show_again"
+    case timedOut = "timed_out"
+    case callEnded = "call_ended"
+    case replaced
+    case cancelled
+}
+
+nonisolated enum AnalyticsMeetingCaptureMode: String, Sendable {
+    case onlineCall = "online_call"
+    case systemAudio = "system_audio"
+    case inRoom = "in_room"
+}
+
+nonisolated enum AnalyticsMeetingDuration: String, Sendable {
+    case underOneMinute = "under_1m"
+    case oneToFiveMinutes = "1_5m"
+    case fiveToFifteenMinutes = "5_15m"
+    case fifteenToThirtyMinutes = "15_30m"
+    case thirtyToSixtyMinutes = "30_60m"
+    case sixtyToHundredTwentyMinutes = "60_120m"
+    case overHundredTwentyMinutes = "120m_plus"
+
+    init(seconds: TimeInterval) {
+        switch max(0, seconds) / 60 {
+        case ..<1: self = .underOneMinute
+        case ..<5: self = .oneToFiveMinutes
+        case ..<15: self = .fiveToFifteenMinutes
+        case ..<30: self = .fifteenToThirtyMinutes
+        case ..<60: self = .thirtyToSixtyMinutes
+        case ..<120: self = .sixtyToHundredTwentyMinutes
+        default: self = .overHundredTwentyMinutes
+        }
+    }
+}
+
+nonisolated enum AnalyticsMeetingStopKind: String, Sendable {
+    case stopped
+    case stopFailed = "stop_failed"
+    case unexpected
+}
+
+nonisolated enum AnalyticsMeetingMuteObservation: String, Sendable {
+    case off
+    case notBound = "not_bound"
+    case bound
+}
+
+nonisolated enum AnalyticsMeetingProcessingOutcome: String, Sendable {
+    case completed
+    case failed
+    case cancelled
+    case partial
+    case superseded
+}
+
+nonisolated enum AnalyticsMeetingProcessingStage: String, Sendable {
+    case pending
+    case saving
+    case identifyingSpeakers = "identifying_speakers"
+    case transcribing
+    case finalizing
+    case completed
+}
+
+nonisolated enum AnalyticsMeetingProcessingTrigger: String, Sendable {
+    case afterRecording = "after_recording"
+    case retry
+}
+
+nonisolated struct AnalyticsMeetingPrompt: Equatable, Sendable {
+    let meetingApp: String
+    let detection: AnalyticsMeetingDetection
+    let kind: AnalyticsMeetingPromptKind
+    let outcome: AnalyticsMeetingPromptOutcome
+}
+
+nonisolated struct AnalyticsMeetingRecording: Equatable, Sendable {
+    let meetingApp: String
+    let captureMode: AnalyticsMeetingCaptureMode
+    let duration: AnalyticsMeetingDuration?
+    let stopKind: AnalyticsMeetingStopKind
+    let muteSync: Bool
+    let muteObservation: AnalyticsMeetingMuteObservation
+    let callMuteSeen: Bool
+    let manualMuteUsed: Bool
+}
+
+nonisolated struct AnalyticsMeetingProcessing: Equatable, Sendable {
+    let meetingApp: String
+    let captureMode: AnalyticsMeetingCaptureMode
+    let duration: AnalyticsMeetingDuration?
+    let outcome: AnalyticsMeetingProcessingOutcome
+    let stage: AnalyticsMeetingProcessingStage
+    let trigger: AnalyticsMeetingProcessingTrigger
+}
+
+nonisolated struct AnalyticsCrashReport: Equatable, Sendable {
+    let identity: String
+    let exceptionType: String
+    let signal: String
+    let objcException: String
+    let appVersion: String
+    let appBuild: String
 }
 
 enum AnalyticsBuildPolicy {

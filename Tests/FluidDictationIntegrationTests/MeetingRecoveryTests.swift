@@ -5238,7 +5238,7 @@ final class MeetingRecoveryTests: XCTestCase {
             capture: StubCaptureController(),
             processing: StubProcessingController(),
             audioArbiter: StubArbiter(),
-            processingLogger: { lines.append($0) }
+            processingLogger: { if $0.hasPrefix("Meeting processing outcome=") { lines.append($0) } }
         )
         await coordinator.ensureRestored()
         let result = try await coordinator.retryProcessing()
@@ -6085,7 +6085,7 @@ final class MeetingRecoveryTests: XCTestCase {
             capture: StubCaptureController(),
             processing: processing,
             audioArbiter: arbiter,
-            processingLogger: { lines.append($0) }
+            processingLogger: { if $0.hasPrefix("Meeting processing outcome=") { lines.append($0) } }
         )
         await coordinator.ensureRestored()
         for attempt in 1...2 {
@@ -6135,7 +6135,7 @@ final class MeetingRecoveryTests: XCTestCase {
             capture: StubCaptureController(),
             processing: DiagnosticFailingProcessingController(error: CancellationError()),
             audioArbiter: arbiter,
-            processingLogger: { lines.append($0) }
+            processingLogger: { if $0.hasPrefix("Meeting processing outcome=") { lines.append($0) } }
         )
         await coordinator.ensureRestored()
         do {
@@ -9929,6 +9929,39 @@ final class MeetingRecoveryTests: XCTestCase {
 
         let reloaded = try await store.load(id: session.id)
         XCTAssertEqual(reloaded, before)
+    }
+
+    // MARK: - Call module of a recording
+
+    func testRecordingKeepsItsCallModuleFromStartAndLaterDetection() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        var application = self.makeMicrophoneTrack(chunks: [])
+        application.kind = .applicationAudio
+        capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: StubProcessingController(), audioArbiter: StubArbiter())
+        self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+        var configuration = self.makeConfiguration()
+        configuration.mode = .onlineCall
+        configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(session.communicationModuleID, "zoom", "The selected native call app names the module at start")
+
+        coordinator.noteCommunicationModule("google-meet", for: UUID())
+        XCTAssertEqual(coordinator.activeSession?.communicationModuleID, "zoom", "Another recording's call cannot rename this one")
+        coordinator.noteCommunicationModule("yandex-telemost", for: session.id)
+        XCTAssertEqual(coordinator.activeSession?.communicationModuleID, "yandex-telemost")
+
+        capture.stopResult = .init(tracks: [microphone, application], stoppedAt: session.startedAt.addingTimeInterval(2))
+        let completed = try await coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.communicationModuleID, "yandex-telemost", "Stop must preserve the latest call module")
+        coordinator.noteCommunicationModule("zoom", for: session.id)
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.communicationModuleID, "yandex-telemost", "A stopped recording cannot be renamed by late detection")
     }
 
     // MARK: - Meeting location lifecycle

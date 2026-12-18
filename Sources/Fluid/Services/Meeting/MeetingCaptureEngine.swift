@@ -1,6 +1,7 @@
 // Keep the existing capture lifecycle together during integration.
 // swiftlint:disable file_length
 import AppKit
+import ApplicationServices
 @preconcurrency import AVFoundation
 import CoreAudio
 import CoreMedia
@@ -101,7 +102,16 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             MeetingMicrophoneRecordingControl(gate: gate) { eventHandler(.microphoneMuteStateChanged($0)) }
         }
         if let microphoneControl {
-            muteMonitor = await Self.makeMuteMonitor(configuration: configuration, control: microphoneControl)
+            muteMonitor = await Self.makeMuteMonitor(
+                configuration: configuration,
+                control: microphoneControl,
+                onStatus: { status in
+                    switch status {
+                    case .bound: eventHandler(.callMicrophoneObservationBound)
+                    case .microphoneMuted: eventHandler(.callMicrophoneMuteSeen)
+                    }
+                }
+            )
         } else {
             muteMonitor = nil
             eventHandler(.microphoneMuteStateChanged(.notApplicable))
@@ -311,12 +321,20 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
 
     @MainActor
     static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
-                                service: MeetingCallObservationService = .shared) -> MeetingCallMicrophoneObservation? {
-        guard configuration.followCallMicrophone != false else { return nil }
-        var application = configuration.effectiveApplicationAudioScope == .selectedApplication ? configuration.application : nil
+                                service: MeetingCallObservationService = .shared,
+                                logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") },
+                                onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in })
+        -> MeetingCallMicrophoneObservation? {
+        guard configuration.followCallMicrophone != false else {
+            logger("Meeting mute_observation enabled=false reason=setting_off")
+            return nil
+        }
+        let scope = configuration.effectiveApplicationAudioScope
+        logger("Meeting mute_observation enabled=true scope=\(scope.rawValue) accessibilityTrusted=\(AXIsProcessTrusted())")
+        var application = scope == .selectedApplication ? configuration.application : nil
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
-        return service.makeMicrophoneObservation(application: application, handler: control.observe)
+        return service.makeMicrophoneObservation(application: application, onStatus: onStatus, handler: control.observe)
     }
 
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {

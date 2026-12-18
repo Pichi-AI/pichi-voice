@@ -6,13 +6,21 @@ import Foundation
 @MainActor
 final class MeetingSessionPersistenceQueue {
     private let store: any MeetingSessionStoring
+    private let failureLogger: @MainActor (String) -> Void
+    private let failureReporter: @MainActor (MeetingFailureOperation, Error) -> Void
     private var pending: [MeetingSessionID: MeetingSession] = [:]
     private var order: [MeetingSessionID] = []
     private var completions: [MeetingSessionID: [(Result<Void, Error>) -> Void]] = [:]
     private var task: Task<Void, Never>?
 
-    init(store: any MeetingSessionStoring) {
+    init(
+        store: any MeetingSessionStoring,
+        failureLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.warning($0, source: "MeetingSessionPersistence") },
+        failureReporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in }
+    ) {
         self.store = store
+        self.failureLogger = failureLogger
+        self.failureReporter = failureReporter
     }
 
     func enqueue(_ session: MeetingSession) {
@@ -44,6 +52,10 @@ final class MeetingSessionPersistenceQueue {
                     result = .success(())
                 } catch {
                     result = .failure(error)
+                    if completions.isEmpty {
+                        self.failureLogger("Meeting save outcome=failed context=queued session=\(id) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+                        self.failureReporter(.save, error)
+                    }
                 }
                 // A failed save must still release waiters and let newer snapshots be written.
                 for completion in completions {

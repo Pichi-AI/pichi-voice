@@ -1309,6 +1309,8 @@ struct ContentView: View {
             self.openSettings(.shortcuts)
         case .meetingTranscription:
             self.navigateToApp(.meetingTranscription)
+        case .feedback:
+            self.navigateToApp(.feedback)
         }
     }
 
@@ -1538,8 +1540,8 @@ struct ContentView: View {
         self.resetPendingShortcutState()
     }
 
-    private func openIssueReportingPage() {
-        NSWorkspace.shared.open(AppBrand.issueReportURL)
+    private func openFeedback() {
+        self.navigateToApp(.feedback)
     }
 
 
@@ -2219,7 +2221,7 @@ struct ContentView: View {
                         self.themePreferenceButton
                             .buttonStyle(.automatic)
 
-                        Button(action: self.openIssueReportingPage) {
+                        Button(action: self.openFeedback) {
                             Image(systemName: "ladybug.fill")
                                 .fluidToolbarIcon()
                         }

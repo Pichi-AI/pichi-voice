@@ -11,6 +11,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private let modules: MeetingCommunicationModuleSnapshot
     private let probe: any MeetingCommunicationObservationReading
     private let handler: MeetingMicrophoneMuteMonitor.Handler
+    private let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
+    private var reportedMute = false
     private let queue = DispatchQueue(label: "meeting.communication.microphone", qos: .utility)
     private var running = false
     private var stopped = false
@@ -25,13 +27,22 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var lastPublished: MeetingMicrophoneMuteState?
     private var transition = MeetingMuteTransitionState()
     private var rendered: (any MeetingMicrophoneObservationPolling)?
+    private let logger: @Sendable (String) -> Void
+    private var pollRounds = 0
+    private var oneCallRounds = 0
+    private var severalCallsRounds = 0
+    private var probeFailures = 0
 
     init(application: MeetingApplicationIdentity?, snapshot: MeetingCommunicationModuleSnapshot,
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
+         logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
+         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.selection = application
         self.runningOwners = runningOwners
+        self.logger = logger
+        self.onStatus = onStatus
         if application?.processID != nil, application?.capturesAllInstances != true { self.application = application }
         self.modules = snapshot; self.probe = probe; self.handler = handler
     }
@@ -83,7 +94,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                            allowFocusedBrowserWindow: self.selection != nil || self.windowID != nil, modules: self.modules) { [weak self] rows in
             self?.queue.async { [weak self] in
                 guard let self, self.running, generation == self.generation else { return }
-                guard let rows else { self.pending = false; return }
+                guard let rows else { self.probeFailures += 1; self.pending = false; return }
                 let valid = rows.filter { row in
                     row.snapshot.processID == target.processID && row.snapshot.bundleIdentifier == target.bundleIdentifier
                         && row.evidence.callState != .indeterminate
@@ -97,6 +108,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         let connected = allPositive.filter { $0.evidence.callState == .inCall || $0.evidence.callState == .onHold }
         // Until an all-audio source is bound, ringing in another application is unrelated.
         let positive = self.windowID == nil && (self.application == nil || !connected.isEmpty) ? connected : allPositive
+        self.pollRounds += 1
+        if positive.count == 1 { self.oneCallRounds += 1 } else if positive.count > 1 { self.severalCallsRounds += 1 }
         guard positive.count == 1, let observation = positive.first,
               MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: mach_absolute_time()) <= 0.65 else { return }
         if self.moduleID != nil {
@@ -111,15 +124,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.windowID = source.windowID
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
+            self.onStatus(.bound)
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
-                let rendered = factory(bound, binding, self.handler)
+                self.reportMuteIfShown(observation.evidence)
+                let rendered = factory(bound, binding, self.onStatus, self.handler)
                 self.rendered = rendered
+                self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
                 rendered.start(externallyDriven: true)
                 return
             }
+            self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
         }
+        self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?
         switch observation.evidence.callState {
         case .ringing, .onHold, .ended: state = .muted
@@ -134,6 +152,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
+    }
+
+    private func reportMuteIfShown(_ evidence: CommunicationModuleEvidence) {
+        guard evidence.callState == .inCall, evidence.microphoneState == .muted, !self.reportedMute else { return }
+        self.reportedMute = true
+        self.onStatus(.microphoneMuted)
     }
 
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {
@@ -178,6 +202,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     func stop() async {
         let rendered: (any MeetingMicrophoneObservationPolling)? = await withCheckedContinuation { continuation in
             self.queue.async {
+                if self.running {
+                    self.logger("Meeting mute_observation summary bound=\(self.moduleID != nil) module=\(self.moduleID ?? "none") " +
+                        "polls=\(self.pollRounds) oneCall=\(self.oneCallRounds) severalCalls=\(self.severalCallsRounds) probeFailures=\(self.probeFailures)")
+                }
                 self.running = false; self.stopped = true; self.generation &+= 1
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)

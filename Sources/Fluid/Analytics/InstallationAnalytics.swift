@@ -32,6 +32,7 @@ actor InstallationAnalytics {
     private let config: AnalyticsConfig
     private let appVersion: String
     private let send: @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int
+    private let log: @Sendable (String) -> Void
     private var database: AnalyticsDatabase?
     private var observation: (firstLaunchIsGuest: Bool, confirmedGuestMode: Bool?)?
     private var latestSequence = 0
@@ -44,11 +45,13 @@ actor InstallationAnalytics {
         appVersion: String,
         send: @escaping @Sendable ([AnalyticsOutboxItem], AnalyticsConfig) async throws -> Int = { items, config in
             try await AnalyticsUploadTransport.send(items: items, config: config)
-        }
+        },
+        log: @escaping @Sendable (String) -> Void = AnalyticsFailureLog.write
     ) {
         self.databaseURL = databaseURL
         self.config = config
         self.appVersion = appVersion
+        self.log = log
         self.send = send
     }
 
@@ -95,8 +98,10 @@ actor InstallationAnalytics {
             if !items.isEmpty {
                 self.isSending = true
                 defer { self.isSending = false }
-                let status = try? await self.send(items, self.config)
-                try database.completeUpload(ids: items.map(\.id), status: status, at: Date(), keepRejected: true)
+                let result: Result<Int, any Error>
+                do { result = .success(try await self.send(items, self.config)) } catch { result = .failure(error) }
+                if let line = AnalyticsFailureLog.upload(.installation, result) { self.log(line) }
+                try database.completeUpload(ids: items.map(\.id), status: try? result.get(), at: Date(), keepRejected: true)
             }
             if self.observation == nil, try !database.hasPendingOutboxItems() {
                 self.retryTask?.cancel()
@@ -105,6 +110,7 @@ actor InstallationAnalytics {
             }
         } catch {
             // Keep the pending observation or durable batch for a later attempt.
+            if let line = AnalyticsFailureLog.store(.installation, operation: "flush", error) { self.log(line) }
         }
     }
 }

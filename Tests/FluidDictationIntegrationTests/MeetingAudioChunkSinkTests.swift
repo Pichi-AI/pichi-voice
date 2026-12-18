@@ -1397,7 +1397,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         let gate = fixture.gate, clock = fixture.clock
         let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: { clock.now() }, publish: { _ in })
         let service = MeetingCallObservationService(automaticScheduling: false,
-            microphoneFactory: { _, handler in
+            microphoneFactory: { _, _, handler in
                 StopDrainMicrophone(handler: handler, onStop: {
                     control.setManuallyMuted(true)
                     control.setManuallyMuted(false)
