@@ -586,6 +586,8 @@ fileprivate final class BrowserCaptureEvents: @unchecked Sendable {
                 break
             case .trackHealth: self.counts.trackHealthEvents += 1
             case .chunkFinalized: self.counts.finalizedChunkEvents += 1
+            case .liveAudioShed:
+                break // A shed interval concerns live recognition only; the recording is untouched.
             case let .captureMethodChanged(_, _, ack):
                 self.counts.captureMethodChanges += 1
                 ack?.resume()

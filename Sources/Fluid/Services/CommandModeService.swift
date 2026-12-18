@@ -619,8 +619,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                     NotchContentState.shared.addCommandMessage(role: .status, content: statusText)
                 }
 
-                // Check if we need confirmation for destructive commands
-                if SettingsStore.shared.commandModeConfirmBeforeExecute, self.isDestructiveCommand(tc.command) {
+                // Ask before any command that is not provably read-only
+                if SettingsStore.shared.commandModeConfirmBeforeExecute, Self.requiresConfirmation(tc.command) {
                     self.pendingCommand = PendingCommand(
                         id: tc.id,
                         command: tc.command,
@@ -743,45 +743,61 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
     }
 
-    private func isDestructiveCommand(_ command: String) -> Bool {
-        let cmd = command.lowercased()
-
-        // Commands that start with these are destructive
-        let destructivePrefixes = [
-            "rm ", "rm\t", "rmdir ", "rm -", // delete
-            "mv ", "mv\t", // move/rename
-            "sudo ", // elevated privileges
-            "kill ", "pkill ", "killall ", // terminate processes
-            "chmod ", "chown ", "chgrp ", // change permissions/ownership
-            "dd ", // disk operations
-            "mkfs", "format", // filesystem formatting
-            "> ", // overwrite file
-            "truncate ", // truncate file
-            "shred ", // secure delete
+    /// Commands run without confirmation only when every shell segment is a known read-only
+    /// command. Anything the parser cannot prove read-only asks, including redirection, command or
+    /// process substitution, subshells, background jobs and chaining into a non-listed command.
+    /// Command output feeds the next model turn, so a denylist would let text the model read choose
+    /// an unconfirmed write, deletion or upload. The list holds only commands that have no option
+    /// which writes, deletes or runs a program, so no option parsing is needed: zsh removes quotes
+    /// and expands braces and globs before the command sees its arguments, which defeats any check
+    /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
+    /// programs named in the repository's own configuration.
+    nonisolated static func requiresConfirmation(_ command: String) -> Bool {
+        let readOnlyCommands: Set<String> = [
+            "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
-
-        // Check if command starts with any destructive prefix
-        if destructivePrefixes.contains(where: { cmd.hasPrefix($0) }) {
-            return true
+        // Characters that redirect, substitute, group, escape or run code inside zsh globs.
+        let rejectedCharacters = CharacterSet(charactersIn: "<>`()\\!")
+        if command.unicodeScalars.contains(where: { rejectedCharacters.contains($0) }) { return true }
+        if command.contains("$(") || command.contains("${") { return true }
+        // A '$' may only start a plain parameter name. $~ makes the value a pattern, so the model-chosen
+        // working directory, a name like d*(e:sh x:), would run as a glob qualifier through $~PWD;
+        // $=, $^, $[, $#, $+ and special parameters ask as well. Before a quote, a space or the end it is literal.
+        // After the name zsh reads '[' as a subscript and ':' as a modifier, also inside double quotes. A subscript
+        // and the modifier F:expr: are evaluated as arithmetic, and arithmetic can assign: $HOME[PATH=0] or
+        // $HOME:F:PATH=0:h makes the next ls run ./0/ls from the working directory. So only a character that ends
+        // the expansion may follow the name. In a UTF-8 locale non-ASCII letters continue the name, so every
+        // non-ASCII scalar counts as part of it.
+        let continuesName: (Unicode.Scalar) -> Bool = { $0 == "_" || !$0.isASCII || $0.properties.isAlphabetic || ("0"..."9").contains($0) }
+        let endsExpansion = CharacterSet(charactersIn: "/.-\"'$;|").union(.whitespacesAndNewlines)
+        let scalars = Array(command.unicodeScalars)
+        for (index, scalar) in scalars.enumerated() where scalar == "$" {
+            guard index + 1 < scalars.count else { continue }
+            let next = scalars[index + 1]
+            let startsName = next == "_" || (next.isASCII && next.properties.isAlphabetic)
+            let isLiteral = next == "'" || next == "\"" || CharacterSet.whitespacesAndNewlines.contains(next)
+            if !startsName, !isLiteral { return true }
+            guard startsName else { continue }
+            var end = index + 1
+            while end < scalars.count, continuesName(scalars[end]) { end += 1 }
+            if end < scalars.count, !endsExpansion.contains(scalars[end]) { return true }
         }
+        // Unbalanced quotes leave the real segment boundaries unknown.
+        if command.filter({ $0 == "'" }).count % 2 != 0 || command.filter({ $0 == "\"" }).count % 2 != 0 { return true }
 
-        // Check for destructive patterns anywhere in piped commands
-        let destructivePatterns = [
-            "| rm ", "| sudo ", "| dd ",
-            "; rm ", "; sudo ",
-            "&& rm ", "&& sudo ",
-            "xargs rm", "xargs -I",
-        ]
+        // Separators inside quotes are split too. That only adds segments, each of which must
+        // still start with a listed command, so it can make the check stricter but never looser.
+        let chained = command.replacingOccurrences(of: "&&", with: ";").replacingOccurrences(of: "||", with: ";")
+        if chained.contains("&") { return true }
+        let segments = chained.components(separatedBy: CharacterSet(charactersIn: ";|\n\r"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !segments.isEmpty else { return true }
 
-        if destructivePatterns.contains(where: { cmd.contains($0) }) {
-            return true
+        for segment in segments {
+            let name = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
+            guard let name, readOnlyCommands.contains(name) else { return true }
         }
-
-        // rm with flags like -rf, -r, -f anywhere
-        if cmd.contains("rm -") {
-            return true
-        }
-
         return false
     }
 
@@ -797,12 +813,10 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         // A command already dispatched cannot be undone. Record its actual outcome
         // even if Escape suppresses every subsequent agent turn and visible output.
         // Create enhanced result with context
-        let enhancedResult = EnhancedCommandResult(
+        let resultJSON = await EnhancedCommandResult(
             result: result,
             purpose: purpose
-        )
-
-        let resultJSON = enhancedResult.toJSON()
+        ).toJSON()
 
         // Determine result step type
         let resultStepType: Message.StepType = result.success ? .success : .failure
@@ -825,7 +839,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
     // MARK: - Enhanced Result
 
-    private struct EnhancedCommandResult: Codable {
+    private nonisolated struct EnhancedCommandResult: Codable {
         let success: Bool
         let command: String
         let output: String
@@ -844,7 +858,9 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             self.purpose = purpose
         }
 
-        func toJSON() -> String {
+        /// Command output can be large; encode it off the main actor.
+        @concurrent
+        func toJSON() async -> String {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let data = try? encoder.encode(self),
@@ -1166,6 +1182,13 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
         // Convert LLMClient.Response to our internal LLMResponse
         // Check for tool calls
+        if response.toolCalls.count > 1 {
+            // History holds one call per assistant turn; the model sees this result and continues.
+            DebugLogger.shared.info(
+                "Model returned \(response.toolCalls.count) parallel tool calls; running the first",
+                source: "CommandModeService"
+            )
+        }
         if let tc = response.toolCalls.first,
            tc.name == "execute_terminal_command"
         {

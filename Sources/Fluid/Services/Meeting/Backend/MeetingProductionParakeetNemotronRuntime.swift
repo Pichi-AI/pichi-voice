@@ -1461,6 +1461,21 @@ nonisolated enum MeetingPCMRuntimeDiagnostics {
         case resultPublish = "result.publish"
         case privacyRedact = "privacy.redact"
         case diagnosticExport = "diagnostic.transcript_export"
+
+        /// Inference that the streaming worker runs again for every window of a live meeting.
+        var repeatsForEveryLiveWindow: Bool {
+            switch self {
+            case .asrInfer, .voice: true
+            default: false
+            }
+        }
+    }
+
+    /// A span that repeats for every live window is verbose diagnostics while the streaming
+    /// worker runs it. The same span in file processing, a retry or enrollment runs once per
+    /// request and stays in the support log, as every one-off span does.
+    static func logLevel(for phase: Phase) -> DebugLogger.LogLevel {
+        phase.repeatsForEveryLiveWindow && MeetingStreamingPCMController.isRunningLiveWindow ? .debug : .info
     }
     nonisolated struct Started: Sendable {
         let id: UUID
@@ -1473,7 +1488,7 @@ nonisolated enum MeetingPCMRuntimeDiagnostics {
         let footprint = Self.physicalFootprintBytes().map(String.init) ?? "unavailable"
         let uptime = Int64(ProcessInfo.processInfo.systemUptime * 1_000)
         let thermal = ProcessInfo.processInfo.thermalState.rawValue
-        DebugLogger.shared.logLazy(source: "MeetingPCMRuntime") {
+        DebugLogger.shared.logLazy(level: Self.logLevel(for: phase), source: "MeetingPCMRuntime") {
             "[meeting/pcm] phase=\(phase.rawValue) event=begin spanID=\(started.id) uptimeMs=\(uptime) processCpuTotalMs=\(cpuTotal) cpuScope=process physicalFootprintBytes=\(footprint) thermalState=\(thermal)"
         }
         MeetingTimelineTrace.shared?.record("phase_begin", fields: ["phase": phase.rawValue,
@@ -1495,7 +1510,7 @@ nonisolated enum MeetingPCMRuntimeDiagnostics {
         let outcome = succeeded.map { $0 ? "completed" : Task.isCancelled ? "cancelled" : "failed" } ?? "finished"
         let offset = sourceOffset.map { String(max(0, min(1_000_000_000, $0))) } ?? "unavailable"
         let thermal = ProcessInfo.processInfo.thermalState.rawValue
-        DebugLogger.shared.logLazy(source: "MeetingPCMRuntime") {
+        DebugLogger.shared.logLazy(level: Self.logLevel(for: phase), source: "MeetingPCMRuntime") {
             "[meeting/pcm] phase=\(phase.rawValue) elapsedMs=\(milliseconds) count=\(count) sourceBytes=\(bytes) event=end spanID=\(began.id) outcome=\(outcome) sourceOffset=\(offset) uptimeMs=\(uptime) processCpuMs=\(cpu) processCpuTotalMs=\(cpuTotal) cpuScope=process physicalFootprintBytes=\(footprint) thermalState=\(thermal)"
         }
         MeetingTimelineTrace.shared?.record("phase_end", fields: ["phase": phase.rawValue,
