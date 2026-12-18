@@ -6114,19 +6114,19 @@
         }
       }
     },
-    "Another fluidmeet skill is already there": {
+    "Another pichimeet skill is already there": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another fluidmeet skill is already there"
+            "value": "Another pichimeet skill is already there"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Здесь уже есть другой навык fluidmeet"
+            "value": "Здесь уже есть другой навык pichimeet"
           }
         }
       }
