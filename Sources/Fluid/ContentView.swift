@@ -591,11 +591,9 @@ struct ContentView: View {
                     !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
                     !self.asr.showError && !self.showRestartPrompt,
                 onExplore: { destination in
-                    switch destination {
-                    case .history: self.navigateToApp(.changelog)
-                    case .meetingSettings: self.openSettings(.fluidMeet)
-                    case .privacy: self.openSettings(.dataAndDiagnostics)
-                    case .meetings: self.navigateToApp(.meetingTranscription)
+                    switch ReleaseHighlightsRoute(destination, meetingsEnabled: self.settings.fluidMeetEnabled) {
+                    case let .app(item): self.navigateToApp(item)
+                    case let .settings(section): self.openSettings(section)
                     }
                 }
             ))

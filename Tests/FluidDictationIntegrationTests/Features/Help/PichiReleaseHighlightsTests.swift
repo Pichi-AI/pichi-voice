@@ -157,6 +157,50 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.5.3", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.5.3", tag: "v0.5.3"))
+        for eligible in [false, true] {
+            var destinations: [ReleaseHighlightsContent.Destination?] = []
+            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+                .appTheme(.light)
+                .environment(\.locale, Locale(identifier: "en"))
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            for label in ["Open meetings", "Open meeting settings"] {
+                let button = try XCTUnwrap(self.accessibilityElement(labelled: label, in: host), label)
+                XCTAssertEqual(button.isAccessibilityEnabled(), eligible, label)
+                if eligible { _ = button.accessibilityPerformPress() }
+            }
+            XCTAssertNil(self.accessibilityElement(labelled: "Open this release on GitHub", in: host))
+            XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [])
+        }
+    }
+
+    func testCardDestinationsOpenTheMatchingPlaceInTheApp() {
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: true), .app(.meetingTranscription))
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: false), .settings(.fluidMeet))
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
+        XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
+        XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
+    }
+
+    private func accessibilityElement(labelled label: String, in root: NSView) -> NSAccessibilityProtocol? {
+        var pending: [Any] = [root]
+        while let next = pending.popLast() {
+            guard let element = next as? NSAccessibilityProtocol else { continue }
+            if element.accessibilityLabel() == label || element.accessibilityTitle() == label { return element }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+        }
+        return nil
+    }
+
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))
