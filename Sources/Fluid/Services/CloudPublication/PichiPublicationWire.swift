@@ -7,7 +7,7 @@ nonisolated enum PichiPublicationWireFailure: String, Error, Sendable {
 }
 
 nonisolated enum PichiPublicationAnalysisState: String, Codable, CaseIterable, Sendable {
-    case queued, running, succeeded, failed, needsParticipant, needsCriteria
+    case queued, running, succeeded, failed, needsParticipant, needsCriteria, draft
 }
 
 nonisolated struct PichiPublicationReceipt: Codable, Equatable, Sendable {
@@ -291,7 +291,7 @@ nonisolated struct PichiPublicationRequest: Sendable {
               receiptObject["importID"] as? String == expectedReceipt.importID,
               receiptObject["recordingID"] as? String == expectedReceipt.recordingID,
               receiptObject["uploadState"] as? String == "accepted",
-              let analysis = receiptObject["analysisState"] as? String, let state = PichiPublicationAnalysisState(rawValue: analysis) else {
+              let analysis = receiptObject["analysisState"] as? String, let state = PichiPublicationAnalysisState(rawValue: analysis), state != .draft else {
             throw PichiPublicationWireFailure.invalidResponse
         }
         let receipt = PichiPublicationReceipt(schemaVersion: 1, importID: expectedReceipt.importID,
@@ -387,6 +387,7 @@ nonisolated struct PichiPublicationRequest: Sendable {
             throw PichiPublicationWireFailure.invalidResponse
         }
         try receipt.validate()
+        guard receipt.analysisState != .draft else { throw PichiPublicationWireFailure.invalidResponse }
         if let expectedReceipt {
             guard receipt.importID == expectedReceipt.importID, receipt.recordingID == expectedReceipt.recordingID else {
                 throw PichiPublicationWireFailure.invalidResponse
@@ -652,11 +653,54 @@ nonisolated enum PichiLegacyPublicationRequest {
         return receipt
     }
 
+    /// The draft route stores only the protected source. No assessment binding is sent.
+    static func draftRequest(origin: URL, context: AccountContext, transcriptBytes: Data) throws -> URLRequest {
+        try postJSON(origin: origin, path: "/api/recordings/transcript-drafts",
+                     frozenBody: draftBody(context: context, transcriptBytes: transcriptBytes))
+    }
+
+    static func draftBody(context: AccountContext, transcriptBytes: Data) throws -> Data {
+        _ = try PichiProtectedPublicationPayload.validate(transcriptBytes)
+        guard let workspace = context.workspaceID.flatMap(databaseID),
+              let source = try JSONSerialization.jsonObject(with: transcriptBytes) as? [String: Any],
+              let title = source["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PichiPublicationWireFailure.invalidRequest
+        }
+        var body = Data("{\"title\":".utf8)
+        body.append(try JSONEncoder().encode(title))
+        body.append(Data(",\"workspaceId\":\(workspace),\"transcriptImport\":".utf8))
+        body.append(transcriptBytes)
+        body.append(125)
+        return body
+    }
+
+    static func draftReceipt(from response: PichiPublicationHTTPResponse, context: AccountContext,
+                             sessionID: UUID, transcriptBytes: Data) throws -> PichiPublicationReceipt {
+        guard response.body.count <= maximumResponseBytes else { throw PichiPublicationWireFailure.responseTooLarge }
+        guard response.status == 200 || response.status == 201 else { throw remoteFailure(response) }
+        guard let row = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
+              Set(row.keys) == ["id", "workspaceId", "uploadedById", "sourceMeetingId", "transcriptImport"],
+              let id = jsonID(row["id"]), jsonID(row["workspaceId"]) == context.workspaceID,
+              jsonID(row["uploadedById"]) == context.identity.internalUserID,
+              let key = row["sourceMeetingId"] as? String, key == sessionID.uuidString.lowercased(),
+              let source = row["transcriptImport"] as? [String: Any],
+              let rawID = source["sessionID"] as? String, UUID(uuidString: rawID) == sessionID,
+              try canonicalSourceSHA256(JSONSerialization.data(withJSONObject: source)) == canonicalSourceSHA256(transcriptBytes) else {
+            throw PichiPublicationWireFailure.invalidResponse
+        }
+        return PichiPublicationReceipt(schemaVersion: 1, importID: key, recordingID: id,
+                                       uploadState: .accepted, analysisState: .draft)
+    }
+
     static func importSource(origin: URL, frozenBody: Data) throws -> URLRequest {
+        try postJSON(origin: origin, path: "/api/recordings/transcript", frozenBody: frozenBody)
+    }
+
+    private static func postJSON(origin: URL, path: String, frozenBody: Data) throws -> URLRequest {
         guard !frozenBody.isEmpty, frozenBody.count <= PichiPublicationRequest.maximumMultipartBytes else {
             throw PichiPublicationWireFailure.invalidRequest
         }
-        var request = try endpoint(origin: origin, path: "/api/recordings/transcript")
+        var request = try endpoint(origin: origin, path: path)
         request.httpMethod = "POST"; request.httpBody = frozenBody
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         return request

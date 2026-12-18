@@ -180,6 +180,7 @@ import Foundation
 
     /// Explicit startup operation, only after N2 has installed the safe profile boundary.
     func restore() async {
+        defer { lifecycle?.accountSessionDidRestore() }
         if isLegacySession { await restoreLegacySession(); return }
         guard let configuration, isSignInAvailable, restoration.isAllowed, ownedOperation == nil, grant == nil else { return }
         let captured = generation, id = UUID()
@@ -426,6 +427,7 @@ import Foundation
         _ = try? await ownedOperation?.task.value; _ = try? await refreshTask?.value
         generation = UUID()
         ownedOperation = nil; refreshTask = nil; refreshID = nil
+        lifecycle?.accountSessionWillTerminate()
         try? await lifecycle?.transition(from: context, to: nil, generation: generation)
         await transport.shutdown()
         await legacyTransport?.shutdown()
@@ -941,7 +943,7 @@ extension AccountSessionService {
               request.value(forHTTPHeaderField: "Authorization") == nil, request.value(forHTTPHeaderField: "Cookie") == nil,
               request.value(forHTTPHeaderField: "Origin") == nil, request.value(forHTTPHeaderField: "Referer") == nil else { return false }
         let method = request.httpMethod ?? "GET", path = url.path
-        if method == "POST" { return path == "/api/recordings/transcript" }
+        if method == "POST" { return path == "/api/recordings/transcript" || path == "/api/recordings/transcript-drafts" }
         guard method == "GET", request.httpBody == nil else { return false }
         if path == "/api/workspaces/" + workspace + "/users" || path == "/api/evaluation-criteria/names" { return true }
         let prefix = "/api/recordings/"

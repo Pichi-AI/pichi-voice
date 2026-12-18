@@ -348,6 +348,36 @@ extension PichiPublicationConsentXCTests {
         check(legacyBody.range(of: source) != nil && legacyBody == legacyReplayBody,
               "Every legacy replay retains exact protected bytes and deterministic binding")
         let sourceID = (sourceObject["sessionID"] as! String).lowercased()
+        let draftID = try XCTUnwrap(UUID(uuidString: sourceID))
+        let draft = try PichiLegacyPublicationRequest.draftRequest(origin: legacyOrigin, context: context, transcriptBytes: source)
+        let draftBody = try XCTUnwrap(draft.httpBody)
+        let draftJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: draftBody) as? [String: Any])
+        check(draft.url?.path == "/api/recordings/transcript-drafts" && draft.httpMethod == "POST", "Only the free endpoint receives a draft")
+        check(draftBody.range(of: source) != nil && Set(draftJSON.keys) == ["workspaceId", "title", "transcriptImport"],
+              "Drafts preserve the protected bytes without sending any billing or assessment selection")
+        let withoutWorkspace = AccountContext(identity: context.identity, organizationID: context.organizationID,
+                                              workspaceID: nil, generation: context.generation)
+        do {
+            _ = try PichiLegacyPublicationRequest.draftBody(context: withoutWorkspace, transcriptBytes: source)
+            check(false, "A draft needs the selected workspace")
+        } catch let error as PichiPublicationWireFailure {
+            check(error == .invalidRequest, "A draft without a workspace is refused before any request is built")
+        }
+        let draftRow: [String: Any] = ["id": 201, "workspaceId": 9, "uploadedById": 123,
+                                       "sourceMeetingId": sourceID, "transcriptImport": sourceObject]
+        func acceptedDraft(_ row: [String: Any], _ status: Int = 201) throws -> PichiPublicationReceipt {
+            try PichiLegacyPublicationRequest.draftReceipt(from: .init(status: status, body: json(row), retryAfter: nil),
+                                                           context: context, sessionID: draftID, transcriptBytes: source)
+        }
+        let firstDraft = try acceptedDraft(draftRow)
+        check(firstDraft.analysisState == .draft && firstDraft.recordingID == "201", "Saving a draft does not queue analysis")
+        check(try acceptedDraft(draftRow, 200) == firstDraft, "A retried draft resolves to the same receipt")
+        for (key, value): (String, Any) in [("workspaceId", 8), ("uploadedById", 124), ("sourceMeetingId", "wrong"), ("importBillingStatus", "charged"),
+                                            ("transcriptImport", sourceObject.merging(["title": "different"]) { _, new in new })] {
+            var invalid = draftRow
+            invalid[key] = value
+            XCTAssertThrowsError(try acceptedDraft(invalid))
+        }
         var legacyRow: [String: Any] = ["id": 101, "title": sourceObject["title"]!, "workspaceId": 9, "userId": 123, "uploadedById": 123,
             "criteriaIds": [31], "managerSpeakerId": participantID.uuidString, "transcriptImport": sourceObject,
             "importSourceId": sourceID, "transcriptionStatus": "completed", "processingStage": NSNull(),

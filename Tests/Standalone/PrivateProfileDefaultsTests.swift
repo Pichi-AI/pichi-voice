@@ -55,9 +55,6 @@ private nonisolated final class SyntheticProviderProtocol: URLProtocol, @uncheck
         }
         let a = try profile("A"), b = try profile("B"), secondWorkspace = try profile("A", workspace: "other")
         let domains = [a, b, secondWorkspace].map { AppBrand.storageNamespace + ".private-profile." + $0.id }
-        if let path = ProcessInfo.processInfo.environment["PICHI_PRIVATE_SETTINGS_DOMAIN_MANIFEST"] {
-            try JSONEncoder().encode(domains + [guestName]).write(to: URL(fileURLWithPath: path), options: .atomic)
-        }
         defer {
             for name in domains + [guestName] {
                 let suite = UserDefaults(suiteName: name)!

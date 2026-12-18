@@ -232,6 +232,7 @@ def publish_coverage(coverage, folder, target_folder, summary_path):
 
 
 MERGED_HISTORY_LISTED = 10
+HARDWARE_BOUND_LIST = "Tests/changed-line-hardware-bound.json"
 
 
 def changed_lines_gate_failed(entry):
@@ -248,10 +249,21 @@ def merged_history_note(entry):
     return f" ({lines} changed lines of merged history in {files} files were not gated)" if lines else ""
 
 
+def hardware_bound_note(entry):
+    """What the headline says about changed lines of listed hardware-bound types (not gated), or an empty text."""
+    lines, types = entry.get("hardwareBoundLines") or 0, entry.get("hardwareBoundTypes")
+    if not lines:
+        return ""
+    types = len(types) if isinstance(types, list) else 0
+    one = lines == 1
+    return (f" ({lines} changed executable {'line' if one else 'lines'} in {types} hardware-bound {'type' if types == 1 else 'types'} "
+            f"{'was' if one else 'were'} not gated and no test executes {'it' if one else 'them'})")
+
+
 def changed_lines_headline(entry):
     if entry.get("status") == "incomplete":
         return f"the measurement is incomplete: {entry.get('reason', 'no reason recorded')}"
-    return changed_lines_totals(entry) + merged_history_note(entry)
+    return changed_lines_totals(entry) + hardware_bound_note(entry) + merged_history_note(entry)
 
 
 def changed_lines_totals(entry):
@@ -259,6 +271,8 @@ def changed_lines_totals(entry):
     if not entry.get("executable") and skipped and skipped >= entry.get("changedFiles", 0):
         return (f"all {skipped} changed files were not measured (not in the coverage archive), nothing was gated" if skipped > 1
                 else "the only changed file was not measured (not in the coverage archive), nothing was gated")
+    if not entry.get("executable") and entry.get("hardwareBoundLines"):
+        return "no changed executable lines left to gate under Sources/"
     if not entry.get("executable"):
         return "no changed executable lines under Sources/"
     text = f"{entry['covered']:,} of {entry['executable']:,} changed executable lines covered ({cell(entry.get('percent'), '%')})"
@@ -299,6 +313,24 @@ def render_changed_lines(entry):
                   + (f" and {len(merged) - MERGED_HISTORY_LISTED + (entry.get('mergedHistoryFilesOmitted') or 0)} more files"
                      if len(merged) > MERGED_HISTORY_LISTED or entry.get("mergedHistoryFilesOmitted") else "")
                   + ". The full list is in changed-line-coverage.json.", ""]
+    bound = [item for item in entry.get("hardwareBoundTypes") or [] if isinstance(item, dict)]
+    if bound:
+        lines += [f"Hardware-bound types (listed in `{HARDWARE_BOUND_LIST}`): their changed executable lines were not gated, "
+                  "and no test executes them.", ""]
+        for item in bound:
+            ranges = ", ".join(span(pair) for pair in item.get("ranges") or [])
+            if item.get("rangesOmitted"):
+                ranges += f" and {item['rangesOmitted']} more ranges"
+            count = f"{item.get('lines')} line" + ("s" if item.get("lines") != 1 else "")
+            lines.append(f"- `{item.get('path')}` `{item.get('type')}`: {count} ({ranges}). {item.get('reason')}")
+        lines.append("")
+    refused = [item for item in entry.get("hardwareBoundNotApplied") or [] if isinstance(item, dict)]
+    if refused:
+        lines += [f"Entries of `{HARDWARE_BOUND_LIST}` that were not applied, so their changed lines were gated:", ""]
+        for item in refused:
+            name = f"`{item.get('path')}` `{item['type']}`" if item.get("type") else f"`{item.get('path')}`"
+            lines.append(f"- {name}: {item.get('why')}")
+        lines.append("")
     lines += [f"Base `{entry.get('base')}`, merge base `{str(entry.get('mergeBase') or 'unknown')[:8]}`.", ""]
     return "\n".join(lines)
 
@@ -318,6 +350,10 @@ def publish_changed_lines(entry, folder, target_folder, summary_path):
         print(f"::error title=Changed-line coverage {what}::{changed_lines_headline(entry)}"[:900])
     else:
         print(f"Changed lines: {changed_lines_headline(entry)}.")
+    if entry.get("status") == "measured" and entry.get("hardwareBoundLines"):
+        # The exemption shows on the checks page of the pull request, so a green gate is not read as full coverage.
+        print(f"::notice title=Changed lines not gated (hardware-bound)::{hardware_bound_note(entry).strip()[1:-1]}. "
+              f"The types are listed in {HARDWARE_BOUND_LIST}, and the job summary names them with their lines."[:900])
 
 
 def publish(verify_folder, target_folder, summary_path=None):
