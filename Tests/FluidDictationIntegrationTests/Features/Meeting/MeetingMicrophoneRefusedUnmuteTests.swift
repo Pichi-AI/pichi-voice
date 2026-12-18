@@ -23,7 +23,7 @@ final class MeetingMicrophoneRefusedUnmuteTests: XCTestCase {
             }
             let published = Published()
             let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: published.append)
-            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, handler in
+            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, handler in
                 source.handler = handler
                 return source
             }, keyListenerFactory: { _ in source })
