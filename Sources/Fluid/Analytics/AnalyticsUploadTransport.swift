@@ -37,6 +37,10 @@ nonisolated enum AnalyticsUploadTransport {
     static let feedbackPropertyKeys: Set<String> = [
         "distinct_id", "platform", "$os", "app_version", "feedback_category", "feedback_text",
     ]
+    /// PostHog API survey fields a Feedback form message adds when the distribution names a survey.
+    static let surveyPropertyKeys: Set<String> = [
+        "$survey_id", "$survey_response", "$survey_response_1", "$survey_submission_id", "$survey_completed",
+    ]
     static let redirectPolicy = AnalyticsRedirectPolicy()
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -67,6 +71,9 @@ nonisolated enum AnalyticsUploadTransport {
                 }
             } else if eventType == .feedbackSubmitted {
                 properties = storedProperties.filter { self.feedbackPropertyKeys.contains($0.key) }
+            } else if eventType == .surveySent {
+                let keys = self.feedbackPropertyKeys.union(self.surveyPropertyKeys)
+                properties = storedProperties.filter { keys.contains($0.key) }
             } else {
                 properties = storedProperties.filter { self.approvedPropertyKeys.contains($0.key) }
             }

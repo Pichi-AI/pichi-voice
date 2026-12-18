@@ -17,6 +17,8 @@ nonisolated enum AnalyticsEvent: String {
     case modelDownloadFinished = "model_download_finished"
     case dictationPerformanceDailySummary = "dictation_performance_daily_summary"
     case feedbackSubmitted = "feedback_submitted"
+    /// A Feedback form message answered as a PostHog API survey, so it shows in PostHog Surveys.
+    case surveySent = "survey sent"
     case errorOccurred = "error_occurred"
     case meetingPromptClosed = "meeting_prompt_closed"
     case meetingRecordingFinished = "meeting_recording_finished"

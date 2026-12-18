@@ -123,26 +123,36 @@ enum FeedbackDelivery: Equatable {
         }
     }
 
-    static func analyticsItem(for submission: FeedbackSubmission, appVersion: String) throws -> AnalyticsOutboxItem {
+    /// One message as a PostHog event. With a survey ID it is a `survey sent` answer to that API survey
+    /// (text first, category second), so it appears in PostHog Surveys; otherwise a `feedback_submitted` event.
+    /// Both keep the plain feedback fields that the Slack destination reads.
+    static func analyticsItem(for submission: FeedbackSubmission, appVersion: String, surveyID: String? = nil) throws -> AnalyticsOutboxItem {
         let eventID = UUID().uuidString.lowercased()
-        let payload: [String: Any] = [
-            "uuid": eventID,
-            "event": AnalyticsEvent.feedbackSubmitted.rawValue,
-            "properties": [
-                "distinct_id": UUID().uuidString.lowercased(),
-                "platform": "macos",
-                "$os": "macOS",
-                "app_version": appVersion,
-                "feedback_category": submission.category.rawValue,
-                "feedback_text": submission.body,
-            ],
+        var properties: [String: Any] = [
+            "distinct_id": UUID().uuidString.lowercased(),
+            "platform": "macos",
+            "$os": "macOS",
+            "app_version": appVersion,
+            "feedback_category": submission.category.rawValue,
+            "feedback_text": submission.body,
         ]
+        var event = AnalyticsEvent.feedbackSubmitted
+        if let surveyID {
+            event = .surveySent
+            properties["$survey_id"] = surveyID
+            properties["$survey_response"] = submission.body
+            properties["$survey_response_1"] = submission.category.rawValue
+            properties["$survey_submission_id"] = eventID
+            properties["$survey_completed"] = true
+        }
+        let payload: [String: Any] = ["uuid": eventID, "event": event.rawValue, "properties": properties]
         return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
     }
 
     private static func send(_ submission: FeedbackSubmission, through config: AnalyticsConfig, session: URLSession) async throws {
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        let request = try AnalyticsUploadTransport.request(items: [Self.analyticsItem(for: submission, appVersion: appVersion)], config: config)
+        let item = try Self.analyticsItem(for: submission, appVersion: appVersion, surveyID: AppBrand.distribution.feedbackSurveyID)
+        let request = try AnalyticsUploadTransport.request(items: [item], config: config)
         let response: URLResponse
         do {
             (_, response) = try await session.data(for: request)

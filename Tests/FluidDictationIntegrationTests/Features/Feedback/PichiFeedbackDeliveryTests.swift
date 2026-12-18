@@ -44,9 +44,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             distribution.feedbackEmail = valid
             XCTAssertNoThrow(try distribution.validate(), valid)
         }
-        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
+        XCTAssertEqual(AppBrand.distribution.feedbackEmail, "hello@pichi.ai")
         XCTAssertEqual(FeedbackDelivery(distribution: AppBrand.distribution, analytics: self.noAnalytics),
-                       .email("pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com"))
+                       .email("hello@pichi.ai"))
     }
 
     func testDeliveryAcceptsOnlyWhatItCanHandle() {
@@ -97,7 +97,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             }
             XCTAssertEqual(outcome, .handedToMail)
             XCTAssertEqual(drafts.count, 1)
-            XCTAssertEqual(drafts.first?.0, "pichi-voice-feedback-aaaaxk5olscqpa56xitma7kfaa@aspirity.slack.com")
+            XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
             XCTAssertEqual(drafts.first?.1, "\(AppBrand.appName): \(AppLocalization.text(FeedbackCategory.idea.rawValue))")
             XCTAssertEqual(FeedbackDelivery.subject(for: .idea, language: .english), "\(AppBrand.appName): Suggest an idea")
             XCTAssertEqual(drafts.first?.2, "Example report" + (details.map { "\n\n" + $0 } ?? ""))
@@ -324,6 +324,34 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertNil(sent["meeting_count"], "Usage counters belong to detailed analytics, not to feedback")
         XCTAssertEqual(sent["feedback_text"] as? String, "Example")
         XCTAssertEqual(sent["app_version"] as? String, "0.5.2")
+    }
+
+    func testFeedbackWithASurveyIsOneCompletedPostHogSurveyAnswer() throws {
+        let surveyID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+        let item = try FeedbackDelivery.analyticsItem(
+            for: FeedbackSubmission(email: "", message: "Example idea", category: .idea, appDetails: nil),
+            appVersion: "0.5.3", surveyID: surveyID
+        )
+        let request = try AnalyticsUploadTransport.request(items: [item], config: self.analytics)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let event = try XCTUnwrap((body["batch"] as? [[String: Any]])?.first)
+        XCTAssertEqual(event["event"] as? String, "survey sent")
+        let sent = try XCTUnwrap(event["properties"] as? [String: Any])
+        XCTAssertEqual(sent["$survey_id"] as? String, surveyID)
+        XCTAssertEqual(sent["$survey_response"] as? String, "Example idea")
+        XCTAssertEqual(sent["$survey_response_1"] as? String, FeedbackCategory.idea.rawValue)
+        XCTAssertEqual(sent["$survey_submission_id"] as? String, item.id)
+        XCTAssertEqual(sent["$survey_completed"] as? Bool, true)
+        XCTAssertEqual(sent["feedback_text"] as? String, "Example idea", "The Slack destination keeps reading the plain field")
+        XCTAssertEqual(sent["$process_person_profile"] as? Bool, false)
+    }
+
+    func testDistributionRejectsASurveyThatIsNotAnID() {
+        var distribution = BrandDistribution.unconfigured
+        distribution.feedbackSurveyID = "not a survey"
+        XCTAssertThrowsError(try distribution.validate())
+        distribution.feedbackSurveyID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+        XCTAssertNoThrow(try distribution.validate())
     }
 
     func testAnalyticsFormConfirmsAcceptedFeedbackAndKeepsTheDraftWhenRejected() async throws {
