@@ -29,6 +29,10 @@ stopping, processing or saving a meeting recording, creating a summary or
 sending feedback fails, the app sends an error report with the same profile ID,
 app version and system information, where it failed and the error code. It
 contains no error text, and the same failure is reported at most once a day.
+After the app crashes, the next launch sends a crash report with the same
+profile ID, app version and system information, the crash type and signal, the
+name of a standard system exception and the app version and build that crashed.
+It contains no stack trace or crash text.
 An analytics-enabled app whose bundle version is marked beta also sends
 daily performance summaries. By default it also shares usage counts for dictation, files and live recording
 starts, setup progress, model usage and timing. For meeting recordings it
@@ -37,7 +41,7 @@ the recording suggestion, a recording length range, the processing result and
 stage, and whether call mute was detected. To stop sharing them, turn off **Share Detailed
 Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal, error
-reports and any enabled beta signal continue.
+and crash reports and any enabled beta signal continue.
 
 Usage analytics contains no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.

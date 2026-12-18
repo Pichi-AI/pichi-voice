@@ -23,6 +23,7 @@ nonisolated enum AnalyticsEvent: String {
     case meetingPromptClosed = "meeting_prompt_closed"
     case meetingRecordingFinished = "meeting_recording_finished"
     case meetingProcessingFinished = "meeting_processing_finished"
+    case appCrashed = "app_crashed"
 
     var isInstallationEvent: Bool {
         self == .installationFirstLaunch || self == .installationGuestStatusChanged
@@ -157,6 +158,15 @@ nonisolated struct AnalyticsMeetingProcessing: Equatable, Sendable {
     let outcome: AnalyticsMeetingProcessingOutcome
     let stage: AnalyticsMeetingProcessingStage
     let trigger: AnalyticsMeetingProcessingTrigger
+}
+
+nonisolated struct AnalyticsCrashReport: Equatable, Sendable {
+    let identity: String
+    let exceptionType: String
+    let signal: String
+    let objcException: String
+    let appVersion: String
+    let appBuild: String
 }
 
 enum AnalyticsBuildPolicy {

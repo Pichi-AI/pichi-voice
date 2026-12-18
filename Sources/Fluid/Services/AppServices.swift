@@ -61,6 +61,7 @@ final class AppServices: ObservableObject {
                 await PrivateProfileSources.conceal()
             }, didCommit: { [weak self] profile in
                 AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
+                AnalyticsCrashReportSubscriber.shared.recordDeliveredAgain()
                 // prepare retired the previous profile's residency with its settings observation.
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }

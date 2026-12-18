@@ -27,6 +27,7 @@ nonisolated enum AnalyticsUploadTransport {
             "area", "error_domain", "error_code",
             "meeting_app", "detection", "prompt_kind", "capture_mode", "stop_kind", "mute_sync", "mute_observation",
             "call_mute_seen", "manual_mute_used", "stage", "trigger",
+            "exception_type", "signal", "objc_exception", "crashed_app_version", "crashed_build",
         ]
         for prefix in ["asr", "fluid_intelligence", "pico_tps", "mini_tps"] {
             for suffix in ["sample_count", "p50_bucket", "p95_bucket"] { keys.insert("\(prefix)_\(suffix)") }

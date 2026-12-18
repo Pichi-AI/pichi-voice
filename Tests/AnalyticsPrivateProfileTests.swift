@@ -244,6 +244,30 @@ private extension AnalyticsCore {
         let errorURL = errorProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
         try require(try rows(errorURL) == 2, "error-is-queued-without-detailed-consent")
 
+        let crash = AnalyticsCrashReport(
+            identity: "synthetic-crash",
+            exceptionType: "EXC_BAD_ACCESS",
+            signal: "SIGSEGV",
+            objcException: "none",
+            appVersion: "1.0",
+            appBuild: "1"
+        )
+        let crashStored = await errorCore.recordCrash(crash, context: withoutDetails)
+        try require(crashStored && (try rows(errorURL)) == 3, "crash-is-stored-without-detailed-consent")
+        let repeatedCrashStored = await errorCore.recordCrash(crash, context: withoutDetails)
+        try require(repeatedCrashStored && (try rows(errorURL)) == 3, "repeated-crash-is-stored-once")
+        _ = errorGate.advance()
+        let suspendedCrash = AnalyticsCrashReport(
+            identity: "synthetic-suspended-crash",
+            exceptionType: "EXC_CRASH",
+            signal: "SIGABRT",
+            objcException: "none",
+            appVersion: "1.0",
+            appBuild: "1"
+        )
+        let suspendedCrashStored = await errorCore.recordCrash(suspendedCrash, context: withoutDetails)
+        try require(!suspendedCrashStored && (try rows(errorURL)) == 3, "crash-is-not-stored-after-suspension")
+
         print("Analytics private profiles: \(checks) synthetic stale-admission, consent and queue checks passed; transport is inert")
     }
 }
