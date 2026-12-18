@@ -294,16 +294,19 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(request.body["api_key"] as? String, "phc_feedback_fixture")
         let batch = try XCTUnwrap(request.body["batch"] as? [[String: Any]])
         XCTAssertEqual(batch.count, 1)
-        XCTAssertEqual(batch.first?["event"] as? String, "feedback_submitted")
+        // The signed distribution names the PostHog feedback survey, so the message is its answer.
+        XCTAssertEqual(batch.first?["event"] as? String, "survey sent")
         let properties = try XCTUnwrap(batch.first?["properties"] as? [String: Any])
         XCTAssertEqual(properties["feedback_text"] as? String, "Example report\n\nMeeting platform: Zoom [zoom]")
         XCTAssertEqual(properties["feedback_category"] as? String, FeedbackCategory.issue.rawValue)
         XCTAssertEqual(properties["$process_person_profile"] as? Bool, false)
         XCTAssertEqual(properties["$ip"] as? String, "")
         XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(properties["distinct_id"] as? String)))
-        XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys.union([
-            "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
-        ]))
+        XCTAssertEqual(properties["$survey_id"] as? String, AppBrand.distribution.feedbackSurveyID)
+        XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys
+            .union(AnalyticsUploadTransport.surveyPropertyKeys).union([
+                "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
+            ]))
     }
 
     func testFeedbackEventDropsPropertiesOutsideItsAllowlist() throws {
