@@ -63920,6 +63920,23 @@
         }
       }
     },
+    "cloud.analysis.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновик сохранён"
+          }
+        }
+      }
+    },
     "cloud.analysis.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -64957,6 +64974,40 @@
         }
       }
     },
+    "cloud.draft.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save new transcripts as drafts"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранять новые расшифровки как черновики"
+          }
+        }
+      }
+    },
+    "cloud.draft.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts are free to save, even with zero credits. Only protected transcripts, names and timing are sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновики сохраняются бесплатно, в том числе при нулевом балансе. Отправляются только защищённые расшифровки, имена и временные метки."
+          }
+        }
+      }
+    },
     "cloud.history": {
       "extractionState": "manual",
       "localizations": {
@@ -65174,6 +65225,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверьте доступ к рабочему пространству"
+          }
+        }
+      }
+    },
+    "cloud.pause.previousDelivery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous upload stopped. Recording retained."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прежняя отправка остановлена. Запись сохранена на устройстве."
           }
         }
       }
@@ -69721,19 +69789,19 @@
         }
       }
     },
-    "Phrases already hidden by live privacy filtering cannot be matched by saved replacements.": {
+    "Saved replacements do not change words you asked data cleanup to hide and do not apply when they match only part of a hidden phrase. Replacements added or edited during a recording apply from the next recording.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phrases already hidden by live privacy filtering cannot be matched by saved replacements."
+            "value": "Saved replacements do not change words you asked data cleanup to hide and do not apply when they match only part of a hidden phrase. Replacements added or edited during a recording apply from the next recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Словарные замены не могут найти фразы, уже скрытые фильтром чувствительных данных во время записи."
+            "value": "Словарные замены не меняют слова, которые вы попросили скрывать при очистке данных, и не применяются, если совпадают только с частью скрытой фразы. Замены, добавленные или изменённые во время записи, действуют со следующей записи."
           }
         }
       }

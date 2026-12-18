@@ -595,15 +595,29 @@ final class AppServices: ObservableObject {
     }
 
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
-        func refusal(_ reason: String) -> MeetingAutoDetector.StartError {
-            DebugLogger.shared.info("Meeting start_prompt outcome=refused reason=\(reason)", source: "MeetingAutoDetector")
-            return .cannotStart
-        }
-        guard SettingsStore.shared.fluidMeetEnabled else { throw refusal("feature_disabled") }
-        guard let detector = self._meetingAutoDetector else { throw refusal("no_detector") }
-        guard let target = detector.resolvedTarget(for: episodeID) else { throw refusal("no_target") }
-        guard detector.canStart(episodeID: episodeID) else { throw refusal("episode_not_startable") }
-        let coordinator = self.meetingSessionCoordinator
+        guard SettingsStore.shared.fluidMeetEnabled else { throw Self.startRefusal("feature_disabled") }
+        guard let detector = self._meetingAutoDetector else { throw Self.startRefusal("no_detector") }
+        try await Self.startAutoDetectedRecording(
+            episodeID: episodeID, detector: detector, coordinator: { self.meetingSessionCoordinator }
+        )
+        AppNavigationRouter.shared.request(.meetingTranscription)
+    }
+
+    private static func startRefusal(_ reason: String) -> MeetingAutoDetector.StartError {
+        DebugLogger.shared.info("Meeting start_prompt outcome=refused reason=\(reason)", source: "MeetingAutoDetector")
+        return .cannotStart
+    }
+
+    /// The detection prompt's Start records the app the prompt named, never a saved fixed source.
+    /// The coordinator is materialized only once the episode can still start.
+    static func startAutoDetectedRecording(
+        episodeID: UUID,
+        detector: MeetingAutoDetector,
+        coordinator makeCoordinator: () -> MeetingSessionCoordinator
+    ) async throws {
+        guard let target = detector.resolvedTarget(for: episodeID) else { throw startRefusal("no_target") }
+        guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_not_startable") }
+        let coordinator = makeCoordinator()
         let configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
             title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
@@ -613,10 +627,9 @@ final class AppServices: ObservableObject {
             requirePreferredApplication: true
         )
         try Task.checkCancellation()
-        guard detector.canStart(episodeID: episodeID) else { throw refusal("episode_ended_during_configuration") }
+        guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
-        AppNavigationRouter.shared.request(.meetingTranscription)
     }
 
     /// Read-only meeting check that does not initialize the meeting stack.

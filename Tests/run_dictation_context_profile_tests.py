@@ -2,6 +2,7 @@
 """Run actual context/profile lifetime code without reading UI, audio or credentials."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 repo = Path(__file__).resolve().parent.parent
@@ -85,7 +86,7 @@ import Combine
 import Foundation
 import SwiftUI
 nonisolated enum AppBrand {
-    static let storageNamespace = "synthetic.context-profile." + UUID().uuidString
+    static let storageNamespace = SyntheticPreferences.namespace
     static let keychainService = "synthetic.context-profile.credentials"
     static let applicationSupportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-unused-context-profile")
 }
@@ -177,7 +178,11 @@ nonisolated enum PrivateAIIntegrationService { static func readsDictationContext
         }
         try await MeetingSessionStoreCheckpointTests.checkPrivateProfileOperationOwner(root: root, check: check)
         try await DictationContextProfileChecks.run(root: root, check: check)
-        try await EditModeConsentChecks.run(check: check)
+        // Names inside this run's namespace, so the helper removes these domains too.
+        let consentDomains = try await EditModeConsentChecks.run(
+            suitePrefix: SyntheticPreferences.suiteName("edit-mode-consent"), check: check)
+        check(!consentDomains.isEmpty && consentDomains.allSatisfy { $0.hasPrefix(SyntheticPreferences.namespace + ".") },
+              "Every Edit Mode consent domain is inside this run's preferences namespace")
         print("Context/profile lifetime: \\(count) assertions passed")
     }
 }
@@ -195,11 +200,15 @@ with tempfile.TemporaryDirectory(prefix="pichi-context-profile-", dir=repo / ".b
              repo / "Sources/Fluid/Account/PrivateProfileOperationOwner.swift",
              repo / "Sources/Fluid/Services/DictationContextCapture.swift",
              repo / "Sources/Fluid/Services/DictationScreenPermissionController.swift",
+             repo / "Tests/Support/SyntheticPreferences.swift",
              repo / "Tests/PrivateProfileOperationOwnerTests.swift",
              repo / "Tests/DictationContextProfileTests.swift"]
     for mode in ([], ["-default-isolation", "MainActor"]):
         executable = directory / ("checks-actor" if mode else "checks")
         subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", *mode,
                         "-module-cache-path", str(directory / "ModuleCache"), *map(str, files), "-o", str(executable)], check=True)
-        subprocess.run([str(executable)], check=True, timeout=15)
+        # The helper removes every preference domain of the run after the checks exit, also on failure.
+        subprocess.run([sys.executable, "-S", str(repo / "Tests/Support/synthetic_preferences.py"),
+                        "--namespace", "synthetic.context-profile.", "--timeout", "15", "--", str(executable)],
+                       check=True, timeout=60)
 print("Actual ContentView context wiring passed; no Accessibility/OCR operations invoked")

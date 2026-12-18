@@ -435,7 +435,7 @@ nonisolated private func fixtureConfiguration(_ bundle: String = "ai.example.voi
         expect(service.state == .signedOut && service.isSignInAvailable, "joined cleanup finishes before admission reopens")
     }
     @MainActor static func restorationMarkerTest() throws {
-        let suite = "account.synthetic." + UUID().uuidString
+        let suite = SyntheticPreferences.suiteName(UUID().uuidString)
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = AccountRestorationPolicy(defaults: defaults, scope: "synthetic")
@@ -446,7 +446,7 @@ nonisolated private func fixtureConfiguration(_ bundle: String = "ai.example.voi
         expect(first.isAllowed, "explicit completed login permits restoration")
     }
     @MainActor static func ambiguousRefreshRestartTest(_ configuration: AccountConfiguration) async throws {
-        let suite = "account.synthetic." + UUID().uuidString
+        let suite = SyntheticPreferences.suiteName(UUID().uuidString)
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let transport = FakeTransport(), credentials = MemoryCredentials()
