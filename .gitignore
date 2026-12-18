@@ -362,4 +362,4 @@ builds/
 !/website/dist/voice/assets/services/*
 
 # Imported probe helpers create only reproducible Python bytecode here.
-/Tests/Standalone/__pycache__/
+__pycache__/
