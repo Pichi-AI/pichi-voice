@@ -521,5 +521,31 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(documentHeight(), height, "A laid-out page has an exact height, not a lazy estimate")
         }
+
+        // The pager buttons are the only way to the rest of the text: press them as a user would.
+        func control(_ identifier: String) -> NSAccessibilityProtocol? {
+            var pending: [Any] = [host]
+            while let next = pending.popLast() {
+                guard let element = next as? NSAccessibilityProtocol else { continue }
+                if element.accessibilityIdentifier() == identifier { return element }
+                pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            }
+            return nil
+        }
+        func press(_ identifier: String, expecting page: [String]) async throws {
+            let button = try XCTUnwrap(control(identifier), identifier)
+            XCTAssertTrue(button.isAccessibilityEnabled(), identifier)
+            _ = button.accessibilityPerformPress()
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            repeat {
+                try await Task.sleep(for: .milliseconds(50))
+                host.layoutSubtreeIfNeeded()
+            } while renderedText() != page && ProcessInfo.processInfo.systemUptime < deadline
+            XCTAssertEqual(renderedText(), page, identifier)
+        }
+        XCTAssertEqual(control("meeting-transcript-page-back")?.isAccessibilityEnabled(), false, "The first page has no previous page")
+        try await press("meeting-transcript-page-next", expecting: document.pages[1].map(\.text))
+        XCTAssertFalse(renderedText().joined().contains(firstPage[0]), "Next replaces the page instead of appending it")
+        try await press("meeting-transcript-page-back", expecting: firstPage)
     }
 }
