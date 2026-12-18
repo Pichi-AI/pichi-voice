@@ -595,10 +595,7 @@ struct ContentView: View {
                     case .history: self.navigateToApp(.changelog)
                     case .meetingSettings: self.openSettings(.fluidMeet)
                     case .privacy: self.openSettings(.dataAndDiagnostics)
-                    case .releasePage:
-                        if let tag = ReleaseHighlightsContent.current?.tag {
-                            NSWorkspace.shared.open(AppBrand.repositoryURL.appending(path: "releases/tag").appending(path: tag))
-                        }
+                    case .meetings: self.navigateToApp(.meetingTranscription)
                     }
                 }
             ))

@@ -109,6 +109,54 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testNewestShippedReleaseGivesEveryCardItsOwnIllustration() throws {
+        let urls = Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: nil) ?? []
+        let prefix = "PichiReleaseNotes-"
+        let tags = urls.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        let releases = try tags.map { tag -> (tag: String, version: [Int], content: ReleaseHighlightsContent) in
+            let identity = try XCTUnwrap(UpdateReleaseSelection.pichiVersion(tag), tag)
+            let info = ["CFBundleShortVersionString": identity.version, "CFBundleVersion": identity.build ?? "1", "AppReleaseTag": tag]
+            let content = try XCTUnwrap(ReleaseHighlightsContent.load(info: info, bundle: .main), tag)
+            return (tag, identity.version.split(separator: ".").compactMap { Int($0) }, content)
+        }
+        let newest = try XCTUnwrap(releases.max { $0.version.lexicographicallyPrecedes($1.version) }, "A release build needs bundled notes")
+        XCTAssertTrue(newest.content.illustratesEveryCard,
+                      "\(newest.tag) needs its own card illustrations in ReleaseHighlightsContent.presentation(for:)")
+        for language in ["en", "ru"] {
+            let cards = newest.content.features(for: Locale(identifier: language))
+            XCTAssertEqual(Set(cards.compactMap(\.preview)).count, cards.count, "Each card shows its own feature")
+            for card in cards where card.destination != nil {
+                XCTAssertFalse(card.action.isEmpty, "A card button names the place it opens")
+            }
+        }
+    }
+
+    func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
+        XCTAssertFalse(content.illustratesEveryCard)
+        let cards = content.features(for: Locale(identifier: "en"))
+        XCTAssertEqual(cards.map(\.preview), [nil, nil])
+        XCTAssertEqual(cards.map(\.destination), [nil, nil])
+        XCTAssertEqual(cards.map(\.eyebrow), ["", ""])
+        XCTAssertEqual(String(cards[0].title.characters), "Call audio")
+        XCTAssertEqual(String(cards[1].title.characters), "")
+    }
+
+    func testFeatureIllustrationsRenderInBothLanguages() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
+        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection] {
+            for language in ["en", "ru"] {
+                let preview = ReleaseFeaturePreview(kind: kind, content: content)
+                    .frame(width: 240, height: 156)
+                    .appTheme(.light)
+                    .environment(\.locale, Locale(identifier: language))
+                XCTAssertNotNil(ImageRenderer(content: preview).cgImage, "\(kind) \(language)")
+            }
+        }
+    }
+
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))

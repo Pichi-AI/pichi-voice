@@ -37,7 +37,7 @@ The first three bullets of `What's new` / `Что нового` become the cards
 - **No GitHub button on a card.** The full release text is already in Help > Change logs. The window has one link to release history at most, below the cards.
 - The bold title of the bullet is the card title. Keep it to one line where possible and the description to about three lines.
 
-The illustration and action of each card are chosen in `ReleaseHighlightsContent.presentation(for:)`. Add the entries for the new tag before freezing the source; a tag without entries falls back to a generic card and must not be released.
+The illustration and action of each card are chosen in `ReleaseHighlightsContent.presentation(for:)`. Add the entries for the new tag before freezing the source. A card without an entry shows its text only, with no picture and no button, and `PichiReleaseHighlightsTests` fails when the newest bundled notes have a card without its own illustration.
 
 ## Template
 
