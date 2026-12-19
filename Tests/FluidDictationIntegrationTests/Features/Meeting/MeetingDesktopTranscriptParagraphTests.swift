@@ -503,7 +503,9 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         func documentHeight() -> CGFloat {
             descendants().compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.max() ?? 0
         }
-        let firstPage = document.pages[0].map(\.text)
+        // Accessibility labels drop the space a page keeps after its last word.
+        func shown(_ page: Int) -> [String] { document.pages[page].map { $0.text.trimmingCharacters(in: .whitespaces) } }
+        let firstPage = shown(0)
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         repeat {
             try await Task.sleep(for: .milliseconds(50))
@@ -543,7 +545,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             XCTAssertEqual(renderedText(), page, identifier)
         }
         XCTAssertEqual(control("meeting-transcript-page-back").flatMap(TranscriptAccessibility.isEnabled), false, "The first page has no previous page")
-        try await press("meeting-transcript-page-next", expecting: document.pages[1].map(\.text))
+        try await press("meeting-transcript-page-next", expecting: shown(1))
         XCTAssertFalse(renderedText().joined().contains(firstPage[0]), "Next replaces the page instead of appending it")
         try await press("meeting-transcript-page-back", expecting: firstPage)
     }
