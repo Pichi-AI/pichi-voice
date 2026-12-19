@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import SwiftUI
 import XCTest
@@ -168,6 +169,71 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertFalse(nextLaunch.pendingCrash)
         nextLaunch.crashReportStored(identity: "new-crash")
         XCTAssertEqual(nextLaunch.nextPrompt(), .crash)
+    }
+
+    func testLaunchDelayEndIsKnownOnlyWhileADueNPSWaitsForIt() throws {
+        let clock = Clock(self.start)
+        let coordinator = self.dueCoordinator(clock, defaults: try self.isolatedDefaults())
+        XCTAssertEqual(coordinator.launchDelay, PichiSurveyCoordinator.npsLaunchDelay)
+        XCTAssertEqual(coordinator.npsLaunchDelayEnds, clock.now.addingTimeInterval(PichiSurveyCoordinator.npsLaunchDelay))
+        clock.advance(seconds: PichiSurveyCoordinator.npsLaunchDelay)
+        XCTAssertNil(coordinator.npsLaunchDelayEnds, "The delay is over")
+        XCTAssertEqual(coordinator.nextPrompt(), .nps)
+
+        let notDue = PichiSurveyCoordinator(schedule: self.schedule(clock, defaults: try self.isolatedDefaults()), launchDelay: 5, isOffered: { _ in true })
+        XCTAssertNil(notDue.npsLaunchDelayEnds, "Nothing to wait for without a due question")
+        let unoffered = self.dueCoordinator(Clock(self.start), defaults: try self.isolatedDefaults(), offered: false)
+        XCTAssertNil(unoffered.npsLaunchDelayEnds, "Builds without the survey never wait for it")
+    }
+
+    func testNPSInterruptedBeforeAnAnswerIsNotCountedAndReturns() throws {
+        let clock = Clock(self.start)
+        let coordinator = self.dueCoordinator(clock, defaults: try self.isolatedDefaults())
+        coordinator.schedule.markNPSShown()
+        let earlier = clock.now
+        clock.advance(days: 181)
+        let launch = PichiSurveyCoordinator(schedule: coordinator.schedule, launchDelay: 0, isOffered: { _ in true })
+        XCTAssertEqual(launch.nextPrompt(), .nps)
+        launch.didShow(.nps)
+        XCTAssertEqual(launch.schedule.npsShownAt, clock.now)
+        launch.didInterrupt(.crash)
+        XCTAssertTrue(launch.askedThisLaunch, "Only the shown prompt can be interrupted")
+
+        launch.didInterrupt(.nps)
+        XCTAssertFalse(launch.askedThisLaunch)
+        XCTAssertEqual(launch.schedule.npsShownAt, earlier, "The earlier 180-day wait stays as it was")
+        XCTAssertEqual(launch.nextPrompt(), .nps, "Asked again at the next free moment")
+        launch.didShow(.nps)
+        XCTAssertNil(launch.nextPrompt())
+        launch.didInterrupt(.nps)
+        launch.didInterrupt(.nps)
+        XCTAssertEqual(launch.nextPrompt(), .nps)
+
+        let first = self.dueCoordinator(Clock(self.start), defaults: try self.isolatedDefaults())
+        let firstLaunch = PichiSurveyCoordinator(schedule: first.schedule, launchDelay: 0, isOffered: { _ in true })
+        firstLaunch.didShow(.nps)
+        firstLaunch.didInterrupt(.nps)
+        XCTAssertNil(firstLaunch.schedule.npsShownAt, "A first question interrupted leaves no wait")
+    }
+
+    func testInterruptedCrashQuestionReturnsAndACrashDuringNPSReplacesIt() throws {
+        let clock = Clock(self.start)
+        let coordinator = PichiSurveyCoordinator(schedule: self.schedule(clock, defaults: try self.isolatedDefaults()), isOffered: { _ in true })
+        coordinator.crashReportStored(identity: "crash-a")
+        coordinator.didShow(.crash)
+        XCTAssertFalse(coordinator.pendingCrash)
+        coordinator.didInterrupt(.crash)
+        XCTAssertTrue(coordinator.pendingCrash)
+        XCTAssertEqual(coordinator.nextPrompt(), .crash)
+        XCTAssertNil(coordinator.schedule.npsShownAt)
+
+        let due = self.dueCoordinator(Clock(self.start), defaults: try self.isolatedDefaults())
+        let launch = PichiSurveyCoordinator(schedule: due.schedule, launchDelay: 0, isOffered: { _ in true })
+        launch.didShow(.nps)
+        launch.crashReportStored(identity: "crash-during-nps")
+        XCTAssertFalse(launch.pendingCrash, "Asked once per launch")
+        launch.didInterrupt(.nps)
+        XCTAssertEqual(launch.nextPrompt(), .crash, "The crash comes first, as at launch")
     }
 
     func testRememberedCrashesStayBounded() throws {
@@ -473,6 +539,175 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertFalse(coordinator.askedThisLaunch, "No prompt during onboarding, a recording or processing")
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(coordinator.nextPrompt(), .crash, "The crash question waits for a free moment")
+    }
+
+    /// Hosts the production presenter in an off-screen window, eligible unless the conditions say otherwise.
+    private func hostPresenter(
+        _ coordinator: PichiSurveyCoordinator,
+        conditions: PresenterConditions,
+        settleDelay: Duration = .zero
+    ) -> (NSWindow, NSView) {
+        let root = PresenterHost(conditions: conditions, coordinator: coordinator, settleDelay: settleDelay).appTheme(.light)
+        let host = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
+    private func closePresenter(_ window: NSWindow) {
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        window.close()
+    }
+
+    /// Runs the main loop until the condition holds or the timeout passes.
+    private func waitUntil(_ host: NSView, timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            self.settle(host)
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    /// Lets the presenter run for a while, to show that nothing happens.
+    private func idle(_ host: NSView, for seconds: TimeInterval) async {
+        _ = await self.waitUntil(host, timeout: seconds) { false }
+    }
+
+    private func dueCoordinatorPastLaunchDelay(_ defaults: UserDefaults) -> PichiSurveyCoordinator {
+        let clock = Clock(self.start)
+        let coordinator = self.dueCoordinator(clock, defaults: defaults)
+        clock.advance(seconds: PichiSurveyCoordinator.npsLaunchDelay)
+        return coordinator
+    }
+
+    func testPresenterAsksNPSWhenTheLaunchDelayEndsWhileTheWindowIsOpen() async throws {
+        let defaults = try self.isolatedDefaults()
+        defaults.set(Date().addingTimeInterval(-8 * 86400), forKey: PichiSurveySchedule.clockStartKey)
+        defaults.set(PichiSurveySchedule.minimumRecordings, forKey: PichiSurveySchedule.recordingCountKey)
+        let coordinator = PichiSurveyCoordinator(schedule: PichiSurveySchedule(defaults: defaults), launchDelay: 1.5, isOffered: { _ in true })
+        XCTAssertNotNil(coordinator.npsLaunchDelayEnds)
+        let (window, host) = self.hostPresenter(coordinator, conditions: PresenterConditions())
+        defer { self.closePresenter(window) }
+        self.settle(host)
+        XCTAssertNil(window.attachedSheet, "NPS waits for the launch delay")
+        XCTAssertFalse(coordinator.askedThisLaunch)
+
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown, "Nothing else happens when the delay ends, so the presenter checks again then")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+        XCTAssertNotNil(coordinator.schedule.npsShownAt)
+        let sheet = try XCTUnwrap(window.attachedSheet?.contentView)
+        let scores = await self.waitUntil(sheet) { AccessibilityTree.element("pichi-survey-score-9", under: sheet) != nil }
+        XCTAssertTrue(scores, "The sheet is the NPS question")
+    }
+
+    func testPresenterAsksAboutACrashReportedWhileTheWindowIsOpen() async throws {
+        let coordinator = PichiSurveyCoordinator(schedule: self.schedule(Clock(self.start), defaults: try self.isolatedDefaults()), isOffered: { _ in true })
+        let (window, host) = self.hostPresenter(coordinator, conditions: PresenterConditions())
+        defer { self.closePresenter(window) }
+        await self.idle(host, for: 0.2)
+        XCTAssertNil(window.attachedSheet)
+
+        coordinator.crashReportStored(identity: "crash-while-open")
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown, "The crash question opens once the report is stored")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+        XCTAssertFalse(coordinator.pendingCrash)
+        let sheet = try XCTUnwrap(window.attachedSheet?.contentView)
+        let text = await self.waitUntil(sheet) { AccessibilityTree.element("pichi-survey-text", under: sheet) != nil }
+        XCTAssertTrue(text)
+        XCTAssertNil(AccessibilityTree.element("pichi-survey-score-5", under: sheet), "The crash question has no score")
+        XCTAssertNil(coordinator.schedule.npsShownAt)
+    }
+
+    func testPresenterDoesNotOpenWhenARecordingStartsWhileSettling() async throws {
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
+        let conditions = PresenterConditions()
+        conditions.eligible = false
+        let (window, host) = self.hostPresenter(coordinator, conditions: conditions, settleDelay: .milliseconds(400))
+        defer { self.closePresenter(window) }
+        self.settle(host)
+        conditions.eligible = true
+        self.settle(host)
+        conditions.eligible = false
+        await self.idle(host, for: 1)
+        XCTAssertNil(window.attachedSheet, "The settle step checks the current state, not the one it started with")
+        XCTAssertFalse(coordinator.askedThisLaunch)
+
+        conditions.eligible = true
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown, "The question waits for the next free moment")
+        XCTAssertEqual(coordinator.schedule.npsShownAt, self.start.addingTimeInterval(8 * 86400 + PichiSurveyCoordinator.npsLaunchDelay))
+    }
+
+    func testPresenterOpensWhenDictationProcessingFinishes() async throws {
+        let notch = NotchContentState.shared
+        let wasProcessing = notch.isProcessing
+        defer { notch.isProcessing = wasProcessing }
+        notch.isProcessing = true
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
+        let (window, host) = self.hostPresenter(coordinator, conditions: PresenterConditions())
+        defer { self.closePresenter(window) }
+        await self.idle(host, for: 0.3)
+        XCTAssertNil(window.attachedSheet, "No question while a dictation is processed")
+        XCTAssertFalse(coordinator.askedThisLaunch)
+
+        notch.isProcessing = false
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown, "The end of processing is a free moment too")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+    }
+
+    func testRecordingStartedWhileTheQuestionIsOpenClosesItWithoutCountingIt() async throws {
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
+        let conditions = PresenterConditions()
+        let (window, host) = self.hostPresenter(coordinator, conditions: conditions)
+        defer { self.closePresenter(window) }
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown)
+        XCTAssertTrue(coordinator.askedThisLaunch)
+        XCTAssertNotNil(coordinator.schedule.npsShownAt)
+
+        // A recording started with the global shortcut: nothing was pressed in the sheet, so nothing is sent.
+        conditions.eligible = false
+        let closed = await self.waitUntil(host) { window.attachedSheet == nil }
+        XCTAssertTrue(closed, "The question closes when a recording starts")
+        XCTAssertFalse(coordinator.askedThisLaunch, "An interrupted question was not answered or dismissed")
+        XCTAssertNil(coordinator.schedule.npsShownAt, "The 180-day wait does not start")
+        XCTAssertEqual(coordinator.nextPrompt(), .nps)
+
+        conditions.eligible = true
+        let again = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(again, "Asked again once the recording is over")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+    }
+}
+
+/// What ContentView tells the presenter, changed by a test as a recording would.
+private final class PresenterConditions: ObservableObject {
+    @Published var eligible = true
+}
+
+/// The production presenter on a plain view. An off-screen window of the test host is never the key
+/// window of an active app, so the window counts as the frontmost one while it is on screen.
+private struct PresenterHost: View {
+    @ObservedObject var conditions: PresenterConditions
+    let coordinator: PichiSurveyCoordinator
+    let settleDelay: Duration
+
+    var body: some View {
+        Color.clear.frame(width: 320, height: 200)
+            .modifier(PichiSurveyPresenter(
+                isEligible: self.conditions.eligible,
+                coordinator: self.coordinator,
+                settleDelay: self.settleDelay,
+                isFrontmost: { $0.isVisible }
+            ))
     }
 }
 

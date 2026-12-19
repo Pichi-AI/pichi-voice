@@ -132,6 +132,11 @@ struct PichiSurveySchedule {
 
     func markNPSShown() { self.defaults.set(self.now(), forKey: Self.npsShownKey) }
 
+    /// Puts back the time NPS was last shown before a showing that did not count.
+    func restoreNPSShown(_ date: Date?) {
+        if let date { self.defaults.set(date, forKey: Self.npsShownKey) } else { self.defaults.removeObject(forKey: Self.npsShownKey) }
+    }
+
     /// Remembers a stored crash report. Returns false for one already remembered.
     func rememberCrash(_ identity: String) -> Bool {
         var known = self.defaults.stringArray(forKey: Self.crashIdentitiesKey) ?? []
@@ -153,18 +158,24 @@ final class PichiSurveyCoordinator: ObservableObject {
     /// A crash stored on this launch that has not been asked about yet.
     @Published private(set) var pendingCrash = false
     private(set) var askedThisLaunch = false
+    /// The prompt shown on this launch, with the NPS time it replaced, until it is answered or dismissed.
+    private var shown: (prompt: PichiSurveyPrompt, previousNPSShownAt: Date?)?
     private var crashSeenThisLaunch = false
     /// On the launch that starts the clock, MetricKit can hand over crashes from before this feature existed.
     private var remembersCrashesQuietly = false
     let schedule: PichiSurveySchedule
+    /// How long NPS waits after launch: `npsLaunchDelay` in the app, shorter in tests.
+    let launchDelay: TimeInterval
     private let launchedAt: Date
     private let isOffered: @MainActor (PichiSurveyPrompt) -> Bool
 
     init(
         schedule: PichiSurveySchedule = PichiSurveySchedule(),
+        launchDelay: TimeInterval = PichiSurveyCoordinator.npsLaunchDelay,
         isOffered: @escaping @MainActor (PichiSurveyPrompt) -> Bool = PichiSurveyCoordinator.distributionOffers
     ) {
         self.schedule = schedule
+        self.launchDelay = launchDelay
         self.launchedAt = schedule.now()
         self.isOffered = isOffered
     }
@@ -191,15 +202,35 @@ final class PichiSurveyCoordinator: ObservableObject {
         guard !self.askedThisLaunch else { return nil }
         if self.pendingCrash { return self.isOffered(.crash) ? .crash : nil }
         guard !self.crashSeenThisLaunch,
-              self.schedule.now() >= self.launchedAt.addingTimeInterval(Self.npsLaunchDelay),
+              self.schedule.now() >= self.launchedAt.addingTimeInterval(self.launchDelay),
               self.schedule.isNPSDue, self.isOffered(.nps) else { return nil }
         return .nps
     }
 
-    /// The prompt became visible. Whatever the person does next, NPS is not asked again for 180 days.
+    /// When a due NPS question stops waiting for the launch delay, if it is still waiting for it now.
+    var npsLaunchDelayEnds: Date? {
+        let end = self.launchedAt.addingTimeInterval(self.launchDelay)
+        guard !self.askedThisLaunch, !self.crashSeenThisLaunch, self.schedule.now() < end,
+              self.schedule.isNPSDue, self.isOffered(.nps) else { return nil }
+        return end
+    }
+
+    /// The prompt became visible. Answered or dismissed, NPS is not asked again for 180 days.
     func didShow(_ prompt: PichiSurveyPrompt) {
+        self.shown = (prompt: prompt, previousNPSShownAt: self.schedule.npsShownAt)
         self.askedThisLaunch = true
         self.pendingCrash = false
         if prompt == .nps { self.schedule.markNPSShown() }
+    }
+
+    /// The shown prompt closed without sending because a recording or processing started before the person
+    /// answered or dismissed it. That does not count as asking: the question returns at the next free moment
+    /// of this launch (a crash seen meanwhile is asked about instead of NPS), and NPS keeps its earlier wait.
+    func didInterrupt(_ prompt: PichiSurveyPrompt) {
+        guard let shown = self.shown, shown.prompt == prompt else { return }
+        self.shown = nil
+        self.askedThisLaunch = false
+        if prompt == .nps { self.schedule.restoreNPSShown(shown.previousNPSShownAt) }
+        self.pendingCrash = prompt == .crash || self.crashSeenThisLaunch
     }
 }

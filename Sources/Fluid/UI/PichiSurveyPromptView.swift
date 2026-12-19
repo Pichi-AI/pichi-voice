@@ -190,18 +190,27 @@ struct PichiSurveyPromptView: View {
 
 /// Shows a due survey prompt as a sheet of the main window, under the same conditions as the release
 /// highlights: never during onboarding, a recording or processing, and never over another sheet.
+/// A prompt that is open when one of those starts closes without sending and returns at the next free moment.
 struct PichiSurveyPresenter: ViewModifier {
     let isEligible: Bool
     var coordinator: PichiSurveyCoordinator = .shared
     /// Lets the release highlights, which wait for the same moment, attach their sheet first.
     var settleDelay: Duration = .seconds(1)
+    /// Whether the window is the one the person is using now. Tests host the presenter in a window of an inactive app.
+    var isFrontmost: @MainActor (NSWindow) -> Bool = { $0.isKeyWindow && NSApp.isActive }
     @Environment(\.scenePhase) private var scenePhase
-    @State private var host = WindowReference()
-    @State private var visible = false
+    @State private var host = PresenterState()
     @State private var model: PichiSurveyPromptModel?
 
-    private final class WindowReference {
+    /// The current state, read when a delayed check runs rather than the values the view had when it was scheduled.
+    private final class PresenterState {
         weak var window: NSWindow?
+        var visible = false
+        var isEligible = false
+        var processing = false
+        var refining = false
+        var settling: Task<Void, Never>?
+        var launchDelayWake: Task<Void, Never>?
 
         // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
         nonisolated deinit {}
@@ -216,33 +225,92 @@ struct PichiSurveyPresenter: ViewModifier {
             .sheet(isPresented: Binding(get: { self.model != nil }, set: { if !$0 { self.model = nil } })) {
                 if let model = self.model { PichiSurveyPromptView(model: model) }
             }
-            .onAppear { self.visible = true; self.presentWhenSettled() }
+            .onAppear {
+                self.host.visible = true
+                self.host.isEligible = self.isEligible
+                self.presentWhenSettled()
+            }
             .onDisappear {
-                self.visible = false
+                self.host.visible = false
+                self.cancelSettling()
+                self.host.launchDelayWake?.cancel()
+                self.host.launchDelayWake = nil
                 self.model?.close()
             }
-            .onChange(of: self.isEligible) { _, _ in self.presentWhenSettled() }
+            .onChange(of: self.isEligible) { _, eligible in
+                self.host.isEligible = eligible
+                self.eligibilityChanged()
+            }
+            // The emitted values, because a published property still holds the old one while it publishes.
+            .onReceive(NotchContentState.shared.$isProcessing.removeDuplicates()) { processing in
+                self.host.processing = processing
+                self.eligibilityChanged()
+            }
+            .onReceive(MeetingSummaryActivityCoordinator.shared.$isProcessing.removeDuplicates()) { refining in
+                self.host.refining = refining
+                self.eligibilityChanged()
+            }
             .onChange(of: self.scenePhase) { _, phase in
                 if phase == .active { self.presentWhenSettled() }
             }
-            .onReceive(self.coordinator.$pendingCrash.removeDuplicates()) { _ in self.presentWhenSettled() }
+            // Checked on the next turn of the main queue, once the coordinator has stored the crash.
+            .onReceive(self.coordinator.$pendingCrash.removeDuplicates().receive(on: DispatchQueue.main)) { _ in self.presentWhenSettled() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in self.presentWhenSettled() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in self.presentWhenSettled() }
             .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in self.model?.close() }
     }
 
+    /// No onboarding, recording, error or processing.
+    private var isFree: Bool { self.host.isEligible && !self.host.processing && !self.host.refining }
+
     private var canPresent: Bool {
-        guard self.visible, self.isEligible, self.model == nil, let window = self.host.window,
-              window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive, NSApp.modalWindow == nil else { return false }
-        return !NotchContentState.shared.isProcessing && !MeetingSummaryActivityCoordinator.shared.isProcessing
+        guard self.host.visible, self.isFree, self.model == nil, let window = self.host.window,
+              self.isFrontmost(window), window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+        return true
+    }
+
+    private func eligibilityChanged() {
+        if self.isFree {
+            self.presentWhenSettled()
+            return
+        }
+        self.cancelSettling()
+        guard let model = self.model else { return }
+        // Interrupted before an answer, it was not asked; an answer already being sent still counts.
+        if !model.sending { self.coordinator.didInterrupt(model.prompt) }
+        model.close()
     }
 
     private func presentWhenSettled() {
-        guard self.canPresent, self.coordinator.nextPrompt() != nil else { return }
+        self.wakeWhenLaunchDelayEnds()
+        guard self.canPresent, self.coordinator.nextPrompt() != nil else {
+            self.cancelSettling()
+            return
+        }
+        guard self.host.settling == nil else { return }
         let delay = self.settleDelay
-        Task { @MainActor in
+        self.host.settling = Task { @MainActor in
             try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self.host.settling = nil
             self.present()
+        }
+    }
+
+    private func cancelSettling() {
+        self.host.settling?.cancel()
+        self.host.settling = nil
+    }
+
+    /// A due NPS question waits a minute after launch; nothing else may happen when that minute ends.
+    private func wakeWhenLaunchDelayEnds() {
+        guard self.host.visible, self.host.launchDelayWake == nil, let end = self.coordinator.npsLaunchDelayEnds else { return }
+        let wait = max(0, end.timeIntervalSince(self.coordinator.schedule.now()))
+        self.host.launchDelayWake = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self.host.launchDelayWake = nil
+            self.presentWhenSettled()
         }
     }
 
