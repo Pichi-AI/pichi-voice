@@ -173,12 +173,14 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             window.makeKeyAndOrderFront(nil)
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.layoutSubtreeIfNeeded()
             for label in ["Open meetings", "Open meeting settings"] {
-                let button = try XCTUnwrap(self.accessibilityElement(labelled: label, in: host), label)
-                XCTAssertEqual(button.isAccessibilityEnabled(), eligible, label)
-                if eligible { _ = button.accessibilityPerformPress() }
+                let button = try XCTUnwrap(HighlightsAccessibility.element(labelled: label, under: host), label)
+                XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, label)
+                if eligible { HighlightsAccessibility.press(button) }
             }
-            XCTAssertNil(self.accessibilityElement(labelled: "Open this release on GitHub", in: host))
+            XCTAssertNil(HighlightsAccessibility.element(labelled: "Open this release on GitHub", under: host))
             XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [])
         }
     }
@@ -189,16 +191,6 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
         XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
         XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
-    }
-
-    private func accessibilityElement(labelled label: String, in root: NSView) -> NSAccessibilityProtocol? {
-        var pending: [Any] = [root]
-        while let next = pending.popLast() {
-            guard let element = next as? NSAccessibilityProtocol else { continue }
-            if element.accessibilityLabel() == label || element.accessibilityTitle() == label { return element }
-            pending.append(contentsOf: element.accessibilityChildren() ?? [])
-        }
-        return nil
     }
 
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
@@ -266,5 +258,44 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             }
             XCTAssertEqual(destinations, eligible ? [.history] : [])
         }
+    }
+}
+
+/// SwiftUI exposes its controls to AppKit accessibility as objects under the hosting view
+/// that answer the informal NSAccessibility methods, as assistive apps read them.
+@MainActor
+private enum HighlightsAccessibility {
+    static func element(labelled label: String, under root: NSObject) -> NSObject? {
+        var pending: [NSObject] = [root]
+        var visited = 0
+        while let node = pending.popLast(), visited < 10_000 {
+            visited += 1
+            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label { return node }
+            pending.append(contentsOf: self.children(of: node))
+        }
+        return nil
+    }
+
+    static func isEnabled(_ element: NSObject) -> Bool? {
+        guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
+        return element.value(forKey: "accessibilityEnabled") as? Bool
+    }
+
+    static func press(_ element: NSObject) {
+        let selector = NSSelectorFromString("accessibilityPerformPress")
+        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
+        _ = element.perform(selector)
+    }
+
+    private static func string(_ node: NSObject, _ name: String) -> String? {
+        let selector = NSSelectorFromString(name)
+        guard node.responds(to: selector) else { return nil }
+        return node.perform(selector)?.takeUnretainedValue() as? String
+    }
+
+    private static func children(of node: NSObject) -> [NSObject] {
+        let selector = NSSelectorFromString("accessibilityChildren")
+        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
+        return children.compactMap { $0 as? NSObject }
     }
 }
