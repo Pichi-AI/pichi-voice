@@ -38,7 +38,7 @@ copy = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                '                        Button { self.copyToClipboard(entry.text) } label: {',
                '                        Menu {')
 explore = snippet('Sources/Fluid/UI/ReleaseHighlightsView.swift',
-                  '                    Button(AppLocalization.text(feature.action), systemImage: destination == .releasePage',
+                  '                    Button(AppLocalization.text(feature.action), systemImage: "arrow.right")',
                   '                }\n            }\n        }')
 toast = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                 '                Text("Copied!")', '                    .padding()\n')
@@ -120,7 +120,7 @@ Path(sys.argv[1]).write_text('import SwiftUI\n'
     '    private func copyToClipboard(_ text: String) {}\n'
     '    var body: some View {\n' + copy + '\n    }\n}\n'
     'struct ExploreReleaseActionFixture: View {\n'
-    '    private enum Destination { case releasePage, history }; private let destination = Destination.history; private struct Feature { let action = "Open release history" }\n'
+    '    private enum Destination { case history }; private let destination = Destination.history; private struct Feature { let action = "Open release history" }\n'
     '    private let feature = Feature()\n'
     '    private let canExplore = true\n'
     '    private func onClose(_ destination: Destination) {}\n'

@@ -2,12 +2,13 @@ import Foundation
 
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
-    enum Destination { case releasePage, history, meetingSettings, privacy }
-    enum Preview { case updates, history, meeting, privacy }
+    enum Destination { case history, meetings, meetingSettings, privacy }
+    enum Preview { case updates, history, meeting, privacy, liveTranscript, savedRecording, callDetection }
 
     struct Feature: Identifiable {
         let id: Int
-        let preview: Preview
+        /// `nil` when the release has no illustration for this card: the card shows its text only.
+        let preview: Preview?
         let eyebrow: String
         let title: AttributedString
         let detail: AttributedString
@@ -58,7 +59,7 @@ nonisolated struct ReleaseHighlightsContent {
         let bullets = self.notes(for: locale).filter { $0.kind == .bullet }
         return bullets.prefix(3).enumerated().map { index, bullet in
             let style = self.presentation(for: index)
-            var title = AttributedString(AppLocalization.text(style.eyebrow, locale: locale))
+            var title = AttributedString(style.map { AppLocalization.text($0.eyebrow, locale: locale) } ?? "")
             var detail = bullet.text
             if let lead = detail.runs.first, lead.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
                 let heading = String(detail[lead.range].characters)
@@ -68,25 +69,37 @@ nonisolated struct ReleaseHighlightsContent {
             }
             return Feature(
                 id: index,
-                preview: style.preview,
-                eyebrow: style.eyebrow,
+                preview: style?.preview,
+                eyebrow: style?.eyebrow ?? "",
                 title: title,
                 detail: detail,
-                action: style.action,
-                destination: style.destination
+                action: style?.action ?? "",
+                destination: style?.destination
             )
         }
     }
 
-    // Release-specific illustrations and actions follow FluidVoice’s editorial card contract.
-    // The actual user-facing changes always come from this tag’s public Markdown.
-    private func presentation(for index: Int) -> (preview: Preview, eyebrow: String, action: String, destination: Destination?) {
+    /// Whether every card of this release has its own illustration. A release that is missing one
+    /// must not ship: see "Highlight cards" in docs/development/release-notes.md.
+    var illustratesEveryCard: Bool {
+        let count = min(3, self.notes(for: Locale(identifier: "en")).filter { $0.kind == .bullet }.count)
+        return (0..<count).allSatisfy { self.presentation(for: $0) != nil }
+    }
+
+    // Release-specific illustrations and actions follow FluidVoice’s editorial card contract:
+    // each card shows its own feature and its button opens the place in the app where it lives.
+    // A card never links to GitHub; the full text is in release history. Without an entry a card
+    // shows its text only. The actual user-facing changes always come from this tag’s public Markdown.
+    private func presentation(for index: Int) -> (preview: Preview, eyebrow: String, action: String, destination: Destination?)? {
         switch (self.tag, index) {
         case ("v0.5.0", 0): (.meeting, "Automation & storage", "Open settings", .meetingSettings)
         case ("v0.5.0", 1): (.privacy, "Privacy", "Data & Diagnostics", .privacy)
         case ("v0.5.1", 0): (.updates, "Updates", "", nil)
         case ("v0.5.1", 1): (.history, "Languages", "Open release history", .history)
-        default: (.updates, "Updates", "Open this release on GitHub", .releasePage)
+        case ("v0.5.3", 0): (.liveTranscript, "Meetings", "Open meetings", .meetings)
+        case ("v0.5.3", 1): (.savedRecording, "Recording", "", nil)
+        case ("v0.5.3", 2): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
+        default: nil
         }
     }
 

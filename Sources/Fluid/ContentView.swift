@@ -590,14 +590,9 @@ struct ContentView: View {
                 requested: self.$showsReleaseHighlights,
                 isEligible: self.canShowAppSheet,
                 onExplore: { destination in
-                    switch destination {
-                    case .history: self.navigateToApp(.changelog)
-                    case .meetingSettings: self.openSettings(.fluidMeet)
-                    case .privacy: self.openSettings(.dataAndDiagnostics)
-                    case .releasePage:
-                        if let tag = ReleaseHighlightsContent.current?.tag {
-                            NSWorkspace.shared.open(AppBrand.repositoryURL.appending(path: "releases/tag").appending(path: tag))
-                        }
+                    switch ReleaseHighlightsRoute(destination, meetingsEnabled: self.settings.fluidMeetEnabled) {
+                    case let .app(item): self.navigateToApp(item)
+                    case let .settings(section): self.openSettings(section)
                     }
                 }
             ))
