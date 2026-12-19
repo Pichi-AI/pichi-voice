@@ -377,9 +377,10 @@ final class PichiSurveyPromptTests: XCTestCase {
         model.text = "Works offline"
         self.settle(host)
         XCTAssertTrue(model.canSend)
-        probe.sentExpectation = self.expectation(description: "answer sent")
+        let sent = self.expectation(description: "answer sent")
+        probe.sentExpectation = sent
         try self.press("pichi-survey-send", in: host)
-        await self.fulfillment(of: [try XCTUnwrap(probe.sentExpectation)], timeout: 5)
+        await self.fulfillment(of: [sent], timeout: 5)
         for _ in 0..<20 where !model.closed { await Task.yield() }
         XCTAssertEqual(probe.sent, [PichiSurveyAnswer(prompt: .nps, score: 9, text: "Works offline")])
         XCTAssertTrue(model.closed)
@@ -396,9 +397,11 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertNil(AccessibilityTree.element("pichi-survey-score-5", under: host), "The crash question has no score")
         model.text = "Exporting a meeting"
         self.settle(host)
-        probe.sentExpectation = self.expectation(description: "answer attempted")
+        let attempted = self.expectation(description: "answer attempted")
+        probe.sentExpectation = attempted
         try self.press("pichi-survey-send", in: host)
-        await self.fulfillment(of: [try XCTUnwrap(probe.sentExpectation)], timeout: 5)
+        await self.fulfillment(of: [attempted], timeout: 5)
+        probe.sentExpectation = nil
         for _ in 0..<20 where model.error == nil { await Task.yield() }
         XCTAssertEqual(probe.sent.map(\.text), ["Exporting a meeting"])
         XCTAssertEqual(model.error, FeedbackClient.Failure.connection.localizedDescription)
