@@ -52,22 +52,28 @@ struct ReleaseHighlightsView: View {
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ReleaseFeaturePreview(kind: feature.preview, content: self.content)
-                .frame(height: 156)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
-                .padding(.bottom, 20)
-            Text(AppLocalization.text(feature.eyebrow))
-                .font(.fluidSystem(size: 9, weight: .semibold))
-                .tracking(1)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.bottom, 8)
-            Text(feature.title)
-                .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
-                .foregroundStyle(self.theme.palette.primaryText)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 10)
+            if let preview = feature.preview {
+                ReleaseFeaturePreview(kind: preview, content: self.content)
+                    .frame(height: 156)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 20)
+            }
+            if !feature.eyebrow.isEmpty {
+                Text(AppLocalization.text(feature.eyebrow))
+                    .font(.fluidSystem(size: 9, weight: .semibold))
+                    .tracking(1)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .padding(.bottom, 8)
+            }
+            if !feature.title.characters.isEmpty {
+                Text(feature.title)
+                    .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
+                    .foregroundStyle(self.theme.palette.primaryText)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 10)
+            }
             Text(feature.detail)
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
@@ -75,9 +81,9 @@ struct ReleaseHighlightsView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 68, alignment: .topLeading)
             Spacer(minLength: 18)
-            if let destination = feature.destination {
+            if let destination = feature.destination, !feature.action.isEmpty {
                 FluidGlassControlGroup {
-                    Button(AppLocalization.text(feature.action), systemImage: destination == .releasePage ? "arrow.up.right" : "arrow.right") { self.onClose(destination) }
+                    Button(AppLocalization.text(feature.action), systemImage: "arrow.right") { self.onClose(destination) }
                         .fluidGlassAction(prominent: true)
                         .disabled(!self.canExplore)
                 }
