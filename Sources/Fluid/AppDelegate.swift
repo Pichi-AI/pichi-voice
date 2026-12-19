@@ -122,6 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         AnalyticsService.shared.recordInstallationLaunch()
         AnalyticsService.shared.bootstrap()
+        PichiSurveyCoordinator.shared.start()
         AnalyticsCrashReportSubscriber.shared.start()
 
         // Check for updates automatically if enabled (initial check on launch)

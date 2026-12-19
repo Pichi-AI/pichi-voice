@@ -528,8 +528,9 @@ struct ContentView: View {
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
+        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
 
-        return withToolbar
+        return withSurveys
             .environment(\.fluidToolbarTrailingInset, self.toolbarTrailingInset)
             .background(DictionaryTrainingWindowReader(reference: self.dictionaryTrainingWindow))
             .onReceive(self.dictionaryTrainingWindow.objectWillChange) { _ in self.handleDictionaryWordTrainingRequest() }
@@ -587,9 +588,7 @@ struct ContentView: View {
             .overlay(alignment: .center) {}
             .modifier(ReleaseHighlightsPresenter(
                 requested: self.$showsReleaseHighlights,
-                isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
-                    !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
-                    !self.asr.showError && !self.showRestartPrompt,
+                isEligible: self.canShowAppSheet,
                 onExplore: { destination in
                     switch ReleaseHighlightsRoute(destination, meetingsEnabled: self.settings.fluidMeetEnabled) {
                     case let .app(item): self.navigateToApp(item)
@@ -1197,6 +1196,13 @@ struct ContentView: View {
             provider: selectedModel.provider.rawValue.lowercased(),
             model: selectedModel.rawValue
         )
+    }
+
+    /// Release highlights and survey prompts wait for a moment without onboarding, a recording, an error or another prompt.
+    private var canShowAppSheet: Bool {
+        !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
+            !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
+            !self.asr.showError && !self.showRestartPrompt
     }
 
     private func recordDictationUsage(
@@ -3452,6 +3458,8 @@ struct ContentView: View {
         let normalizedTranscribedText = textNormalizer.normalize(spokenSendParse.text, phase: .beforeCleanup)
         var sendsExistingDraft = spokenSendParse.shouldSend &&
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // A finished dictation counts toward when the NPS question may be asked; setup practice does not.
+        if route != .onboardingSandbox { PichiSurveyCoordinator.shared.schedule.recordCompletedRecording() }
 
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
