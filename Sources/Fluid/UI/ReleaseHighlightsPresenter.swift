@@ -144,8 +144,8 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     }
 }
 
-/// Reports only attachment changes. Never inspects hardware or polls windows.
-private struct ReleaseHighlightsWindowReader: NSViewRepresentable {
+/// Reports only attachment changes. Never inspects hardware or polls windows. The survey prompts use it too.
+struct ReleaseHighlightsWindowReader: NSViewRepresentable {
     let onWindow: (NSWindow?) -> Void
 
     func makeNSView(context _: Context) -> WindowView {

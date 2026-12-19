@@ -152,6 +152,12 @@ enum FeedbackDelivery: Equatable {
     private static func send(_ submission: FeedbackSubmission, through config: AnalyticsConfig, session: URLSession) async throws {
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let item = try Self.analyticsItem(for: submission, appVersion: appVersion, surveyID: AppBrand.distribution.feedbackSurveyID)
+        try await Self.post(item, through: config, session: session)
+    }
+
+    /// Posts one event the person chose to send and maps PostHog's answer to the form's failures.
+    /// The in-app survey prompts send their answers the same way.
+    static func post(_ item: AnalyticsOutboxItem, through config: AnalyticsConfig, session: URLSession) async throws {
         let request = try AnalyticsUploadTransport.request(items: [item], config: config)
         let response: URLResponse
         do {

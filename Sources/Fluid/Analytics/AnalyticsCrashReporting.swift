@@ -72,7 +72,13 @@ final class AnalyticsCrashReportSubscriber: NSObject, MXMetricManagerSubscriber 
     static let shared = AnalyticsCrashReportSubscriber(
         register: { MXMetricManager.shared.add($0) },
         delivered: { MXMetricManager.shared.pastDiagnosticPayloads },
-        record: { AnalyticsService.shared.recordCrash($0, stored: $1) }
+        record: { report, stored in
+            let identity = report.identity
+            AnalyticsService.shared.recordCrash(report) {
+                stored()
+                PichiSurveyCoordinator.shared.crashReportStored(identity: identity)
+            }
+        }
     )
 
     private let register: @MainActor (AnalyticsCrashReportSubscriber) -> Void

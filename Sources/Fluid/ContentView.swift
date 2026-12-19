@@ -587,9 +587,7 @@ struct ContentView: View {
             .overlay(alignment: .center) {}
             .modifier(ReleaseHighlightsPresenter(
                 requested: self.$showsReleaseHighlights,
-                isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
-                    !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
-                    !self.asr.showError && !self.showRestartPrompt,
+                isEligible: self.canShowAppSheet,
                 onExplore: { destination in
                     switch destination {
                     case .history: self.navigateToApp(.changelog)
@@ -602,6 +600,7 @@ struct ContentView: View {
                     }
                 }
             ))
+            .modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
             .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(
                     asr: self.asr,
@@ -1202,6 +1201,13 @@ struct ContentView: View {
             provider: selectedModel.provider.rawValue.lowercased(),
             model: selectedModel.rawValue
         )
+    }
+
+    /// Release highlights and survey prompts wait for a moment without onboarding, a recording, an error or another prompt.
+    private var canShowAppSheet: Bool {
+        !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
+            !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
+            !self.asr.showError && !self.showRestartPrompt
     }
 
     private func recordDictationUsage(
@@ -3471,6 +3477,7 @@ struct ContentView: View {
             appBundleID: appInfo.bundleId,
             snapshot: stopSnapshot
         )
+        if route != .onboardingSandbox { PichiSurveyCoordinator.shared.schedule.recordCompletedRecording() }
 
         if shouldUseAI {
             DebugLogger.shared.debug("Routing transcription through AI post-processing", source: "ContentView")
