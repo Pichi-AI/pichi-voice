@@ -167,3 +167,19 @@ private struct ReleaseHighlightsWindowReader: NSViewRepresentable {
         }
     }
 }
+
+/// Where a card button leads in the main window. With meetings turned off, the meetings
+/// card opens their settings, as the sidebar does.
+enum ReleaseHighlightsRoute: Equatable {
+    case app(SidebarItem)
+    case settings(SettingsSection)
+
+    init(_ destination: ReleaseHighlightsContent.Destination, meetingsEnabled: Bool) {
+        switch destination {
+        case .history: self = .app(.changelog)
+        case .meetings: self = meetingsEnabled ? .app(.meetingTranscription) : .settings(.fluidMeet)
+        case .meetingSettings: self = .settings(.fluidMeet)
+        case .privacy: self = .settings(.dataAndDiagnostics)
+        }
+    }
+}

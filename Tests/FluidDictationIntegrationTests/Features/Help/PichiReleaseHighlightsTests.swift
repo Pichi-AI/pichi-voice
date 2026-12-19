@@ -109,6 +109,90 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testNewestShippedReleaseGivesEveryCardItsOwnIllustration() throws {
+        let urls = Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: nil) ?? []
+        let prefix = "PichiReleaseNotes-"
+        let tags = urls.map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        let releases = try tags.map { tag -> (tag: String, version: [Int], content: ReleaseHighlightsContent) in
+            let identity = try XCTUnwrap(UpdateReleaseSelection.pichiVersion(tag), tag)
+            let info = ["CFBundleShortVersionString": identity.version, "CFBundleVersion": identity.build ?? "1", "AppReleaseTag": tag]
+            let content = try XCTUnwrap(ReleaseHighlightsContent.load(info: info, bundle: .main), tag)
+            return (tag, identity.version.split(separator: ".").compactMap { Int($0) }, content)
+        }
+        let newest = try XCTUnwrap(releases.max { $0.version.lexicographicallyPrecedes($1.version) }, "A release build needs bundled notes")
+        XCTAssertTrue(newest.content.illustratesEveryCard,
+                      "\(newest.tag) needs its own card illustrations in ReleaseHighlightsContent.presentation(for:)")
+        for language in ["en", "ru"] {
+            let cards = newest.content.features(for: Locale(identifier: language))
+            XCTAssertEqual(Set(cards.compactMap(\.preview)).count, cards.count, "Each card shows its own feature")
+            for card in cards where card.destination != nil {
+                XCTAssertFalse(card.action.isEmpty, "A card button names the place it opens")
+            }
+        }
+    }
+
+    func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
+        XCTAssertFalse(content.illustratesEveryCard)
+        let cards = content.features(for: Locale(identifier: "en"))
+        XCTAssertEqual(cards.map(\.preview), [nil, nil])
+        XCTAssertEqual(cards.map(\.destination), [nil, nil])
+        XCTAssertEqual(cards.map(\.eyebrow), ["", ""])
+        XCTAssertEqual(String(cards[0].title.characters), "Call audio")
+        XCTAssertEqual(String(cards[1].title.characters), "")
+    }
+
+    func testFeatureIllustrationsRenderInBothLanguages() throws {
+        let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
+        let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
+        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection] {
+            for language in ["en", "ru"] {
+                let preview = ReleaseFeaturePreview(kind: kind, content: content)
+                    .frame(width: 240, height: 156)
+                    .appTheme(.light)
+                    .environment(\.locale, Locale(identifier: language))
+                XCTAssertNotNil(ImageRenderer(content: preview).cgImage, "\(kind) \(language)")
+            }
+        }
+    }
+
+    func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.5.3", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.5.3", tag: "v0.5.3"))
+        for eligible in [false, true] {
+            var destinations: [ReleaseHighlightsContent.Destination?] = []
+            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+                .appTheme(.light)
+                .environment(\.locale, Locale(identifier: "en"))
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            host.layoutSubtreeIfNeeded()
+            for label in ["Open meetings", "Open meeting settings"] {
+                let button = try XCTUnwrap(HighlightsAccessibility.element(labelled: label, under: host), label)
+                XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, label)
+                if eligible { HighlightsAccessibility.press(button) }
+            }
+            XCTAssertNil(HighlightsAccessibility.element(labelled: "Open this release on GitHub", under: host))
+            XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [])
+        }
+    }
+
+    func testCardDestinationsOpenTheMatchingPlaceInTheApp() {
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: true), .app(.meetingTranscription))
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: false), .settings(.fluidMeet))
+        XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
+        XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
+        XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
+    }
+
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.1"))
@@ -174,5 +258,44 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             }
             XCTAssertEqual(destinations, eligible ? [.history] : [])
         }
+    }
+}
+
+/// SwiftUI exposes its controls to AppKit accessibility as objects under the hosting view
+/// that answer the informal NSAccessibility methods, as assistive apps read them.
+@MainActor
+private enum HighlightsAccessibility {
+    static func element(labelled label: String, under root: NSObject) -> NSObject? {
+        var pending: [NSObject] = [root]
+        var visited = 0
+        while let node = pending.popLast(), visited < 10_000 {
+            visited += 1
+            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label { return node }
+            pending.append(contentsOf: self.children(of: node))
+        }
+        return nil
+    }
+
+    static func isEnabled(_ element: NSObject) -> Bool? {
+        guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
+        return element.value(forKey: "accessibilityEnabled") as? Bool
+    }
+
+    static func press(_ element: NSObject) {
+        let selector = NSSelectorFromString("accessibilityPerformPress")
+        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
+        _ = element.perform(selector)
+    }
+
+    private static func string(_ node: NSObject, _ name: String) -> String? {
+        let selector = NSSelectorFromString(name)
+        guard node.responds(to: selector) else { return nil }
+        return node.perform(selector)?.takeUnretainedValue() as? String
+    }
+
+    private static func children(of node: NSObject) -> [NSObject] {
+        let selector = NSSelectorFromString("accessibilityChildren")
+        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
+        return children.compactMap { $0 as? NSObject }
     }
 }
