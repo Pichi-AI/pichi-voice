@@ -94,26 +94,7 @@ struct PichiSurveyPromptView: View {
     private var scores: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
             HStack(spacing: 6) {
-                ForEach(0...10, id: \.self) { score in
-                    let selected = self.model.score == score
-                    Button { self.model.score = score } label: {
-                        Text(verbatim: "\(score)")
-                            .font(self.theme.typography.bodySmallStrong)
-                            .monospacedDigit()
-                            .foregroundStyle(selected ? self.theme.palette.accentForeground : self.theme.palette.primaryText)
-                            .frame(width: 38, height: 34)
-                            .background(
-                                selected ? self.theme.palette.accent : self.theme.palette.primaryText.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                            )
-                            .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                                .strokeBorder(self.theme.palette.separator.opacity(selected ? 0 : 0.6), lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pichi-survey-score-\(score)")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
+                ForEach(0...10, id: \.self) { score in self.scoreButton(score) }
             }
             HStack {
                 Text(AppLocalization.text("Not likely"))
@@ -125,8 +106,30 @@ struct PichiSurveyPromptView: View {
         }
     }
 
+    private func scoreButton(_ score: Int) -> some View {
+        let selected = self.model.score == score
+        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
+        let label: Color = selected ? self.theme.palette.accentForeground : self.theme.palette.primaryText
+        let fill: Color = selected ? self.theme.palette.accent : self.theme.palette.primaryText.opacity(0.05)
+        let border: Color = self.theme.palette.separator.opacity(selected ? 0 : 0.6)
+        return Button { self.model.score = score } label: {
+            Text(verbatim: "\(score)")
+                .font(self.theme.typography.bodySmallStrong)
+                .monospacedDigit()
+                .foregroundStyle(label)
+                .frame(width: 38, height: 34)
+                .background(fill, in: shape)
+                .overlay(shape.strokeBorder(border, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pichi-survey-score-\(score)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var textField: some View {
         let label = self.isNPS ? AppLocalization.text("What is the main reason?") : AppBrand.text("What were you doing when FluidVoice stopped working?")
+        let field = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 Text(label)
@@ -143,12 +146,8 @@ struct PichiSurveyPromptView: View {
                 .scrollContentBackground(.hidden)
                 .padding(self.theme.metrics.spacing.sm)
                 .frame(height: 96)
-                .background(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .fill(self.theme.palette.cardBackground)
-                        .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                            .strokeBorder(self.theme.palette.separator, lineWidth: 1))
-                )
+                .background(self.theme.palette.cardBackground, in: field)
+                .overlay(field.strokeBorder(self.theme.palette.separator, lineWidth: 1))
                 .accessibilityLabel(label)
                 .accessibilityIdentifier("pichi-survey-text")
             Text(AppLocalization.text("Leave out passwords and private information."))
