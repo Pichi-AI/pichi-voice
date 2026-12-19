@@ -4,7 +4,7 @@ The post-update window keeps FluidVoice’s horizontal row of vertical feature c
 
 ## Preparing the text
 
-Start each new highlight bullet with a short bold title followed by its detail. Write the highlights once when preparing the [public release notes](development/release-notes.md). Keep the English and Russian bullets together with the rest of the description in `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`. The filename includes the complete tag, for example `v0.5.0`. The same file supplies the GitHub draft. Later edits on GitHub reach the online history when it refreshes. The copy in the signed app is fixed at build time.
+Start each new highlight bullet with a short bold title followed by its detail. The window names one version, so the text never refers to earlier, skipped or unpublished versions. Each card gets its own illustration and, where the feature has a place in the app, a button that opens it; cards never link to GitHub. The rules are in [One version on the screen](development/release-notes.md#one-version-on-the-screen) and [Highlight cards](development/release-notes.md#highlight-cards). Write the highlights once when preparing the [public release notes](development/release-notes.md). Keep the English and Russian bullets together with the rest of the description in `Sources/Fluid/Resources/PichiReleaseNotes-TAG.md`. The filename includes the complete tag, for example `v0.5.0`. The same file supplies the GitHub draft. Later edits on GitHub reach the online history when it refreshes. The copy in the signed app is fixed at build time.
 
 ## When the window appears
 
