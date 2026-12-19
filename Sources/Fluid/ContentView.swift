@@ -528,8 +528,9 @@ struct ContentView: View {
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
+        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
 
-        return withToolbar
+        return withSurveys
             .environment(\.fluidToolbarTrailingInset, self.toolbarTrailingInset)
             .background(DictionaryTrainingWindowReader(reference: self.dictionaryTrainingWindow))
             .onReceive(self.dictionaryTrainingWindow.objectWillChange) { _ in self.handleDictionaryWordTrainingRequest() }
@@ -600,7 +601,6 @@ struct ContentView: View {
                     }
                 }
             ))
-            .modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
             .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(
                     asr: self.asr,
