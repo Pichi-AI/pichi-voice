@@ -471,14 +471,15 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             )
         })
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 700),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.orderBack(nil)
+        // An ordered-front window, even off screen, is what makes SwiftUI build its accessibility tree.
+        window.makeKeyAndOrderFront(nil)
         defer { window.contentView = nil; window.close() }
 
         func descendants() -> [NSView] {
@@ -489,14 +490,13 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         // SwiftUI draws Text without NSTextField subviews. Each laid-out row exposes its
         // accessibility label "time, speaker, text", so the rows read back what is on screen.
         func renderedText() -> [String] {
-            var pending: [Any] = [host], found: [String] = []
-            while let next = pending.popLast() {
-                guard let element = next as? NSAccessibilityProtocol else { continue }
-                if let label = element.accessibilityLabel(), label.contains("слово") {
+            var pending: [NSObject] = [host], found: [String] = []
+            while let node = pending.popLast() {
+                if let label = TranscriptAccessibility.string(node, "accessibilityLabel"), label.contains("слово") {
                     let parts = label.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
                     if parts.count == 3 { found.append(parts[2].trimmingCharacters(in: .whitespaces)) }
                 }
-                pending.append(contentsOf: (element.accessibilityChildren() ?? []).reversed())
+                pending.append(contentsOf: TranscriptAccessibility.children(of: node).reversed())
             }
             return found
         }
@@ -523,19 +523,18 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         }
 
         // The pager buttons are the only way to the rest of the text: press them as a user would.
-        func control(_ identifier: String) -> NSAccessibilityProtocol? {
-            var pending: [Any] = [host]
-            while let next = pending.popLast() {
-                guard let element = next as? NSAccessibilityProtocol else { continue }
-                if element.accessibilityIdentifier() == identifier { return element }
-                pending.append(contentsOf: element.accessibilityChildren() ?? [])
+        func control(_ identifier: String) -> NSObject? {
+            var pending: [NSObject] = [host]
+            while let node = pending.popLast() {
+                if TranscriptAccessibility.string(node, "accessibilityIdentifier") == identifier { return node }
+                pending.append(contentsOf: TranscriptAccessibility.children(of: node))
             }
             return nil
         }
         func press(_ identifier: String, expecting page: [String]) async throws {
             let button = try XCTUnwrap(control(identifier), identifier)
-            XCTAssertTrue(button.isAccessibilityEnabled(), identifier)
-            _ = button.accessibilityPerformPress()
+            XCTAssertEqual(TranscriptAccessibility.isEnabled(button), true, identifier)
+            TranscriptAccessibility.press(button)
             let deadline = ProcessInfo.processInfo.systemUptime + 10
             repeat {
                 try await Task.sleep(for: .milliseconds(50))
@@ -543,9 +542,37 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             } while renderedText() != page && ProcessInfo.processInfo.systemUptime < deadline
             XCTAssertEqual(renderedText(), page, identifier)
         }
-        XCTAssertEqual(control("meeting-transcript-page-back")?.isAccessibilityEnabled(), false, "The first page has no previous page")
+        XCTAssertEqual(control("meeting-transcript-page-back").flatMap(TranscriptAccessibility.isEnabled), false, "The first page has no previous page")
         try await press("meeting-transcript-page-next", expecting: document.pages[1].map(\.text))
         XCTAssertFalse(renderedText().joined().contains(firstPage[0]), "Next replaces the page instead of appending it")
         try await press("meeting-transcript-page-back", expecting: firstPage)
+    }
+}
+
+/// SwiftUI exposes its rows and buttons to AppKit accessibility as objects under the hosting
+/// view that answer the informal NSAccessibility methods, as assistive apps read them.
+@MainActor
+private enum TranscriptAccessibility {
+    static func string(_ node: NSObject, _ name: String) -> String? {
+        let selector = NSSelectorFromString(name)
+        guard node.responds(to: selector) else { return nil }
+        return node.perform(selector)?.takeUnretainedValue() as? String
+    }
+
+    static func children(of node: NSObject) -> [NSObject] {
+        let selector = NSSelectorFromString("accessibilityChildren")
+        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
+        return children.compactMap { $0 as? NSObject }
+    }
+
+    static func isEnabled(_ element: NSObject) -> Bool? {
+        guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
+        return element.value(forKey: "accessibilityEnabled") as? Bool
+    }
+
+    static func press(_ element: NSObject) {
+        let selector = NSSelectorFromString("accessibilityPerformPress")
+        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
+        _ = element.perform(selector)
     }
 }
