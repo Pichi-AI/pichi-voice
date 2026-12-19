@@ -187,7 +187,8 @@ final class PichiSurveyPromptTests: XCTestCase {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         let batch = try XCTUnwrap(body["batch"] as? [[String: Any]])
         XCTAssertEqual(batch.count, 1)
-        return (item, try XCTUnwrap(batch.first))
+        let event = try XCTUnwrap(batch.first)
+        return (item, event)
     }
 
     private let transportKeys: Set<String> = ["$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product"]
