@@ -186,7 +186,7 @@ jobs:
                       lines = log.readlines()
                   if step["name"] in ("xctest", "xctest-models", "ios"):
                       print(f"--- failures in {step['name']}")
-                      print("".join([line for line in lines if "error: -[" in line or ": error:" in line][:200]))
+                      print("".join([line for line in lines if "error: -[" in line][:200]))
                   print(f"--- last lines of {step['name']}")
                   print("".join(lines[-80:]))
           # Every failed attempt of a failed or flaky probe: the first run and the retry keep their own logs.
