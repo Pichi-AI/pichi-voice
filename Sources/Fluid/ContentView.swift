@@ -3463,6 +3463,8 @@ struct ContentView: View {
         let normalizedTranscribedText = textNormalizer.normalize(spokenSendParse.text, phase: .beforeCleanup)
         var sendsExistingDraft = spokenSendParse.shouldSend &&
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // A finished dictation counts toward when the NPS question may be asked; setup practice does not.
+        if route != .onboardingSandbox { PichiSurveyCoordinator.shared.schedule.recordCompletedRecording() }
 
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
@@ -3477,7 +3479,6 @@ struct ContentView: View {
             appBundleID: appInfo.bundleId,
             snapshot: stopSnapshot
         )
-        if route != .onboardingSandbox { PichiSurveyCoordinator.shared.schedule.recordCompletedRecording() }
 
         if shouldUseAI {
             DebugLogger.shared.debug("Routing transcription through AI post-processing", source: "ContentView")
