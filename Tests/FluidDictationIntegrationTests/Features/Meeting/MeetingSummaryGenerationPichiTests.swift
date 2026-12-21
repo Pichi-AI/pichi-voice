@@ -141,6 +141,30 @@ final class MeetingSummaryGenerationPichiTests: XCTestCase {
     // MARK: - Helpers
 
     /// The held host never answers; every other host goes to the provider test double.
+    /// main 0.5.3 logs and reports failed summaries; on-device summaries run in the parent's app-wide job.
+    func testFailedOnDeviceSummaryLogsItsRouteAndReportsTheError() async throws {
+        var lines: [String] = []
+        var reports: [String] = []
+        let generation = MeetingSummaryGeneration(
+            logger: { lines.append($0) }, errorReporter: { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) })
+        var session = self.session()
+        // Without speech the job fails before any model loads.
+        session.transcriptSegments = []
+        session.audioTracks = []
+        let model = PrivateAIRegisteredModel(
+            displayName: "Fixture", detail: "", isEnabled: true, parameterCount: "", recommendedMemoryGB: nil,
+            artifact: PrivateAIModelArtifact(identifier: "fixture-summary-model", filename: "fixture-summary-model"))
+        generation.summarizeOnDevice(session: session, kind: .executive, model: model, customPrompt: "", thinking: false)
+        XCTAssertTrue(generation.isRunning)
+        try await self.waitUntilIdle(generation)
+        let code = "\((MeetingPostProcessingError.invalidOutput as NSError).domain).invalidOutput"
+        let described = AnalyticsModelDescriptor(provider: MeetingSummaryOnDevice.providerID, model: model.id)
+        XCTAssertEqual(lines, ["Meeting summary outcome=failed kind=manual route=on_device provider=\(described.provider) "
+            + "model=\(described.model) session=\(session.id) errorCode=\(code)"])
+        XCTAssertEqual(reports, [code])
+        XCTAssertEqual(generation.error, MeetingPostProcessingError.invalidOutput.localizedDescription)
+    }
+
     private func remoteService() -> (MeetingSummaryRemoteService, URLSession) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HeldSummaryURLProtocol.self, MeetingSummaryURLProtocol.self]
