@@ -65,7 +65,7 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics defaults off; the basic daily activity policy is separate.
+    // Detailed analytics defaults on; the basic daily activity policy is separate.
     @State private var shareDetailedAnalytics: Bool = AnalyticsConfig.fromBundle().isConfigured && SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
     @State private var pendingDetailedAnalyticsValue: Bool? = nil
@@ -1620,10 +1620,6 @@ struct SettingsView: View {
     private func settingsSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func openIssueReportingPage() {
-        NSWorkspace.shared.open(AppBrand.issueReportURL)
     }
 
     private func exportBackup() {
@@ -3405,12 +3401,8 @@ private extension SettingsView {
                     success.messageText = AppLocalization.text("Rollback Successful")
                     success.informativeText = AppBrand.format("Rolled back to %@. FluidVoice will relaunch shortly.", infoText)
                     success.alertStyle = .informational
-                    success.addButton(withTitle: AppLocalization.text("Report Bug"))
                     success.addButton(withTitle: AppLocalization.text("OK"))
-                    let response = success.runModal()
-                    if response == .alertFirstButtonReturn {
-                        self.openIssueReportingPage()
-                    }
+                    success.runModal()
                 }
             } catch {
                 await MainActor.run {

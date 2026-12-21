@@ -1336,6 +1336,8 @@ struct ContentView: View {
             self.openSettings(.shortcuts)
         case .meetingTranscription:
             self.navigateToApp(.meetingTranscription)
+        case .feedback:
+            self.navigateToApp(.feedback)
         }
     }
 
@@ -1577,8 +1579,8 @@ struct ContentView: View {
         self.resetPendingShortcutState()
     }
 
-    private func openIssueReportingPage() {
-        NSWorkspace.shared.open(AppBrand.issueReportURL)
+    private func openFeedback() {
+        self.navigateToApp(.feedback)
     }
 
     private var sidebarContent: some View {
@@ -1976,7 +1978,7 @@ struct ContentView: View {
 
     private func configureToolbarActions() {
         self.toolbarActions.openStats = { self.navigateToApp(.stats) }
-        self.toolbarActions.reportIssue = self.openIssueReportingPage
+        self.toolbarActions.reportIssue = self.openFeedback
     }
 
     private var detailView: some View {

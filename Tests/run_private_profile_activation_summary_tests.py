@@ -7,6 +7,7 @@ downstream effects with counters. This verifies admission, not model execution.
 import argparse
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -73,8 +74,12 @@ def main():
     job = declaration(summary, "final class MeetingSummaryGeneration:")
     for marker in ("    func summarize(session:", "    func summarizeOnDevice("):
         entry = declaration(job, marker)
-        assert entry[entry.index("{") + 1:].lstrip().startswith(
-            "self.start(session: session, kind: kind, customPrompt: customPrompt)"), marker
+        body = entry[entry.index("{") + 1:].lstrip()
+        # Before start() an entry may only describe the attempt for the failure log; that reads no meeting content.
+        described = re.match(r"let failureLog = MeetingSummaryFailureLog\([^{}]*?\)\n\s*(?=self\.start\()", body)
+        assert described is not None, marker
+        assert body[described.end():].startswith(
+            "self.start(session: session, kind: kind, customPrompt: customPrompt, failureLog: failureLog)"), marker
     start = declaration(job, "    private func start(").replace("private ", "", 1)
     job_prefix = start[:start.index("        let instructions")] + "        self.admittedEffects += 1\n"
     assert "let selectionLock" in job_prefix, "The summary job takes the model selection lease only after admission"
@@ -123,6 +128,7 @@ def main():
 }
 struct MeetingSession {}
 enum MeetingSummaryKind { case executive }
+struct MeetingSummaryFailureLog {}
 struct SyntheticModel {}
 @MainActor final class ASRService {}
 @MainActor final class MeetingSummaryActivityCoordinator {

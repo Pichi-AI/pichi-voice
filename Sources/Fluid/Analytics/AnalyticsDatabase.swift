@@ -496,6 +496,66 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
+    func recordError(area: AnalyticsErrorArea, code: AnalyticsErrorCode, at date: Date) throws {
+        try self.transaction {
+            let key = "error:\(self.dayString(date)):\(area.rawValue):\(code.domain):\(code.code)"
+            guard try self.insertDedupeKey(key, date: date) else { return }
+            try self.enqueue(.errorOccurred, at: date, properties: [
+                "area": area.rawValue,
+                "error_domain": code.domain,
+                "error_code": code.code,
+            ])
+        }
+    }
+
+    func recordMeetingPromptClosed(_ prompt: AnalyticsMeetingPrompt, at date: Date) throws {
+        try self.enqueue(.meetingPromptClosed, at: date, properties: [
+            "meeting_app": prompt.meetingApp,
+            "detection": prompt.detection.rawValue,
+            "prompt_kind": prompt.kind.rawValue,
+            "outcome": prompt.outcome.rawValue,
+        ])
+    }
+
+    func recordMeetingRecordingFinished(_ recording: AnalyticsMeetingRecording, at date: Date) throws {
+        var properties: [String: Any] = [
+            "meeting_app": recording.meetingApp,
+            "capture_mode": recording.captureMode.rawValue,
+            "stop_kind": recording.stopKind.rawValue,
+            "mute_sync": recording.muteSync,
+            "mute_observation": recording.muteObservation.rawValue,
+            "call_mute_seen": recording.callMuteSeen,
+            "manual_mute_used": recording.manualMuteUsed,
+        ]
+        if let duration = recording.duration { properties["duration_bucket"] = duration.rawValue }
+        try self.enqueue(.meetingRecordingFinished, at: date, properties: properties)
+    }
+
+    func recordMeetingProcessingFinished(_ processing: AnalyticsMeetingProcessing, at date: Date) throws {
+        var properties: [String: Any] = [
+            "meeting_app": processing.meetingApp,
+            "capture_mode": processing.captureMode.rawValue,
+            "outcome": processing.outcome.rawValue,
+            "stage": processing.stage.rawValue,
+            "trigger": processing.trigger.rawValue,
+        ]
+        if let duration = processing.duration { properties["duration_bucket"] = duration.rawValue }
+        try self.enqueue(.meetingProcessingFinished, at: date, properties: properties)
+    }
+
+    func recordCrash(_ report: AnalyticsCrashReport, at date: Date) throws {
+        try self.transaction {
+            guard try self.insertDedupeKey("crash:\(report.identity)", date: date) else { return }
+            try self.enqueue(.appCrashed, at: date, properties: [
+                "exception_type": report.exceptionType,
+                "signal": report.signal,
+                "objc_exception": report.objcException,
+                "crashed_app_version": report.appVersion,
+                "crashed_build": report.appBuild,
+            ])
+        }
+    }
+
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
         let activityRows = try self.query(
@@ -771,15 +831,17 @@ nonisolated final class AnalyticsDatabase {
         try self.purgeDeletedPages()
     }
 
-    /// Removes detailed analytics while preserving the daily activity signal and its dedupe keys.
+    /// Removes detailed analytics while preserving the daily activity signal, error and crash reports and their dedupe keys.
     func purgeDetailedAnalytics() throws {
         try self.transaction {
             try self.run(
-                "DELETE FROM outbox WHERE event_name NOT IN (?, ?, ?)",
+                "DELETE FROM outbox WHERE event_name NOT IN (?, ?, ?, ?, ?)",
                 bindings: [
                     .text(AnalyticsEvent.activeUser.rawValue),
                     .text(AnalyticsEvent.dailySummary.rawValue),
                     .text(AnalyticsEvent.dictationPerformanceDailySummary.rawValue),
+                    .text(AnalyticsEvent.errorOccurred.rawValue),
+                    .text(AnalyticsEvent.appCrashed.rawValue),
                 ]
             )
             try self.reduceQueuedDailySummariesToActivity()
@@ -788,8 +850,9 @@ nonisolated final class AnalyticsDatabase {
             try self.execute("DELETE FROM daily_insertion_latency")
             try self.execute("DELETE FROM daily_clipboard_toggle_latency")
             try self.run(
-                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ?",
-                bindings: [.text("activity:%"), .text("daily_summary:%")]
+                "DELETE FROM event_dedupe WHERE dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ? "
+                    + "AND dedupe_key NOT LIKE ? AND dedupe_key NOT LIKE ?",
+                bindings: [.text("activity:%"), .text("daily_summary:%"), .text("error:%"), .text("crash:%")]
             )
             try self.execute("DELETE FROM onboarding_flows")
             try self.execute("DELETE FROM model_download_attempts")

@@ -61,6 +61,7 @@ final class AppServices: ObservableObject {
                 await PrivateProfileSources.conceal()
             }, didCommit: { [weak self] profile in
                 AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
+                AnalyticsCrashReportSubscriber.shared.recordDeliveredAgain()
                 // prepare retired the previous profile's residency with its settings observation.
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
@@ -377,8 +378,14 @@ final class AppServices: ObservableObject {
                     isAppleSilicon: CPUArchitecture.isAppleSilicon
                 )
             },
+            failureReporter: { operation, error in
+                AnalyticsService.shared.recordError(error, area: AnalyticsErrorArea(operation))
+            },
             onRecordingStarted: {
                 AnalyticsService.shared.recordUsage(mode: .liveMeeting)
+            },
+            activityReporter: { report in
+                AnalyticsService.shared.recordMeetingActivity(report)
             },
             detectedCallApplication: { [weak self] in
                 self?.meetingAutomaticTarget.map {
@@ -496,6 +503,9 @@ final class AppServices: ObservableObject {
         detector.onSuggestDisablingAutoDetect = {
             MeetingAutoDetectDismissalAdvisor.shared.shouldSuggest = true
         }
+        detector.onRecordingCommunicationModuleIdentified = { [weak self] sessionID, moduleID in
+            self?._meetingSessionCoordinator?.noteCommunicationModule(moduleID, for: sessionID)
+        }
         detector.onEpisodeInvalidated = { episodeID in
             MeetingDetectionPromptController.shared.invalidateEpisode(episodeID)
         }
@@ -548,12 +558,8 @@ final class AppServices: ObservableObject {
         guard self.canStopMeetingAfterEndConfirmation(sessionID: sessionID),
               let coordinator = self._meetingSessionCoordinator
         else { return }
-        do {
-            _ = try await coordinator.stopAndTranscribe()
-        } catch {
-            // Capture/processing failures publish the coordinator's existing recovery state.
-            DebugLogger.shared.error("Could not finish meeting: \(error.localizedDescription)", source: "MeetingAutoDetector")
-        }
+        // Capture/processing failures publish the coordinator's existing recovery state.
+        _ = try? await coordinator.stopAndTranscribe()
     }
 
     /// Watch one positively detected call without narrowing the audio being recorded.
@@ -612,13 +618,17 @@ final class AppServices: ObservableObject {
     }
 
     private func startAutoDetectedRecording(episodeID: UUID) async throws {
-        guard SettingsStore.shared.fluidMeetEnabled, let detector = self._meetingAutoDetector else {
-            throw MeetingAutoDetector.StartError.cannotStart
-        }
+        guard SettingsStore.shared.fluidMeetEnabled else { throw Self.startRefusal("feature_disabled") }
+        guard let detector = self._meetingAutoDetector else { throw Self.startRefusal("no_detector") }
         try await Self.startAutoDetectedRecording(
             episodeID: episodeID, detector: detector, coordinator: { self.meetingSessionCoordinator }
         )
         AppNavigationRouter.shared.request(.meetingTranscription)
+    }
+
+    private static func startRefusal(_ reason: String) -> MeetingAutoDetector.StartError {
+        DebugLogger.shared.info("Meeting start_prompt outcome=refused reason=\(reason)", source: "MeetingAutoDetector")
+        return .cannotStart
     }
 
     /// The detection prompt's Start records the app the prompt named, never a saved fixed source.
@@ -628,9 +638,8 @@ final class AppServices: ObservableObject {
         detector: MeetingAutoDetector,
         coordinator makeCoordinator: () -> MeetingSessionCoordinator
     ) async throws {
-        guard let target = detector.resolvedTarget(for: episodeID), detector.canStart(episodeID: episodeID) else {
-            throw MeetingAutoDetector.StartError.cannotStart
-        }
+        guard let target = detector.resolvedTarget(for: episodeID) else { throw startRefusal("no_target") }
+        guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_not_startable") }
         let coordinator = makeCoordinator()
         let configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
@@ -641,9 +650,7 @@ final class AppServices: ObservableObject {
             requirePreferredApplication: true
         )
         try Task.checkCancellation()
-        guard detector.canStart(episodeID: episodeID) else {
-            throw MeetingAutoDetector.StartError.cannotStart
-        }
+        guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
     }

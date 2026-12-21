@@ -293,20 +293,28 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
     private let store: any MeetingSessionStoring
     private let remoteService: MeetingSummaryRemoteService
     private let activity: MeetingSummaryActivityCoordinator
+    private let logger: @MainActor (String) -> Void
+    private let errorReporter: @MainActor (Error) -> Void
 
     init(
         store: any MeetingSessionStoring = MeetingSessionStore.shared,
         remoteService: MeetingSummaryRemoteService = .shared,
-        activity: MeetingSummaryActivityCoordinator = .shared
+        activity: MeetingSummaryActivityCoordinator = .shared,
+        logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSummaryController") },
+        errorReporter: @escaping @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .summary) }
     ) {
         self.store = store
         self.remoteService = remoteService
         self.activity = activity
+        self.logger = logger
+        self.errorReporter = errorReporter
         PrivateProfileService.shared.register(self)
     }
 
     func summarize(session: MeetingSession, kind: MeetingSummaryKind, route: MeetingSummaryRoute, customPrompt: String) {
-        self.start(session: session, kind: kind, customPrompt: customPrompt) { instructions, promptHash in
+        let failureLog = MeetingSummaryFailureLog(kind: .manual, route: .remote, provider: route.providerID,
+                                                  model: route.modelID, session: session.id)
+        self.start(session: session, kind: kind, customPrompt: customPrompt, failureLog: failureLog) { instructions, promptHash in
             try await self.activity.withRemoteSummary {
                 let (transcript, contentHash) = try await Self.input(for: session)
                 try Task.checkCancellation()
@@ -341,7 +349,9 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
         customPrompt: String,
         thinking: Bool
     ) {
-        self.start(session: session, kind: kind, customPrompt: customPrompt) { instructions, promptHash in
+        let failureLog = MeetingSummaryFailureLog(kind: .manual, route: .onDevice, provider: MeetingSummaryOnDevice.providerID,
+                                                  model: model.id, session: session.id)
+        self.start(session: session, kind: kind, customPrompt: customPrompt, failureLog: failureLog) { instructions, promptHash in
             try await self.activity.withSummary {
                 let (transcript, contentHash) = try await Self.input(
                     for: session, maximumBytes: MeetingSummaryOnDevice.maximumTranscriptBytes
@@ -393,6 +403,7 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
         session: MeetingSession,
         kind: MeetingSummaryKind,
         customPrompt: String,
+        failureLog: MeetingSummaryFailureLog,
         work: @escaping (String, String?) async throws -> Void
     ) {
         guard PrivateProfileStorage.acceptsNewWork else { return }
@@ -416,6 +427,10 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
                 self.error = nil
             } catch {
                 self.error = Task.isCancelled ? nil : error.localizedDescription
+                if !Task.isCancelled {
+                    self.logger(failureLog.line(error: error))
+                    self.errorReporter(error)
+                }
             }
         }
     }
@@ -457,6 +472,42 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
         self.request = nil
         self.memoryOnly = nil
         self.error = nil
+    }
+}
+
+nonisolated struct MeetingSummaryFailureLog: Sendable {
+    enum Kind: String { case pichi, manual }
+    enum Route: String { case local, remote, onDevice = "on_device" }
+
+    let kind: Kind
+    let route: Route
+    let model: AnalyticsModelDescriptor
+    let session: MeetingSessionID
+
+    init(kind: Kind, route: Route, provider: String, model: String, session: MeetingSessionID) {
+        self.kind = kind
+        self.route = route
+        self.model = AnalyticsModelDescriptor(provider: provider, model: model)
+        self.session = session
+    }
+
+    func line(error: any Error) -> String {
+        var fields = "errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))"
+        var cause = (error as? PichiMeetingSummaryCleanupError)?.underlying
+        switch (cause ?? error) as? LLMError {
+        case let .httpError(status, _)?: fields += " httpStatus=\(status)"
+        case let .networkError(network)?: cause = network
+        default: break
+        }
+        if let cause { fields += " underlyingCode=\(MeetingSessionFailure.diagnosticCode(for: cause))" }
+        return self.line(fields: fields)
+    }
+
+    func line(code: String) -> String { self.line(fields: "errorCode=\(code)") }
+
+    private func line(fields: String) -> String {
+        "Meeting summary outcome=failed kind=\(self.kind.rawValue) route=\(self.route.rawValue) "
+            + "provider=\(self.model.provider) model=\(self.model.model) session=\(self.session) \(fields)"
     }
 }
 

@@ -1,9 +1,11 @@
 import Foundation
 
-/// The `fluidmeet` skill text. Shared with the `pichivoice` tool so `pichivoice skill` prints exactly
+/// The `pichimeet` skill text. Shared with the `pichivoice` tool so `pichivoice skill` prints exactly
 /// what the app's buttons install, for coding agents the app has no button for.
 nonisolated enum FluidServeSkill {
-    static let name = "fluidmeet"
+    static let name = "pichimeet"
+    /// The name builds before the rename installed. Only the installer reads it, to retire that copy.
+    static let legacyName = "fluidmeet"
     /// Ownership is tied to the signed installation namespace, never its appearance.
     static func marker(ownerBundleIdentifier: String) -> String {
         "<!-- Local meeting skill owner: \(ownerBundleIdentifier) -->"

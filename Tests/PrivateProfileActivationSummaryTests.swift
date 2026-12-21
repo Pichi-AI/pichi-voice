@@ -106,7 +106,7 @@
         controller.deleteModel()
     }
     @MainActor static func startJob(_ job: SummaryJobAdmissionProbe) {
-        job.start(session: MeetingSession(), kind: .executive, customPrompt: "") { _, _ in }
+        job.start(session: MeetingSession(), kind: .executive, customPrompt: "", failureLog: .init()) { _, _ in }
     }
     @MainActor static func summary(a: PrivateProfileSnapshot, b: PrivateProfileSnapshot) throws {
         PrivateProfileStorage.select(a)

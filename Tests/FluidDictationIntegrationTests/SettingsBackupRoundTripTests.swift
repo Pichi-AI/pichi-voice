@@ -77,12 +77,12 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         }
     }
 
-    func testDetailedAnalyticsDefaultsOffWithoutWritingConsent() throws {
+    func testDetailedAnalyticsDefaultsOnWithoutWritingConsent() throws {
         let suite = "AnalyticsConsentTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertNil(defaults.object(forKey: "ShareAnonymousAnalytics"))
-        XCTAssertFalse(SettingsStore.detailedAnalyticsEnabled(in: defaults))
+        XCTAssertTrue(SettingsStore.detailedAnalyticsEnabled(in: defaults))
         XCTAssertNil(defaults.object(forKey: "ShareAnonymousAnalytics"))
     }
 
@@ -109,17 +109,17 @@ final class SettingsBackupRoundTripTests: XCTestCase {
             XCTAssertEqual(SettingsStore.detailedAnalyticsEnabled(in: defaults), enabled)
             changes.append(enabled)
         })
-        let disabled = settings.makeBackupPayload()
-        settings.shareDetailedAnalytics = true
         let enabled = settings.makeBackupPayload()
-        XCTAssertEqual(changes, [true])
+        settings.shareDetailedAnalytics = false
+        let disabled = settings.makeBackupPayload()
+        XCTAssertEqual(changes, [false])
         changes.removeAll()
 
-        settings.restore(from: disabled)
-        settings.restore(from: disabled)
         settings.restore(from: enabled)
+        settings.restore(from: enabled)
+        settings.restore(from: disabled)
 
-        XCTAssertEqual(changes, [false, true])
+        XCTAssertEqual(changes, [true, false])
     }
 
     func testModernBackupExportsAndRestoresMeetingIdleAndPromptConfiguration() throws {

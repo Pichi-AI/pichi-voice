@@ -96,7 +96,7 @@ struct FluidServeSkillContainmentTests {
             var parent = root
             for component in components { parent.appendPathComponent(component) }
             try manager.createDirectory(at: parent, withIntermediateDirectories: true)
-            let leaf = components.isEmpty ? ".codex" : (components.count == 1 ? "skills" : "fluidmeet")
+            let leaf = components.isEmpty ? ".codex" : (components.count == 1 ? "skills" : "pichimeet")
             let link = parent.appendingPathComponent(leaf)
             try manager.createSymbolicLink(at: link, withDestinationURL: foreign)
             refuses(root)
