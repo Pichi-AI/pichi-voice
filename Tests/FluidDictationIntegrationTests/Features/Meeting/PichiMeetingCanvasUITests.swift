@@ -399,7 +399,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
     }
 
-    /// One click renames a meeting on every page it goes through after Stop, as during its recording.
+    /// One click on the title, or on the pencil beside it, renames a meeting on every page after Stop, as during its
+    /// recording. A locked title has no pencil and stays as it is.
     func testOneClickRenamesAMeetingOnEveryPageAfterStop() async throws {
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
@@ -410,25 +411,30 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             (.result(PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Call", state: .completed))), "result"),
         ]
         for (state, name) in pages {
-            let page = TitlePage(state)
-            page.canRename = false
-            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
-            defer { host.close() }
-            await host.settle()
-            let title = try XCTUnwrap(self.titlePlace(in: host), "\(name): the title is on the page\n\(host.dump())").point
-            host.click(title)
-            await host.settle(timeout: 0.4)
-            XCTAssertNil(host.textView(showing: "Call", editable: true), "\(name): a locked title stays as it is")
+            for (part, x) in [("title", 40.0), ("pencil", 88.0)] {
+                let page = TitlePage(state)
+                page.canRename = false
+                // The test app is never active, and SwiftUI leaves the first click on a text to the window it activates.
+                let canvas = TitlePageCanvas(page: page, settings: settings).allowsWindowActivationEvents(true)
+                let host = PichiMeetingUIHost(canvas, size: NSSize(width: 1000, height: 800))
+                defer { host.close() }
+                await host.settle()
+                let top = try XCTUnwrap(self.titlePlace(in: host), "\(name): the title is on the page\n\(host.dump())").point.y
+                let point = NSPoint(x: x, y: top - 12)
+                host.click(point)
+                await host.settle(timeout: 0.4)
+                XCTAssertNil(host.textView(showing: "Call", editable: true), "\(name), \(part): a locked title stays as it is")
 
-            page.canRename = true
-            await host.settle(timeout: 0.3)
-            host.click(title)
-            let opened = await host.settle(timeout: 2) { host.textView(showing: "Call", editable: true) != nil }
-            XCTAssertTrue(opened, "\(name): one click opens the field\n\(host.dump())")
-            try host.type("Budget call", into: try XCTUnwrap(host.textView(showing: "Call", editable: true)))
-            host.pressReturn()
-            await host.settle(timeout: 1) { !page.renamed.isEmpty }
-            XCTAssertEqual(page.renamed, ["Call: Budget call"], name)
+                page.canRename = true
+                await host.settle(timeout: 0.3)
+                host.click(point)
+                let opened = await host.settle(timeout: 2) { host.textView(showing: "Call", editable: true) != nil }
+                XCTAssertTrue(opened, "\(name), \(part): one click opens the field\n\(host.dump())")
+                try host.type("Budget call", into: try XCTUnwrap(host.textView(showing: "Call", editable: true)))
+                host.pressReturn()
+                await host.settle(timeout: 1) { !page.renamed.isEmpty }
+                XCTAssertEqual(page.renamed, ["Call: Budget call"], "\(name), \(part)")
+            }
         }
     }
 
