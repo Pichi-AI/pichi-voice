@@ -148,6 +148,8 @@ struct SettingsBackupPayload: Codable, Equatable {
     // Additive fields: absence in an older backup preserves current preferences.
     var meetingRecordingDefaults: MeetingRecordingDefaults? = nil
     var privateAIIdleUnload: SettingsStore.PrivateAIIdleUnload? = nil
+    /// Only in backups of Pichi Voice 0.5.3 and earlier; new backups carry `spokenSendWait`.
+    var spokenSendImmediatelyEnabled: Bool? = nil
     // A present empty map clears prompt overrides; an absent map preserves them.
     // swiftlint:disable:next discouraged_optional_collection
     var dictationPromptConfigurations: [String: SettingsStore.DictationPromptConfiguration]? = nil
