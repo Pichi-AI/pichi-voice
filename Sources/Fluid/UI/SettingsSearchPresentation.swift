@@ -173,6 +173,8 @@ final class SettingsPersistentScroller: NSScroller {
 }
 
 struct SettingsPersistentScrollView<Content: View>: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
     private let theme: AppTheme
     private let colorScheme: ColorScheme
     private let searchScrollCoordinator: SettingsSearchScrollCoordinator
@@ -208,6 +210,10 @@ struct SettingsPersistentScrollView<Content: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .appTheme(self.theme)
                         .environment(\.colorScheme, self.colorScheme)
+                        // Pichi: a nested host inherits nothing, so the brand's tint and the interface language are handed on.
+                        .tint(self.theme.palette.accent)
+                        .environment(\.locale, self.locale)
+                        .environment(\.layoutDirection, self.layoutDirection)
                 ),
                 searchScrollCoordinator: self.searchScrollCoordinator,
                 searchScrollTarget: self.searchScrollTarget,

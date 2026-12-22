@@ -198,6 +198,8 @@ struct UIContrastTests {
             Sample("quiet", Button("Quiet action") {}.fluidGlassAction(quiet: true), ink: look.secondaryAction.label, on: card, labelOnly: true),
             Sample("emphasized", Button("Chosen action") {}.buttonStyle(FluidActionStyle(emphasized: true)),
                    ink: look.secondaryAction.label, on: look.selection, labelOnly: true),
+            Sample("emphasized-destructive", Button("Delete key") {}.fluidCompactButton(foreground: .red, borderColor: .red),
+                   ink: palette.readableText(.red), on: quiet, required: 3, labelOnly: true),
             Sample("destructive", Button("Delete item", role: .destructive) {}.fluidAction(),
                    ink: palette.readableText(.red), on: quiet, required: 3, labelOnly: true),
             Sample("accent-text", Button("Accent action") {}.fluidGlassAction(tone: palette.accent),
@@ -233,7 +235,7 @@ struct UIContrastTests {
     private static func checkTextRoles(_ theme: AppTheme, name: String) -> Int {
         let look = theme.look
         let surfaces = [("page", look.canvas), ("sidebar", look.sidebar), ("sheet", look.sheet), ("card", look.card.top),
-                        ("field", look.field), ("selection", look.selection)]
+                        ("field", look.field)]
         let roles = [("text", look.text, 4.5), ("secondary", look.secondaryText, 3.0), ("tertiary", look.tertiaryText, 3.0),
                      ("accent", theme.palette.accentText, 4.5)]
         for (surfaceName, surface) in surfaces {
@@ -242,7 +244,12 @@ struct UIContrastTests {
                 precondition(contrast >= required, "\(name): \(role) text on the \(surfaceName) has only \(contrast):1")
             }
         }
-        return surfaces.count * roles.count
+        // A chosen item is marked by its fill alone, so that fill may not melt into the card or the sidebar.
+        for (surfaceName, surface) in [("card", look.card.top), ("sidebar", look.sidebar)] {
+            let distance = zip(self.components(look.selection), self.components(surface)).map { abs($0 - $1) }.max()!
+            precondition(distance >= 0.05, "\(name): a chosen item cannot be told from the \(surfaceName)")
+        }
+        return surfaces.count * roles.count + 2
     }
 
     @MainActor

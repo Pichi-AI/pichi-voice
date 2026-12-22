@@ -68,7 +68,9 @@ private struct FluidActionPaint: ViewModifier {
         // An accent or warning tone can be too faint as text, or need the other ink as a fill, in a brand's palette.
         let tone = self.style.tone ?? (self.destructive && !primary ? Color.red : nil)
         let label = tone.map { primary ? self.theme.palette.foreground(on: $0) : self.theme.palette.readableText($0) } ?? action.label
-        let fill = primary ? (self.style.tone ?? action.body.top) : (self.style.emphasized ? self.theme.look.selection : action.body.top)
+        // Pichi: a colored label is the emphasis itself and needs the lighter fill to stay readable.
+        let emphasized = self.style.emphasized && tone == nil
+        let fill = primary ? (self.style.tone ?? action.body.top) : (emphasized ? self.theme.look.selection : action.body.top)
         let wash = action.label.opacity(self.isPressed ? 0.18 : self.isHovered ? 0.10 : 0)
         let large = self.style.size == .large
         let height = self.style.minimumHeight ?? (large ? FluidButtonSize.large.controlHeight : FluidButtonSize.small.controlHeight)

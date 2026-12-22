@@ -24,6 +24,39 @@ final class PichiCachedPageTests: XCTestCase {
         }
     }
 
+    private final class PopupState: ObservableObject {
+        @Published var isPresented = false
+    }
+
+    /// A page that opens a pop-up the way the main window opens Settings.
+    private struct PopupPage: View {
+        @ObservedObject var state: PopupState
+        let profiles: PrivateProfileService
+        let recorder: Recorder
+
+        var body: some View {
+            Color.clear.pichiPopup(isPresented: self.$state.isPresented, profiles: self.profiles) {
+                EnvironmentProbe(recorder: self.recorder)
+            }
+        }
+    }
+
+    /// The scrolling page of the Settings window with a view inside that reports its environment.
+    private struct SettingsPage: View {
+        let language: PichiInterfaceLanguage
+        let recorder: Recorder
+
+        var body: some View {
+            SettingsPersistentScrollView(
+                theme: .light, colorScheme: .light, searchScrollCoordinator: SettingsSearchScrollCoordinator(),
+                searchScrollTarget: nil, searchScrollRequest: 0
+            ) {
+                EnvironmentProbe(recorder: self.recorder)
+            }
+            .environment(\.locale, self.language.locale)
+        }
+    }
+
     /// A private profile whose switch can be made to fail, which leaves it concealed.
     @MainActor
     private final class ConcealableProfile {
@@ -82,6 +115,18 @@ final class PichiCachedPageTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
         PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        try await body()
+    }
+
+    /// Runs with a chosen interface language and puts the process's own back afterwards.
+    private func withInterfaceLanguage(_ language: PichiInterfaceLanguage, _ body: () async throws -> Void) async throws {
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) }
+            else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+            SettingsStore.shared.objectWillChange.send()
+        }
+        setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
         try await body()
     }
 
@@ -182,6 +227,77 @@ final class PichiCachedPageTests: XCTestCase {
             try await self.settle(view) { recorder.enabled.last == true }
             XCTAssertEqual(recorder.enabled.last, true)
         }
+    }
+
+    /// Settings opens in a window of its own, which the main window's private cover cannot hide.
+    func testSettingsWindowFollowsTheLanguageAndClosesWhileTheProfileIsConcealed() async throws {
+        try await self.withTemporaryGuestProfile {
+            try await self.withInterfaceLanguage(.english) {
+                let profile = try ConcealableProfile()
+                let recorder = Recorder()
+                let state = PopupState()
+                let view = NSHostingView(rootView: PopupPage(state: state, profiles: profile.service, recorder: recorder))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: FluidPopupLayout.minimumWindowContentSize),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = view
+                defer { window.close() }
+                try await self.settle(view, timeout: 0.2) { false }
+                XCTAssertEqual(window.childWindows ?? [], [], "Nothing opens before it is asked for")
+
+                state.isPresented = true
+                try await self.settle(view) { recorder.enabled.last == true }
+                let popup = try XCTUnwrap(window.childWindows?.first, "The pop-up has its own window")
+                XCTAssertEqual(recorder.locales.last, PichiInterfaceLanguage.english.locale.identifier)
+
+                setenv("PICHI_INTERFACE_LANGUAGE", PichiInterfaceLanguage.russian.rawValue, 1)
+                SettingsStore.shared.objectWillChange.send()
+                let russian = PichiInterfaceLanguage.russian.locale.identifier
+                try await self.settle(view) { recorder.locales.last == russian }
+                XCTAssertEqual(recorder.locales.last, russian, "An open pop-up switches language live")
+                XCTAssertTrue(window.childWindows?.first === popup, "A new language keeps the same window")
+
+                await profile.conceal()
+                try await self.settle(view) { window.childWindows?.isEmpty != false }
+                XCTAssertEqual(window.childWindows ?? [], [], "A concealed profile closes the window that shows its settings")
+                XCTAssertFalse(popup.isVisible)
+                XCTAssertTrue(state.isPresented, "The page still wants its pop-up")
+
+                try await profile.reveal()
+                try await self.settle(view) { window.childWindows?.isEmpty == false }
+                XCTAssertEqual(window.childWindows?.count, 1, "The visible profile gets its pop-up back")
+
+                state.isPresented = false
+                try await self.settle(view) { window.childWindows?.isEmpty != false }
+                XCTAssertEqual(window.childWindows ?? [], [])
+            }
+        }
+    }
+
+    /// The page inside that window has one more host, which inherits nothing by itself.
+    func testSettingsPageShowsTheInterfaceLanguageOfItsWindow() async throws {
+        let recorder = Recorder()
+        let view = NSHostingView(rootView: SettingsPage(language: .russian, recorder: recorder))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 240), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        func document(in view: NSView) -> NSView? {
+            if let scroll = view as? NSScrollView { return scroll.documentView }
+            return view.subviews.lazy.compactMap { document(in: $0) }.first
+        }
+
+        let russian = PichiInterfaceLanguage.russian.locale.identifier
+        try await self.settle(view) { recorder.locales.last == russian }
+        XCTAssertEqual(recorder.locales.last, russian)
+        let page = try XCTUnwrap(document(in: view))
+
+        view.rootView = SettingsPage(language: .english, recorder: recorder)
+        let english = PichiInterfaceLanguage.english.locale.identifier
+        try await self.settle(view) { recorder.locales.last == english }
+        XCTAssertEqual(recorder.locales.last, english, "The page follows a new language at once")
+        XCTAssertTrue(document(in: view) === page, "A new language keeps the page and its scroll position")
     }
 
     func testPagesAreNotPrewarmedWhileTheProfileIsConcealed() async throws {

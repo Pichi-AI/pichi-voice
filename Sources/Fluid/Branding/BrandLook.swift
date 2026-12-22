@@ -27,7 +27,7 @@ extension AppTheme.Look {
             fieldEdge: palette.cardBorder,
             data: palette.accent,
             tileGlyph: ink.opacity(0.8),
-            selection: palette.elevatedCardBackground,
+            selection: Self.mix(ink, 0.14, into: palette.cardBackground),
             switchOn: palette.accent,
             switchOnKnob: palette.accentForeground,
             switchOff: ink.opacity(0.16),
@@ -39,5 +39,15 @@ extension AppTheme.Look {
             glow: self.glow,
             fieldGlow: self.fieldGlow
         )
+    }
+
+    /// Opaque, because a system list paints its selection as a solid fill and ignores transparency.
+    private static func mix(_ ink: Color, _ share: Float, into surface: Color) -> Color {
+        let environment = EnvironmentValues()
+        let ink = ink.resolve(in: environment), surface = surface.resolve(in: environment)
+        func channel(_ part: KeyPath<Color.Resolved, Float>) -> Double {
+            Double(ink[keyPath: part] * share + surface[keyPath: part] * (1 - share))
+        }
+        return Color(.sRGB, red: channel(\.red), green: channel(\.green), blue: channel(\.blue))
     }
 }

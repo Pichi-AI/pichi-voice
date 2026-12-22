@@ -179,3 +179,8 @@ extension EnvironmentValues {
         set { self[CloudUIThemeKey.self] = newValue }
     }
 }
+
+extension View {
+    /// The app's shared button look, which this probe does not draw.
+    func fluidAction() -> some View { self.buttonStyle(.plain) }
+}
