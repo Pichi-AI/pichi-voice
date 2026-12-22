@@ -51,7 +51,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
                     self.sectionTitle("Only when you press Send")
-                    self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
+                    self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App, macOS and model versions unless you turn them off in the form.")
                     self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
                     if AnalyticsLogConfig.fromBundle().isConfigured {
                         self.bullet("Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting.")

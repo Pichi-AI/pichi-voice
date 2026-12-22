@@ -450,8 +450,10 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
                                     FeedbackMeetingPlatformOption(id: "yandex-telemost", name: "Яндекс Телемост")]
 
     private func meetingForm(recent: FeedbackMeetingContext?, drafts: @escaping (String) -> Void) -> FeedbackFormModel {
-        FeedbackFormModel(delivery: .email("team@example.com"), session: self.isolatedSession(), meetingPlatforms: self.meetingPlatforms,
-                          loadRecentMeeting: { recent }) { _, _, body in drafts(body); return true }
+        let form = FeedbackFormModel(delivery: .email("team@example.com"), session: self.isolatedSession(), meetingPlatforms: self.meetingPlatforms,
+                                     loadRecentMeeting: { recent }) { _, _, body in drafts(body); return true }
+        form.includeDetails = false
+        return form
     }
 
     func testCorrectedMeetingPlatformReachesTheDraftWithWhatWasDetected() async {
@@ -527,7 +529,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         return try XCTUnwrap(batch.first?["properties"] as? [String: Any])
     }
 
-    func testFormSendsMeetingDetailsAndTheShownProfileCodeByDefault() async throws {
+    func testFormSendsMeetingDetailsProfileCodeAndVersionsByDefault() async throws {
         let session = self.batchSession(status: 200)
         defer { session.invalidateAndCancel() }
         let form = self.codeForm(session: session) { FeedbackSubmission.profileCode(profileID: self.profileID, logs: self.logs) }
@@ -544,6 +546,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         Meeting platform: Zoom [zoom]
         Detected: zoom, app: zoom.us, mode: onlineCall
         App profile code: F2B19E9A
+        \(FeedbackSubmission.appDetails)
         """)
         let distinctID = try XCTUnwrap(sent["distinct_id"] as? String)
         XCTAssertNotNil(UUID(uuidString: distinctID))
@@ -552,17 +555,19 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertFalse(String(decoding: body, as: UTF8.self).lowercased().contains(self.profileID.lowercased()))
     }
 
-    func testProfileCodeTurnedOffIsNotSentAndStaysOffForTheNextMessage() async throws {
+    func testOptionsTurnedOffAreNotSentAndStayOffForTheNextMessage() async throws {
         let session = self.batchSession(status: 400)
         defer { session.invalidateAndCancel() }
         let form = self.codeForm(session: session) { "F2B19E9A" }
         form.includeProfileCode = false
+        form.includeDetails = false
         for status in [400, 200, 200] {
             PostHogBatchProtocol.reset(status: status)
             form.message = "Example"
             await form.submit()
             XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
             XCTAssertFalse(form.includeProfileCode)
+            XCTAssertFalse(form.includeDetails)
         }
         XCTAssertNotNil(form.profileCode, "The option stays available")
     }
@@ -574,7 +579,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         form.message = "Example"
         XCTAssertNil(form.profileCode)
         await form.submit()
-        XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
+        XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example\n\n" + FeedbackSubmission.appDetails)
     }
 
     func testProfileCodeNeedsConfiguredLogsAndAReadableProfileID() {
@@ -628,7 +633,6 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         }
         form.category = .idea
         form.message = "  Example report  "
-        form.includeDetails = true
         await form.submit()
         XCTAssertEqual(drafts.count, 1)
         XCTAssertEqual(drafts.first?.0, "hello@pichi.ai")
@@ -674,13 +678,12 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         }
         form.message = "Example"
         form.email = "user@example.com"
-        form.includeDetails = true
         await form.submit()
         XCTAssertTrue(form.sent)
         XCTAssertNil(form.error)
         XCTAssertEqual(form.message, "")
         XCTAssertEqual(form.email, "")
-        XCTAssertFalse(form.includeDetails)
+        XCTAssertTrue(form.includeDetails)
     }
 
     func testSupportOnlyFormCannotSubmit() async {

@@ -53,7 +53,7 @@ final class FeedbackFormModel: ObservableObject {
     @Published var category: FeedbackCategory = .issue
     @Published var message = ""
     @Published var email = ""
-    @Published var includeDetails = false
+    @Published var includeDetails = true
     @Published var includeProfileCode = true
     @Published var meetingPlatform: FeedbackMeetingPlatform = .notAboutMeeting
     @Published private(set) var recentMeeting: FeedbackMeetingContext?
@@ -145,7 +145,6 @@ final class FeedbackFormModel: ObservableObject {
             self.sent = true
             self.message = ""
             self.email = ""
-            self.includeDetails = false
         case .handedToMail:
             break
         case let .failed(message):

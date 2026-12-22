@@ -62287,19 +62287,19 @@
         }
       }
     },
-    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.": {
+    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App, macOS and model versions unless you turn them off in the form.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them."
+            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App, macOS and model versions unless you turn them off in the form."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Сведения о приложении только если вы их добавили."
+            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Версии приложения, macOS и модели, если вы не отключили их в форме."
           }
         }
       }
