@@ -256,6 +256,10 @@ struct ContentView: View {
         var deliversText: Bool { self == .normal }
         var publishesEditorResult: Bool { self != .historyOnly }
 
+        /// A recording that ends without the person's Stop is only saved. The practice phrase has no
+        /// History to go to and still belongs on the practice page.
+        var whenEndedWithoutStop: Self { self == .onboardingSandbox ? self : .historyOnly }
+
         /// Final transcription needs visible feedback even when AI enhancement is off.
         func hidesOverlayOnStop(isCancelled: Bool) -> Bool {
             self == .historyOnly || isCancelled
@@ -2629,7 +2633,7 @@ struct ContentView: View {
             transcriptionModel: self.currentTranscriptionModelInfo().model
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
-            await self.stopAndProcessTranscription(route: .historyOnly)
+            await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
         }
         guard installed else {
             Task { await output.finish() }
