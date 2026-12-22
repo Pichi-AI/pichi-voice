@@ -302,6 +302,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertTrue(MeetingTranscriptExporter.markdown(for: source).contains("## Notes\n\n# Agenda\n- one\n\n## Transcript\n"))
     }
 
+    @MainActor
     func testAPlaybackFailureHasARussianText() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("playback-failure-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
