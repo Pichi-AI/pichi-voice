@@ -192,9 +192,11 @@ struct PichiSurveyPromptView: View {
 
 /// Shows a due survey prompt as a sheet of the main window, under the same conditions as the release
 /// highlights: never during onboarding, a recording or processing, and never over another sheet.
-/// A prompt that is open when one of those starts closes without sending and returns at the next free moment.
+/// An unanswered prompt that is open when one of those starts closes without sending and returns at the next
+/// free moment. Dictation leaves it open: the dictated words may be the answer.
 struct PichiSurveyPresenter: ViewModifier {
     let isEligible: Bool
+    var isDictating = false
     var coordinator: PichiSurveyCoordinator = .shared
     /// Lets the release highlights, which wait for the same moment, attach their sheet first.
     var settleDelay: Duration = .seconds(1)
@@ -279,7 +281,7 @@ struct PichiSurveyPresenter: ViewModifier {
         self.cancelSettling()
         guard let model = self.model else { return }
         // The person is answering, possibly by dictation: closing would drop the answer and the dictated words.
-        if model.score != nil || !model.text.isEmpty || self.host.window?.attachedSheet?.isKeyWindow == true { return }
+        if model.score != nil || !model.text.isEmpty || self.isDictating || self.host.processing { return }
         // Interrupted before an answer, it was not asked; an answer already being sent still counts.
         if !model.sending { self.coordinator.didInterrupt(model.prompt) }
         model.close()

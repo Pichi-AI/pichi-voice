@@ -446,7 +446,7 @@ nonisolated enum MeetingBackendError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case let .unknownBackend(id):
-            return "Meeting transcription backend \"\(id.rawValue)\" is not available."
+            return AppLocalization.format("Meeting transcription backend \"%@\" is not available.", id.rawValue)
         case let .backendDescriptorMismatch(backend):
             return AppLocalization.format("Meeting backend \"%@\" produced capabilities different from its registration.", backend.rawValue)
         case let .unsupportedInput(backend, input):
@@ -454,26 +454,26 @@ nonisolated enum MeetingBackendError: LocalizedError, Equatable {
         case .unsupportedSpeakerProcessingMode:
             return AppLocalization.text("The selected voice model cannot identify speakers in this recording mode.")
         case let .backendIdentityMismatch(requested, produced):
-            return "Meeting backend \"\(requested.rawValue)\" resolved to a backend identifying "
-                + "itself as \"\(produced.rawValue)\"."
+            return AppLocalization.format("Meeting backend \"%@\" resolved to a backend identifying itself as \"%@\".",
+                                          requested.rawValue, produced.rawValue)
         case let .legacyExecutorRequestMismatch(backend):
-            return "Meeting backend \"\(backend.rawValue)\" asked to process a different recording "
-                + "than the one this attempt was given."
+            return AppLocalization.format("Meeting backend \"%@\" asked to process a different recording than the one this attempt was given.",
+                                          backend.rawValue)
         case let .hostCapabilityRequestMismatch(backend):
-            return "Meeting backend \"\(backend.rawValue)\" asked for a runtime against a different "
-                + "recording than the one this attempt was given."
+            return AppLocalization.format("Meeting backend \"%@\" asked for a runtime against a different recording than the one this attempt was given.",
+                                          backend.rawValue)
         case let .runtimeUnavailable(backend):
-            return "Meeting backend \"\(backend.rawValue)\" has no runtime available in this context."
+            return AppLocalization.format("Meeting backend \"%@\" has no runtime available in this context.", backend.rawValue)
         case let .planDisagreesWithRequest(backend, defect):
-            return "Meeting backend \"\(backend.rawValue)\" returned a plan that disagrees with "
-                + "this attempt (\(defect.rawValue))."
+            return AppLocalization.format("Meeting backend \"%@\" returned a plan that disagrees with this attempt (%@).",
+                                          backend.rawValue, defect.rawValue)
         case let .unsupportedLanguage(backend, languageCode):
-            return "Meeting backend \"\(backend.rawValue)\" cannot transcribe language \(languageCode)."
+            return AppLocalization.format("Meeting backend \"%@\" cannot transcribe language %@.", backend.rawValue, languageCode)
         case let .unsupportedTrackTopology(backend):
-            return "Meeting backend \"\(backend.rawValue)\" cannot process this session's audio tracks."
+            return AppLocalization.format("Meeting backend \"%@\" cannot process this session's audio tracks.", backend.rawValue)
         case let .outcomeContractMismatch(backend, declared):
-            return "Meeting backend \"\(backend.rawValue)\" returned an outcome that does not match "
-                + "its declared \(declared.rawValue) result contract."
+            return AppLocalization.format("Meeting backend \"%@\" returned an outcome that does not match its declared %@ result contract.",
+                                          backend.rawValue, declared.rawValue)
         }
     }
 }

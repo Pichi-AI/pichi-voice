@@ -136,6 +136,61 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         XCTAssertEqual(cannotStream as? MeetingBackendError, keptRecordingModel)
     }
 
+    /// The exact model: a selection that streams takes a later attempt over. In a language the
+    /// recording model does not know (GigaAM has no English), a selection that cannot serve a
+    /// meeting still leads to a model that knows it and streams.
+    func testLaterAttemptWithoutLabelsOpensTheSelectedModelOrOneThatKnowsTheLanguage() async throws {
+        let followed = try await self.laterAttemptModel(selected: .parakeetTDT, language: "ru")
+        XCTAssertEqual(followed, SettingsStore.SpeechModel.parakeetTDT.rawValue)
+        let requested = try await self.laterAttemptModel(selected: .appleSpeech, language: "en")
+        let model = try XCTUnwrap(requested)
+        XCTAssertNotEqual(model, PichiMeetingProviderFactory.gigaamModelID)
+        let descriptor = try XCTUnwrap(PichiMeetingProviderFactory.registeredBackendDescriptor(for: model))
+        XCTAssertTrue(descriptor.supportedLanguageCodes.contains("en"))
+        XCTAssertTrue(descriptor.supportedSpeakerProcessingModes.contains(.streaming))
+    }
+
+    /// The model the processing runtime is asked to open for a second attempt on a GigaAM recording
+    /// without speaker labels.
+    private func laterAttemptModel(selected: SettingsStore.SpeechModel, language: String) async throws -> String? {
+        let suite = "TranscriptOnlyRetryModel.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.selectedSpeechModel = selected
+        var requested: String?
+        let pipeline = MeetingProcessingPipeline(
+            asrServiceProvider: { XCTFail("Choosing a model prepares no recognizer"); return ASRService() },
+            managesModelResidency: false, settings: settings, serializationGate: MeetingProcessingSerializationGate(),
+            chunkObserver: UnreadableChunkObserver(), meetingRuntimeFactory: { request in
+                requested = request.configuration.asrModel
+                throw SyntheticFailure.unexpected
+            })
+        var configuration = self.configuration(mode: .inRoom, language: language)
+        configuration.speakerLabelsEnabled = false
+        configuration.piiRedactionEnabled = false
+        var session = MeetingSession(configuration: configuration,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                            firstPresentationTime: nil))
+        session.recordingBackendID = MeetingBackendID.gigaam.rawValue
+        session.processingAttempts = [.init(id: UUID(), startedAt: Date(), completedAt: Date(),
+                                            stage: .completed, pipelineVersion: MeetingProcessingPipeline.pipelineVersion)]
+        var track = self.track(kind: .microphone)
+        track.chunks = [.init(id: UUID(), sequence: 0, relativeFilePath: "synthetic.caf",
+            presentationStart: .init(value: 0, timescale: 1_000), presentationEnd: .init(value: 1_000, timescale: 1_000),
+            discontinuities: [], sha256: String(repeating: "a", count: 64), byteCount: 1_024,
+            finalizationState: .finalized)]
+        session.audioTracks = [track]
+        do {
+            _ = try await pipeline.process(session: session, sessionDirectory: try self.temporaryDirectory(),
+                                           progress: { _ in })
+            XCTFail("The synthetic runtime never finishes an attempt")
+        } catch {
+            if requested == nil { throw error }
+        }
+        return requested
+    }
+
     private static let recordedElsewhere = MeetingBackendID(rawValue: "recorded-elsewhere")
 
     private func laterAttemptError(selected: SettingsStore.SpeechModel, labels: Bool) async throws -> Error? {
@@ -178,8 +233,14 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         try await self.assertStreamsWithoutSpeakerLabels(mode: .onlineCall)
     }
 
-    /// A pause leaves measured time without audio. Recognition carries on after it.
-    func testRecordingWithoutSpeakerLabelsContinuesAfterAForwardGapInTime() async throws {
+    /// A dictation-only selection is served by a meeting model, which streams like any other.
+    func testRecordingWithADictationOnlySelectionStaysStreaming() async throws {
+        try await self.assertStreamsWithoutSpeakerLabels(mode: .inRoom, selected: .appleSpeech)
+    }
+
+    /// A call pauses the input: time passes without audio and a restarted producer carries on.
+    /// Nothing delivered before or after the pause is lost.
+    func testRecordingWithoutSpeakerLabelsKeepsItsAudioAcrossAPause() async throws {
         try await self.assertStreamsWithoutSpeakerLabels(mode: .inRoom, gapHalfSeconds: 10)
     }
 
@@ -187,11 +248,13 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
 
     /// The coordinator, the pipeline, the meeting runtime, the capture tee and the transcript
     /// state are real. Only the devices, the speech model and the store location are synthetic.
-    private func assertStreamsWithoutSpeakerLabels(mode: MeetingCaptureMode, gapHalfSeconds: Int = 0) async throws {
+    private func assertStreamsWithoutSpeakerLabels(mode: MeetingCaptureMode,
+                                                   selected: SettingsStore.SpeechModel = .parakeetTDT,
+                                                   gapHalfSeconds: Int = 0) async throws {
         let suite = "TranscriptOnlyStreaming.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let settings = SettingsStore(defaults: defaults)
-        settings.selectedSpeechModel = .parakeetTDT
+        settings.selectedSpeechModel = selected
         settings.meetingAudioRetentionPolicy = .never
         let store = MeetingSessionStore(rootDirectory: try self.temporaryDirectory())
         let service = CountingASRService()
@@ -207,7 +270,7 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: pipeline,
             audioArbiter: SyntheticArbiter(), settings: settings,
             prepareRegisteredSpeakerResources: { _ in XCTFail("No speaker model is prepared without speaker labels") },
-            registeredModelsExistOnDisk: { _ in true })
+            registeredModelsExistOnDisk: { $0 != SettingsStore.SpeechModel.fluidParakeetPro.rawValue })
         addTeardownBlock { @MainActor in
             await coordinator.shutdownForTermination()
             defaults.removePersistentDomain(forName: suite)
@@ -216,12 +279,14 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         configuration.speakerLabelsEnabled = false
         let started = try await coordinator.startRecording(configuration: configuration)
         XCTAssertEqual(started.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertEqual(started.recordingASRModel, SettingsStore.SpeechModel.parakeetTDT.rawValue)
         XCTAssertNotNil(pipeline.memoryAttempts[started.id], "Live recognition was admitted at Start")
         let kinds: [MeetingAudioTrackKind] = mode == .onlineCall ? [.microphone, .applicationAudio] : [.microphone]
 
         // Seventy seconds of speech: several recognition windows and an unfinished one.
         let halfSeconds = 140
         for index in 0..<halfSeconds {
+            if index == 70, gapHalfSeconds > 0 { capture.restartProducers() }
             try await capture.offer(halfSecond: index < 70 ? index : index + gapHalfSeconds, kinds: kinds)
         }
         let recordedEnd = Double(halfSeconds + gapHalfSeconds) / 2
@@ -258,6 +323,14 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
             XCTAssertGreaterThan(segments.last?.end.seconds ?? 0, recordedEnd - 1,
                                  "\(kind): the tail is in the finished transcript")
             XCTAssertEqual(Set(segments.map(\.id)).count, segments.count)
+            // One word every half second: a longer silence in the text outside the pause
+            // (36 s to 41 s of recorded time) is audio that was lost.
+            let lost = zip(segments, segments.dropFirst()).filter { earlier, later in
+                later.start.seconds - earlier.end.seconds > 3
+                    && !(gapHalfSeconds > 0 && earlier.end.seconds > 30 && later.start.seconds < 46)
+            }
+            XCTAssertTrue(lost.isEmpty, "\(kind): \(lost.map { ($0.0.end.seconds, $0.1.start.seconds) })")
+            XCTAssertLessThan(segments.first?.start.seconds ?? .infinity, 4, "\(kind): the start is kept")
         }
         let before = Set(publishedBeforeStop.map(\.id))
         XCTAssertTrue(before.isSubset(of: Set(completed.transcriptSegments.map(\.id))),
@@ -309,6 +382,12 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
 }
 
 private enum SyntheticFailure: Error { case unexpected }
+
+private nonisolated struct UnreadableChunkObserver: MeetingChunkAudioObserving {
+    func observe(chunk _: MeetingAudioChunk, trackID _: MeetingAudioTrackID) -> MeetingChunkObservationResult {
+        .failed(.unreadable, detail: "fixture")
+    }
+}
 
 /// Any use of a speaker model is a failure of the contract under test.
 private final nonisolated class RefusingSpeakerModelLocator: MeetingNemotronModelLocating, @unchecked Sendable {
@@ -436,6 +515,15 @@ private final nonisolated class SyntheticTeeCapture: MeetingCaptureControlling, 
             self.sources = sources
         }
         return .init(tracks: tracks, firstPresentationTime: nil)
+    }
+
+    /// What rebuilding the input after an interruption does to the clock identity.
+    func restartProducers() {
+        self.lock.withLock {
+            for (kind, source) in self.sources {
+                self.sources[kind] = .init(track: source.track, clock: source.clock, epoch: source.clock.reserveEpoch())
+            }
+        }
     }
 
     /// Half-second packets on the recording clock. The first starts one second after the origin,

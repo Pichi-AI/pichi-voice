@@ -15,3 +15,10 @@ nonisolated extension MeetingSession {
             && !self.processingAttempts.contains { $0.stage != .pending }
     }
 }
+
+extension MeetingSessionCoordinator {
+    /// The recording goes on, but nothing is captured until the system returns its microphone.
+    var isCapturePaused: Bool {
+        self.isRecording && self.activeSession?.isCapturePaused == true
+    }
+}

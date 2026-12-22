@@ -321,6 +321,7 @@ wrapper = '''
         let sendsExistingDraft = false
         let expectedOverlayLifecycleID: UInt64 = 1
         let cancelledAtASRStop = false
+        let stopOverlay = (didRequestHide: false, isSynthetic: true)
         let pipelineID = "synthetic-normal-dictation"
         let promptOverride: String? = nil
         func preserveConcealedCapture() -> Bool { !self.privateOutputOperations.isCurrent }

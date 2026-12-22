@@ -64,8 +64,14 @@ struct MobileKioskRoot: View {
             return "Administrator access is unavailable. Try again after unlocking the device."
         }
         if recordingError { return "Recording could not be completed. Contact your administrator." }
+        return Self.recordingStatus(of: coordinator, isBusy: isBusy)
+    }
+
+    /// While a call or another app holds the microphone the operator reads the same words as on
+    /// the ordinary recording screen and the Lock Screen.
+    static func recordingStatus(of coordinator: MeetingSessionCoordinator, isBusy: Bool) -> String {
         switch coordinator.state {
-        case .recording, .recordingDegraded: return "Recording"
+        case .recording, .recordingDegraded: return coordinator.isCapturePaused ? "Recording paused" : "Recording"
         case .preparing: return "Preparing recording…"
         case .stopping, .processing: return "Finishing recording…"
         case .completed: return "Recording saved"
@@ -181,7 +187,8 @@ struct MobileKioskRoot: View {
                 VStack(spacing: theme.metrics.spacing.xxl) {
                     HStack {
                         Label(AppLocalization.text(status),
-                              systemImage: coordinator.isRecording ? "record.circle.fill" : "mic")
+                              systemImage: coordinator.isCapturePaused ? "pause.circle.fill"
+                                  : coordinator.isRecording ? "record.circle.fill" : "mic")
                             .font(theme.typography.bodyStrong)
                             .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.primaryText)
                             .accessibilityIdentifier("kiosk.status")
@@ -200,7 +207,7 @@ struct MobileKioskRoot: View {
                         barSpacing: horizontalSizeClass == .regular ? 14 : 10, minHeight: 8,
                         maxHeight: compactHeight ? 64 : horizontalSizeClass == .regular ? 216 : 144,
                         level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) },
-                        noiseThreshold: 0.02, isAnimating: coordinator.isRecording,
+                        noiseThreshold: 0.02, isAnimating: coordinator.isRecording && !coordinator.isCapturePaused,
                         isIdleWaveEnabled: false)
                         .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.accent)
                         .frame(maxWidth: .infinity, minHeight: compactHeight ? 80 : horizontalSizeClass == .regular ? 248 : 176)
