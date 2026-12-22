@@ -130,7 +130,14 @@ final class MobileRequiredResources: ObservableObject {
                     // The same canonical operation as enrollment owns the shared encoder
                     // destination. Profile-specific separation stores must not race it.
                     self.phase = .speakerVoice
-                    try await self.voiceStore.prepare(dependencies: [.voiceMatching])
+                    do { try await self.voiceStore.prepare(dependencies: [.voiceMatching]) }
+                    catch {
+                        // Owner recognition is optional: streaming capture needs only the speaker graph,
+                        // and enrollment and Settings install the encoder themselves.
+                        try Task.checkCancellation()
+                        DebugLogger.shared.warning("Optional owner voice model preparation failed; recording remains available.",
+                            source: "MobileRequiredResources")
+                    }
                     try Task.checkCancellation()
                 }
                 self.phase = .ready
@@ -287,5 +294,22 @@ final class MobilePrivacyActivation: ObservableObject {
         let joined = Array(waiters.values)
         waiters.removeAll()
         for waiter in joined { waiter.resume(with: result) }
+    }
+
+    /// Protected delivery refuses to record while data cleanup is off. Cleanup is prepared first
+    /// and `dependent` runs only once it is ready. A failed preparation restores the earlier choice,
+    /// so asking for delivery cannot leave recording behind a cleanup model that does not load.
+    func enable(requiredBy dependent: () async throws -> Void) async throws {
+        let wasRequested = isRequested
+        setEnabled(true)
+        do {
+            try await waitUntilReadyIfRequested()
+            guard state == .active else { throw MeetingProcessingError.modelUnavailable }
+        } catch {
+            // Cancellation is either the user turning cleanup off or a profile change; neither is ours to undo.
+            if !wasRequested, !(error is CancellationError) { setEnabled(false) }
+            throw error
+        }
+        try await dependent()
     }
 }

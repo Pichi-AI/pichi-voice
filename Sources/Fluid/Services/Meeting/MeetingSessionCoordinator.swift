@@ -187,6 +187,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private enum DegradeReason { case silence, sourceLoss, startupWriterFailure, metadata, sticky }
 
     private var degradeReason: DegradeReason?
+    /// iPhone and iPad transcribe what a lost microphone left behind without waiting for Retry.
+    var transcribesAfterUnexpectedStop = false
     private var silenceWatchdogActive = false
     private var activityLease: MeetingAudioActivityLease?
     /// Reservation held from the public start entry point through every async start step.
@@ -4021,6 +4023,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         MeetingTimelineTrace.shared?.record("meeting_capture_interrupted", fields: ["sessionID": session.id.uuidString])
         await MeetingTimelineTrace.shared?.finish()
         self.interruptionTask = nil
+        if self.transcribesAfterUnexpectedStop, session.hasRetryableAudio {
+            // A failure stays on the session and keeps the Retry button.
+            Task { [weak self] in _ = try? await self?.retryProcessing(sessionID: session.id) }
+        }
     }
 
     private func handleStopFailure(

@@ -76527,6 +76527,261 @@
           }
         }
       }
+    },
+    "Recording is paused because the system took the microphone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording is paused because the system took the microphone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись на паузе: система забрала микрофон."
+          }
+        }
+      }
+    },
+    "Recording resumed after the pause.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording resumed after the pause."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись продолжилась после паузы."
+          }
+        }
+      }
+    },
+    "Recording stopped because the microphone did not come back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped because the microphone did not come back."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись остановлена: микрофон так и не вернулся."
+          }
+        }
+      }
+    },
+    "Recording paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording paused"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись на паузе"
+          }
+        }
+      }
+    },
+    "Recording continues when the call or other audio ends. Stop keeps what was recorded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording continues when the call or other audio ends. Stop keeps what was recorded."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись продолжится, когда закончится звонок или другой звук. «Стоп» сохранит уже записанное."
+          }
+        }
+      }
+    },
+    "Recording stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись остановлена"
+          }
+        }
+      }
+    },
+    "The recording ended before Stop was pressed. What was captured until then is kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording ended before Stop was pressed. What was captured until then is kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись завершилась до нажатия «Стоп». Всё, что записано до этого момента, сохранено."
+          }
+        }
+      }
+    },
+    "Turn on data cleanup?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on data cleanup?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить очистку данных?"
+          }
+        }
+      }
+    },
+    "Turn on both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on both"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить обе функции"
+          }
+        }
+      }
+    },
+    "Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновики отправляются в аккаунт только при включённой очистке данных. Она убирает личные данные из новых расшифровок на этом устройстве. Возможно, сначала понадобится скачать модель очистки."
+          }
+        }
+      }
+    },
+    "Data cleanup could not be turned on, so saving drafts stays off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data cleanup could not be turned on, so saving drafts stays off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистку данных включить не удалось, поэтому сохранение черновиков остаётся выключенным."
+          }
+        }
+      }
+    },
+    "Recording cannot start while data cleanup is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording cannot start while data cleanup is off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока очистка данных выключена, начать запись нельзя."
+          }
+        }
+      }
+    },
+    "Turn on data cleanup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on data cleanup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить очистку данных"
+          }
+        }
+      }
+    },
+    "Audio is not saved while data on this device is encrypted. Only the transcript is kept. Your choice applies again when encryption is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is not saved while data on this device is encrypted. Only the transcript is kept. Your choice applies again when encryption is off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока данные на устройстве шифруются, аудио не сохраняется, остаётся только расшифровка. Ваш выбор снова начнёт действовать, когда шифрование будет выключено."
+          }
+        }
+      }
+    },
+    "Audio is not saved while new transcripts are saved to your account as drafts. Only the transcript is kept. Your choice applies again when drafts are off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is not saved while new transcripts are saved to your account as drafts. Only the transcript is kept. Your choice applies again when drafts are off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока новые расшифровки сохраняются в аккаунт как черновики, аудио не сохраняется, остаётся только расшифровка. Ваш выбор снова начнёт действовать, когда черновики будут выключены."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

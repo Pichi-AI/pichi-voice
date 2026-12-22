@@ -436,6 +436,11 @@ struct MobileMeetingRoot: View {
     private func recording(_ session: MeetingSession) -> some View {
         VStack(alignment: .leading, spacing: compactHeight ? 8 : 16) {
             recordingStatus(session)
+            if session.isCapturePaused, coordinator.isRecording {
+                Text(AppLocalization.text("Recording continues when the call or other audio ends. Stop keeps what was recorded."))
+                    .font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
+                    .accessibilityIdentifier("meeting.recording.paused")
+            }
             // The band already says Recording; a title shows here when it names more than that.
             if !compactHeight, canPresent(session), session.hasDistinctMobileTitle {
                 Text(session.mobileTitle).font(theme.typography.sectionTitle).lineLimit(2)
@@ -500,17 +505,18 @@ struct MobileMeetingRoot: View {
     /// A live red dot, the state, the microphone level and the elapsed time on a red band.
     private func recordingStatus(_ session: MeetingSession) -> some View {
         let isStopping = coordinator.state == .stopping(session.id)
+        let isPaused = !isStopping && session.isCapturePaused
         let red = theme.palette.readableText(.red)
         return HStack(spacing: theme.metrics.spacing.md) {
-            Image(systemName: isStopping ? "stop.circle.fill" : "record.circle.fill")
+            Image(systemName: isStopping ? "stop.circle.fill" : isPaused ? "pause.circle.fill" : "record.circle.fill")
                 .font(theme.typography.sectionTitle)
-                .symbolEffect(.pulse, options: .repeating, isActive: coordinator.isRecording && !reduceMotion)
+                .symbolEffect(.pulse, options: .repeating, isActive: coordinator.isRecording && !isPaused && !reduceMotion)
                 .accessibilityHidden(true)
-            Text(AppLocalization.text(isStopping ? "Stopping..." : "Recording"))
+            Text(AppLocalization.text(isStopping ? "Stopping..." : isPaused ? "Recording paused" : "Recording"))
                 .font(theme.typography.bodyStrong)
             AudioWaveformBars(color: red, barCount: 7, barWidth: 3, barSpacing: 3, minHeight: 3, maxHeight: 24,
                 level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) }, noiseThreshold: 0.02,
-                isAnimating: coordinator.isRecording, isIdleWaveEnabled: false)
+                isAnimating: coordinator.isRecording && !isPaused, isIdleWaveEnabled: false)
                 .frame(width: 45, height: 26).accessibilityHidden(true)
             Spacer(minLength: theme.metrics.spacing.sm)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -574,10 +580,14 @@ struct MobileMeetingRoot: View {
                     if session.transcriptSegments.isEmpty {
                         Text(session.mobileTitle).font(theme.typography.title)
                     }
-                    Text(AppLocalization.text(session.state == .interrupted
-                        ? "Transcription was interrupted" : "Transcription failed"))
+                    Text(AppLocalization.text(session.stoppedRecordingByItself ? "Recording stopped"
+                        : session.state == .interrupted ? "Transcription was interrupted" : "Transcription failed"))
                         .font(theme.typography.sectionTitle)
-                    if let failure = session.failures.last {
+                        .accessibilityIdentifier("meeting.recovery.title")
+                    if session.stoppedRecordingByItself {
+                        Text(AppLocalization.text("The recording ended before Stop was pressed. What was captured until then is kept."))
+                            .foregroundStyle(theme.palette.warning)
+                    } else if let failure = session.failures.last {
                         Text(AppLocalization.text(failure.message)).foregroundStyle(theme.palette.warning)
                     }
                     if session.transcriptSegments.isEmpty {

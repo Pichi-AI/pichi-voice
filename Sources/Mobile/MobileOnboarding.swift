@@ -268,7 +268,7 @@ struct MobileOnboarding: View {
             }
             .fluidOnboardingStepCard()
         case 3:
-            MobileAudioPrivacyControls().fluidOnboardingStepCard()
+            MobileAudioPrivacyControls(cloudPublication: cloudPublication).fluidOnboardingStepCard()
             MobilePrivacyActivationControls(activation: privacy).fluidOnboardingStepCard()
         case 4:
             MeetingOwnerVoiceSettingsContent(model: voice, microphone: nil, layout: .setup).fluidOnboardingStepCard()
@@ -280,7 +280,8 @@ struct MobileOnboarding: View {
                 .frame(maxWidth: .infinity)
             if accountSession.isConfigured {
                 MobileAccountOnboarding(session: accountSession, continueAsGuest: next,
-                    actionChanged: { accountActionIsActive = $0 }, cloudPublication: cloudPublication)
+                    actionChanged: { accountActionIsActive = $0 }, cloudPublication: cloudPublication,
+                    privacyActivation: privacy)
             }
             if advancing && asr.modelPreparationPhase == nil {
                 ProgressView(AppLocalization.text("Checking setup…")).frame(maxWidth: .infinity)
@@ -499,7 +500,9 @@ struct MobileRequiredResourcesStatus: View {
 /// toggle alone and the same paragraphs in its section footer.
 struct MobileAudioPrivacyControls: View {
     var asFormRows = false
-    @ObservedObject private var settings = SettingsStore.shared
+    var cloudPublication: PichiCloudPublicationService? = nil
+    @ObservedObject var settings = SettingsStore.shared
+    @State private var override: MobileAudioStorageOverride?
     @Environment(\.theme) private var theme
 
     static var memoryOnlyExplanation: String {
@@ -513,14 +516,15 @@ struct MobileAudioPrivacyControls: View {
     }
 
     var body: some View {
-        if asFormRows { controls }
+        if asFormRows { tracked }
         else {
             VStack(alignment: .leading, spacing: 12) {
-                controls
-                Text(Self.memoryOnlyExplanation)
+                tracked
+                Text(override?.explanation ?? Self.memoryOnlyExplanation)
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                if settings.meetingSaveAudio {
+                    .accessibilityIdentifier("privacy.saveAudio.explanation")
+                if override == nil && settings.meetingSaveAudio {
                     Text(Self.retainedAudioExplanation(maskSavedVoices: settings.meetingMaskSavedVoices))
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -529,8 +533,15 @@ struct MobileAudioPrivacyControls: View {
         }
     }
 
+    private var tracked: some View {
+        controls.trackingAudioStorageOverride($override, publication: cloudPublication, settings: settings)
+    }
+
     @ViewBuilder private var controls: some View {
-        Toggle(AppLocalization.text("Save audio recordings"), isOn: $settings.meetingSaveAudio)
+        // Shows what will actually happen; the saved choice stays for when the reason is gone.
+        Toggle(AppLocalization.text("Save audio recordings"),
+               isOn: override == nil ? $settings.meetingSaveAudio : .constant(false))
+            .disabled(override != nil)
             .accessibilityIdentifier("privacy.saveAudio")
         Toggle(AppLocalization.text("Change voices"), isOn: $settings.meetingMaskSavedVoices)
             .accessibilityIdentifier("privacy.maskSavedVoices")
