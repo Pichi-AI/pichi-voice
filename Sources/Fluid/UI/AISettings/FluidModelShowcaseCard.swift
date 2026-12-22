@@ -37,7 +37,7 @@ struct FluidModelShowcaseCard: View {
                                 .foregroundStyle(self.theme.palette.primaryText)
                                 .lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.trailing, 24)
-                                .help(AppLocalization.text("Based on your Mac’s RAM. You can choose either model."))
+                                .help("Based on your Mac’s RAM. You can choose either model.")
                         }
                     }
                 Text(self.model.displayName.replacingOccurrences(of: "Fluid-1", with: "Fluid 1"))
@@ -77,7 +77,7 @@ struct FluidModelShowcaseCard: View {
                 Color.clear.frame(height: 64)
                     .overlay(alignment: .bottomLeading) {
                         if self.compact, self.isSelected {
-                            Text(AppLocalization.text("Active"))
+                            Text("Active")
                                 .font(self.theme.typography.captionStrong)
                                 .foregroundStyle(self.theme.palette.accent)
                         }
@@ -158,7 +158,7 @@ struct FluidModelMetrics: View {
                 FluidModelMetric(label: "Speed", value: speed, tint: .teal, compact: true)
             }
             .frame(width: AppTheme.Metrics.Showcase.compactMetricWidth)
-            .help(AppLocalization.text("Illustrative design preview — not benchmark scores"))
+            .help("Illustrative design preview — not benchmark scores")
         }
     }
 }
