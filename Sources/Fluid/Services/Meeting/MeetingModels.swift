@@ -1996,6 +1996,14 @@ extension MeetingSession {
     nonisolated var offersTranscriptionRetry: Bool {
         self.hasRetryableAudio && (self.state == .failed || self.state == .interrupted)
     }
+
+    /// Capture ended without Stop and nothing has been transcribed since, so the recording,
+    /// not the transcription, is what was interrupted.
+    nonisolated var stoppedRecordingByItself: Bool {
+        self.state == .interrupted
+            && self.events.contains { $0.kind == .captureStoppedUnexpectedly }
+            && !self.processingAttempts.contains { $0.stage != .pending }
+    }
 }
 
 nonisolated enum MeetingDomainError: LocalizedError, Equatable {

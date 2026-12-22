@@ -468,7 +468,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
     private static func interruptionStatus(for session: MeetingSession?) -> String {
         guard let session else { return "Meeting setup was interrupted" }
-        if session.endedAt != nil, !session.processingAttempts.isEmpty {
+        if !session.stoppedRecordingByItself, session.endedAt != nil, !session.processingAttempts.isEmpty {
             return "Meeting transcription was interrupted"
         }
         return "Meeting recording was interrupted"
