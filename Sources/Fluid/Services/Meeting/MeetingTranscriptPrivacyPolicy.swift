@@ -91,11 +91,6 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         let admittedUTF16: [UUID: Int]
     }
 
-    static func redactedLiveSnapshot(_ snapshot: MeetingLiveTranscriptSnapshot,
-                                     using redactor: any TranscriptTextRedacting) async throws -> MeetingLiveTranscriptSnapshot {
-        try await self.redactedLiveProjection(snapshot, using: redactor).snapshot
-    }
-
     /// Redaction evidence survives a change of bounded context. A source owner may
     /// supply earlier spans only while the exact original text remains unchanged.
     static func redactedLiveProjection(_ snapshot: MeetingLiveTranscriptSnapshot,
@@ -255,7 +250,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         let provisionalUTF16: [Int: Int]
     }
 
-    private static func projectedTexts(_ fragments: [TextFragment], prefix: String, separator: String = " ",
+    private static func projectedTexts(_ fragments: [TextFragment], prefix: String,
                                        preserving prior: [Int: [TranscriptRedactedSpan]] = [:],
                                        atomicProtection: Bool = false,
                                        atSpeechBoundary: Bool = false,
@@ -275,7 +270,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
             var end = cursor
             while end < fragments.count {
                 let fragment = fragments[end]
-                let joiner = text.isEmpty ? "" : separator
+                let joiner = text.isEmpty ? "" : " "
                 guard text.utf16.count + joiner.utf16.count + fragment.text.utf16.count <= 60_000 else { break }
                 text += joiner
                 let range = NSRange(location: text.utf16.count, length: fragment.text.utf16.count)
@@ -444,8 +439,7 @@ final class MeetingLivePrivacyPublication {
     private static let pageRows = 100
     private static let contextRows = 32
     private struct Pending {
-        let snapshot: MeetingLiveTranscriptSnapshot
-        let latestSnapshot: (@MainActor () -> MeetingLiveTranscriptSnapshot?)?
+        let latestSnapshot: @MainActor () -> MeetingLiveTranscriptSnapshot?
         let generation: UUID
         let redactor: any TranscriptTextRedacting
         let publish: @MainActor (MeetingLiveTranscriptSnapshot, UUID) -> Void
@@ -517,17 +511,14 @@ final class MeetingLivePrivacyPublication {
 
     func submit(_ snapshot: MeetingLiveTranscriptSnapshot, generation: UUID,
                 using redactor: any TranscriptTextRedacting,
-                latestSnapshot: (@MainActor () -> MeetingLiveTranscriptSnapshot?)? = nil,
+                latestSnapshot: @escaping @MainActor () -> MeetingLiveTranscriptSnapshot?,
                 publish: @escaping @MainActor (MeetingLiveTranscriptSnapshot, UUID) -> Void,
                 failed: @escaping @MainActor (UUID) -> Void) {
         guard (self.generation == nil && worker == nil) || self.generation == generation,
               snapshot.revision > submittedRevision else { return }
         self.generation = generation
         submittedRevision = snapshot.revision
-        // Compatibility callers without a source owner retain the existing bounded
-        // one-snapshot behavior. Production supplies the locked source getter above.
-        self.pending = Pending(snapshot: MeetingTranscriptPrivacyPolicy.boundedLiveInput(snapshot),
-            latestSnapshot: latestSnapshot, generation: generation, redactor: redactor, publish: publish, failed: failed)
+        self.pending = Pending(latestSnapshot: latestSnapshot, generation: generation, redactor: redactor, publish: publish, failed: failed)
         guard worker == nil else { return }
         let id = UUID()
         workerID = id
@@ -541,12 +532,8 @@ final class MeetingLivePrivacyPublication {
                 do {
                     try Task.checkCancellation()
                     guard self.generation == item.generation else { throw CancellationError() }
-                    let selected: Page?
-                    do {
-                        guard let input = item.latestSnapshot?() ?? (item.latestSnapshot == nil ? item.snapshot : nil) else { return }
-                        selected = try await self.page(from: input, using: item.redactor)
-                    }
-                    guard let page = selected else { current = nil; continue }
+                    guard let input = item.latestSnapshot() else { return }
+                    guard let page = try await self.page(from: input, using: item.redactor) else { current = nil; continue }
                     let hasStablePartial = try page.snapshot.partials.values.contains { partial in
                         guard let count = partial.stableUTF16Count else { return false }
                         return !(try MeetingTranscriptPrivacyPolicy.stablePrefix(in: partial.text, utf16Count: count))
@@ -613,15 +600,9 @@ final class MeetingLivePrivacyPublication {
                             proposedMasks[unitID] = union; proposedProofs[unitID] = proof
                         }
                     }
-                    let latest: Source
-                    if let getter = item.latestSnapshot {
-                        guard let snapshot = getter() else { return }
-                        latest = try await Self.source(from: snapshot, maskProofs: self.maskProofs,
+                    guard let snapshot = item.latestSnapshot() else { return }
+                    let latest = try await Self.source(from: snapshot, maskProofs: self.maskProofs,
                                                        proposedProofs: proposedProofs)
-                    } else {
-                        latest = try await Self.source(from: page.snapshot, maskProofs: self.maskProofs,
-                                                       proposedProofs: proposedProofs)
-                    }
                     try Task.checkCancellation()
                     guard self.workerID == id, self.generation == item.generation else { return }
                     self.reconcile(latest)
@@ -682,7 +663,6 @@ final class MeetingLivePrivacyPublication {
                     self.publishedRevision = max(self.publishedRevision + 1, page.source.revision)
                     publication.revision = self.publishedRevision
                     item.publish(publication, item.generation)
-                    if item.latestSnapshot == nil { current = nil }
                 } catch is CancellationError { return }
                 catch {
                     guard self.workerID == id, self.generation == item.generation, !Task.isCancelled else { return }
