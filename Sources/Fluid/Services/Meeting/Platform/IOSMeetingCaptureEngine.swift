@@ -142,7 +142,16 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
                                                 maskSavedVoices: configuration.maskSavedVoices == true)
             if configuration.effectiveSpeakerProcessingMode == .streaming, let memoryConsumerFactory {
                 do { memoryConsumer = try await memoryConsumerFactory(session, configuration, track, eventHandler) }
-                catch { _ = await writer?.stop(); throw error }
+                catch {
+                    if Task.isCancelled { _ = await writer?.stop(); throw error }
+                    // The file holds the recording, as on macOS: live text that could not be
+                    // prepared is the same deferral as one that ends mid-recording, and Stop
+                    // takes one pass over the saved audio.
+                    memoryConsumer = nil
+                    DebugLogger.shared.warning("live_transcription_deferred_at_start sessionTrack=\(track.id) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
+                    eventHandler(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil,
+                        detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+                }
             } else { memoryConsumer = nil }
         case .memoryOnly:
             guard let memoryConsumerFactory else {
