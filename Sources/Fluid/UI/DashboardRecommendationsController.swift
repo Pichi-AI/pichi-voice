@@ -92,7 +92,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     kind: .cleanup,
                     modelID: model.id,
                     name: model.presentation?.shortName ?? model.displayName,
-                    detail: model.presentation?.useCase ?? "Polish your words privately on your Mac.",
+                    detail: AppLocalization.text(model.presentation?.useCase ?? "Polish your words privately on your Mac."),
                     downloadSize: model.artifact.byteCount.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "",
                     installed: installed
                 ))
@@ -105,13 +105,16 @@ final class DashboardRecommendationsController: ObservableObject {
     static func speechDetail(for model: SettingsStore.SpeechModel, languageID: String?) -> String {
         switch model {
         case .fluidParakeetPro:
-            return "Our most accurate speech model, running privately on your Mac."
+            return AppLocalization.text("Our most accurate speech model, running privately on your Mac.")
         case .fluidParakeetMini:
-            return "Accurate on-device dictation with a lighter memory footprint."
+            return AppLocalization.text("Accurate on-device dictation with a lighter memory footprint.")
         default:
-            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0)?.displayName }
-            let match = language.map { "The best match for \($0) on your Mac." } ?? "A strong match for your language."
-            return model.supportsStreaming ? match : "\(match) Your words appear when you stop talking."
+            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0) }.map {
+                AppLocalization.language == .english ? $0.displayName : $0.localizedDisplayName(locale: AppLocalization.locale)
+            }
+            let match = language.map { AppLocalization.format("The best match for %@ on your Mac.", $0) }
+                ?? AppLocalization.text("A strong match for your language.")
+            return model.supportsStreaming ? match : AppLocalization.format("%@ Your words appear when you stop talking.", match)
         }
     }
 
@@ -156,7 +159,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     self.operation.report("Checking model…")
                     let status = try await PrivateAIIntegrationService.shared.verifyModel(model)
                     guard status.state == .ready else {
-                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? "The model could not be activated. Please try again."])
+                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? AppLocalization.text("The model could not be activated. Please try again.")])
                     }
                 }
             },
