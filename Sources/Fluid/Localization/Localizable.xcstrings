@@ -73716,6 +73716,125 @@
           }
         }
       }
+    },
+    "Recording is paused because the system took the microphone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording is paused because the system took the microphone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись на паузе: система забрала микрофон."
+          }
+        }
+      }
+    },
+    "Recording resumed after the pause.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording resumed after the pause."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись продолжилась после паузы."
+          }
+        }
+      }
+    },
+    "Recording stopped because the microphone did not come back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped because the microphone did not come back."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись остановлена: микрофон так и не вернулся."
+          }
+        }
+      }
+    },
+    "Recording paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording paused"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись на паузе"
+          }
+        }
+      }
+    },
+    "Recording continues when the call or other audio ends. Stop keeps what was recorded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording continues when the call or other audio ends. Stop keeps what was recorded."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись продолжится, когда закончится звонок или другой звук. «Стоп» сохранит уже записанное."
+          }
+        }
+      }
+    },
+    "Recording stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись остановлена"
+          }
+        }
+      }
+    },
+    "The recording ended before Stop was pressed. What was captured until then is kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording ended before Stop was pressed. What was captured until then is kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись завершилась до нажатия «Стоп». Всё, что записано до этого момента, сохранено."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

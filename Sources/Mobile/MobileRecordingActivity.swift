@@ -11,11 +11,15 @@ nonisolated struct MobileRecordingActivityPlan: Equatable, Sendable {
         let sessionID: MeetingSessionID
         let startedAt: Date
         let mode: MeetingCaptureMode
+        /// The system took the microphone; the recording continues once it comes back.
+        var isPaused = false
     }
 
     nonisolated enum Action: Equatable, Sendable {
         case start(Recording)
         case end(MeetingSessionID)
+        /// The same recording paused or resumed.
+        case update(Recording)
     }
 
     /// A crash or memory kill ends the process without ending its activity, and nothing can update
@@ -29,6 +33,7 @@ nonisolated struct MobileRecordingActivityPlan: Equatable, Sendable {
     /// The recording this process asked the system to show, whether or not the request was granted.
     /// A refused or unavailable request is therefore not retried for the same session.
     private(set) var sessionID: MeetingSessionID?
+    private(set) var isPaused = false
 
     /// Only active capture shows the indicator. Preparing, stopping, processing, interruption,
     /// failure and an idle or completed coordinator mean that nothing is being recorded.
@@ -36,7 +41,8 @@ nonisolated struct MobileRecordingActivityPlan: Equatable, Sendable {
         switch state {
         case let .recording(id), let .recordingDegraded(id):
             guard let session, session.id == id else { return nil }
-            return Recording(sessionID: id, startedAt: session.startedAt, mode: session.mode)
+            return Recording(sessionID: id, startedAt: session.startedAt, mode: session.mode,
+                             isPaused: session.isCapturePaused)
         case .idle, .preparing, .stopping, .processing, .completed, .interrupted, .failed:
             return nil
         }
@@ -47,9 +53,14 @@ nonisolated struct MobileRecordingActivityPlan: Equatable, Sendable {
     }
 
     mutating func update(_ desired: Recording?) -> [Action] {
-        guard desired?.sessionID != self.sessionID else { return [] }
+        guard desired?.sessionID != self.sessionID else {
+            guard let desired, desired.isPaused != self.isPaused else { return [] }
+            self.isPaused = desired.isPaused
+            return [.update(desired)]
+        }
         var actions = self.sessionID.map { [Action.end($0)] } ?? []
         self.sessionID = desired?.sessionID
+        self.isPaused = desired?.isPaused ?? false
         if let desired { actions.append(.start(desired)) }
         return actions
     }
@@ -138,6 +149,12 @@ final class MobileRecordingActivityOwner {
             && desired?.sessionID != self.suppressedSessionID ? desired : nil
         let actions = self.plan.update(permitted)
         guard !actions.isEmpty else { return }
+        // A pause or resume must not cancel the request that is still starting the activity;
+        // the start reads the latest pause state from the plan.
+        if case let .update(recording) = actions.first {
+            self.publishPause(recording, profile: profile)
+            return
+        }
         let revision = UUID()
         self.revision = revision
         let previousStart = self.pendingStart
@@ -145,6 +162,7 @@ final class MobileRecordingActivityOwner {
         self.pendingStart = nil
         for action in actions {
             switch action {
+            case .update: break
             case let .end(sessionID): self.end(sessionID)
             case let .start(recording):
                 let previousEnd = self.pendingEnd
@@ -212,7 +230,7 @@ final class MobileRecordingActivityOwner {
 
     private func start(_ recording: MobileRecordingActivityPlan.Recording, profile: PrivateProfileSnapshot) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = Attributes.ContentState(startedAt: recording.startedAt)
+        let state = Attributes.ContentState(startedAt: recording.startedAt, isPaused: self.plan.isPaused)
         do {
             #if DEBUG
             let reviewDeadline = self.reviewStaleAfter.map { Date().addingTimeInterval($0) }
@@ -224,22 +242,38 @@ final class MobileRecordingActivityOwner {
                 pushType: nil)
             self.activity = activity
             guard reviewDeadline == nil else { return }
-            let wait = self.waitForRefresh
-            let activityID = activity.id
-            // Cancellation and OS update completion must not need the main actor, which
-            // willTerminate may temporarily block while waiting for the final end request.
-            self.refresh = Task.detached {
-                while !Task.isCancelled {
-                    do { try await wait() } catch { return }
-                    guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
-                          PrivateProfileStorage.isReadable(profile) else { return }
-                    guard let current = Activity<Attributes>.activities.first(where: { $0.id == activityID }) else { return }
-                    await current.update(ActivityContent(state: state,
-                        staleDate: MobileRecordingActivityPlan.staleDate(refreshedAt: Date())))
-                }
-            }
+            self.keepFresh(activity.id, state: state, profile: profile, publishingFirst: false)
         } catch {
             DebugLogger.shared.warning("Recording Live Activity was not started: \(error)", source: "LiveActivity")
+        }
+    }
+
+    private func publishPause(_ recording: MobileRecordingActivityPlan.Recording, profile: PrivateProfileSnapshot) {
+        guard let activity = self.activity, activity.attributes.sessionID == recording.sessionID else { return }
+        self.keepFresh(activity.id, state: Attributes.ContentState(startedAt: recording.startedAt, isPaused: recording.isPaused),
+                       profile: profile, publishingFirst: true)
+    }
+
+    /// Replaces the refresh loop so that it always moves the stale date of the current state.
+    private func keepFresh(_ activityID: String, state: Attributes.ContentState, profile: PrivateProfileSnapshot,
+                           publishingFirst: Bool) {
+        let previous = self.refresh
+        previous?.cancel()
+        let wait = self.waitForRefresh
+        // Cancellation and OS update completion must not need the main actor, which
+        // willTerminate may temporarily block while waiting for the final end request.
+        self.refresh = Task.detached {
+            await previous?.value
+            var publish = publishingFirst
+            while !Task.isCancelled {
+                if !publish { do { try await wait() } catch { return } }
+                publish = false
+                guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
+                      PrivateProfileStorage.isReadable(profile) else { return }
+                guard let current = Activity<Attributes>.activities.first(where: { $0.id == activityID }) else { return }
+                await current.update(ActivityContent(state: state,
+                    staleDate: MobileRecordingActivityPlan.staleDate(refreshedAt: Date())))
+            }
         }
     }
 
@@ -304,6 +338,7 @@ final class MobileRecordingActivityOwner {
             productName: AppBrand.meetingName,
             liveStatus: AppLocalization.text("Recording in progress"),
             interruptedStatus: AppLocalization.text("Recording was interrupted"),
+            pausedStatus: AppLocalization.text("Recording paused"),
             // The status already says Recording, so an in-room recording has no kind caption.
             meetingKind: recording.mode == .inRoom ? "" : AppLocalization.text("Online call"),
             accentLight: self.swatch(light),

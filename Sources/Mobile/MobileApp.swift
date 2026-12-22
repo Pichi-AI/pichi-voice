@@ -264,6 +264,7 @@ final class AppServices: ObservableObject {
             self.cloudPublicationActivation = PichiCloudPublicationActivation(service: service,
                 account: self.accountSession, profiles: self.privateProfiles)
         }
+        meetingSessionCoordinator.transcribesAfterUnexpectedStop = true
         recordingActivity?.observe(meetingSessionCoordinator)
     }
 

@@ -29,6 +29,8 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
 #if DEBUG
     // The source selection is frozen when the real application composes its capture owner.
     private let debugFileInput: Result<IOSMeetingDebugFileInput?, Error>
+    /// Replaces only the hardware: the runtime, writer and recovery stay the shipping ones.
+    private var substituteInput: (input: any IOSMeetingAudioInput, notifications: NotificationCenter)?
 #endif
     private var active: Capture?
     private var starting = false
@@ -48,10 +50,18 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         self.debugFileInput = .success(debugFileInput)
         self.memoryConsumerFactory = memoryConsumerFactory
     }
+
+    init(audioInput: any IOSMeetingAudioInput, notifications: NotificationCenter,
+         memoryConsumerFactory: MemoryConsumerFactory? = nil) {
+        self.debugFileInput = .success(nil)
+        self.substituteInput = (audioInput, notifications)
+        self.memoryConsumerFactory = memoryConsumerFactory
+    }
 #endif
 
     func preflightPermissions() async throws {
 #if DEBUG
+        if self.substituteInput != nil { return }
         if let input = try self.debugFileInput.get() { try input.validateFile(); return }
 #endif
         switch AVAudioApplication.shared.recordPermission {
@@ -100,7 +110,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         }
 #if DEBUG
         let debugInput = try self.debugFileInput.get()
-        let requiresMicrophonePermission = debugInput == nil
+        let requiresMicrophonePermission = debugInput == nil && self.substituteInput == nil
 #else
         let requiresMicrophonePermission = true
 #endif
@@ -144,10 +154,16 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             writer = nil
             memoryConsumer = try await memoryConsumerFactory(session, configuration, track, eventHandler)
         }
+        var audioInput: (any IOSMeetingAudioInput)?
+        var notifications = NotificationCenter.default
+#if DEBUG
+        if let substituteInput { audioInput = substituteInput.input; notifications = substituteInput.notifications }
+#endif
         func microphoneRuntime() throws -> IOSMeetingMicrophoneRuntime {
             try IOSMeetingMicrophoneRuntime(trackID: track.id, microphone: configuration.microphone,
                 writer: writer, memoryConsumer: memoryConsumer,
-                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler)
+                eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
+                resumesAfterInterruption: true, input: audioInput, notifications: notifications)
         }
         func makeRuntime() throws -> any IOSMeetingCaptureRuntime {
 #if DEBUG
@@ -319,7 +335,40 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
     }
 }
 
+/// The hardware behind the microphone runtime. Every call arrives on the runtime's control queue,
+/// except the DEBUG trace.
+nonisolated protocol IOSMeetingAudioInput: AnyObject, Sendable {
+    /// Posts the engine configuration notifications that belong to this input.
+    var configurationSource: AnyObject { get }
+    var isMicrophoneRouted: Bool { get }
+    var isMicrophoneAvailable: Bool { get }
+    /// True while audio runs from the selected microphone in the format capture started with.
+    var isHealthy: Bool { get }
+    /// Configures and activates the audio session and starts capture. Also restarts a suspended input.
+    func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws
+    /// Stops capture and keeps the audio session configured.
+    func suspend()
+    /// Recreates the audio objects after the system restarted its audio services.
+    func rebuild()
+    /// Stops capture and returns the audio session to what it was before the first start.
+    func shutdown() throws
+#if DEBUG
+    func trace(_ phase: String, hasAudio: Bool, notification: Notification?)
+#endif
+}
+
+/// The recording ended because the microphone could not be started again.
+nonisolated struct IOSMeetingCaptureStoppedError: LocalizedError {
+    var errorDescription: String? {
+        AppLocalization.text("Recording stopped because the microphone did not come back.")
+    }
+}
+
 /// Shared microphone runtime, also used for explicit RAM-only voice enrollment.
+///
+/// A meeting survives a phone call, Siri, an alarm or a changed audio device: the runtime closes
+/// admission, records the gap and starts the same microphone again. Voice enrollment needs one
+/// uninterrupted sample, so there every such event still ends capture.
 final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @unchecked Sendable {
     private struct OwnedInput: @unchecked Sendable {
         let buffer: AVAudioPCMBuffer
@@ -327,143 +376,77 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         let reservation: MeetingPCMIntakeGate.Reservation
     }
 
-    private let engine = AVAudioEngine()
+    private enum RecoveryEvent: Sendable {
+        case signal(IOSMeetingCaptureSignal, source: ObjectIdentifier?)
+        case restartDue(Int)
+        case barrier(CheckedContinuation<Void, Never>)
+    }
+
+    private let input: any IOSMeetingAudioInput
     private let controlQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.control", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let pcmQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.pcm", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let gate = MeetingPCMIntakeGate()
     private let producerGroup = DispatchGroup()
     private let lock = NSLock()
-    private let converter: MeetingCapturePCMConverter
+    // Both belong to the PCM queue: every restart begins a new native timeline and writer epoch.
+    private var converter: MeetingCapturePCMConverter
+    private var producerEpoch: UInt64 = 0
     private let trackID: MeetingAudioTrackID
-    private let microphone: MeetingMicrophoneIdentity
     private let writer: MeetingAudioChunkWriter?
     private let memoryConsumer: (any MeetingMemoryAudioConsuming)?
     private let eventHandler: @Sendable (MeetingCaptureEvent) -> Void
     private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     // Pauses only when explicitly supplied by a deterministic producer/drain test.
     private let afterAdmission: (@Sendable () -> Void)?
+    private let resumesAfterInterruption: Bool
+    private let notifications: NotificationCenter
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var observers: [NSObjectProtocol] = []
     private var stopping = false
+    private var suspended = false
     private var terminalFailure: Error?
     private var health = MeetingTrackHealth.waiting
     private var lastHealthTime = Date.distantPast
-    private var savedCategory: AVAudioSession.Category?
-    private var savedMode: AVAudioSession.Mode?
-    private var savedOptions: AVAudioSession.CategoryOptions?
-    private var savedPreferredInput: AVAudioSessionPortDescription?
-    private var savedPreferredSampleRate: Double?
-    private var savedPreferredIOBufferDuration: TimeInterval?
-    private var configuredSession = false
-    private var installedTap = false
-#if DEBUG
-    // Record only the format already read by start; tracing must not create engine nodes.
-    private var traceInputFormat: (sampleRate: Double, channels: UInt32)?
-#endif
+    // The recovery task alone reads and writes these; stop() reads them after joining it.
+    private var recovery = IOSMeetingCaptureRecovery()
+    private var restartGeneration = 0
+    private var pendingRestart: Task<Void, Never>?
+    private var recoveryEvents: AsyncStream<RecoveryEvent>.Continuation?
+    private var recoveryTask: Task<Void, Never>?
 
     init(trackID: MeetingAudioTrackID, microphone: MeetingMicrophoneIdentity,
          writer: MeetingAudioChunkWriter?, memoryConsumer: (any MeetingMemoryAudioConsuming)?,
          eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
          liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?,
-         afterAdmission: (@Sendable () -> Void)? = nil) throws {
+         afterAdmission: (@Sendable () -> Void)? = nil,
+         resumesAfterInterruption: Bool = false,
+         input: (any IOSMeetingAudioInput)? = nil,
+         notifications: NotificationCenter = .default,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
         self.trackID = trackID
-        self.microphone = microphone
+        self.input = input ?? IOSMeetingSystemAudioInput(trackID: trackID, microphone: microphone)
         self.writer = writer
         self.memoryConsumer = memoryConsumer
         self.eventHandler = eventHandler
         self.liveAudioHandler = liveAudioHandler
         self.afterAdmission = afterAdmission
+        self.resumesAfterInterruption = resumesAfterInterruption
+        self.notifications = notifications
+        self.sleep = sleep
         self.converter = try MeetingCapturePCMConverter()
     }
 
     func start() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.controlQueue.async { [self] in
-                do {
-                    let audioSession = AVAudioSession.sharedInstance()
-#if DEBUG
-                    self.trace("runtime.begin")
-#endif
-                    self.savedCategory = audioSession.category
-                    self.savedMode = audioSession.mode
-                    self.savedOptions = audioSession.categoryOptions
-                    self.savedPreferredInput = audioSession.preferredInput
-                    self.savedPreferredSampleRate = audioSession.preferredSampleRate
-                    self.savedPreferredIOBufferDuration = audioSession.preferredIOBufferDuration
-                    // Default mode avoids voice-chat processing that would alter in-room speech.
-                    // Mixing keeps other apps' presentation playback eligible; actual routing and
-                    // interruption behavior must still be verified on each physical device.
-#if DEBUG
-                    self.trace("runtime.category.before")
-#endif
-                    var selectedInput = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID })
-                    if selectedInput == nil {
-                        // A saved HFP input can be hidden by a playback-only category. Enumerate
-                        // without activation, then require the exact requested UID before routing.
-                        try audioSession.setCategory(.playAndRecord, mode: .default,
-                                                     options: [.mixWithOthers, .allowBluetoothHFP])
-                        self.configuredSession = true
-                        selectedInput = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID })
-                    }
-                    guard let selectedInput else { throw MeetingCaptureError.microphoneUnavailable }
-                    try audioSession.setCategory(.playAndRecord, mode: .default,
-                                                 options: IOSMeetingCaptureEngine.captureCategoryOptions(for: selectedInput.portType))
-                    self.configuredSession = true
-#if DEBUG
-                    self.trace("runtime.category.after")
-#endif
-                    try audioSession.setPreferredSampleRate(48_000)
-                    try audioSession.setPreferredIOBufferDuration(0.02)
-#if DEBUG
-                    self.trace("runtime.activate.before")
-#endif
-                    try audioSession.setActive(true)
-#if DEBUG
-                    self.trace("runtime.activate.after")
-#endif
-                    guard let input = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID }) else {
-                        throw MeetingCaptureError.microphoneUnavailable
-                    }
-#if DEBUG
-                    self.trace("runtime.preferred.before")
-#endif
-                    try audioSession.setPreferredInput(input)
-#if DEBUG
-                    self.trace("runtime.preferred.after")
-#endif
-                    guard audioSession.currentRoute.inputs.contains(where: { $0.uid == input.uid }) else {
-                        throw MeetingCaptureError.microphoneUnavailable
-                    }
-                    let inputNode = self.engine.inputNode
-                    let format = inputNode.outputFormat(forBus: 0)
-#if DEBUG
-                    self.lock.withLock { self.traceInputFormat = (format.sampleRate, format.channelCount) }
-                    self.trace("runtime.inputFormat")
-#endif
-                    guard format.sampleRate > 0, format.channelCount > 0 else { throw MeetingCaptureError.unsupportedAudioFormat }
-                    inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
-                        self?.accept(buffer, time: time)
-                    }
-                    self.installedTap = true
-                    self.engine.prepare()
-#if DEBUG
-                    self.trace("runtime.engineStart.before")
-#endif
-                    try self.engine.start()
-#if DEBUG
-                    self.trace("runtime.engineStart.after")
-#endif
-                    guard audioSession.currentRoute.inputs.contains(where: { $0.uid == self.microphone.captureDeviceID }) else {
-                        throw MeetingCaptureError.microphoneUnavailable
-                    }
-                    self.observeLifecycle()
-                    continuation.resume()
-                } catch {
-#if DEBUG
-                    self.trace("runtime.start.failed")
-#endif
-                    continuation.resume(throwing: error)
-                }
+        if self.resumesAfterInterruption {
+            let (events, continuation) = AsyncStream.makeStream(of: RecoveryEvent.self)
+            self.recoveryEvents = continuation
+            self.recoveryTask = Task { [weak self] in
+                for await event in events { await self?.handle(event) }
             }
+        }
+        try await self.onControlQueue { [self] in
+            try self.startInput()
+            self.observeLifecycle()
         }
     }
 
@@ -472,79 +455,31 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         self.trace("runtime.stop.begin")
 #endif
         self.lock.withLock { self.stopping = true }
-        await withCheckedContinuation { continuation in
-            self.controlQueue.async {
-                self.engine.stop()
-                if self.installedTap { self.engine.inputNode.removeTap(onBus: 0); self.installedTap = false }
-                self.engine.reset()
-                for observer in self.observers { NotificationCenter.default.removeObserver(observer) }
-                self.observers.removeAll()
-                continuation.resume()
-            }
+        await self.runOnControlQueue { [self] in
+            for observer in self.observers { self.notifications.removeObserver(observer) }
+            self.observers.removeAll()
         }
-        // A tap already admitted before stop may still be copying. Join those producers before
-        // placing the PCM-queue drain, so no owned copy can arrive after the barrier.
-        await withCheckedContinuation { continuation in
-            self.producerGroup.notify(queue: self.controlQueue) {
-                // Stop rejects new taps under the same lock as producer admission. A tap
-                // already admitted may still need its reservation before it can copy PCM.
-                self.gate.close()
-                continuation.resume()
-            }
-        }
+        // A restart already under way finishes before the input is released.
+        self.recoveryEvents?.finish()
+        await self.recoveryTask?.value
+        self.pendingRestart?.cancel()
+        let wasPaused = self.recovery.isPaused
+        await self.runOnControlQueue { [self] in self.input.suspend() }
+        await self.joinProducers()
+        // Stop rejects new taps under the same lock as producer admission. A tap
+        // already admitted may still need its reservation before it can copy PCM.
+        self.gate.close()
         // Enqueued copies and the finite resampling tail must finish before model/file ownership
         // is released. No callback task outlives this join.
-        await withCheckedContinuation { continuation in
-            self.pcmQueue.async {
-                if self.lock.withLock({ self.terminalFailure == nil }) {
-                    do { if let tail = try self.converter.finish() { self.deliver(tail) } }
-                    catch { self.fail(error, kind: .clockDiscontinuity) }
-                }
-                continuation.resume()
+        await self.drainConverter()
+        try await self.onControlQueue { [self] in
+            do { try self.input.shutdown() }
+            catch {
+                // A call that still holds the audio session must not fail the recording it paused.
+                guard wasPaused else { throw error }
+                DebugLogger.shared.warning("audio_restore_failed_while_paused code=\((error as NSError).code)", source: "IOSMeetingCaptureEngine")
             }
-        }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.controlQueue.async { [self] in
-                do {
-                    if self.configuredSession {
-                        let session = AVAudioSession.sharedInstance()
-#if DEBUG
-                        self.trace("runtime.restore.before")
-#endif
-                        var restorationFailure: Error?
-                        func restore(_ stage: String, _ operation: () throws -> Void) {
-                            do { try operation() } catch {
-                                restorationFailure = restorationFailure ?? error
-                                DebugLogger.shared.warning("audio_restore_failed stage=\(stage) code=\((error as NSError).code)", source: "IOSMeetingCaptureEngine")
-                            }
-                        }
-                        // Attempt every restoration even when one setter fails. The engine/tap
-                        // are already stopped, so restoring a vanished input to automatic is safe.
-                        // Deactivate before preference changes can start a hardware route change.
-                        restore("deactivate") { try session.setActive(false, options: .notifyOthersOnDeactivation) }
-                        let priorInput = self.savedPreferredInput.flatMap { prior in
-                            session.availableInputs?.first(where: { $0.uid == prior.uid })
-                        }
-                        restore("preferred_input") { try session.setPreferredInput(priorInput) }
-                        if let rate = self.savedPreferredSampleRate, rate > 0 {
-                            restore("sample_rate") { try session.setPreferredSampleRate(rate) }
-                        }
-                        if let duration = self.savedPreferredIOBufferDuration, duration > 0 {
-                            restore("buffer_duration") { try session.setPreferredIOBufferDuration(duration) }
-                        }
-                        if let category = self.savedCategory, let mode = self.savedMode, let options = self.savedOptions {
-                            restore("category") { try session.setCategory(category, mode: mode, options: options) }
-                        }
-                        self.configuredSession = false
-#if DEBUG
-                        self.trace("runtime.restore.after")
-#endif
-                        if let restorationFailure { throw restorationFailure }
-                    }
-                    if let failure = self.lock.withLock({ self.terminalFailure }) { throw failure }
-                    continuation.resume()
-                } catch { continuation.resume(throwing: error) }
-            }
+            if let failure = self.lock.withLock({ self.terminalFailure }) { throw failure }
         }
     }
 
@@ -554,11 +489,153 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     // Inject synthetic native PCM without opening the microphone or activating a session.
     func acceptForTesting(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) { self.accept(buffer, time: time) }
     var hasClosedAdmissionForTesting: Bool { self.lock.withLock { self.stopping } }
+    /// Returns after every signal posted before this call has been handled.
+    func settleRecoveryForTesting() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            guard let events = self.recoveryEvents else { continuation.resume(); return }
+            if case .terminated = events.yield(.barrier(continuation)) { continuation.resume() }
+        }
+    }
 #endif
+
+    private func startInput() throws {
+        try self.input.start { [weak self] buffer, time in self?.accept(buffer, time: time) }
+    }
+
+    private func onControlQueue(_ body: @escaping @Sendable () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            self.controlQueue.async {
+                do { try body(); continuation.resume() } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    private func runOnControlQueue(_ body: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { continuation in
+            self.controlQueue.async { body(); continuation.resume() }
+        }
+    }
+
+    private func joinProducers() async {
+        await withCheckedContinuation { continuation in
+            self.producerGroup.notify(queue: self.controlQueue) { continuation.resume() }
+        }
+    }
+
+    private func drainConverter() async {
+        await withCheckedContinuation { continuation in
+            self.pcmQueue.async {
+                self.drainConverterTail()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func drainConverterTail() {
+        guard self.lock.withLock({ self.terminalFailure == nil }) else { return }
+        do { if let tail = try self.converter.finish() { self.deliver(tail) } }
+        catch { self.fail(error, kind: .clockDiscontinuity) }
+    }
+
+    private func handle(_ event: RecoveryEvent) async {
+        if case let .barrier(continuation) = event { continuation.resume(); return }
+        guard self.lock.withLock({ !self.stopping && self.terminalFailure == nil }) else { return }
+        switch event {
+        case let .signal(signal, source):
+            if signal == .configurationChanged, let source,
+               source != ObjectIdentifier(self.input.configurationSource) { return }
+            var healthy = false, available = false
+            self.controlQueue.sync { healthy = self.input.isHealthy; available = self.input.isMicrophoneAvailable }
+            await self.perform(self.recovery.receive(signal, isInputHealthy: healthy, isMicrophoneAvailable: available))
+        case let .restartDue(generation):
+            guard generation == self.restartGeneration else { return }
+            await self.restartInput()
+        case .barrier: break
+        }
+    }
+
+    private func perform(_ actions: [IOSMeetingCaptureRecovery.Action]) async {
+        for action in actions {
+            switch action {
+            case .pause: await self.pauseCapture()
+            case .cancelRestart: self.cancelRestart()
+            case .rebuildInput: await self.runOnControlQueue { [self] in self.input.rebuild() }
+            case let .restart(delay):
+                self.cancelRestart()
+                guard delay > .zero else { await self.restartInput(); continue }
+                let generation = self.restartGeneration
+                let sleep = self.sleep
+                let events = self.recoveryEvents
+                self.pendingRestart = Task {
+                    do { try await sleep(delay) } catch { return }
+                    events?.yield(.restartDue(generation))
+                }
+            case .giveUp:
+                var available = false
+                self.controlQueue.sync { available = self.input.isMicrophoneAvailable }
+                self.fail(IOSMeetingCaptureStoppedError(), kind: available ? .sourceLost : .microphoneDisconnected)
+            }
+        }
+    }
+
+    private func cancelRestart() {
+        self.restartGeneration += 1
+        self.pendingRestart?.cancel()
+        self.pendingRestart = nil
+    }
+
+    /// Closes admission, keeps everything already captured and leaves an explicit boundary: the
+    /// next samples start a new chunk in a new writer epoch at their own host time.
+    private func pauseCapture() async {
+        self.lock.withLock { self.suspended = true }
+        await self.runOnControlQueue { [self] in self.input.suspend() }
+        await self.joinProducers()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.pcmQueue.async {
+                self.drainConverterTail()
+                do {
+                    self.converter = try MeetingCapturePCMConverter()
+                    self.producerEpoch += 1
+                } catch { self.fail(error, kind: .clockDiscontinuity) }
+                continuation.resume()
+            }
+        }
+        _ = await self.writer?.beginSplice()
+        let health: MeetingTrackHealth? = self.lock.withLock {
+            guard self.terminalFailure == nil else { return nil }
+            self.health.status = .waiting
+            self.health.level = 0
+            return self.health
+        }
+        guard let health else { return }
+        DebugLogger.shared.warning("capture_paused sessionTrack=\(self.trackID)", source: "IOSMeetingCaptureEngine")
+        self.eventHandler(.trackHealth(trackID: self.trackID, health: health))
+        self.eventHandler(.interrupted(kind: .sourceLost, trackID: self.trackID,
+            detail: AppLocalization.text("Recording is paused because the system took the microphone.")))
+    }
+
+    private func restartInput() async {
+        guard self.lock.withLock({ !self.stopping && self.terminalFailure == nil }) else { return }
+        // Open admission first so that the first buffers of the restarted input are kept.
+        self.lock.withLock { self.suspended = false }
+        do {
+            try await self.onControlQueue { [self] in try self.startInput() }
+        } catch {
+            self.lock.withLock { self.suspended = true }
+            await self.runOnControlQueue { [self] in self.input.suspend() }
+            DebugLogger.shared.warning("capture_restart_failed sessionTrack=\(self.trackID) code=\((error as NSError).code)", source: "IOSMeetingCaptureEngine")
+            await self.perform(self.recovery.restartFailed())
+            return
+        }
+        self.recovery.restartSucceeded()
+        DebugLogger.shared.info("capture_resumed sessionTrack=\(self.trackID)", source: "IOSMeetingCaptureEngine")
+        self.eventHandler(.interrupted(kind: .sourceRecovered, trackID: self.trackID,
+            detail: AppLocalization.text("Recording resumed after the pause.")))
+    }
 
     private func accept(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) {
         let admitted = self.lock.withLock {
-            guard !self.stopping else { return false }
+            guard !self.stopping, !self.suspended else { return false }
             self.producerGroup.enter()
             return true
         }
@@ -592,7 +669,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
 #if DEBUG
         let firstPCM = self.lock.withLock { self.health.lastSampleAt == nil }
 #endif
-        if let writer, !writer.enqueue(sample) {
+        if let writer, !writer.enqueue(sample, producerEpoch: self.producerEpoch) {
             self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
             return
         }
@@ -637,35 +714,43 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     }
 
     private func observeLifecycle() {
-        let center = NotificationCenter.default
-        self.observers = [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification,
-                          AVAudioSession.mediaServicesWereResetNotification, AVAudioSession.mediaServicesWereLostNotification,
-                          Notification.Name.AVAudioEngineConfigurationChange].map { name in
-            center.addObserver(forName: name, object: name == .AVAudioEngineConfigurationChange ? self.engine : AVAudioSession.sharedInstance(), queue: nil) { [weak self] notification in
-                guard let self, !self.lock.withLock({ self.stopping }) else { return }
+        self.observers = IOSMeetingCaptureSignal.notificationNames.map { name in
+            self.notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] notification in
+                guard let self, !self.lock.withLock({ self.stopping }),
+                      let signal = IOSMeetingCaptureSignal(notification) else { return }
+                let source = notification.object.map { ObjectIdentifier($0 as AnyObject) }
 #if DEBUG
                 self.trace("runtime.notification", notification: notification)
 #endif
-                if notification.name == AVAudioSession.interruptionNotification {
-                    guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                          AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
-                    self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The audio session was interrupted by the operating system.")), kind: .sourceLost)
-                } else if notification.name == AVAudioSession.routeChangeNotification {
-                    guard !AVAudioSession.sharedInstance().currentRoute.inputs.contains(where: { $0.uid == self.microphone.captureDeviceID }) else { return }
-                    self.fail(MeetingCaptureError.microphoneUnavailable, kind: .microphoneDisconnected)
+                if let events = self.recoveryEvents {
+                    events.yield(.signal(signal, source: source))
                 } else {
-                    self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The microphone audio configuration changed.")), kind: .sourceLost)
+                    self.endCapture(on: signal, source: source)
                 }
             }
         }
     }
 
+    /// Without recovery, every event that would silence or change the microphone is final.
+    private func endCapture(on signal: IOSMeetingCaptureSignal, source: ObjectIdentifier?) {
+        switch signal {
+        case .interruptionBegan:
+            self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The audio session was interrupted by the operating system.")), kind: .sourceLost)
+        case .routeChanged:
+            guard !self.input.isMicrophoneRouted else { return }
+            self.fail(MeetingCaptureError.microphoneUnavailable, kind: .microphoneDisconnected)
+        case .configurationChanged, .mediaServicesLost, .mediaServicesReset:
+            if signal == .configurationChanged, let source,
+               source != ObjectIdentifier(self.input.configurationSource) { return }
+            self.fail(MeetingCaptureError.captureStartFailed(AppLocalization.text("The microphone audio configuration changed.")), kind: .sourceLost)
+        case .interruptionEnded, .applicationBecameActive, .applicationEnteredBackground: return
+        }
+    }
+
 #if DEBUG
     private func trace(_ phase: String, notification: Notification? = nil) {
-        let state = self.lock.withLock { (self.health.lastSampleAt != nil, self.traceInputFormat) }
-        IOSMeetingCaptureTrace.emit(phase, owner: String(describing: self.trackID),
-            selectedUID: self.microphone.captureDeviceID, engineRunning: self.engine.isRunning,
-            firstPCM: state.0, inputFormat: state.1, notification: notification)
+        self.input.trace(phase, hasAudio: self.lock.withLock { self.health.lastSampleAt != nil },
+                         notification: notification)
     }
 #endif
 
@@ -683,6 +768,196 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         self.eventHandler(.interrupted(kind: kind, trackID: self.trackID, detail: error.localizedDescription))
         self.eventHandler(.interrupted(kind: .captureStoppedUnexpectedly, trackID: self.trackID, detail: error.localizedDescription))
     }
+}
+
+/// AVAudioEngine capture from one frozen microphone.
+final nonisolated class IOSMeetingSystemAudioInput: IOSMeetingAudioInput, @unchecked Sendable {
+    private var engine = AVAudioEngine()
+    private let trackID: MeetingAudioTrackID
+    private let microphone: MeetingMicrophoneIdentity
+    private var savedCategory: AVAudioSession.Category?
+    private var savedMode: AVAudioSession.Mode?
+    private var savedOptions: AVAudioSession.CategoryOptions?
+    private var savedPreferredInput: AVAudioSessionPortDescription?
+    private var savedPreferredSampleRate: Double?
+    private var savedPreferredIOBufferDuration: TimeInterval?
+    private var savedSession = false
+    private var configuredSession = false
+    private var installedTap = false
+    private var tapFormat: AVAudioFormat?
+#if DEBUG
+    // Record only the format already read by start; tracing must not create engine nodes.
+    private let traceLock = NSLock()
+    private var traceInputFormat: (sampleRate: Double, channels: UInt32)?
+#endif
+
+    init(trackID: MeetingAudioTrackID, microphone: MeetingMicrophoneIdentity) {
+        self.trackID = trackID
+        self.microphone = microphone
+    }
+
+    var configurationSource: AnyObject { self.engine }
+
+    var isMicrophoneRouted: Bool {
+        AVAudioSession.sharedInstance().currentRoute.inputs.contains { $0.uid == self.microphone.captureDeviceID }
+    }
+
+    var isMicrophoneAvailable: Bool {
+        self.isMicrophoneRouted || (AVAudioSession.sharedInstance().availableInputs ?? [])
+            .contains { $0.uid == self.microphone.captureDeviceID }
+    }
+
+    var isHealthy: Bool {
+        guard self.engine.isRunning, self.isMicrophoneRouted else { return false }
+        return self.tapFormat == self.engine.inputNode.outputFormat(forBus: 0)
+    }
+
+    func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+#if DEBUG
+            self.trace("runtime.begin")
+#endif
+            // Only the first start sees the settings that shutdown() must restore.
+            if !self.savedSession {
+                self.savedCategory = audioSession.category
+                self.savedMode = audioSession.mode
+                self.savedOptions = audioSession.categoryOptions
+                self.savedPreferredInput = audioSession.preferredInput
+                self.savedPreferredSampleRate = audioSession.preferredSampleRate
+                self.savedPreferredIOBufferDuration = audioSession.preferredIOBufferDuration
+                self.savedSession = true
+            }
+            // Default mode avoids voice-chat processing that would alter in-room speech.
+            // Mixing keeps other apps' presentation playback eligible; actual routing and
+            // interruption behavior must still be verified on each physical device.
+#if DEBUG
+            self.trace("runtime.category.before")
+#endif
+            var selectedInput = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID })
+            if selectedInput == nil {
+                // A saved HFP input can be hidden by a playback-only category. Enumerate
+                // without activation, then require the exact requested UID before routing.
+                try audioSession.setCategory(.playAndRecord, mode: .default,
+                                             options: [.mixWithOthers, .allowBluetoothHFP])
+                self.configuredSession = true
+                selectedInput = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID })
+            }
+            guard let selectedInput else { throw MeetingCaptureError.microphoneUnavailable }
+            try audioSession.setCategory(.playAndRecord, mode: .default,
+                                         options: IOSMeetingCaptureEngine.captureCategoryOptions(for: selectedInput.portType))
+            self.configuredSession = true
+#if DEBUG
+            self.trace("runtime.category.after")
+#endif
+            try audioSession.setPreferredSampleRate(48_000)
+            try audioSession.setPreferredIOBufferDuration(0.02)
+#if DEBUG
+            self.trace("runtime.activate.before")
+#endif
+            try audioSession.setActive(true)
+#if DEBUG
+            self.trace("runtime.activate.after")
+#endif
+            guard let input = audioSession.availableInputs?.first(where: { $0.uid == self.microphone.captureDeviceID }) else {
+                throw MeetingCaptureError.microphoneUnavailable
+            }
+#if DEBUG
+            self.trace("runtime.preferred.before")
+#endif
+            try audioSession.setPreferredInput(input)
+#if DEBUG
+            self.trace("runtime.preferred.after")
+#endif
+            guard audioSession.currentRoute.inputs.contains(where: { $0.uid == input.uid }) else {
+                throw MeetingCaptureError.microphoneUnavailable
+            }
+            let inputNode = self.engine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+#if DEBUG
+            self.traceLock.withLock { self.traceInputFormat = (format.sampleRate, format.channelCount) }
+            self.trace("runtime.inputFormat")
+#endif
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw MeetingCaptureError.unsupportedAudioFormat }
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, time in onBuffer(buffer, time) }
+            self.installedTap = true
+            self.tapFormat = format
+            self.engine.prepare()
+#if DEBUG
+            self.trace("runtime.engineStart.before")
+#endif
+            try self.engine.start()
+#if DEBUG
+            self.trace("runtime.engineStart.after")
+#endif
+            guard self.isMicrophoneRouted else { throw MeetingCaptureError.microphoneUnavailable }
+        } catch {
+#if DEBUG
+            self.trace("runtime.start.failed")
+#endif
+            throw error
+        }
+    }
+
+    func suspend() {
+        self.engine.stop()
+        if self.installedTap { self.engine.inputNode.removeTap(onBus: 0); self.installedTap = false }
+        self.engine.reset()
+    }
+
+    func rebuild() {
+        self.installedTap = false
+        self.engine = AVAudioEngine()
+    }
+
+    func shutdown() throws {
+        self.suspend()
+        guard self.configuredSession else { return }
+        let session = AVAudioSession.sharedInstance()
+#if DEBUG
+        self.trace("runtime.restore.before")
+#endif
+        var restorationFailure: Error?
+        func restore(_ stage: String, _ operation: () throws -> Void) {
+            do { try operation() } catch {
+                restorationFailure = restorationFailure ?? error
+                DebugLogger.shared.warning("audio_restore_failed stage=\(stage) code=\((error as NSError).code)", source: "IOSMeetingCaptureEngine")
+            }
+        }
+        // Attempt every restoration even when one setter fails. The engine/tap
+        // are already stopped, so restoring a vanished input to automatic is safe.
+        // Deactivate before preference changes can start a hardware route change.
+        restore("deactivate") { try session.setActive(false, options: .notifyOthersOnDeactivation) }
+        let priorInput = self.savedPreferredInput.flatMap { prior in
+            session.availableInputs?.first(where: { $0.uid == prior.uid })
+        }
+        restore("preferred_input") { try session.setPreferredInput(priorInput) }
+        if let rate = self.savedPreferredSampleRate, rate > 0 {
+            restore("sample_rate") { try session.setPreferredSampleRate(rate) }
+        }
+        if let duration = self.savedPreferredIOBufferDuration, duration > 0 {
+            restore("buffer_duration") { try session.setPreferredIOBufferDuration(duration) }
+        }
+        if let category = self.savedCategory, let mode = self.savedMode, let options = self.savedOptions {
+            restore("category") { try session.setCategory(category, mode: mode, options: options) }
+        }
+        self.configuredSession = false
+#if DEBUG
+        self.trace("runtime.restore.after")
+#endif
+        if let restorationFailure { throw restorationFailure }
+    }
+
+#if DEBUG
+    func trace(_ phase: String, hasAudio: Bool, notification: Notification?) {
+        let format = self.traceLock.withLock { self.traceInputFormat }
+        IOSMeetingCaptureTrace.emit(phase, owner: String(describing: self.trackID),
+            selectedUID: self.microphone.captureDeviceID, engineRunning: self.engine.isRunning,
+            firstPCM: hasAudio, inputFormat: format, notification: notification)
+    }
+
+    private func trace(_ phase: String) { self.trace(phase, hasAudio: false, notification: nil) }
+#endif
 }
 
 #if DEBUG

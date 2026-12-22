@@ -1,0 +1,384 @@
+@preconcurrency import AVFoundation
+import CoreMedia
+import XCTest
+@testable import PichiVoiceMobile
+
+/// The shipping microphone runtime, PCM writer and coordinator across phone calls and device
+/// changes. Only the hardware, its notification centre and the recognizer are invented.
+@MainActor
+final class MobileCaptureInterruptionTests: XCTestCase {
+#if DEBUG
+    func testInterruptionKeepsTheRecordingAndRecordsTheGap() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        XCTAssertEqual(rig.input.suspends, 1)
+        // A late tap of the silenced engine is not admitted.
+        rig.input.deliver(at: 1_003)
+        await rig.endInterruption(shouldResume: true)
+        XCTAssertEqual(rig.input.starts, 2)
+        rig.input.deliver(at: 1_010)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertEqual(track.chunks.count, 2)
+        let first = try XCTUnwrap(track.chunks.first), second = try XCTUnwrap(track.chunks.last)
+        XCTAssertEqual(first.presentationStart.seconds, 1_000, accuracy: 0.001)
+        XCTAssertEqual(second.presentationStart.seconds, 1_010, accuracy: 0.001,
+            "Audio after the pause keeps its own time, so the gap stays in the timeline")
+        XCTAssertEqual(second.discontinuities.map(\.kind), [.clockDiscontinuity])
+        for chunk in track.chunks {
+            XCTAssertEqual(chunk.finalizationState, .finalized)
+            let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+            XCTAssertEqual(audio.length, 16_000)
+        }
+        XCTAssertEqual(rig.input.shutdowns, 1)
+    }
+
+    func testEndWithoutShouldResumeInTheBackgroundResumesWhenTheAppIsOpened() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.post(UIApplication.didEnterBackgroundNotification)
+        await rig.interrupt()
+        await rig.endInterruption(shouldResume: false)
+        XCTAssertEqual(rig.input.starts, 1)
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost])
+        await rig.post(UIApplication.didBecomeActiveNotification)
+        XCTAssertEqual(rig.input.starts, 2)
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        try await rig.runtime.stop()
+    }
+
+    func testConfigurationChangeRestartsAStoppedEngineOnly() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.post(.AVAudioEngineConfigurationChange, object: rig.input.configurationSource)
+        XCTAssertEqual(rig.input.starts, 1, "A running engine on the same microphone needs no restart")
+        rig.input.stopEngine()
+        await rig.post(.AVAudioEngineConfigurationChange, object: NSObject())
+        XCTAssertEqual(rig.input.starts, 1, "Another engine's change is not ours")
+        await rig.post(.AVAudioEngineConfigurationChange, object: rig.input.configurationSource)
+        XCTAssertEqual(rig.input.starts, 2)
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        try await rig.runtime.stop()
+    }
+
+    func testMediaServicesResetRecreatesTheInput() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.post(AVAudioSession.mediaServicesWereLostNotification)
+        await rig.post(AVAudioSession.mediaServicesWereResetNotification)
+        XCTAssertEqual(rig.input.rebuilds, 1)
+        XCTAssertEqual(rig.input.starts, 2)
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        try await rig.runtime.stop()
+    }
+
+    func testFailedRestartsEndCaptureAndKeepWhatWasRecorded() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.failStarts(100)
+        rig.input.stopEngine()
+        await rig.post(.AVAudioEngineConfigurationChange, object: rig.input.configurationSource)
+        try await self.wait { rig.events.interruptions.contains(.captureStoppedUnexpectedly) }
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceLost, .captureStoppedUnexpectedly])
+        XCTAssertEqual(rig.input.starts, 1 + IOSMeetingCaptureRecovery.restartDelays.count)
+        do {
+            try await rig.runtime.stop()
+            XCTFail("A microphone that never came back must be reported")
+        } catch {
+            XCTAssertTrue(error is IOSMeetingCaptureStoppedError, "\(error)")
+        }
+        let track = await rig.writer.stop()
+        let chunk = try XCTUnwrap(track.chunks.first)
+        let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+        XCTAssertEqual(audio.length, 16_000)
+    }
+
+    func testStopDuringAPauseSucceedsEvenWhenTheSessionCannotBeRestored() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        rig.input.failShutdown()
+        try await rig.runtime.stop()
+        await rig.endInterruption(shouldResume: true)
+        XCTAssertEqual(rig.input.starts, 1, "A stopped runtime never opens the microphone again")
+        let track = await rig.writer.stop()
+        XCTAssertEqual(track.chunks.count, 1)
+        XCTAssertEqual(track.chunks.first?.finalizationState, .finalized)
+    }
+
+    func testVoiceEnrollmentStillEndsOnAnInterruption() async throws {
+        let rig = try RuntimeRig(resumes: false)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.interrupt()
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .captureStoppedUnexpectedly])
+        do {
+            try await rig.runtime.stop()
+            XCTFail("One uninterrupted sample is required")
+        } catch {}
+        _ = await rig.writer.stop()
+    }
+
+    func testCoordinatorShowsThePauseAndTheSameRecordingContinues() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        rig.postInterruption(.began)
+        try await self.wait { rig.coordinator.activeSession?.isCapturePaused == true }
+        XCTAssertEqual(rig.coordinator.state, .recordingDegraded(session.id))
+        XCTAssertTrue(rig.coordinator.isRecording)
+
+        rig.postInterruption(.ended, shouldResume: true)
+        try await self.wait { rig.coordinator.state == .recording(session.id) }
+        XCTAssertEqual(rig.coordinator.activeSession?.isCapturePaused, false)
+        rig.input.deliver(at: 1_010)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.id, session.id)
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(finished.audioTracks.first?.chunks.count, 2)
+        XCTAssertFalse(finished.stoppedRecordingByItself)
+    }
+
+    func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
+        let rig = try CoordinatorRig()
+        rig.coordinator.transcribesAfterUnexpectedStop = true
+        addTeardownBlock { await rig.cleanup() }
+        let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.loseMicrophone()
+        try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
+        XCTAssertEqual(rig.processing.runs, 1)
+        let events = try XCTUnwrap(rig.coordinator.activeSession?.events.map(\.kind))
+        XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
+    }
+
+    func testWithoutAutomaticTranscriptionTheStoppedRecordingIsNamedAsSuch() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.loseMicrophone()
+        try await self.wait(seconds: 30) {
+            rig.coordinator.state == .interrupted(session.id) && rig.coordinator.activeSession?.endedAt != nil
+        }
+        let stopped = try XCTUnwrap(rig.coordinator.activeSession)
+        XCTAssertTrue(stopped.stoppedRecordingByItself)
+        XCTAssertTrue(stopped.hasRetryableAudio)
+        XCTAssertEqual(rig.processing.runs, 0)
+    }
+
+    private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("Condition was not reached in time") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private final class RuntimeRig {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+        let input = FakeAudioInput()
+        let center = NotificationCenter()
+        let events = EventLog()
+        let writer: MeetingAudioChunkWriter
+        let runtime: IOSMeetingMicrophoneRuntime
+
+        init(resumes: Bool = true) throws {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-input",
+                sourceDisplayName: "Synthetic input", format: nil,
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                                firstPresentationTime: nil),
+                health: .waiting, chunks: [], captureMethod: .audioEngine)
+            let events = self.events
+            writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60,
+                eventHandler: { _ in })
+            runtime = try IOSMeetingMicrophoneRuntime(trackID: track.id,
+                microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+                writer: writer, memoryConsumer: nil, eventHandler: { events.record($0) }, liveAudioHandler: nil,
+                resumesAfterInterruption: resumes, input: input, notifications: center,
+                sleep: { _ in })
+        }
+
+        func post(_ name: Notification.Name, object: AnyObject? = nil, info: [AnyHashable: Any] = [:]) async {
+            center.post(name: name, object: object, userInfo: info)
+            await runtime.settleRecoveryForTesting()
+        }
+
+        func interrupt() async {
+            await post(AVAudioSession.interruptionNotification,
+                info: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        }
+
+        func endInterruption(shouldResume: Bool) async {
+            await post(AVAudioSession.interruptionNotification, info: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+                AVAudioSessionInterruptionOptionKey: shouldResume
+                    ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : 0,
+            ])
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private final class CoordinatorRig {
+        let suite = "MobileCaptureInterruptionTests.\(UUID().uuidString)"
+        let root: URL
+        let input = FakeAudioInput()
+        let center = NotificationCenter()
+        let processing = Processing()
+        let coordinator: MeetingSessionCoordinator
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic interrupted meeting",
+            languageCode: "en", microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            audioStorageMode: .retainedFiles, speakerLabelsEnabled: false,
+            transcriptionBackendID: MeetingBackendID.legacyCompatibility.rawValue)
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let settings = SettingsStore(defaults: defaults)
+            settings.fluidMeetEnabled = true
+            settings.selectedSpeechModel = .whisperSmall
+            settings.meetingSaveAudio = true
+            settings.meetingAudioRetentionPolicy = .never
+            settings.meetingSpeakerLabelsEnabled = false
+            settings.meetingPIIRedactionRequested = false
+            settings.meetingPIIRedactionEnabled = false
+            coordinator = MeetingSessionCoordinator(
+                store: MeetingSessionStore(rootDirectory: root.appendingPathComponent("meetings")),
+                capture: IOSMeetingCaptureEngine(audioInput: input, notifications: center),
+                processing: processing, audioArbiter: Arbiter(), settings: settings, processingLogger: { _ in })
+        }
+
+        func postInterruption(_ type: AVAudioSession.InterruptionType, shouldResume: Bool = false) {
+            center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+                AVAudioSessionInterruptionTypeKey: type.rawValue,
+                AVAudioSessionInterruptionOptionKey: shouldResume
+                    ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : 0,
+            ])
+        }
+
+        /// The engine stops and no later start succeeds.
+        func loseMicrophone() {
+            input.deliver(at: 1_000)
+            input.failStarts(100)
+            input.stopEngine()
+            center.post(name: .AVAudioEngineConfigurationChange, object: input.configurationSource)
+        }
+
+        func cleanup() async {
+            await coordinator.shutdownForTermination()
+            UserDefaults().removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private final class Processing: MeetingProcessingControlling {
+        private(set) var runs = 0
+
+        func process(session: MeetingSession, sessionDirectory: URL,
+                     progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
+            runs += 1
+            progress(.transcribing)
+            let track = try XCTUnwrap(session.audioTracks.first)
+            return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
+                end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
+                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)],
+                attempt: .init(id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
+                    pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: "synthetic",
+                    asrModel: "synthetic", diarizationModel: nil, lastCompletedTrackID: track.id, errorCode: nil))
+        }
+    }
+
+    private final class Arbiter: MeetingAudioActivityArbitrating {
+        func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { .init(id: UUID()) }
+        func release(_ lease: MeetingAudioActivityLease) async {}
+    }
+#endif
+}
+
+#if DEBUG
+private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked Sendable {
+    private struct State {
+        var onBuffer: (@Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void)?
+        var running = false
+        var starts = 0, suspends = 0, rebuilds = 0, shutdowns = 0
+        var failingStarts = 0
+        var failsShutdown = false
+    }
+    private struct Failure: Error {}
+
+    let configurationSource: AnyObject = NSObject()
+    private let lock = NSLock()
+    private var state = State()
+
+    var starts: Int { lock.withLock { state.starts } }
+    var suspends: Int { lock.withLock { state.suspends } }
+    var rebuilds: Int { lock.withLock { state.rebuilds } }
+    var shutdowns: Int { lock.withLock { state.shutdowns } }
+    var isMicrophoneRouted: Bool { true }
+    var isMicrophoneAvailable: Bool { true }
+    var isHealthy: Bool { lock.withLock { state.running } }
+
+    func failStarts(_ count: Int) { lock.withLock { state.failingStarts = count } }
+    func failShutdown() { lock.withLock { state.failsShutdown = true } }
+    func stopEngine() { lock.withLock { state.running = false } }
+
+    func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
+        try lock.withLock {
+            state.starts += 1
+            if state.failingStarts > 0 { state.failingStarts -= 1; throw Failure() }
+            state.onBuffer = onBuffer
+            state.running = true
+        }
+    }
+
+    func suspend() { lock.withLock { state.running = false; state.suspends += 1 } }
+    func rebuild() { lock.withLock { state.rebuilds += 1 } }
+
+    func shutdown() throws {
+        try lock.withLock {
+            state.running = false
+            state.shutdowns += 1
+            if state.failsShutdown { throw Failure() }
+        }
+    }
+
+    func trace(_ phase: String, hasAudio: Bool, notification: Notification?) {}
+
+    /// One second of invented speech-band tone stamped with the given host time.
+    func deliver(at seconds: Double) {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,
+                                         interleaved: false),
+              let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+              let samples = pcm.floatChannelData?[0] else { return XCTFail("No synthetic PCM") }
+        pcm.frameLength = 16_000
+        for index in 0..<16_000 { samples[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
+        let onBuffer = lock.withLock { state.onBuffer }
+        onBuffer?(pcm, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
+    }
+}
+
+private nonisolated final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kinds: [MeetingInterruptionKind] = []
+
+    var interruptions: [MeetingInterruptionKind] { lock.withLock { kinds } }
+
+    func record(_ event: MeetingCaptureEvent) {
+        if case let .interrupted(kind, _, _) = event { lock.withLock { kinds.append(kind) } }
+    }
+}
+#endif
