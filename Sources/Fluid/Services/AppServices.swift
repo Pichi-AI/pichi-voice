@@ -394,6 +394,7 @@ final class AppServices: ObservableObject {
             activityReporter: { report in
                 AnalyticsService.shared.recordMeetingActivity(report)
                 PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
+                NotificationService.showInterruptedMeetingIfNeeded(for: report)
             },
             detectedCallApplication: { [weak self] in
                 self?.meetingAutomaticTarget.map {

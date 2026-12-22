@@ -14,6 +14,8 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func load(id: MeetingSessionID) async throws -> MeetingSession?
     /// One owner-bound read returns metadata and its existing directory from the same source.
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)?
+    /// The owner-bound directory alone. Housekeeping and renames never read saved audio.
+    func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL?
     func loadAll() async throws -> [MeetingSession]
     func loadHistory() async throws -> [MeetingSession]
     /// Automatic cleanup uses only records governed by the selected profile's settings.
@@ -54,6 +56,9 @@ nonisolated extension MeetingSessionStoring {
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
         // A custom facade must promise source identity, rather than split unrelated lookups.
         throw CocoaError(.featureUnsupported)
+    }
+    func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL? {
+        try await self.loadExistingSource(id: id, expectedOwnership: expectedOwnership)?.directory
     }
     func captureOwnership(for id: MeetingSessionID) async throws -> MeetingProfileOwnership? { nil }
     func cancelCaptureAdmission(for id: MeetingSessionID) async {}
@@ -292,6 +297,14 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return (session, directory)
     }
 
+    func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL? {
+        guard let session = try self.readTranscript(id: id) else { return nil }
+        guard expectedOwnership.matchesPersistedOwner(session.profileOwnership) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return try self.existingSessionDirectory(for: id)
+    }
+
     /// Reading transcript/history never opens or hashes audio. Recovery and audio consumers
     /// keep using load(id:), which still reconciles and validates the requested recording.
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
@@ -464,7 +477,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
-        if let session = try self.load(id: id) {
+        if let session = try self.readTranscript(id: id) {
             guard expectedOwnership.matchesPersistedOwner(session.profileOwnership) else {
                 throw CocoaError(.fileWriteNoPermission)
             }

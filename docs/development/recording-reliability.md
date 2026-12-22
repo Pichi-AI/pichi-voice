@@ -43,7 +43,10 @@ With retained streaming audio, echo admission, timestamp projection and PCM
 controller commands run off the UI executor. Protected text enters a bounded
 ordered mailbox. The model does not wait for a snapshot save or for the full
 reading-history projection. A single persistence owner saves the latest
-snapshot, and at most one live projection is active. A window that only
+snapshot, and at most one live projection is active. A save rewrites the whole
+meeting, so new words share one write per five seconds: a crash can lose that much
+live text, never audio, and Retry after recovery transcribes the saved audio. Status changes,
+edits, a changed completeness claim and Stop still store the newest words at once. A window that only
 acknowledges source time queues no save, and no projection unless one is already
 pending: then it adds at most one coalesced pass. Preview updates are
 coalesced and yield to canonical checkpoints. If the text mailbox saturates,

@@ -681,6 +681,26 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertTrue(again, "Asked again once the recording is over")
         XCTAssertTrue(coordinator.askedThisLaunch)
     }
+
+    func testDictatingTheReasonKeepsTheStartedAnswerOpen() async throws {
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
+        let conditions = PresenterConditions()
+        let (window, host) = self.hostPresenter(coordinator, conditions: conditions)
+        defer { self.closePresenter(window) }
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown)
+        let sheet = try XCTUnwrap(window.attachedSheet?.contentView)
+        let scores = await self.waitUntil(sheet) { AccessibilityTree.element("pichi-survey-score-9", under: sheet) != nil }
+        XCTAssertTrue(scores)
+        try self.press("pichi-survey-score-9", in: sheet)
+
+        // The dictation shortcut, with the cursor in the reason field.
+        conditions.eligible = false
+        await self.idle(host, for: 0.5)
+        XCTAssertNotNil(window.attachedSheet, "Dictating the reason must not close the question")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+        XCTAssertNotNil(coordinator.schedule.npsShownAt)
+    }
 }
 
 /// What ContentView tells the presenter, changed by a test as a recording would.

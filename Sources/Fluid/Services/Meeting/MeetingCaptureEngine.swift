@@ -34,7 +34,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     private var startingSessionID: MeetingSessionID?
     private var stopTask: Task<MeetingCaptureStopResult, Error>?
     private var displaySleepAssertionID: IOPMAssertionID?
-    private var terminating = false
+    private(set) var terminating = false
     private let memoryConsumerFactory: MemoryConsumerFactory?
 
     init(memoryConsumerFactory: MemoryConsumerFactory? = nil) {
@@ -69,6 +69,9 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             throw MeetingCaptureError.captureAlreadyActive
         }
         self.startingSessionID = session.id
+        // The coordinator also shuts capture down after a failed start or stop, not only at quit.
+        // That refusal belongs to the start it interrupted, never to the next recording.
+        self.terminating = false
         defer { self.startingSessionID = nil }
         try Self.preflightStorage(
             at: sessionDirectory,
@@ -289,7 +292,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
 
         // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
         if self.terminating {
-            throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
+            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("The app is shutting down."))
         }
         self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
         self.activeCapture = ActiveCapture(

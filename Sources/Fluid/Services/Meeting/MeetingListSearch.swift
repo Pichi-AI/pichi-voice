@@ -22,10 +22,12 @@ nonisolated enum MeetingListSearch {
 
     static func includes(_ session: MeetingSession, query: String, found: Found) -> Bool {
         let query = self.normalized(query)
+        let isNamed = { (speaker: MeetingSessionSpeaker) in speaker.displayName.localizedCaseInsensitiveContains(query) }
         return query.isEmpty || (self.stillApplies(found, to: query) && found.sessionIDs.contains(session.id))
             || session.displayTitle.localizedCaseInsensitiveContains(query)
             || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true
-            || session.readableSpeakers.contains { $0.displayName.localizedCaseInsensitiveContains(query) }
+            // Finding who actually spoke reads the whole transcript, so only a matching name asks for it.
+            || (session.speakers.contains(where: isNamed) && session.readableSpeakers.contains(where: isNamed))
     }
 
     /// Only the transcript shown on screen is read: no echo, no text from before a redaction
