@@ -115,7 +115,7 @@ nonisolated enum NormalDictationHTTPConfiguration {
         let route = snapshot?.route ?? DictationProviderRoute.resolve(settings: self.settings, dictationSlot: dictationSlot, appBundleID: appBundleID)
         return (route.providerKey, route.model)
     }
-    func makeAIProcessingFeedback(lifecycleID _: UInt64) -> (statusTask: Task<Void, Never>, streamPreview: Preview) {
+    func makeAIProcessingFeedback(lifecycleID _: UInt64, overlayIsHidden _: Bool) -> (statusTask: Task<Void, Never>, streamPreview: Preview) {
         (Task {}, Preview())
     }
     func logAIProcessCall(_: String, _: (provider: String?, model: String?), _: Int) {}
