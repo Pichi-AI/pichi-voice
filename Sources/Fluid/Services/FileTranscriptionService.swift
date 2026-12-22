@@ -347,6 +347,9 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         if self.privateOperations.isCurrent, !Task.isCancelled {
             self.status = .complete; self.progress = 1
             self.result = result
+            if result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.error = AppLocalization.text("No speech was recognized in this file.")
+            }
         }
         return result
     }

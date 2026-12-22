@@ -705,7 +705,9 @@ extension AccountSessionService {
                 } else { self.pendingLegacySession = nil; self.isAwaitingProtectedData = false }
             } catch {
                 if self.generation == captured {
-                    if error is CancellationError {
+                    if error is CancellationError || Task.isCancelled {
+                        // A cancelled request can report a network error instead. Quitting the
+                        // app is not a rejection and must not erase the saved session.
                         await legacyTransport.clearSession()
                         try? await self.lifecycle?.transition(from: self.context, to: nil, generation: captured)
                         if self.generation == captured {
@@ -818,8 +820,9 @@ extension AccountSessionService {
                 await self.handleTemporaryLegacyFailure(generation: captured)
             } catch where error is LegacyAccountConnectivityFailure || (error as? AccountError) == .rateLimited {
                 // Still offline. Keep only the already admitted local profile.
-            } catch is CancellationError {
-                // Cancellation of one connectivity check does not erase local capture.
+            } catch where error is CancellationError || Task.isCancelled {
+                // Cancellation of one connectivity check does not erase local capture. A
+                // cancelled request can also report a network error instead.
             } catch {
                 if self.generation == captured {
                     await self.failedAdmission(error, generation: captured)

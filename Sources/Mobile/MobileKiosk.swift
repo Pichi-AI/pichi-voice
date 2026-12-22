@@ -225,7 +225,7 @@ struct MobileKioskRoot: View {
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }.buttonStyle(.borderedProminent).tint(.red)
                     .disabled(isBusy).accessibilityIdentifier("kiosk.stop")
-            } else if coordinator.isQuiescent && !isBusy {
+            } else if coordinator.canStartNewRecording && !isBusy {
                 Button { start() } label: {
                     Label(AppLocalization.text("Start Recording"), systemImage: "record.circle")
                         .foregroundStyle(theme.palette.accentForeground)
@@ -255,13 +255,21 @@ struct MobileKioskRoot: View {
         }
         run {
             guard canStart() else { throw CancellationError() }
-            if case .completed = coordinator.state { try coordinator.resetForNewMeeting() }
+            if case .completed = coordinator.state, coordinator.isQuiescent { try coordinator.resetForNewMeeting() }
             try await MobileMeetingRecordingActions.start(coordinator: coordinator,
                 required: required, privacyActivation: privacyActivation, canStart: canStart)
         }
     }
 
-    private func stop() { run { _ = try await coordinator.stopAndTranscribe() } }
+    /// Transcription goes on without the operator, who may already record the next meeting.
+    private func stop() {
+        guard !isBusy else { return }
+        recordingError = false
+        Task { @MainActor in
+            do { _ = try await coordinator.stopAndTranscribe() }
+            catch { if !coordinator.hasPendingStart, !coordinator.isRecording { recordingError = true } }
+        }
+    }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !isBusy else { return }
         isBusy = true; recordingError = false

@@ -165,6 +165,6 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(AppLocalization.format("Preview %@, coming soon", model.title))
-        .accessibilityHint(AppLocalization.text("Preview only. This model cannot be activated or downloaded."))
+        .accessibilityHint("Preview only. This model cannot be activated or downloaded.")
     }
 }

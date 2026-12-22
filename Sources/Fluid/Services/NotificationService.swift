@@ -9,6 +9,7 @@ enum NotificationService {
     enum Kind {
         static let aiProcessingFallback = "aiProcessingFallback"
         static let commandModeFailure = "commandModeFailure"
+        static let meetingRecordingInterrupted = "meetingRecordingInterrupted"
     }
 
     static func showAIProcessingFallback(error: String) {
@@ -73,8 +74,8 @@ enum NotificationService {
 
     private static func deliverAIProcessingFallback(error: String, using center: UNUserNotificationCenter) {
         let content = UNMutableNotificationContent()
-        content.title = "AI Enhancement failed"
-        content.body = "Typed raw transcription instead."
+        content.title = AppLocalization.text("AI Enhancement failed")
+        content.body = AppLocalization.text("Typed raw transcription instead.")
         content.subtitle = error
         content.sound = nil
         content.userInfo = [UserInfoKey.kind: Kind.aiProcessingFallback]
@@ -97,7 +98,7 @@ enum NotificationService {
 
     private static func deliverCommandModeFailure(error: String, using center: UNUserNotificationCenter) {
         let content = UNMutableNotificationContent()
-        content.title = "Command Mode needs setup"
+        content.title = AppLocalization.text("Command Mode needs setup")
         content.body = error
         content.sound = nil
         content.userInfo = [UserInfoKey.kind: Kind.commandModeFailure]

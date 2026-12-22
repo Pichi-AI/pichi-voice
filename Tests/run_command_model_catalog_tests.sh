@@ -230,7 +230,7 @@ if command_baseline:
     command = command.replace('LLMClient.shared.call(config)', 'self.llmClient.call(config)')
 assert 'self.llmClient.call(config)' in command
 client = Path('Sources/Fluid/Services/LLMClient.swift').read_text()
-injected = client[client.index('    init(session: URLSession,'):client.index('    // MARK: - Response Types')]
+injected = client[client.index('    init(\n        session: URLSession,'):client.index('    // MARK: - Response Types')]
 for assignment in ['self.session = session', 'self.localSession = session',
                    'self.cloudSession = URLSession(configuration: session.configuration,',
                    'delegate: session.delegate, delegateQueue: session.delegateQueue)',
@@ -391,7 +391,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Services/ModelImageSupport+Pichi.swift \
     Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Sources/Fluid/Services/OllamaChatAdapter.swift \
-    Sources/Fluid/Services/LLMClient.swift \
+    Sources/Fluid/Services/LLMClient.swift Sources/Fluid/Services/LLMClient+Pichi.swift \
     Sources/Fluid/Services/ThinkingParsers.swift \
     Sources/Fluid/UI/ModelDisplayName.swift Sources/Fluid/Views/CommandModelCatalog.swift \
     Tests/MeetingSummaryAdmissionTests.swift Tests/NormalDictationCredentialTests.swift -o "$task_test_dir/admission-tests"

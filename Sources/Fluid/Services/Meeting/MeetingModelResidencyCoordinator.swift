@@ -40,6 +40,8 @@ nonisolated struct MeetingModelGrant {
 
 nonisolated enum MeetingModelContext {
     @TaskLocal static var grant: MeetingModelGrant?
+    /// Pichi: the meeting's result does not wait while models unloaded for it load again.
+    @TaskLocal static var deliversResultFirst = false
 }
 
 /// Admission and restoration have one owner. Snapshots contain values, never model references.
@@ -69,6 +71,8 @@ final class MeetingModelResidencyCoordinator {
     private var idlePreparation: IdlePreparation?
     private var idleDrain: Task<Void, Never>?
     private var priorityAdmissions = 0
+    /// Pichi: models still loading again after a result was delivered.
+    private var restoration: Task<Void, Never>?
     /// Native resource operations use executable admission. Foreground readiness observes
     /// their completion to retry once, without a timer or feedback from idle loads themselves.
     let ordinaryOperationEvents = PassthroughSubject<Void, Never>()
@@ -122,6 +126,13 @@ final class MeetingModelResidencyCoordinator {
         if self.operations.removeValue(forKey: token) != nil { self.ordinaryOperationEvents.send() }
     }
 
+    /// Pichi: the handback of the microphone and the next model work wait here instead of the result.
+    /// The restoration itself carries a grant and never waits for itself.
+    func joinRestoration() async {
+        guard MeetingModelContext.grant == nil else { return }
+        while let restoration { await restoration.value }
+    }
+
     func beginIdlePreparation(
         token: MeetingIdlePreparationToken,
         identity: String,
@@ -153,6 +164,7 @@ final class MeetingModelResidencyCoordinator {
         self.priorityAdmissions += 1
         defer { priorityAdmissions -= 1; ordinaryOperationEvents.send() }
         await self.retireIdlePreparation()
+        await self.joinRestoration()
         try Task.checkCancellation()
         return try self.beginOperation(owner: owner, modelID: modelID)
     }
@@ -248,6 +260,7 @@ final class MeetingModelResidencyCoordinator {
         guard owners.count == participants.count, owners.isDisjoint(with: exemptOwners) else { throw MeetingModelResidencyError.busy }
         self.priorityAdmissions += 1
         defer { priorityAdmissions -= 1 }
+        await self.joinRestoration()
         var prepared: MeetingIdlePreparedResourceClaim?
         if let identity = idleResourceIdentity, let idle = idlePreparation, idle.identity == identity,
            attempt == nil, operations.isEmpty, idleDrain == nil {
@@ -298,7 +311,16 @@ final class MeetingModelResidencyCoordinator {
             let value = try await work(prepared)
             if !acceptsCompletedCancellation(value) { try Task.checkCancellation() }
             await prepared?.cleanup()
-            await self.finish(attemptID: attemptID, snapshots: snapshots.filter { suspendedOwners.contains($0.0.owner) }, participants: participants)
+            let suspended = snapshots.filter { suspendedOwners.contains($0.0.owner) }
+            if MeetingModelContext.deliversResultFirst, !suspended.isEmpty {
+                // The attempt stays closed to other work until its models are back.
+                self.restoration = Task { @MainActor in
+                    await self.finish(attemptID: attemptID, snapshots: suspended, participants: participants)
+                    self.restoration = nil
+                }
+                return value
+            }
+            await self.finish(attemptID: attemptID, snapshots: suspended, participants: participants)
             return value
         } catch {
             await prepared?.cleanup()

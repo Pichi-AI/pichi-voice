@@ -302,6 +302,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse, httpError(I
         await self.cancelRenderDelay()
         await self.validRecursiveToolRequestStillWorks()
         await self.validFollowUpAndConfirmationStillWork()
+        await self.followUpAfterTheStepLimitStartsANewRequest()
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: false, voice: false)
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: true, voice: false)
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: false, voice: true)

@@ -122,6 +122,31 @@ final class AppLocalizationTests: XCTestCase {
         }
     }
 
+    /// Alerts, notifications and shortcut conflicts used to reach the Russian interface in English.
+    func testDictationAlertsNotificationsAndShortcutConflictsHaveRussianText() {
+        let sources = [
+            "Dictation Unavailable", "Microphone Unavailable", "Recording Error", "Recording Stopped", "Download Failed",
+            "The microphone could not recover after the audio device changed. %@", "Failed to start audio recording: %@",
+            "No usable microphone is available. Open your MacBook or connect a microphone, then try again.",
+            "Speech recognition needs recovery", "Command Awaiting Approval", "Setup Isn't Complete", "Finish %@ to continue.",
+            "Model Activation Failed", "Language Change Failed", "Model Download Failed", "Model Deletion Failed", "Summary in Progress",
+            "Typed raw transcription instead.", "Command Mode needs setup",
+            "Some tracks are missing, but captured audio was preserved.", "No finalized audio survived.",
+            "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
+            "Duplicate with %@", "Overlaps %@ — use a different modifier key", "Primary Dictation Shortcut",
+            "Secondary Dictation Shortcut", "Edit Mode", "Cancel Recording", "Paste Last Transcription", "Prompt Shortcut",
+        ]
+        for source in sources {
+            let russian = AppLocalization.text(source, language: .russian, bundle: .main)
+            XCTAssertNotNil(russian.range(of: "[А-Яа-яЁё]", options: .regularExpression), source)
+            XCTAssertEqual(AppLocalization.text(source, language: .english, bundle: .main), source)
+        }
+        let analytics = AppLocalization.text("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.",
+                                             language: .russian, bundle: .main)
+        let control = AppLocalization.text("Share Detailed Anonymous Analytics", language: .russian, bundle: .main)
+        XCTAssertTrue(analytics.contains(control), "The page must name the switch as Settings does")
+    }
+
     func testMissingAndUnknownPreferencesDefaultToRussianIndependentlyOfSpeechLanguage() throws {
         let suite = "AppLocalizationTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

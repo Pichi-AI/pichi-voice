@@ -421,6 +421,9 @@ struct CustomDictionaryView: View {
         .onReceive(SettingsStore.shared.objectWillChange) { _ in self.reloadTracker.needsReload = true }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.reloadTracker.needsReload = true
+            // A spelling learned in another app must not be overwritten by the next edit on this page.
+            guard !self.formattingOnly, self.isProfileVisible else { return }
+            self.entries = SettingsStore.shared.customDictionaryEntries
         }
         .onAppear {
             guard self.reloadTracker.needsReload else { return }

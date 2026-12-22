@@ -1136,6 +1136,11 @@ final class AXBrowserTabReader: BrowserTabReading {
 final class LiveDetectionActivityGate: DetectionActivityGate {
     var isIdle: Bool {
         if AppServices.shared.isMeetingSessionCoordinatorMaterialized {
+            // Transcribing the previous call makes room for a recording of the next one.
+            let coordinator = AppServices.shared.meetingSessionCoordinator
+            if !coordinator.isQuiescent, coordinator.canStartNewRecording {
+                return [nil, .meeting].contains(AppServices.shared.activeExclusiveActivityIfASRMaterialized)
+            }
             guard !AppServices.shared.hasActiveMeetingSessionActivity else { return false }
         }
         return AppServices.shared.activeExclusiveActivityIfASRMaterialized == nil

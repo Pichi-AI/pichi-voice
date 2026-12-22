@@ -223,4 +223,25 @@ final class PichiDictionaryPageTests: XCTestCase {
         XCTAssertEqual(rowMenu.items.count, 4, "\(rowMenu.items.map(\.title))")
         XCTAssertEqual(rowMenu.items.map(\.isSeparatorItem), [false, false, true, false])
     }
+
+    func testOpenPageTakesAWordLearnedInAnotherAppWhenThePersonReturns() async throws {
+        let previous = SettingsStore.shared.customDictionaryEntries
+        defer { SettingsStore.shared.customDictionaryEntries = previous; ASRService.invalidateDictionaryCache() }
+        SettingsStore.shared.customDictionaryEntries = []
+        let page = CustomDictionaryView(revealTarget: .constant(nil)).environmentObject(AppServices.shared)
+        let (window, host) = self.host(page, size: NSSize(width: 900, height: 700))
+        defer { window.contentView = nil; window.close() }
+        try await self.settle(host, timeout: 0.3)
+        XCTAssertNil(try self.firstRowMenu(in: window, host: host), "The page starts without words")
+
+        // Learning from a correction saves without a vocabulary notice, while the page stays open behind.
+        SettingsStore.shared.customDictionaryEntries = [Self.learned]
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        var menu: NSMenu?
+        try await self.settle(host) {
+            menu = try? self.firstRowMenu(in: window, host: host)
+            return menu != nil
+        }
+        XCTAssertNotNil(menu, "The next edit would save the page's old list over the learned word")
+    }
 }
