@@ -309,12 +309,14 @@ struct SettingsView: View {
                                 .labelsHidden()
                                 .frame(width: 130)
                             }
+                            .settingsSearchTarget(.interfaceLanguage)
                             Text("Standard macOS menu titles update after restarting the app.")
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.settingsSecondaryText)
                             Divider().opacity(0.2)
 
                             BrandSettingsSection()
+                                .settingsSearchTarget(.appearance)
                             Divider().opacity(0.2)
 
                             // Accent Color
@@ -1181,6 +1183,7 @@ struct SettingsView: View {
                                 .pickerStyle(.menu)
                                 .frame(width: 170, alignment: .trailing)
                             }
+                            .settingsSearchTarget(.meetingOverlay)
 
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1449,6 +1452,7 @@ struct SettingsView: View {
                         Divider().padding(.vertical, 4)
 
                         self.overlayClosingAnimationSetting
+                            .settingsSearchTarget(.overlayClosingAnimation)
 
                         Divider().padding(.vertical, 4)
 

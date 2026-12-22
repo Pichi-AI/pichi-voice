@@ -4405,6 +4405,23 @@
         }
       }
     },
+    "appearance theme tint colour preset custom wheel picker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "appearance theme tint colour preset custom wheel picker"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "оформление тема оттенок цвет набор свой палитра выбор"
+          }
+        }
+      }
+    },
     "Accepted file types: WAV, MP3, M4A, OGG, OPUS, MP4, MOV, and more.": {
       "comment": "App-owned file-transcription error copy. Preserve format arguments and literal extension names; inserted OS/provider diagnostics and user data are not translation keys.",
       "extractionState": "manual",
@@ -6400,6 +6417,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Анимация закрытия индикатора"
+          }
+        }
+      }
+    },
+    "transition motion dismiss recording indicator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "transition motion dismiss recording indicator"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "переход движение скрытие запись индикатор"
           }
         }
       }
@@ -20444,6 +20478,23 @@
         }
       }
     },
+    "experimental loopback http server endpoint port 47733 browser extension integration transcribe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "experimental loopback http server endpoint port 47733 browser extension integration transcribe"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "эксперимент локальный http сервер адрес порт 47733 браузер расширение интеграция расшифровка"
+          }
+        }
+      }
+    },
     "Enable hold-Space mute to skip background speech. Button clicks now match their visible shapes.": {
       "extractionState": "manual",
       "localizations": {
@@ -27117,6 +27168,23 @@
         }
       }
     },
+    "Russian English locale translation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Russian English locale translation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "русский английский локаль перевод"
+          }
+        }
+      }
+    },
     "Interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -28072,6 +28140,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Учиться на моих исправлениях"
+          }
+        }
+      }
+    },
+    "automatic corrections learn words custom dictionary frequency ignore prompt delay timing seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "automatic corrections learn words custom dictionary frequency ignore prompt delay timing seconds"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "автоматические исправления обучение слова словарь частота пропустить подсказка задержка время секунды"
           }
         }
       }
@@ -30680,6 +30765,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Индикатор встречи"
+          }
+        }
+      }
+    },
+    "FluidMeet pill captions recording indicator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidMeet pill captions recording indicator"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidMeet панель субтитры запись индикатор"
           }
         }
       }
@@ -45646,6 +45748,23 @@
         }
       }
     },
+    "stats tracking privacy remember transcript file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stats tracking privacy remember transcript file"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "статистика учёт приватность запоминать расшифровка файл"
+          }
+        }
+      }
+    },
     "Save Word": {
       "extractionState": "manual",
       "localizations": {
@@ -59313,6 +59432,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Использовать активное окно для повышения точности диктовки"
+          }
+        }
+      }
+    },
+    "experimental local context OCR screen words window capture recording permission accessibility cursor names spelling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "experimental local context OCR screen words window capture recording permission accessibility cursor names spelling"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "эксперимент локальный контекст OCR экран слова окно снимок запись разрешение универсальный доступ курсор имена написание"
           }
         }
       }
