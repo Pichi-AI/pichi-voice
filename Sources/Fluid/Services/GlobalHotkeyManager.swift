@@ -1234,7 +1234,14 @@ final class GlobalHotkeyManager: NSObject {
             toggleIgnoredMessage: "Transcription modifier released but another key was pressed - ignoring",
             isModeKeyPressed: { self.isKeyPressed },
             setModeKeyPressed: { self.isKeyPressed = $0 },
-            onHoldStart: { self.startRecordingIfNeeded(shortcut: shortcut) },
+            onHoldStart: {
+                // As in handlePrimaryDictationTriggerDown: another mode that records switches to dictation.
+                if self.asrService.isRunning, !self.isRecordingTargetActive(for: .transcription) {
+                    self.triggerDictationMode(shortcut: shortcut)
+                } else {
+                    self.startRecordingIfNeeded(shortcut: shortcut)
+                }
+            },
             onToggleRelease: {
                 if self.asrService.isRunningOrStarting {
                     let isSameMode = self.isDictateRecordingProvider?() ?? false
