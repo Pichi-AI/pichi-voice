@@ -17,7 +17,7 @@ final class MeetingMeterTicksTests: XCTestCase {
         timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
         health: .waiting, chunks: []
     )
-    private let firstSample = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private var firstSample = Date()
 
     func testPlainTicksReachOnlyTheMeters() async throws {
         let coordinator = try await self.startRecording()
@@ -147,6 +147,7 @@ final class MeetingMeterTicksTests: XCTestCase {
         defaults.set(SettingsStore.SpeechModel.whisperTiny.rawValue, forKey: SettingsStore.Keys.selectedSpeechModel)
         defaults.set(MeetingBackendID.productionDefault.rawValue, forKey: SettingsStore.Keys.meetingTranscriptionBackendID)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        self.firstSample = Date()
         var track = self.track
         track.health = self.health(atTick: 0)
         self.capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
