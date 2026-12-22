@@ -440,6 +440,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
     /// Next is covered by the navigation unit tests: SwiftUI exposes no native control for them here.
     @MainActor
     func testHostedResultLaysOutOneBoundedPageOfLongTranscript() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         var source = self.session()
         let prototype = source.transcriptSegments[0]
         source.transcriptSegments = (0..<1800).map { index in

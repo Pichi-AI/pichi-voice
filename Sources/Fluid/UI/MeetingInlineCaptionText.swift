@@ -124,6 +124,21 @@ private nonisolated struct InlineCaptionRenderReceipt: Equatable, Sendable {
     }
 }
 
+/// SwiftUI proposes the same few widths to a caption on every pass over the page. Laying the paragraph
+/// out again for each of them was a sixth of the main thread's work in a live meeting.
+struct MeetingCaptionMeasurements {
+    private var known: [CGFloat: CGRect] = [:]
+
+    mutating func bounds(width: CGFloat, measure: () -> CGRect) -> CGRect {
+        if let bounds = known[width] { return bounds }
+        // A window that is being resized proposes new widths without end.
+        if known.count >= 8 { known.removeAll(keepingCapacity: true) }
+        let bounds = measure()
+        known[width] = bounds
+        return bounds
+    }
+}
+
 /// Stable attachment/hosting identities preserve waveform state while only text or pending
 /// tokens change. Their fixed bounds mean waveform animation never requests text layout.
 @MainActor
@@ -416,9 +431,14 @@ private final class InlineCaptionTextView: UITextView {
     private let waves = InlineCaptionWavePlacement()
     private let measurement = InlineCaptionTextMeasurement()
 
+    private var measured = MeetingCaptionMeasurements()
+
     func measuredBounds(width: CGFloat) -> CGRect {
-        measurement.usedBounds(for: attributedText, width: width)
+        measured.bounds(width: width) { measurement.usedBounds(for: attributedText, width: width) }
     }
+
+    /// Follows every accepted change of the words or of a waveform's size.
+    func forgetMeasurements() { measured = MeetingCaptionMeasurements() }
 
     override func layoutSubviews() {
         // The enclosing caption table is the sole viewport/height owner. Its
@@ -462,9 +482,14 @@ private final class InlineCaptionTextView: NSTextView {
     private let waves = InlineCaptionWavePlacement()
     private let measurement = InlineCaptionTextMeasurement()
 
+    private var measured = MeetingCaptionMeasurements()
+
     func measuredBounds(width: CGFloat) -> CGRect {
-        measurement.usedBounds(for: attributedString(), width: width)
+        measured.bounds(width: width) { measurement.usedBounds(for: attributedString(), width: width) }
     }
+
+    /// Follows every accepted change of the words or of a waveform's size.
+    func forgetMeasurements() { measured = MeetingCaptionMeasurements() }
 
     override func layout() {
         // SwiftUI may reject a fitting proposal. Only the assigned native frame
@@ -512,6 +537,7 @@ private struct InlineCaptionNativeText: UIViewRepresentable {
         (view as? InlineCaptionTextView)?.renderReceipt = context.coordinator.renderReceipt
         if let text {
             view.attributedText = text
+            (view as? InlineCaptionTextView)?.forgetMeasurements()
             context.coordinator.logAcceptedText()
         }
         view.setNeedsLayout()
@@ -563,6 +589,7 @@ private struct InlineCaptionNativeText: NSViewRepresentable {
         (view as? InlineCaptionTextView)?.renderReceipt = context.coordinator.renderReceipt
         if let text, let storage = view.textStorage {
             storage.setAttributedString(text)
+            (view as? InlineCaptionTextView)?.forgetMeasurements()
             context.coordinator.logAcceptedText()
         }
         view.needsLayout = true

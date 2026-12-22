@@ -4953,6 +4953,9 @@ final class ASRService: ObservableObject {
         self.executionStatusModelID = nil
         self.executionStatusProviderID = nil
         self.isAsrReady = false
+        // A loaded model counts as loading until its first transcription. It is unloaded now.
+        self.isLoadingModel = false
+        self.modelPreparationPhase = nil
     }
 
     private func isMeetingASRClaimBlocking(lease: ASRActivityLease) -> Bool {

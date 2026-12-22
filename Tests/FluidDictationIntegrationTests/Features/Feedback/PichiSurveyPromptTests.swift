@@ -396,6 +396,7 @@ final class PichiSurveyPromptTests: XCTestCase {
 
     /// Hosts the prompt in an off-screen window so SwiftUI builds its accessibility tree.
     private func host(_ model: PichiSurveyPromptModel) -> (NSWindow, NSView) {
+        PichiHostedAccessibility.turnOn(for: self)
         let host = NSHostingView(rootView: PichiSurveyPromptView(model: model).appTheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -547,6 +548,7 @@ final class PichiSurveyPromptTests: XCTestCase {
         conditions: PresenterConditions,
         settleDelay: Duration = .zero
     ) -> (NSWindow, NSView) {
+        PichiHostedAccessibility.turnOn(for: self)
         let root = PresenterHost(conditions: conditions, coordinator: coordinator, settleDelay: settleDelay).appTheme(.light)
         let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
