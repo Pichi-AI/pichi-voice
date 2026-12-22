@@ -4594,7 +4594,7 @@ struct ContentView: View {
 
         Task { @MainActor in
             _ = try? await self.privateOutputOperations.perform {
-                let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
+                let isProfileCurrent: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
                 // Only one paste may be pending at a time. Because the paste waits for the modifier keys
                 // to release, a quick double/triple-tap of the chord would otherwise queue several Tasks
                 // that all insert at once on release. This collapses them to a single paste while still
@@ -4687,7 +4687,7 @@ struct ContentView: View {
 
                 // A recording, or its normal stop, may have started while the modifiers were held.
                 // Our own discard reservation may still be held; it is not another stop.
-                guard isOutputValid(), !self.asr.isRunningOrStarting,
+                guard isProfileCurrent(), !self.asr.isRunningOrStarting,
                       self.processingDictationLifecycleID == nil || self.processingDictationLifecycleID == pasteDiscardLifecycleID
                 else {
                     DebugLogger.shared.info("Actions: Paste skipped - recording active or being processed", source: "ContentView")
@@ -4717,12 +4717,12 @@ struct ContentView: View {
                     outputPlan,
                     preferredTargetPID: targetPID,
                     isOutputValid: {
-                        guard isOutputValid() else { return false }
+                        guard isProfileCurrent() else { return false }
                         guard let discardLifecycleIDForDelivery else { return true }
                         return self.cancelledOutputLifecycleID != discardLifecycleIDForDelivery
                     }
                 )
-                guard isOutputValid() else { return }
+                guard isProfileCurrent() else { return }
                 if case let .recoverableFailure(failure) = result {
                     self.showTextDeliveryFailure(failure, transcript: text)
                 } else if result == .cancelled {
