@@ -161,6 +161,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     // Nonsecret folder/scope metadata only. Old backups preserve current values.
     // swiftlint:disable:next discouraged_optional_collection
     var providerConnectionOptions: [String: [String: String]]? = nil
+    var pichiPreferences: PichiBackupPreferences? = nil
 
     nonisolated func redactingProviderCredentials() -> Self {
         var snapshot = self

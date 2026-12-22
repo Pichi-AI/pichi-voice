@@ -4118,7 +4118,8 @@ final class SettingsStore: ObservableObject {
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
             autoSendDictationShortcuts: self.autoSendDictationShortcuts,
-            providerConnectionOptions: self.providerConnectionOptions
+            providerConnectionOptions: self.providerConnectionOptions,
+            pichiPreferences: self.pichiBackupPreferences
         )
     }
 
@@ -4374,6 +4375,7 @@ final class SettingsStore: ObservableObject {
         self.purgeRetiredAppleIntelligenceState()
         self.makeEditModeIndependentIfNeeded()
         if let shortcuts = payload.autoSendDictationShortcuts { self.autoSendDictationShortcuts = shortcuts }
+        self.restorePichiPreferences(from: payload.pichiPreferences)
     }
 
     // MARK: - Private Methods
