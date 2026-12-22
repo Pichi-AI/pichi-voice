@@ -73,10 +73,15 @@ struct PichiDictionaryRowDetails: View {
     let actions: PichiDictionaryRowActions
     @Environment(\.theme) private var theme
 
+    /// The parent's row names two spellings and cuts a long one. Only then the full list stands below it.
+    static func showsTriggers(of entry: SettingsStore.CustomDictionaryEntry) -> Bool {
+        entry.triggers.count > 2 || entry.triggers.contains { $0.count > 12 }
+    }
+
     var body: some View {
         let summary = self.actions.audioSummary(self.entry)
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            DictionarySavedSpellingsView(entry: self.entry, heardVariants: summary?.heardVariants ?? [])
+            DictionarySavedSpellingsView(entry: self.entry, heardVariants: summary?.heardVariants ?? [], showsTriggers: Self.showsTriggers(of: self.entry))
                 .pichiDictionaryLayout(self.actions, part: .spellings, entry: self.entry.id)
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 if let summary, summary.count > 0 {

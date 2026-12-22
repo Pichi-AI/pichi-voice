@@ -25,6 +25,7 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
 
     private static let learned = SettingsStore.CustomDictionaryEntry(triggers: ["пичи вой", "pitchy voice"], replacement: "Pichi Voice")
     private static let plain = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Ёжик")
+    private static let long = SettingsStore.CustomDictionaryEntry(triggers: ["гит хаб", "гитхаб", "джит хаб"], replacement: "GitHub")
     private var eventNumber = 0
 
     private func actions(_ recorder: Recorder, testDisabled: Bool = false, canRecord: Bool = true) -> PichiDictionaryRowActions {
@@ -50,7 +51,7 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// The parent's list in an ordered-in, off-screen window: synthesized clicks reach SwiftUI buttons only there.
     private func host(_ pichi: PichiDictionaryRowActions?, recorder: Recorder) -> (NSWindow, NSView) {
         let list = DictionaryHomeList(
-            entries: [Self.learned, Self.plain], notice: nil,
+            entries: [Self.learned, Self.plain, Self.long], notice: nil,
             actions: DictionaryHomeActions(
                 addWord: {}, edit: { recorder.edited.append($0.id) }, delete: { _ in },
                 importDictionary: {}, exportDictionary: {}, openCustomWords: {}, pichi: pichi
@@ -131,8 +132,13 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
                     XCTAssertLessThanOrEqual(frame.maxX, host.bounds.width + 0.5, "\(language.rawValue): \(key) leaves the page")
                 }
                 XCTAssertNil(recorder.frames[self.key(.recordings, Self.plain)], "A word without saved recordings shows no count")
-                // Auto-replace and Recognized-as are separate lines for a word with both.
-                XCTAssertGreaterThan(try XCTUnwrap(recorder.frames[self.key(.spellings, Self.learned)]).height, 20)
+                // The row above names both spellings of the first word, but only two of the three of the last one.
+                let details = PichiDictionaryRowDetails.self
+                XCTAssertEqual([Self.learned, Self.plain, Self.long].map { details.showsTriggers(of: $0) }, [false, false, true])
+                XCTAssertEqual(try [Self.learned, Self.plain, Self.long].map {
+                    try XCTUnwrap(recorder.frames[self.key(.spellings, $0)]).height > 5
+                }, [true, false, true], "\(language.rawValue): recognized spellings, nothing, and the full list of replaced ones")
+                XCTAssertLessThan(try XCTUnwrap(recorder.frames[self.key(.spellings, Self.learned)]).height, 20, "One line repeats nothing")
 
                 try self.click(recorder.frames[self.key(.test, Self.learned)], in: window, host: host)
                 XCTAssertEqual(recorder.tested, [Self.learned.id], "\(language.rawValue): Test word tests its own word")

@@ -47,7 +47,7 @@ final class PichiInterfaceBundleTests: XCTestCase {
             let host = NSHostingView(rootView: self.page(words: 3, language: language))
             let window = self.window(host)
             defer { window.close() }
-            let drawn = self.texts(in: host)
+            let drawn = AccessibilityTree.texts(under: host)
             for text in expected { XCTAssertTrue(drawn.contains(text), "\(text) is not among \(drawn)") }
         }
     }
@@ -100,21 +100,6 @@ final class PichiInterfaceBundleTests: XCTestCase {
 
     private func answer(_ lookup: Selector, _ key: NSString, value: NSString? = nil, table: NSString? = nil, language: NSString?) -> NSObject {
         unsafeBitCast(Bundle.main.method(for: lookup), to: Lookup.self)(.main, lookup, key, value, table, language)
-    }
-
-    /// SwiftUI exposes its texts to AppKit accessibility as objects under the hosting view.
-    private func texts(in root: NSObject) -> [String] {
-        func answer(_ node: NSObject, _ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return node.responds(to: selector) ? node.perform(selector)?.takeUnretainedValue() : nil
-        }
-        var found: [String] = []
-        var pending: [NSObject] = [root]
-        while let node = pending.popLast(), found.count < 100 {
-            found += ["accessibilityLabel", "accessibilityValue"].compactMap { answer(node, $0) as? String }
-            pending += answer(node, "accessibilityChildren") as? [NSObject] ?? []
-        }
-        return found
     }
 
     private func processorTime(_ work: () -> Void) -> Double {

@@ -34,11 +34,12 @@ struct DictionarySavedAudioSummaryView: View {
 struct DictionarySavedSpellingsView: View {
     let entry: SettingsStore.CustomDictionaryEntry
     var heardVariants: [String] = []
+    var showsTriggers = true
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if !self.entry.triggers.isEmpty {
+            if self.showsTriggers, !self.entry.triggers.isEmpty {
                 Text(AppLocalization.format("Auto-replace: %@", self.entry.triggers.joined(separator: ", ")))
                     .lineLimit(2)
             }

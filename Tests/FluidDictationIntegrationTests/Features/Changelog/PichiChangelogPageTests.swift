@@ -79,6 +79,30 @@ final class PichiChangelogPageTests: XCTestCase {
         }
     }
 
+    func testTheNewestReleaseCarriesABadgeInTheInterfaceLanguage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        for (language, badge) in [("ru", "Последняя"), ("en", "Latest")] {
+            setenv("PICHI_INTERFACE_LANGUAGE", language, 1)
+            for isLatest in [true, false] {
+                let card = ChangelogReleaseCard(release: self.release("Faster start."), isLatest: isLatest, theme: .light, scrollTo: { _ in })
+                let host = NSHostingView(rootView: AnyView(card.frame(width: 640, height: 300).appTheme(.light)))
+                host.frame = NSRect(x: 0, y: 0, width: 640, height: 300)
+                let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 640, height: 300),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = host
+                window.orderFrontRegardless()
+                defer { window.contentView = nil; window.close() }
+                try await self.settle(host) { AccessibilityTree.texts(under: host).contains { $0.contains("Pichi Voice 1.2.3") } }
+                XCTAssertEqual(AccessibilityTree.texts(under: host).contains(badge), isLatest, "\(language), newest: \(isLatest)")
+            }
+        }
+    }
+
     func testPageShowsTheSavedNotesOfItsChannelAndPublishesItsRefreshAction() async throws {
         let key = "FluidVoiceChangelogCache.\(SettingsStore.shared.betaReleasesEnabled ? "beta" : "stable")"
         let original = UserDefaults.standard.data(forKey: key)

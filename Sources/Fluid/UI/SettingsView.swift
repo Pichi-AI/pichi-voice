@@ -313,6 +313,7 @@ struct SettingsView: View {
                             Text("Standard macOS menu titles update after restarting the app.")
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.settingsSecondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             Divider().opacity(0.2)
 
                             BrandSettingsSection()
