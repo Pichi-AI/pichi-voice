@@ -469,6 +469,42 @@ final class PichiMeetingSummaryTests: XCTestCase {
                        "Расшифровка будет отправлена на https://api.example.com/v1 · fixture-model")
     }
 
+    func testLoopbackNoticesSayThatDictationWaits() {
+        for endpoint in ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://[::1]:11434/v1"] {
+            let config = self.configuration(endpoint: endpoint)
+            XCTAssertEqual(config.generationNotice(language: .english),
+                "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. "
+                + "Return to this meeting to cancel. Keep the app open.", endpoint)
+            XCTAssertEqual(config.generationNotice(language: .russian),
+                "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. "
+                + "Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение.", endpoint)
+            XCTAssertEqual(config.timeBudgetNotice(language: .english),
+                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. "
+                + "Local Ollama context is limited to 16K; more time does not guarantee better quality. "
+                + "Speech recognition is paused until processing finishes or is cancelled.", endpoint)
+            XCTAssertEqual(config.timeBudgetNotice(language: .russian),
+                "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». "
+                + "Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. "
+                + "Распознавание речи приостановлено до завершения или отмены обработки.", endpoint)
+        }
+    }
+
+    func testCloudNoticesSayThatDictationKeepsWorking() {
+        let config = self.configuration(endpoint: "https://api.example.com/v1")
+        XCTAssertEqual(config.generationNotice(language: .english),
+            "Processing continues while you use other screens in this app. Dictation keeps working. "
+            + "Return to this meeting to cancel. Keep the app open.")
+        XCTAssertEqual(config.generationNotice(language: .russian),
+            "Обработка продолжается при переходе на другие экраны приложения. Диктовка при этом работает. "
+            + "Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение.")
+        XCTAssertEqual(config.timeBudgetNotice(language: .english),
+            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. "
+            + "More time does not guarantee better quality.")
+        XCTAssertEqual(config.timeBudgetNotice(language: .russian),
+            "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». "
+            + "Дополнительное время не гарантирует лучшее качество.")
+    }
+
     func testLocalTranscriptBodyCannotFollow307Or308Redirect() async throws {
         let source = try XCTUnwrap(URL(string: "http://127.0.0.1:11434/v1/chat/completions"))
         var redirected = URLRequest(url: try XCTUnwrap(URL(string: "https://external.example/v1/chat/completions")))
