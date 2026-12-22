@@ -3232,7 +3232,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private func applyMemoryTranscript(_ batch: MeetingPCMTranscriptBatch, sessionID: UUID, generation: UUID) throws -> MeetingSession {
         guard self.memoryCheckpointGeneration == generation, var session = self.activeSession, session.id == sessionID else { throw CancellationError() }
         if let track = batch.sourceTrack, !session.audioTracks.contains(where: { $0.id == track.id }) { session.audioTracks.append(track) }
-        var indices = batch.storedPositions(count: session.transcriptSegments.count) { session.transcriptSegments[$0].id }
+        var indices = batch.storedPositions(in: session.transcriptSegments)
         for segment in batch.segments {
             if let index = indices[segment.id] {
                 if segment.revision >= session.transcriptSegments[index].revision { session.transcriptSegments[index] = segment }
