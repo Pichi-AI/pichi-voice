@@ -291,6 +291,17 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(rows.flatMap { $0.paragraph.segments }, source.transcriptSegments)
     }
 
+    func testMarkdownHeadingsFollowTheReadersLanguageAndTheAPIStaysEnglish() {
+        var source = self.session()
+        source.notes = "# Agenda\n- one"
+        let russian = MeetingTranscriptExporter.markdown(for: source, language: .russian)
+        XCTAssertTrue(russian.contains("## Заметки\n\n# Agenda\n- one\n\n## Расшифровка\n"), russian)
+        XCTAssertFalse(russian.contains("## Notes"))
+        XCTAssertFalse(russian.contains("## Transcript"))
+        // The Local API and the command-line tool pass no language.
+        XCTAssertTrue(MeetingTranscriptExporter.markdown(for: source).contains("## Notes\n\n# Agenda\n- one\n\n## Transcript\n"))
+    }
+
     func testEqualStartTimesUseTheSameStableOrderInEveryReadingSurface() async throws {
         var source = self.session()
         source.transcriptSegments = Array(source.transcriptSegments.prefix(2))

@@ -94,8 +94,8 @@ nonisolated enum MeetingTranscriptExporter {
             }.map(\.element)
         var blocks = ["# \(title)"]
         // The user's own markdown, so it is not escaped.
-        if let notes = session.notes { blocks += ["## Notes", notes] }
-        blocks.append("## Transcript")
+        if let notes = session.notes { blocks += ["## \(AppLocalization.text("Notes", language: language, bundle: bundle))", notes] }
+        blocks.append("## \(AppLocalization.text("Transcript", language: language, bundle: bundle))")
         for paragraph in self.displayParagraphs(for: segments, in: session) {
             let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames,
                                             language: language, bundle: bundle)
