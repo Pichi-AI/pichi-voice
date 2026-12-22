@@ -67,6 +67,7 @@ final class AppServices: ObservableObject {
             }, didCommit: { [weak self] profile in
                 AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
                 AnalyticsCrashReportSubscriber.shared.recordDeliveredAgain()
+                self?.openedHotkeyManager?.adoptProfile(SettingsStore.shared)
                 // prepare retired the previous profile's residency with its settings observation.
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
@@ -201,8 +202,11 @@ final class AppServices: ObservableObject {
         )
         manager.setHotkeyMode(settings.hotkeyMode)
         manager.registerDebugToggleTriggerIfEnabled()
+        self.openedHotkeyManager = manager
         return manager
     }()
+    /// Pichi: nil until a window asks for the listener, which then reads the open profile by itself.
+    private weak var openedHotkeyManager: GlobalHotkeyManager?
 
     // MARK: - Startup Gate
 

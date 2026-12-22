@@ -55,6 +55,13 @@ def main():
     app = source("Sources/Fluid/Services/AppServices.swift")
     summary = source("Sources/Fluid/Services/Meeting/MeetingSummaryController.swift")
     restoration = declaration(app, "    func restorePrivateSourcesAfterCommit()")
+    if not args.baseline_ref:
+        # One shortcut listener outlives every profile. The commit hands it to the one that opened, also while that
+        # profile still refuses new work. HotkeyProfileSwitchTests covers what the listener then does.
+        commit = app[app.index("didCommit: { [weak self] profile in"):app.index("}, yieldOptionalWork:")]
+        adopted = commit.index("self?.openedHotkeyManager?.adoptProfile(SettingsStore.shared)")
+        assert adopted < commit.index("guard PrivateProfileStorage.acceptsNewWork")
+        assert "self.openedHotkeyManager = manager" in declaration(app, "    lazy var hotkeyManager: GlobalHotkeyManager =")
     mobile_restoration = declaration(source("Sources/Mobile/MobileApp.swift"), "    func restorePrivateSourcesAfterCommit()")
     profile = next(line for line in summary.splitlines() if line.strip() == "private let privateProfile = PrivateProfileStorage.current") + "\n"
     # Preserve each actual method signature and its admission statements unchanged.

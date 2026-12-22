@@ -287,6 +287,12 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         if self.pendingWindowActions?.id == id { self.pendingWindowActions = nil }
     }
 
+    /// Pichi: the next window that asks gets the shortcuts, also while another app is in front.
+    func releaseWindowOwner() {
+        self.windowOwner = nil
+        self.pendingWindowActions = nil
+    }
+
     /// A press and its release must use the same window's recording callbacks.
     func preferWindowActions(for id: UUID, _ install: @escaping () -> Void) {
         self.pendingWindowActions = (id, install)
