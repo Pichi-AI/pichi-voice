@@ -377,6 +377,13 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 sourceName: activeSourceName,
                 startedAt: nil
             )
+        case let .interrupted(id) where self.meetingCoordinator?.waitingProcessing.contains(id) == true:
+            // Pichi: put aside for the next recording; its transcription continues by itself.
+            self.meetingMenuPresentation = MeetingMenuPresentation(
+                activity: .processing,
+                sourceName: activeSourceName,
+                startedAt: nil
+            )
         case .completed:
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .completed,

@@ -252,6 +252,13 @@
         processing.meetingMenuPresentation.activity = .stopping
         transcribing.canStartNewRecording = true
         check(!processing.canStartMeetingRecording, "The microphone is still closing")
+        let putAside = UUID()
+        transcribing.state = .interrupted(putAside)
+        processing.configure(meetingCoordinator: transcribing)
+        check(processing.meetingMenuPresentation.activity == .interrupted, "A real interruption asks for attention")
+        transcribing.waitingProcessing = [putAside]
+        processing.configure(meetingCoordinator: transcribing)
+        check(processing.meetingMenuPresentation.activity == .processing, "A put-aside transcription is still being finished")
         PrivateProfileStorage.conceal(generation: UUID())
         NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
         await drainMenuQueue()
