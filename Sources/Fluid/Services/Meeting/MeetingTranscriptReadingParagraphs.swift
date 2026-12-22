@@ -111,7 +111,7 @@ nonisolated extension MeetingTranscriptExporter {
         return self.speakerLabelIdentity(for: segment, in: session, speakerNames: speakerNames)
     }
 
-    private static func chronological(_ segments: [MeetingTranscriptSegment]) -> [MeetingTranscriptSegment] {
+    static func chronological(_ segments: [MeetingTranscriptSegment]) -> [MeetingTranscriptSegment] {
         segments.enumerated().sorted {
             ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
         }.map(\.element)
