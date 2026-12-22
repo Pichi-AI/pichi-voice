@@ -211,6 +211,26 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         XCTAssertEqual(recorder.retried, [])
     }
 
+    /// A meeting recorded without saving audio used to answer that its audio "has been deleted".
+    func testRowOffersItsAudioOnlyWhenSomethingWasSaved() async throws {
+        let titles = Set([PichiInterfaceLanguage.english, .russian].map {
+            AppLocalization.text("Reveal Audio", language: $0, bundle: .main)
+        })
+        let unsaved = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Not saved", state: .completed))
+        for (session, isOffered) in [(unsaved, false), (PichiMeetingUIFixtures.withFinalizedAudio(unsaved), true)] {
+            let host = self.host([session])
+            defer { host.close() }
+            _ = await self.listHeight(host)
+            var reveal: NSMenuItem?
+            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) where reveal == nil {
+                let menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y))
+                reveal = menu?.items.first { titles.contains($0.title) }
+            }
+            let item = try XCTUnwrap(reveal, "The row's menu names its audio\n\(host.dump())")
+            XCTAssertEqual(item.isEnabled, isOffered)
+        }
+    }
+
     func testStartRecordingShortcutFollowsItsAvailability() async throws {
         let planning = PichiMeetingUIFixtures.session("Planning", state: .completed)
         for canStart in [true, false] {
