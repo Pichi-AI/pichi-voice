@@ -39,3 +39,12 @@ nonisolated enum FileTranscriptionStatus: Equatable, Sendable {
         }
     }
 }
+
+nonisolated extension SpeakerLabeledTranscriptionPolicy {
+    /// The diarizer numbers voices in English, as "Speaker 1". A file transcript names them in the
+    /// interface language, like a meeting does.
+    static func speakerName(_ label: String, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        guard let number = label.split(separator: " ").last.flatMap({ Int($0) }) else { return label }
+        return AppLocalization.format("Speaker %lld", language: language, bundle: .main, arguments: [number])
+    }
+}

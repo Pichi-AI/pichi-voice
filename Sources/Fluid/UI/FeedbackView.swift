@@ -139,6 +139,7 @@ struct FeedbackView: View {
                     .fluidSmallScrollbars()
                     .font(self.theme.typography.body)
                     .scrollContentBackground(.hidden)
+                    .background(DictationTextTarget())
                     .focused(self.$messageFocused)
                     .padding(self.theme.metrics.spacing.sm)
                     .frame(minHeight: 168, maxHeight: 240)

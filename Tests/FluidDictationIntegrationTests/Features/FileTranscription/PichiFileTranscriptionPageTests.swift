@@ -493,4 +493,32 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         }
         XCTAssertNotEqual(times[.english], times[.russian], "English and Russian show the time differently")
     }
+
+    func testAFailedExportIsShownUntilItIsDismissed() async throws {
+        let guardTimer = self.modalGuard()
+        defer { guardTimer.invalidate() }
+        let projection = FileTranscriptionPrivateProjection(clearReveal: {})
+        let (window, host) = self.host(ExportFailureProbe(projection: projection), size: NSSize(width: 400, height: 300))
+        defer { self.close(window) }
+        try await self.settle(host, timeout: 0.3)
+        XCTAssertNil(window.attachedSheet)
+
+        projection.exportError = "The disk is full."
+        let presented = try await self.waitForSheet(on: window, host: host)
+        let alert = try XCTUnwrap(presented, "A transcript that was not saved must not look saved")
+        let content = try XCTUnwrap(alert.contentView)
+        XCTAssertTrue(self.all(NSTextField.self, in: content).contains { $0.stringValue.contains("The disk is full.") })
+
+        try XCTUnwrap(PichiMeetingUIHost.alertButtons(in: alert).first, self.buttonDump(alert)).performClick(nil)
+        _ = try await self.waitForSheet(on: window, host: host, present: false)
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertNil(projection.exportError, "The same alert does not come back")
+        XCTAssertEqual(AppLocalization.text("Transcript Export Failed", language: .russian, bundle: .main),
+                       "Не удалось экспортировать расшифровку")
+    }
+
+    private struct ExportFailureProbe: View {
+        @ObservedObject var projection: FileTranscriptionPrivateProjection
+        var body: some View { Text("Page").fileExportFailureAlert(self.projection) }
+    }
 }

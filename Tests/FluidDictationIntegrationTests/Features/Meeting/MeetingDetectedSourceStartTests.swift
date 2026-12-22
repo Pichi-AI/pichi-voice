@@ -121,6 +121,8 @@ final class MeetingDetectedSourceStartTests: XCTestCase {
         XCTAssertEqual(session.capturedApplication?.processID, 100)
         XCTAssertEqual(session.effectiveApplicationAudioScope, .selectedApplication)
         XCTAssertEqual(h.capture.startedApplications, [self.zoom.bundleIdentifier])
+        XCTAssertEqual(session.defaultTitleBase, AppLocalization.format("%@ call", self.zoom.displayName),
+                       "The same call has the same name however the recording starts")
         XCTAssertFalse(h.detector.canStart(episodeID: episode), "The recording adopts the prompt's episode")
         XCTAssertEqual(h.settings.meetingRecordingDefaults, self.savedChromeDefaults(), "Detection must not rewrite the saved source")
     }
@@ -136,6 +138,7 @@ final class MeetingDetectedSourceStartTests: XCTestCase {
         // Computer audio already contains the detected call; detection cannot narrow it.
         let session = try XCTUnwrap(h.coordinator.activeSession)
         XCTAssertNil(session.capturedApplication)
+        XCTAssertEqual(session.defaultTitleBase, AppLocalization.text("Meeting"))
         XCTAssertEqual(session.effectiveApplicationAudioScope, .systemAudio)
         let discoveries = await h.catalog.discoveries
         XCTAssertEqual(discoveries, 0, "System scope does not look up applications")

@@ -11,6 +11,8 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         var started = 0
         var renamed: [(MeetingSessionID, String)] = []
         var opened: [MeetingSessionID] = []
+        var retried: [MeetingSessionID] = []
+        var recordedAgain: [MeetingSessionID] = []
     }
 
     private var calendarSettings: (enabled: Bool, dismissed: Bool)?
@@ -34,9 +36,9 @@ final class PichiMeetingHomeListUITests: XCTestCase {
     private func actions(_ recorder: Recorder) -> MeetingHomeActions {
         MeetingHomeActions(
             openMeeting: { recorder.opened.append($0) }, startRecording: { recorder.started += 1 },
-            retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in }, exportTranscript: { _, _ in },
+            retry: { recorder.retried.append($0) }, revealAudio: { _ in }, exportAudio: { _ in }, exportTranscript: { _, _ in },
             requestAudioDeletion: { _ in }, requestDeletion: { _ in },
-            rename: { recorder.renamed.append(($0, $1)) }, recordAgain: { _ in },
+            rename: { recorder.renamed.append(($0, $1)) }, recordAgain: { recorder.recordedAgain.append($0.id) },
             openIntegrations: {}, openSettings: {}
         )
     }
@@ -179,6 +181,34 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         await host.settle(timeout: 1) { !recorder.renamed.isEmpty }
         XCTAssertEqual(recorder.renamed.map(\.0), [renamed.id], "Only the meeting whose menu was used is renamed")
         XCTAssertEqual(recorder.renamed.map(\.1), ["Renamed review"])
+    }
+
+    func testRowOffersSavedAudioBeforeANewRecording() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        for state in [MeetingSessionState.failed, .interrupted] {
+            let withAudio = PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session("Saved call", state: state))
+            let recorder = Recorder()
+            // Transcription may wait in the queue while a new recording cannot start.
+            let host = self.host([withAudio], recorder: recorder, canStartRecording: false)
+            defer { host.close() }
+            _ = await self.listHeight(host)
+            let action = AccessibilityTree.element("meeting.history.action.\(withAudio.id)", under: host.view)
+            AccessibilityTree.press(try XCTUnwrap(action, "\(state): the row has an action\n\(host.dump())"))
+            await host.settle(timeout: 1) { !recorder.retried.isEmpty }
+            XCTAssertEqual(recorder.retried, [withAudio.id], "\(state)")
+            XCTAssertEqual(recorder.recordedAgain, [], "\(state): the saved audio comes first")
+        }
+
+        let withoutAudio = PichiMeetingUIFixtures.session("Lost call", state: .failed)
+        let recorder = Recorder()
+        let host = self.host([withoutAudio], recorder: recorder)
+        defer { host.close() }
+        _ = await self.listHeight(host)
+        let action = AccessibilityTree.element("meeting.history.action.\(withoutAudio.id)", under: host.view)
+        AccessibilityTree.press(try XCTUnwrap(action, host.dump()))
+        await host.settle(timeout: 1) { !recorder.recordedAgain.isEmpty }
+        XCTAssertEqual(recorder.recordedAgain, [withoutAudio.id], "Nothing is left to transcribe")
+        XCTAssertEqual(recorder.retried, [])
     }
 
     func testStartRecordingShortcutFollowsItsAvailability() async throws {

@@ -553,8 +553,10 @@ struct MeetingTranscriptionView: View {
             .onChange(of: self.unseenFailureID, initial: true) { _, id in
                 if let id { self.coordinator.setAsideUnseenFailure(id) }
             }
-            .onChange(of: self.coordinator.resumedProcessing, initial: true) { _, resumed in
-                self.keepPage(whileContinuing: resumed)
+            .onChange(of: MeetingPageWork(resumed: self.coordinator.resumedProcessing, busySessionID: self.pageFocus.busySessionID),
+                      initial: true) { old, new in
+                if old == new || old.resumed != new.resumed { self.keepPage(whileContinuing: new.resumed) }
+                self.followOpenedMeeting(new.busySessionID)
             }
             .onChange(of: self.coordinator.latestCompletedSession?.updatedAt) { _, _ in
                 // A title saved after processing released the meeting can land after the reload above.
@@ -799,6 +801,7 @@ struct MeetingTranscriptionView: View {
                 self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
                     && self.coordinator.canMutateSession($0)
             },
+            isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: self.repairRecordingSetup,
             onEditSetup: self.openMeetingSettings,
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
@@ -876,7 +879,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private var pageFocus: MeetingPageFocus {
-        MeetingPageFocus(state: self.coordinator.state, leftSessionID: self.privateState.leftSessionID,
+        MeetingPageFocus(state: self.coordinator.state, leftSessionIDs: self.privateState.leftSessionIDs,
                          isWaiting: { self.coordinator.waitingProcessing.contains($0) })
     }
 
@@ -1239,7 +1242,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         // Stop is an explicit "show me my meeting"; an open meeting must not hijack the outcome.
         self.route = .home
-        self.privateState.leftSessionID = nil
+        self.privateState.leftSessionIDs = []
         Task {
             defer { self.isStopping = false }
             guard self.coordinator.activeSession?.id == expectedSessionID else { return }
@@ -1263,7 +1266,7 @@ struct MeetingTranscriptionView: View {
         self.isRetrying = true
         self.privateState.actionErrorMessage = nil
         self.route = .home
-        self.privateState.leftSessionID = nil
+        self.privateState.leftSessionIDs = []
         Task {
             defer { self.isRetrying = false }
             guard self.privateState.accepts(stamp) else { return }
@@ -1311,7 +1314,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.canMutateSession(source.id), self.summaryActivity.selectionLock == nil else { return }
+        guard self.coordinator.canCorrectTranscript(source.id), self.summaryActivity.selectionLock == nil else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -1650,7 +1653,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.actionErrorMessage = nil
         if self.pageFocus.busySessionID == id {
             // The live page shows its progress and then its result.
-            self.privateState.leftSessionID = nil
+            self.privateState.leftSessionIDs.remove(id)
             self.route = .home
             return
         }
@@ -1672,18 +1675,28 @@ struct MeetingTranscriptionView: View {
 
     /// Stopping and transcription go on without the page.
     private func leaveBusyMeeting() {
-        if let id = self.pageFocus.busySessionID { self.privateState.leftSessionID = id }
+        if let id = self.pageFocus.busySessionID { self.privateState.leftSessionIDs.insert(id) }
     }
 
     /// A transcription that continued after a recording works behind whatever the page shows now,
     /// including the result of that recording.
     private func keepPage(whileContinuing resumed: MeetingWaitingProcessing.Resumed?) {
         guard let resumed, self.profileService.isPrivateDataVisible else { return }
-        if self.route == .home, let finished = resumed.finishedSessionID, finished != self.privateState.leftSessionID,
+        // The open page waits for exactly this and follows it once it starts.
+        guard self.route.meetingID != resumed.sessionID else { return }
+        if self.route.meetingID == nil, let finished = resumed.finishedSessionID,
+           !self.privateState.leftSessionIDs.contains(finished),
            self.coordinator.latestCompletedSession?.id == finished {
             self.route = .meeting(finished)
         }
-        self.privateState.leftSessionID = resumed.sessionID
+        self.privateState.leftSessionIDs.insert(resumed.sessionID)
+    }
+
+    /// The meeting opened on the page is transcribed now: the page shows its progress and then its result.
+    private func followOpenedMeeting(_ busySessionID: MeetingSessionID?) {
+        guard let busySessionID, busySessionID == self.route.meetingID else { return }
+        self.privateState.leftSessionIDs.remove(busySessionID)
+        self.route = .home
     }
 
     /// Leaving an open meeting must not resolve a recovery offer waiting underneath it.
@@ -1702,8 +1715,8 @@ struct MeetingTranscriptionView: View {
         guard self.privateState.capture() != nil else { return false }
         guard self.summaryActivity.selectionLock == nil else { return false }
         // The result is saved, only the microphone and dictation are still being returned.
-        if case let .completed(id) = self.coordinator.state, !self.coordinator.isQuiescent, self.coordinator.canStartNewRecording {
-            self.privateState.leftSessionID = id
+        if let id = self.pageFocus.finishingSessionID, !self.coordinator.isQuiescent, self.coordinator.canStartNewRecording {
+            self.privateState.leftSessionIDs.insert(id)
             self.prepareNewMeetingDraft()
             return true
         }
@@ -2206,6 +2219,7 @@ struct MeetingTranscriptionCanvas: View {
     let isQuiescent: Bool
     var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
     var canEditSession: ((MeetingSessionID) -> Bool)? = nil
+    var isWaitingForProcessing: (MeetingSessionID) -> Bool = { _ in false }
     let onRepairSetup: () -> Void
     var onEditSetup: (() -> Void)? = nil
     var canRetranscribe: Bool? = nil
@@ -2329,6 +2343,16 @@ struct MeetingTranscriptionCanvas: View {
                                 .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
+                        if self.isWaitingForProcessing(session.id) {
+                            Label(AppLocalization.text("Your recording is waiting to be processed."), systemImage: "clock")
+                                .font(self.theme.typography.bodySmall)
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
+                                .accessibilityIdentifier("meeting-result-waiting")
+                        }
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,
@@ -2337,6 +2361,7 @@ struct MeetingTranscriptionCanvas: View {
                             canRename: self.canRenameSession?(session.id),
                             canEdit: self.canEditSession?(session.id),
                             canRetranscribe: self.canRetranscribe,
+                            isWaiting: self.isWaitingForProcessing(session.id),
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -2364,16 +2389,19 @@ struct MeetingTranscriptionCanvas: View {
                         )
                     }
                 case let .failed(session, message):
+                    let isWaiting = session.map { self.isWaitingForProcessing($0.id) } ?? false
                     MeetingFailureCanvas(
                         session: session,
-                        message: self.errorMessage ?? message,
+                        message: self.errorMessage ?? (isWaiting ? "Your recording is waiting to be processed." : message),
                         isRetrying: self.isRetrying,
+                        isWaiting: isWaiting,
                         onRetrySession: self.onRetrySession,
                         onRestartSession: self.onRestartSession,
                         onRevealAudio: self.onRevealAudio,
                         onRecordAgain: self.onRecordAgain,
                         onClose: self.onCloseSelection,
-                        notes: self.notes
+                        notes: self.notes,
+                        onRename: session.flatMap(self.renameAction(for:))
                     )
                 }
             }
@@ -2382,7 +2410,7 @@ struct MeetingTranscriptionCanvas: View {
 }
 
 extension MeetingTranscriptionCanvas {
-    /// Stopping and processing keep the title editable; the coordinator carries the edit.
+    /// Stopping, processing and a failure keep the title editable; the coordinator carries the edit.
     func renameAction(for session: MeetingSession) -> ((String) -> Void)? {
         guard self.canRenameSession?(session.id) == true else { return nil }
         return { self.onRenameSession(session, $0) }

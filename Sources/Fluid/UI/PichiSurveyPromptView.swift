@@ -145,6 +145,7 @@ struct PichiSurveyPromptView: View {
             TextEditor(text: self.$model.text)
                 .font(self.theme.typography.body)
                 .scrollContentBackground(.hidden)
+                .background(DictationTextTarget())
                 .padding(self.theme.metrics.spacing.sm)
                 .frame(height: 96)
                 .background(self.theme.palette.cardBackground, in: field)

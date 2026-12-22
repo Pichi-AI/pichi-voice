@@ -337,7 +337,10 @@ struct ContentView: View {
     @State private var privateOutputOperations = PrivateProfileOperationOwner(registerForTransitions: true)
     private struct PendingAIReprocess {
         let text: String
-        let initialDictionaryRule: DictionaryReplacementRule?
+        var initialDictionaryRule: DictionaryReplacementRule?
+        /// Pichi: the key and prompt of the dictation, so that a repeat does what the first attempt was asked for.
+        var dictationSlot = SettingsStore.DictationShortcutSlot.primary
+        var systemPrompt: String?
     }
 
     @State private var pendingAIReprocess: PendingAIReprocess?
@@ -473,9 +476,9 @@ struct ContentView: View {
         return view
     }
 
-    func beginDictationModeSwitchForTesting(selection: SettingsStore.DictationPromptSelection? = nil) -> Task<Void, Never>? {
-        if let selection { return self.beginDictationRecording(for: selection, mode: .promptMode) }
-        return self.beginDictationRecording(for: .primary, mode: .dictate)
+    func beginDictationModeSwitchForTesting(selection: SettingsStore.DictationPromptSelection? = nil, autoSend: Bool = false) -> Task<Void, Never>? {
+        if let selection { return self.beginDictationRecording(for: selection, mode: .promptMode, autoSend: autoSend) }
+        return self.beginDictationRecording(for: .primary, mode: .dictate, autoSend: autoSend)
     }
 
     func beginCommandModeSwitchForTesting() async {
@@ -498,6 +501,16 @@ struct ContentView: View {
         self.isSavingCancelledRecording = savingCancellation
         self.processingDictationLifecycleID = processing ? self.overlayLifecycleID : nil
     }
+
+    func reprocessForTesting(_ operation: @escaping @MainActor () async -> Void) async {
+        await self.performCancellableReprocess(operation)
+    }
+
+    func pressCancelShortcutForTesting() -> GlobalHotkeyManager.CancelHandlingResult {
+        self.handleCancelShortcutResult()
+    }
+
+    var isAutoSendActiveForTesting: Bool { self.activeDictationAutoSend }
 
     var dictationModeSwitchStateForTesting: (mode: String, slot: SettingsStore.DictationShortcutSlot?, generation: UInt64) {
         (self.activeRecordingMode.rawValue, self.activeDictationShortcutSlot, self.overlayLifecycleID)
@@ -3761,14 +3774,10 @@ struct ContentView: View {
         // the text through its field editor, which also fires change notifications.
         // So does an in-app editor that opted in with `DictationTextTarget`.
         if isFluidFrontmost, shouldDeliverOutputs, !sendsExistingDraft,
-           let focusTarget = self.recordingFocusTarget,
-           focusTarget.pid == ProcessInfo.processInfo.processIdentifier,
-           TypingService.isExactFocusTargetActive(focusTarget),
-           let window = NSApp.keyWindow,
-           let editor = window.firstResponder as? NSTextView,
-           SidebarSearchField.owns(editor, in: window) || DictationTextTarget.accepts(editor)
+           let failure = DictationTextTarget.deliver(finalText, recordingFocus: self.recordingFocusTarget)
         {
-            editor.insertText(finalText, replacementRange: editor.selectedRange())
+            didFailTextDelivery = true
+            self.showStoppedDictationDeliveryFailure(failure, transcript: finalText, snapshot: stopSnapshot)
         }
 
         if shouldTypeExternally {
@@ -3916,7 +3925,8 @@ struct ContentView: View {
         // Submit raw fallback delivery before failure UI or notification work can
         // compete with it on the main actor. Sandbox runs never present either.
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule,
+                                            dictationSlot: activeDictationSlot ?? .primary, systemPrompt: promptOverride)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -4415,7 +4425,7 @@ struct ContentView: View {
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
+                await self.reprocessDictationText(pending)
             }
             return
         }
@@ -4433,7 +4443,7 @@ struct ContentView: View {
 
         DebugLogger.shared.info("Actions: Reprocessing latest dictation history entry", source: "ContentView")
         Task { @MainActor in
-            await self.reprocessDictationText(rawText)
+            await self.reprocessDictationText(.init(text: rawText))
         }
     }
 
@@ -4699,25 +4709,40 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
-        _ = try? await self.privateOutputOperations.perform { await self.reprocessDictationTextBound(transcribedText, initialDictionaryRule: initialDictionaryRule) }
+    private func reprocessDictationText(_ request: PendingAIReprocess) async {
+        await self.performCancellableReprocess { await self.reprocessDictationTextBound(request) }
     }
 
-    private func reprocessDictationTextBound(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?) async {
-        let history = TranscriptionHistoryStore.shared
-        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
-        guard isOutputValid() else { return }
+    /// Pichi: a dictation being redone owns the output like a stopped one, so Escape ends it and the
+    /// next recording waits for it.
+    private func performCancellableReprocess(_ operation: @escaping @MainActor () async -> Void) async {
+        guard self.processingDictationLifecycleID == nil, !self.isSavingCancelledRecording else { return }
         // If live recording is still active, stop it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
         if self.asr.isRunning {
             DebugLogger.shared.info("Actions: stopping active recording before reprocess", source: "ContentView")
             await self.stopCaptureWithoutOutputTask()?.value
-            guard isOutputValid() else { return }
             self.cancelPrewarmDictationIfNeeded()
-            self.cancelDictationContextCapture()
         }
+        guard self.processingDictationLifecycleID == nil, !self.asr.isRunningOrStarting else { return }
+        self.advanceOverlayLifecycle()
+        let lifecycleID = self.overlayLifecycleID
+        self.processingDictationLifecycleID = lifecycleID
+        defer {
+            if self.processingDictationLifecycleID == lifecycleID {
+                self.processingDictationLifecycleID = nil
+                self.clearActiveRecordingMode()
+            }
+        }
+        _ = try? await self.performCancellableOutputAI(operation)
+    }
 
+    private func reprocessDictationTextBound(_ request: PendingAIReprocess) async {
+        let transcribedText = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let history = TranscriptionHistoryStore.shared
+        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
+        guard isOutputValid() else { return }
         self.setActiveRecordingMode(.dictate)
         self.menuBarManager.setProcessing(true)
         NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Reprocessing..."))
@@ -4738,17 +4763,18 @@ struct ContentView: View {
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
-        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
+        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: request.dictationSlot, appBundleID: appInfo.bundleId)
         if shouldUseAI {
             postProcessingModel = self.currentDictationAIModelInfo(
-                dictationSlot: .primary,
+                dictationSlot: request.dictationSlot,
                 appBundleID: appInfo.bundleId
             ).model
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
             do {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
-                    dictationSlot: .primary
+                    overrideSystemPrompt: request.systemPrompt,
+                    dictationSlot: request.dictationSlot
                 )
                 guard isOutputValid() else { return }
                 finalText = result.text
@@ -4782,7 +4808,7 @@ struct ContentView: View {
             : ""
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
-        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
+        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: request.initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
             finalText,
             appName: appInfo.name,
@@ -4857,7 +4883,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = request
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -4866,8 +4892,6 @@ struct ContentView: View {
         } else {
             self.hideOverlayAfterOutput()
         }
-
-        self.clearActiveRecordingMode()
     }
 
     // MARK: - Rewrite Mode Voice Processing
@@ -5064,6 +5088,10 @@ struct ContentView: View {
 
         // Show processing animation
         self.menuBarManager.setProcessing(true)
+
+        // This recording already ended the approval of the previous spoken command, so its proposal
+        // must not swallow the new one.
+        self.commandModeService.cancelInvalidPendingCommand()
 
         // Process the command through CommandModeService
         // This stores the conversation history and executes any terminal commands
@@ -5417,6 +5445,8 @@ struct ContentView: View {
         guard !self.asr.isRunningOrStarting else { return }
 
         self.advanceOverlayLifecycle()
+        // Answer the key at once, like dictation. A failed or cancelled start hides it again.
+        if self.asr.micStatus == .authorized { self.menuBarManager.showRecordingOverlayImmediately() }
 
         // Start recording immediately for the command
         DebugLogger.shared.info(
@@ -5512,6 +5542,7 @@ struct ContentView: View {
         guard !self.asr.isRunningOrStarting else { return }
 
         self.advanceOverlayLifecycle()
+        if self.asr.micStatus == .authorized { self.menuBarManager.showRecordingOverlayImmediately() }
 
         // Start recording immediately for the edit instruction
         DebugLogger.shared.info("Starting voice recording for edit mode", source: "ContentView")
@@ -6006,10 +6037,9 @@ extension ContentView {
         guard self.canBeginDictationRecording() else { return nil }
         let switchesOwnedCapture = self.canSwitchActiveDictationCaptureMode
         let previousMode = self.activeRecordingMode
-        if !switchesOwnedCapture {
-            self.activeDictationAutoSend = autoSend
-            NotchContentState.shared.isAutoSendArmed = autoSend
-        }
+        // Auto-send belongs to a key, so a switch takes it from the key that was pressed last.
+        self.activeDictationAutoSend = autoSend
+        NotchContentState.shared.isAutoSendArmed = autoSend
         DebugLogger.shared.debug("Begin dictation recording for slot \(slot.rawValue)", source: "ContentView")
         DebugLogger.shared.debug("CLOSE_DETAIL nextStartRequested uptime=\(ProcessInfo.processInfo.systemUptime)", source: "StopTiming")
         self.appBench("begin_recording slot=\(slot.rawValue) mode=\(mode.rawValue)")

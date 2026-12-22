@@ -339,7 +339,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let previousActivity = self.meetingMenuPresentation.activity
         let concealsActiveSource = activeSession?.isLocalContentConcealed == true
         let activeSourceName = concealsActiveSource ? nil : activeSession?.capturedApplication?.displayName
-        let activeSourceOrRoom = concealsActiveSource ? nil : (activeSourceName ?? "In-room meeting")
+        let activeSourceOrRoom = concealsActiveSource ? nil : activeSession?.captureSourceName
         let completedSourceName = latestCompletedSession?.isLocalContentConcealed == true
             ? nil : latestCompletedSession?.capturedApplication?.displayName
         switch state {
@@ -372,6 +372,13 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 startedAt: activeSession?.startedAt
             )
         case .processing:
+            self.meetingMenuPresentation = MeetingMenuPresentation(
+                activity: .processing,
+                sourceName: activeSourceName,
+                startedAt: nil
+            )
+        case let .interrupted(id) where self.meetingCoordinator?.waitingProcessing.contains(id) == true:
+            // Pichi: put aside for the next recording; its transcription continues by itself.
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .processing,
                 sourceName: activeSourceName,
@@ -1651,8 +1658,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     #if DEBUG
-    func configureMeetingShortcutForTesting(state: MeetingCoordinatorState, onStop: @escaping () -> Void) {
-        self.applyMeetingPresentation(state: state, activeSession: nil, latestCompletedSession: nil)
+    func configureMeetingShortcutForTesting(state: MeetingCoordinatorState, session: MeetingSession? = nil, onStop: @escaping () -> Void) {
+        self.applyMeetingPresentation(state: state, activeSession: session, latestCompletedSession: nil)
         self.stopMeetingRecordingHandler = onStop
     }
 
@@ -1712,7 +1719,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
             self.meetingStartError = error.localizedDescription
             DebugLogger.shared.error("Menu action: Start meeting recording failed: \(error.localizedDescription)", source: "MenuBarManager")
-            AccessibilityNotification.Announcement("Meeting recording could not start. \(error.localizedDescription)").post()
+            AccessibilityNotification.Announcement(AppLocalization.format("Meeting recording could not start. %@", error.localizedDescription)).post()
         }
     }
 
