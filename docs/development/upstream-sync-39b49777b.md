@@ -47,6 +47,7 @@ Commits on the branch, first parent order (from `git log --first-parent 974037d5
 | `92766f1aa` | PRs 246, 256 and 257 joined with `main` `1d508fd5e` (PRs 248, 267 and 268) and two fixes: the meeting window after Stop, and the message about an old copy of the meeting skill | `7d5970185` |
 | `8769a6eb6` | Pichi commit: the parent's window material behind the sidebar (section 11) | not a merge |
 | `93c5e765d` | Pichi commit: hosted tests find SwiftUI text and buttons on macOS 26 (section 7) | not a merge |
+| `a30d1c38d` | Pichi commit: a test of notes typed while the finished meeting is saved (section 7) | not a merge |
 
 The branch was first fast-forwarded to `c6eea7f40` (PR 246 at that time). The sync PR 254 stacks on the refactor PR 246, which is not merged. PR 245 is in `main` since 2026-12-18.
 
@@ -361,6 +362,7 @@ Other parent test files touched without a body change worth a row: `MeetingRecov
 | Merge with `main` 0.5.3 (`7b5d25dbf`) | `FluidServeSkillMigrationPichiTests`: a skill saved under the old skill name that calls the old command is migrated, and one that belongs to another copy of the app is left alone. `testFailedRemoteSummaryLogsRouteModelAndErrorCode` (a Pichi test from `main`) builds the app-wide summary job. `fe8859c5f`: `MeetingSummaryGenerationPichiTests` checks that a failed on-device summary is logged with its route and reported |
 | Merge with the combined alignment branch (`92766f1aa`, `8769a6eb6`) | `PichiMeetingHomeListUITests`: row actions follow each meeting's availability, not the page's. `NativeSidebarContrastTests` in the `ui_contrast` probe: row titles and icons of the shipped and example brands keep their contrast on the opaque window grey |
 | Hosted SwiftUI views on macOS 26 (`93c5e765d`) | `PichiHostedAccessibility` sets `AXEnhancedUserInterface` on the test application, as an assistive app does, and clears it after the test. macOS 26 builds the accessibility objects of a hosted SwiftUI view only then; macOS 27, which CI runs, always does. `testHostedResultLaysOutOneBoundedPageOfLongTranscript` and `testShippedCardButtonsLeadToTheirFeatureWhenEligible`, both from the alignment branch, use it |
+| Notes typed during the final save (`a30d1c38d`) | `testNotesTypedDuringTheFinalSaveSurviveARefusedWrite` in `MeetingRecoveryTests+PichiStartMetadataSave.swift`: when the write that adds the notes is refused, the pipeline fails, its failure save carries the notes, the audio stays, and a retry completes the meeting with them |
 | Summary type fix (`4a55f26af`) | `PichiMeetingSummaryUITests`: showing a running job's type keeps the saved type until the user picks one |
 
 Many of the XCTest files above were first checked only for syntax or in scratch builds. Which of them ran is in section 8.
@@ -450,6 +452,7 @@ Each result is bound to its revision. Lane harness runs during resolution used w
 | `93c5e765d` (clean) | L0 | **Passed** in 352 s |
 | `93c5e765d` | iOS app and test build | TEST BUILD SUCCEEDED |
 | `93c5e765d` (clean) | The gate's iOS part on a new simulator | **Passed** in 398 s: 490 tests, 48 skipped, 0 failures |
+| `a30d1c38d` | The new notes test and its two neighbours, also with `savePipelineCopy` of the release branch, where a refused title no longer fails the pipeline | 3 of 3 passed with both versions. With a version that hides the refused write of the notes too, the new test failed: the notes were not on the disk |
 
 The merge of `7e654ea13` had the two conflicts GitHub reported. In `CustomDictionaryView.swift` the base changed a caption of the Pichi word drawer, which this sync replaced with the parent's dictionary home: the new caption (saved replacements leave words that data cleanup hides alone, and changes made during a recording apply from the next recording) replaces the old privacy note in `DictionaryHomeList+Pichi.swift`, and its Russian text came with the base. In `project.pbxproj` both sides added mobile files, and the union driver kept two versions of the mobile source lists; `scripts/dev/update-mobile-project.py` regenerated them from the merged `Sources/Mobile/shared-sources.txt`, and every other line either side added is kept.
 
