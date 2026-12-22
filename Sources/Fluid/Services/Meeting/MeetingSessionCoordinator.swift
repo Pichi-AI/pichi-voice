@@ -1832,6 +1832,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         // Record the language on the new attempt before the first save. A language change
         // otherwise leaves only the previous attempt's language, and persistence rejects the session.
+        // Asked for again: an earlier dismissal no longer lets retention delete the audio if this run fails.
+        session.recoveryResolvedAt = nil
         var attempt = Self.pendingProcessingAttempt()
         attempt.languageCode = requestedLanguageCode
         attempt.retainedTranscriptLanguageCode = hadVisibleTranscript ? retainedLanguage : nil

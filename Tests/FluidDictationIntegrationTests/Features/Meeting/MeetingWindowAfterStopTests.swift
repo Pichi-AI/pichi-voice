@@ -952,7 +952,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         self.settings.meetingAudioRetentionPolicy = .never
         let store = MeetingSessionStore(rootDirectory: dir)
         let first = try await self.storeRetryable(in: store, title: "First")
-        var failing = try await self.storeRetryable(in: store, title: "Failing")
+        let failing = try await self.storeRetryable(in: store, title: "Failing")
+        XCTAssertNotNil(failing.recoveryResolvedAt, "Dismissed once, then asked for again")
         let last = try await self.storeRetryable(in: store, title: "Last")
         let processing = GatedProcessingController()
         processing.stageBeforeGate = .transcribing
@@ -963,9 +964,6 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         coordinator.setsAsideContinuedFailures = true
         let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
         try await self.waitForProcessing(coordinator)
-        // Undismissed only now: at launch it would be restored as the offer that this retry replaces.
-        failing.recoveryResolvedAt = nil
-        try await store.save(failing)
         XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
         XCTAssertTrue(coordinator.queueProcessing(sessionID: last.id))
         self.settings.meetingAudioRetentionPolicy = .afterTranscription
@@ -979,7 +977,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         await coordinator.sweepExpiredAudio()
         let failed = try await store.load(id: failing.id)
         XCTAssertEqual(failed?.state, .failed)
-        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it")
+        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it since it was asked for again")
         XCTAssertNil(failed?.retention.audioDeletedAt)
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
