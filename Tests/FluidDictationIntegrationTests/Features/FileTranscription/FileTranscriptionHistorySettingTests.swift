@@ -87,6 +87,17 @@ final class FileTranscriptionHistorySettingTests: XCTestCase {
         }
     }
 
+    /// A backup is a file, so it holds the saved history and nothing the setting kept off the disk.
+    func testABackupLeavesOutResultsThatAreNotSaved() throws {
+        try self.withStore { store, backing, _ in
+            try self.transcribe("saved.wav", into: store)
+            backing.set(false, forKey: self.settingKey)
+            try self.transcribe("private.wav", into: store)
+            XCTAssertEqual(store.entries.count, 2)
+            XCTAssertEqual(store.makeBackupPayload().map(\.fileName), ["saved.wav"])
+        }
+    }
+
     /// The store reads the setting by key; this fails if the switch ever writes another one.
     func testTheSettingsSwitchIsTheValueTheStoreReads() {
         let original = SettingsStore.shared.saveTranscriptionHistory

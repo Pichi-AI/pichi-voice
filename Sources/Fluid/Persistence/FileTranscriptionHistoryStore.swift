@@ -414,8 +414,9 @@ final class FileTranscriptionHistoryStore: ObservableObject {
         self.saveEntries()
     }
 
+    /// A transcript that is not saved to history must not reach a file through a backup either.
     func makeBackupPayload() -> [FileTranscriptionEntry] {
-        self.entries
+        self.entries.filter { !$0.isSessionOnly }
     }
 
     func restore(from payload: [FileTranscriptionEntry]) {
