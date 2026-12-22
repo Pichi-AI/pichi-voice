@@ -279,10 +279,15 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         try await self.wait { rig.coordinator.activeSession?.isCapturePaused == true }
         XCTAssertEqual(rig.coordinator.state, .recordingDegraded(session.id))
         XCTAssertTrue(rig.coordinator.isRecording)
+        XCTAssertTrue(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording paused",
+            "The kiosk must not promise a recording while a call holds the microphone")
 
         rig.postInterruption(.ended, shouldResume: true)
         try await self.wait { rig.coordinator.state == .recording(session.id) }
         XCTAssertEqual(rig.coordinator.activeSession?.isCapturePaused, false)
+        XCTAssertFalse(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording")
         rig.input.deliver(at: 1_010)
         let finished = try await rig.coordinator.stopAndTranscribe()
 
