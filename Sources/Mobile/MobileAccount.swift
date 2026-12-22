@@ -777,6 +777,7 @@ struct MobileCloudSyncSettings: View {
     @ObservedObject var session: AccountSessionService
     @ObservedObject private var profiles = PrivateProfileService.shared
     @StateObject private var interaction: MobileCloudInteraction
+    @StateObject private var sharing = MobileCloudSharingRequest()
     @State private var showsDetails = false
     @Environment(\.theme) private var theme
 
@@ -791,7 +792,7 @@ struct MobileCloudSyncSettings: View {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
                 Toggle(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.title" : (service.isLegacySession ? "automatic.compactTitle" : "title")), isOn: Binding(
                     get: { service.snapshot.cloudSyncEnabled },
-                    set: { enabled in command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) } }))
+                    set: { sharing.setEnabled($0, service: service, interaction: interaction) }))
                     .disabled(isBusy || unavailable)
                     .accessibilityIdentifier("cloud.sync.toggle")
                 Text(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.summary" : (service.isLegacySession ? "automatic.summary" : "summary")))
@@ -805,8 +806,7 @@ struct MobileCloudSyncSettings: View {
                     ProgressView().accessibilityIdentifier("cloud.sync.progress")
                 } else if service.snapshot.availability == .storageUnavailable {
                     Button(MobileCloudCopy.text("action.recover")) {
-                        let enabled = service.snapshot.cloudSyncEnabled
-                        command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) }
+                        sharing.setEnabled(service.snapshot.cloudSyncEnabled, service: service, interaction: interaction)
                     }.accessibilityIdentifier("cloud.sync.recover")
                     Text(MobileCloudCopy.text("storageRecovery"))
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -829,7 +829,12 @@ struct MobileCloudSyncSettings: View {
             .foregroundStyle(theme.palette.primaryText)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("cloud.sync.settings")
-            .onChange(of: profiles.projectionRevision) { _, _ in showsDetails = false }
+            .onChange(of: profiles.projectionRevision) { _, _ in showsDetails = false; sharing.isAsking = false }
+            .sheet(isPresented: $sharing.isAsking) {
+                MobileCloudSharingConsentSheet(host: service.legacyDestinationURL?.host ?? "",
+                    agree: { sharing.agree(service: service, interaction: interaction) },
+                    decline: { sharing.isAsking = false })
+            }
         }
     }
 
@@ -869,6 +874,7 @@ struct MobileCloudSyncSettings: View {
         }
         if !service.snapshot.cloudSyncEnabled,
            service.snapshot.availability == .ready || service.snapshot.availability == .paused {
+            if service.snapshot.needsSharingReview { return MobileCloudCopy.text("sharing.reviewNeeded") }
             return AppLocalization.text("cloud.automatic.off", defaultValue: "Automatic sending is off.")
         }
         return MobileCloudCopy.availability(service.snapshot.availability)

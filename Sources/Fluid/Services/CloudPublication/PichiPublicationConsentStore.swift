@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 nonisolated enum PichiPublicationConsentFailure: String, Error, Sendable {
-    case unconfigured, workspaceUnavailable, invalidScope, invalidStorage, corruptConsent, unavailable
+    case unconfigured, workspaceUnavailable, invalidScope, invalidStorage, corruptConsent, unavailable, disclosureRequired
 }
 
 /// A small private setting store, not a profile registry. N2 supplies a dedicated existing
@@ -23,15 +23,21 @@ actor PichiPublicationConsentStore {
         let automaticPublicationEnabled: Bool
         let deliveryPaused: Bool?
         var deleteLocalAfterAcceptance: Bool? = nil
+        /// The sharing disclosure the person agreed to when this setting was turned on.
+        var sharingDisclosureVersion: Int? = nil
     }
 
     private let directory: URL
     private let configuration: AccountPublicationConfiguration?
+    /// When set, an enabled record permits publication only with an agreement to this
+    /// disclosure or a newer one. An older "on" setting therefore stays off until it is reviewed.
+    private let requiredDisclosureVersion: Int?
     private static let maximumRecordBytes = 16_384
 
-    init(directory: URL, destination: AccountPublicationConfiguration?) {
+    init(directory: URL, destination: AccountPublicationConfiguration?, requiredDisclosureVersion: Int? = nil) {
         self.directory = directory
         self.configuration = destination
+        self.requiredDisclosureVersion = requiredDisclosureVersion
     }
 
     init(directory: URL, configuration: AccountConfiguration?) {
@@ -47,7 +53,25 @@ actor PichiPublicationConsentStore {
         let scope = try self.scope(for: context)
         guard let directoryFD = try self.openDirectory() else { return false }
         defer { Darwin.close(directoryFD) }
-        return try self.read(scope: scope, directoryFD: directoryFD)?.automaticPublicationEnabled ?? false
+        guard let record = try self.read(scope: scope, directoryFD: directoryFD) else { return false }
+        return record.automaticPublicationEnabled && self.accepts(record.sharingDisclosureVersion)
+    }
+
+    /// The setting was turned on before the current disclosure existed. Nothing is sent for
+    /// it, and the interface can explain why instead of showing an unexplained "off".
+    func awaitsDisclosureReview(for context: AccountContext) throws -> Bool {
+        try Task.checkCancellation()
+        guard self.requiredDisclosureVersion != nil, self.configuration != nil,
+              context.organizationID != nil, context.workspaceID != nil else { return false }
+        let scope = try self.scope(for: context)
+        guard let directoryFD = try self.openDirectory() else { return false }
+        defer { Darwin.close(directoryFD) }
+        guard let record = try self.read(scope: scope, directoryFD: directoryFD) else { return false }
+        return record.automaticPublicationEnabled && !self.accepts(record.sharingDisclosureVersion)
+    }
+
+    private func accepts(_ version: Int?) -> Bool {
+        self.requiredDisclosureVersion.map { (version ?? 0) >= $0 } ?? true
     }
 
     /// Changes future-capture consent only. This operation never enumerates history or
@@ -61,7 +85,8 @@ actor PichiPublicationConsentStore {
         let previous = try self.read(scope: scope, directoryFD: directoryFD)
         let record = Record(schemaVersion: 1, scope: scope, automaticPublicationEnabled: enabled,
             deliveryPaused: previous?.deliveryPaused ?? false,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
+            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance,
+            sharingDisclosureVersion: previous?.sharingDisclosureVersion)
         let bytes = try self.encode(record)
         guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
         try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
@@ -87,7 +112,8 @@ actor PichiPublicationConsentStore {
         let previous = try self.read(scope: scope, directoryFD: directoryFD)
         let record = Record(schemaVersion: 1, scope: scope,
             automaticPublicationEnabled: previous?.automaticPublicationEnabled ?? false, deliveryPaused: paused,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
+            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance,
+            sharingDisclosureVersion: previous?.sharingDisclosureVersion)
         let bytes = try self.encode(record)
         guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
         try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
@@ -95,15 +121,18 @@ actor PichiPublicationConsentStore {
     }
 
     /// The public Cloud sync toggle changes both delivery admission and future-capture
-    /// consent in one atomic scoped preference record.
-    func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext) throws {
+    /// consent in one atomic scoped preference record. Turning it on records the disclosure
+    /// that was agreed to; turning it off withdraws that agreement.
+    func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext, acceptedDisclosure: Int? = nil) throws {
         try Task.checkCancellation()
+        guard !enabled || self.accepts(acceptedDisclosure) else { throw PichiPublicationConsentFailure.disclosureRequired }
         let scope = try self.scope(for: context)
         guard let directoryFD = try self.openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
         defer { Darwin.close(directoryFD) }
         let previous = try self.read(scope: scope, directoryFD: directoryFD)
         let record = Record(schemaVersion: 1, scope: scope, automaticPublicationEnabled: enabled, deliveryPaused: !enabled,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
+            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance,
+            sharingDisclosureVersion: enabled ? acceptedDisclosure : nil)
         let bytes = try self.encode(record)
         guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
         try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
@@ -127,7 +156,8 @@ actor PichiPublicationConsentStore {
         let record = Record(schemaVersion: 1, scope: scope,
             automaticPublicationEnabled: previous?.automaticPublicationEnabled ?? false,
             deliveryPaused: previous?.deliveryPaused ?? false,
-            deleteLocalAfterAcceptance: enabled)
+            deleteLocalAfterAcceptance: enabled,
+            sharingDisclosureVersion: previous?.sharingDisclosureVersion)
         try write(encode(record), name: name(for: scope), directoryFD: fd)
         guard try read(scope: scope, directoryFD: fd) == record else { throw PichiPublicationConsentFailure.unavailable }
     }

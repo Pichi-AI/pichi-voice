@@ -72,7 +72,11 @@ final class MobileAccountSyncWalkthroughUITests: XCTestCase {
         }
         reveal(sync); settle(); capture("07-sync-before")
         if sends, sync.exists, sync.isEnabled, sync.value as? String == "0" {
-            tapSwitch(sync); pause(3); captureScrolling("08-sync-enabled")
+            tapSwitch(sync)
+            let agree = app.buttons["cloud.sharing.agree"]
+            XCTAssertTrue(agree.waitForExistence(timeout: 5), "Sending asks for agreement first")
+            capture("07b-sharing-consent"); agree.tap()
+            pause(3); captureScrolling("08-sync-enabled")
         }
 
         backToSettings()

@@ -9,6 +9,8 @@ extension PichiPublicationOutboxTests {
         let previous = PrivateProfileStorage.current
         defer { PrivateProfileStorage.select(previous) }
         PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        // iPhone and iPad save drafts and must show what is shared before anything is sent.
+        let disclosure: Int? = draftsOnly ? 2 : nil
         var checks = 0
         var lastCheckpoint = "setup"
         defer { FileHandle.standardError.write(Data("Automatic fixture last checkpoint: \(lastCheckpoint)\n".utf8)) }
@@ -37,7 +39,7 @@ extension PichiPublicationOutboxTests {
         let cleanup = AutomaticCleanupOwner(store: meetings)
         let keyOwner = AutomaticCipherOwner()
         func makeService(_ store: PrivateProfileMeetingStore) -> PichiCloudPublicationService {
-            .init(account: account, meetings: store, profiles: profiles, savesDraftsOnly: draftsOnly,
+            .init(account: account, meetings: store, profiles: profiles, savesDraftsOnly: draftsOnly, requiredSharingDisclosure: disclosure,
                 recordingCipher: { try await keyOwner.load($0) },
                 localEncryptionRequested: { _ in keyOwner.localEncryptionEnabled },
                 deleteAcceptedRecording: { try await cleanup.delete($0, owner: $1, expectedSourceSHA256: $2) })
@@ -150,8 +152,36 @@ extension PichiPublicationOutboxTests {
         check(try await service.prepareAutomaticCapture() == false, "Automatic capture is off before explicit future consent")
         try await service.setDeleteLocalAfterAcceptance(true)
         check(keyOwner.loads == 0, "Reading disabled policy or changing retention does not create an encryption key")
+        if let disclosure {
+            let requestsBefore = await transport.requestCount()
+            for accepted in [nil, disclosure - 1] {
+                do {
+                    try await service.setCloudSyncEnabled(true, acceptedDisclosure: accepted)
+                    check(false, "Sending cannot be turned on without agreement to the current disclosure")
+                } catch PichiCloudPublicationControlFailure.sharingDisclosureRequired {
+                    check(true, "A missing or older agreement is refused before any setting changes")
+                }
+            }
+            try await service.refresh()
+            let refusedCapture = try await service.prepareAutomaticCapture()
+            check(!service.snapshot.cloudSyncEnabled && !service.snapshot.needsSharingReview && !refusedCapture,
+                  "A refused agreement leaves new recordings on the device")
+            // The same private record as an app version that turned sending on without a disclosure.
+            let owner = PrivateProfileStorage.current
+            let consentDirectory = owner.directory("CloudPublication").appendingPathComponent("Consent", isDirectory: true)
+            try await PichiPublicationConsentStore(directory: consentDirectory, destination: .legacy(configuration))
+                .setCloudSyncEnabled(true, for: account.context!)
+            try await service.refresh()
+            let olderCapture = try await service.prepareAutomaticCapture()
+            let requestsAfter = await transport.requestCount()
+            check(!service.snapshot.cloudSyncEnabled && service.snapshot.needsSharingReview && !olderCapture,
+                  "An older setting stays off and asks for a review instead of sending silently")
+            check(requestsAfter == requestsBefore, "Nothing contacts the server before the agreement")
+            try await service.setDeleteLocalAfterAcceptance(true)
+            check(service.snapshot.needsSharingReview, "Another privacy choice does not hide the pending review")
+        }
         keyOwner.locked = true
-        do { try await service.setCloudSyncEnabled(true); check(false, "A locked keystore cannot admit automatic capture") }
+        do { try await service.setCloudSyncEnabled(true, acceptedDisclosure: disclosure); check(false, "A locked keystore cannot admit automatic capture") }
         catch is ProtectedDataAccessError {
             check(service.snapshot.availability == .protectedDataUnavailable && keyOwner.loads == 0,
                   "Device lock preserves explicit consent as an automatic unlock wait, without a replacement key")
@@ -159,6 +189,7 @@ extension PichiPublicationOutboxTests {
         keyOwner.locked = false
         await service.notifyServerAvailabilityChanged()
         check(try await service.prepareAutomaticCapture(), "Automatic admission resumes after unlock and preflights its cipher and queue")
+        check(!service.snapshot.needsSharingReview, "The agreement completes the review")
         let profile = PrivateProfileStorage.current
         let cipher = try MeetingRecordingCipher(profileID: profile.id, key: Data(repeating: 0xA7, count: 32))
         func box() -> PichiPublicationOutboxStore { .init(profile: profile, destination: .legacy(configuration), cipher: cipher) }
@@ -430,7 +461,7 @@ extension PichiPublicationOutboxTests {
         check(!service.snapshot.cloudSyncEnabled && postedAfterOff == postedBeforeOff,
               "Disabled publication still completes previously authorized local cleanup without another network upload")
         try await service.setDeleteLocalAfterAcceptance(false)
-        try await service.setCloudSyncEnabled(true)
+        try await service.setCloudSyncEnabled(true, acceptedDisclosure: disclosure)
         let acceptedWithRetentionOff = try await createSource()
         try await wait { try record(acceptedWithRetentionOff.id)?.state == .accepted }
         check(try await meetings.loadTranscript(id: acceptedWithRetentionOff.id) != nil,
@@ -441,7 +472,7 @@ extension PichiPublicationOutboxTests {
         try await wait { try record(acceptedWithRetentionOff.id)?.sourcePurged == true }
         check(await transport.postCount() == postsBeforeRetentionOn && !service.snapshot.cloudSyncEnabled,
               "Enabling current cleanup reconciles an older managed receipt even with new uploads disabled")
-        try await service.setCloudSyncEnabled(true)
+        try await service.setCloudSyncEnabled(true, acceptedDisclosure: disclosure)
         await transport.holdNextResponse()
         let admittedBeforeRetentionOff = try await createSource()
         try await wait { await transport.isHolding() }
@@ -830,6 +861,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
         rows[key]?["evaluationResults"] = ["noCriteria": true, "evaluations": []]
     }
     private(set) var requestPaths: [String] = []
+    func requestCount() -> Int { requestPaths.count }
     func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse {
         requestPaths.append(request.url!.path)
         if request.url!.path == "/api/recordings/transcript-drafts" {

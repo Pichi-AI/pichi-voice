@@ -143,6 +143,8 @@ nonisolated enum AppBrand {
     static let updatesEnabled = AppBrand.distribution.updatesAllowedForCurrentSignature
     static var feedbackEndpoint: URL? { self.distribution.feedbackEndpoint.flatMap(URL.init(string:)) }
     static var privacyPolicyURL: URL? { self.distribution.privacyPolicyURL.flatMap(URL.init(string:)) }
+    /// The published list of AI providers that the account service can use.
+    static var aiProvidersURL: URL? { self.distribution.aiProvidersURL.flatMap(URL.init(string:)) }
 
     static func text(_ source: String) -> String {
         let profile = self.profile
