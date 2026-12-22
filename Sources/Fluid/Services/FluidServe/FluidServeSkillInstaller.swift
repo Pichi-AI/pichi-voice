@@ -44,6 +44,8 @@ nonisolated enum FluidServeSkillInstaller {
         case foreignSkill(String)
         case toolMissing
         case recoveryLimit
+        /// Our copy under the old name could not be retired, so an agent would list the meetings twice.
+        case legacySkillRemains(String)
 
         var errorDescription: String? {
             switch self {
@@ -53,6 +55,8 @@ nonisolated enum FluidServeSkillInstaller {
                 return AppBrand.format("This build of FluidVoice does not include %@.", FluidServeMeetings.toolName)
             case .recoveryLimit:
                 return AppLocalization.text("The skill folder contains too many saved entries. Review and clean up its recovery files before updating the skill.")
+            case let .legacySkillRemains(path):
+                return AppLocalization.format("The old skill at %@ could not be removed, so agents still see it. Make sure its folder can be changed, then try again.", path)
             }
         }
     }
@@ -117,7 +121,9 @@ nonisolated enum FluidServeSkillInstaller {
             }
             let existing = String(data: file.data, encoding: .utf8) ?? ""
             guard FluidServeSkill.isOurs(existing, ownerBundleIdentifier: AppBrand.bundleIdentifier) else { return .foreign }
-            return existing == self.skillDocument(toolPath: toolPath) ? .installed : .needsUpdate
+            guard existing == self.skillDocument(toolPath: toolPath) else { return .needsUpdate }
+            // Both copies answer to meetings until the old one is retired, so the update stays on offer.
+            return self.hasLegacySkill(for: agent, home: home) ? .needsUpdate : .installed
         } catch FluidServeFileBoundary.Rejection.missing { return .agentNotFound }
         catch { return .foreign }
     }
@@ -139,14 +145,21 @@ nonisolated enum FluidServeSkillInstaller {
             try directory.publish(bytes, name: "SKILL.md", replacing: opened)
         } catch FluidServeFileBoundary.Rejection.limitExceeded { throw InstallError.recoveryLimit }
         catch { throw InstallError.foreignSkill(file.path) }
-        // The same skill under the old name would list the meetings twice. A failure here leaves it in place.
-        try? self.remove(for: agent, home: home, name: FluidServeSkill.legacyName)
+        try self.retireLegacySkill(for: agent, home: home)
     }
 
     /// Removes the skill, and the one an earlier build left under the old name.
     static func remove(for agent: Agent, home: URL, fileManager: FileManager = .default) throws {
         try self.remove(for: agent, home: home, name: self.skillName)
-        try? self.remove(for: agent, home: home, name: FluidServeSkill.legacyName)
+        try self.retireLegacySkill(for: agent, home: home)
+    }
+
+    /// The same skill under the old name would list the meetings twice. Someone else's skill of that
+    /// name is left alone; a copy of ours that stays behind is reported, never passed over.
+    private static func retireLegacySkill(for agent: Agent, home: URL) throws {
+        guard self.hasLegacySkill(for: agent, home: home) else { return }
+        do { try self.remove(for: agent, home: home, name: FluidServeSkill.legacyName) }
+        catch { throw InstallError.legacySkillRemains(self.skillFile(for: agent, home: home, name: FluidServeSkill.legacyName).path) }
     }
 
     private static func remove(for agent: Agent, home: URL, name: String) throws {

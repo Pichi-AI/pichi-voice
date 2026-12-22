@@ -53457,6 +53457,23 @@
         }
       }
     },
+    "The old skill at %@ could not be removed, so agents still see it. Make sure its folder can be changed, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The old skill at %@ could not be removed, so agents still see it. Make sure its folder can be changed, then try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось убрать старый навык по адресу %@, и агенты всё ещё видят его. Проверьте, что его папку можно изменять, и повторите попытку."
+          }
+        }
+      }
+    },
     "The original audio could not be used. Record three new pronunciation examples.": {
       "localizations": {
         "en": {
