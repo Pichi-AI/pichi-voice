@@ -184,7 +184,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
         let stop = Task { try await coordinator.stopAndTranscribe() }
         try await self.waitForProcessing(coordinator)
-        XCTAssertTrue(processing.didStart)
+        // The page shows processing as soon as the microphone is closed, before the pipeline has the audio.
+        try await self.waitUntil("The transcription must start") { processing.didStart }
         XCTAssertTrue(coordinator.isPipelineSession(started.id))
         XCTAssertTrue(coordinator.canRenameSession(started.id))
         XCTAssertFalse(coordinator.canMutateSession(started.id), "Stop still owns its transcript")
@@ -1408,8 +1409,11 @@ private final class StubCaptureController: MeetingCaptureControlling, @unchecked
         self.startResult
     }
 
+    /// Capture stops when asked: a time the test took before Start would end the recording before it began.
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
-        self.stopResult ?? MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        var result = self.stopResult ?? MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        result.stoppedAt = Date()
+        return result
     }
 
     func shutdownForTermination() async {}
