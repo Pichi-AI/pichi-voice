@@ -100,7 +100,7 @@ struct MeetingAssignSpeakersSheet: View {
         self.session = session
         self.onSave = onSave
         self.onCancel = onCancel
-        self._edits = State(initialValue: MeetingSpeakerEdits(names: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.displayName) })))
+        self._edits = State(initialValue: MeetingSpeakerEdits(names: [:]))
     }
 
     var body: some View {
@@ -458,19 +458,19 @@ private struct MeetingSamplePlaybackError: View {
 }
 
 /// The saved marker for the person at this Mac stays the English "You"; the sheet shows it translated, like the
-/// transcript, and never turns the translation into a name the person typed.
+/// transcript, and never turns the translation into a name the person typed. A draft holds typed names only:
+/// "You" on the way to "Youssef" is text, not the marker.
 extension MeetingSpeakerEdits {
     func label(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
         speaker.shownName(language: language)
     }
 
     func shownName(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
-        let name = self.names[speaker.id] ?? speaker.displayName
-        return name == speaker.displayName ? self.label(of: speaker, language: language) : name
+        self.names[speaker.id] ?? self.label(of: speaker, language: language)
     }
 
     mutating func setShownName(_ name: String, of speaker: MeetingSessionSpeaker,
                                language: PichiInterfaceLanguage = AppLocalization.language) {
-        self.names[speaker.id] = name == self.label(of: speaker, language: language) ? speaker.displayName : name
+        self.names[speaker.id] = name == self.label(of: speaker, language: language) ? nil : name
     }
 }
