@@ -19600,6 +19600,23 @@
         }
       }
     },
+    "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. От настройки подробной аналитики это не зависит."
+          }
+        }
+      }
+    },
     "Each prompt can have its own provider, model, and optional shortcut.": {
       "extractionState": "manual",
       "localizations": {
@@ -37158,6 +37175,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Участник изменится только у выбранного текста. Остальные фрагменты сохранят своих участников."
+          }
+        }
+      }
+    },
+    "Only when you press Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only when you press Send"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только когда вы нажимаете «Отправить»"
           }
         }
       }
@@ -61486,19 +61520,19 @@
         }
       }
     },
-    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.": {
+    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type."
+            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
+            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст, кроме сообщений, которые вы сами нам отправляете."
           }
         }
       }
@@ -62249,6 +62283,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ваша скорость печати"
+          }
+        }
+      }
+    },
+    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Сведения о приложении только если вы их добавили."
+          }
+        }
+      }
+    },
+    "Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши ответы на два коротких вопроса: готовы ли вы рекомендовать приложение и что вы делали перед сбоем."
           }
         }
       }

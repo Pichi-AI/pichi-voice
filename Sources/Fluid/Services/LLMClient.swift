@@ -935,8 +935,11 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 }
                 toolCallsByIndex[index] = call
             case "error", "response.failed":
-                // As in a chat stream, a failure after HTTP 200 is not a shorter answer.
-                throw LLMError.httpError(502, self.safeHTTPErrorBody(Data(jsonData.prefix(Self.maximumHTTPErrorBytes)), request: request))
+                // As in a chat stream, a failure after HTTP 200 is not a shorter answer. A failed response also
+                // repeats the instructions and the text so far, so only its error may reach the message and the log.
+                let failure = type == "error" ? event : (event["response"] as? [String: Any])?["error"] as? [String: Any] ?? [:]
+                let body = (try? JSONSerialization.data(withJSONObject: failure)) ?? Data()
+                throw LLMError.httpError(502, self.safeHTTPErrorBody(Data(body.prefix(Self.maximumHTTPErrorBytes)), request: request))
             default:
                 continue
             }

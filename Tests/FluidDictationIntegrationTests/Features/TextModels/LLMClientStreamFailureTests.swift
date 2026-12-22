@@ -76,7 +76,7 @@ final class LLMClientStreamFailureTests: XCTestCase {
     func testFailureEventsOfAResponsesStreamDoNotReturnTheFragment() async throws {
         for failure in [
             #"{"type":"error","code":"rate_limit_exceeded","message":"Rate limit exceeded","param":null}"#,
-            #"{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"Rate limit exceeded"}}}"#,
+            #"{"type":"response.failed","response":{"status":"failed","instructions":"Private prompt","error":{"code":"server_error","message":"Rate limit exceeded"}}}"#,
         ] {
             StreamFailureURLProtocol.configure(.payload(
                 #"data: {"type":"response.output_text.delta","delta":"Partial"}"# + "\n\ndata: \(failure)\n\n"))
@@ -86,6 +86,7 @@ final class LLMClientStreamFailureTests: XCTestCase {
             } catch let LLMError.httpError(code, message) {
                 XCTAssertEqual(code, 502, "An event without a usable status reports a gateway failure")
                 XCTAssertTrue(message.contains("Rate limit exceeded"), message)
+                XCTAssertFalse(message.contains("Private prompt"), "The message and the log keep the error, not the request")
             }
         }
     }

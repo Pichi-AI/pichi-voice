@@ -2705,6 +2705,7 @@ private extension OnboardingFlowView {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                         DesktopAccountView(account: self.accountSession, publication: self.appServices.cloudPublication,
+                                           signOut: self.appServices.logout,
                                            onActivityChanged: { self.isAccountActionInProgress = $0 })
                             .disabled(self.isLeavingAccountAsGuest)
                             .padding(self.theme.metrics.spacing.lg)
