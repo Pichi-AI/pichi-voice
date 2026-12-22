@@ -151,6 +151,9 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             let cards = release.features(for: Locale(identifier: language))
             XCTAssertEqual(cards.map(\.preview), [.meetingSearch, .meetingNotes, .calendarNames])
             XCTAssertEqual(cards.map(\.destination), [.meetings, .meetings, .meetings], "Search, notes and the calendar banner are all on the Meetings page")
+            // The default format, "Summary with sources", never reads the notes, so the card names the one that does.
+            let format = AppLocalization.text("Templates and custom prompt", locale: Locale(identifier: language))
+            XCTAssertTrue(String(cards[1].detail.characters).contains(format), "\(language): \(format)")
             XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
         }
     }
