@@ -130,16 +130,16 @@ final class MeetingMeterTicksTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         let notice = "meeting.captions.availability"
         XCTAssertNil(coordinator.liveTranscript.availabilityNotice)
-        XCTAssertNil(PichiHostedAccessibility.element(notice, under: host), "Working captions carry no warning")
+        XCTAssertNil(AccessibilityTree.element(notice, under: host), "Working captions carry no warning")
 
         self.capture.emit(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: "Synthetic"))
         await self.drain()
         XCTAssertNotNil(coordinator.liveTranscript.availabilityNotice)
-        for _ in 0..<40 where PichiHostedAccessibility.element(notice, under: host) == nil {
+        for _ in 0..<40 where AccessibilityTree.element(notice, under: host) == nil {
             try await Task.sleep(for: .milliseconds(25))
             host.layoutSubtreeIfNeeded()
         }
-        XCTAssertNotNil(PichiHostedAccessibility.element(notice, under: host))
+        XCTAssertNotNil(AccessibilityTree.element(notice, under: host))
     }
 
     /// The menu used to count the recording time only because every tick rebuilt it.

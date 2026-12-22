@@ -192,8 +192,8 @@ final class PichiMeetingHomeListUITests: XCTestCase {
             let host = self.host([withAudio], recorder: recorder, canStartRecording: false)
             defer { host.close() }
             _ = await self.listHeight(host)
-            let action = PichiHostedAccessibility.element("meeting.history.action.\(withAudio.id)", under: host.view)
-            PichiHostedAccessibility.press(try XCTUnwrap(action, "\(state): the row has an action\n\(host.dump())"))
+            let action = AccessibilityTree.element("meeting.history.action.\(withAudio.id)", under: host.view)
+            AccessibilityTree.press(try XCTUnwrap(action, "\(state): the row has an action\n\(host.dump())"))
             await host.settle(timeout: 1) { !recorder.retried.isEmpty }
             XCTAssertEqual(recorder.retried, [withAudio.id], "\(state)")
             XCTAssertEqual(recorder.recordedAgain, [], "\(state): the saved audio comes first")
@@ -204,8 +204,8 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         let host = self.host([withoutAudio], recorder: recorder)
         defer { host.close() }
         _ = await self.listHeight(host)
-        let action = PichiHostedAccessibility.element("meeting.history.action.\(withoutAudio.id)", under: host.view)
-        PichiHostedAccessibility.press(try XCTUnwrap(action, host.dump()))
+        let action = AccessibilityTree.element("meeting.history.action.\(withoutAudio.id)", under: host.view)
+        AccessibilityTree.press(try XCTUnwrap(action, host.dump()))
         await host.settle(timeout: 1) { !recorder.recordedAgain.isEmpty }
         XCTAssertEqual(recorder.recordedAgain, [withoutAudio.id], "Nothing is left to transcribe")
         XCTAssertEqual(recorder.retried, [])
