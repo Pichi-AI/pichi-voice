@@ -40,7 +40,7 @@ save_speakers = snippet('Sources/Fluid/UI/FileTranscriptSpeakersSheet.swift',
                         '                Button("Save") { self.onSave(self.drafts) }',
                         '\n                    .keyboardShortcut(.defaultAction)')
 explore = snippet('Sources/Fluid/UI/ReleaseHighlightsView.swift',
-                  '                    Button(AppLocalization.text(feature.action), systemImage: destination == .releasePage',
+                  '                    Button(AppLocalization.text(feature.action), systemImage: "arrow.right")',
                   '                }\n            }\n        }')
 toast = snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
                 '                Text("Copied!")', '                    .padding()\n')
@@ -120,7 +120,7 @@ Path(sys.argv[1]).write_text('import SwiftUI\n'
     '    private func onSave(_ drafts: [String: String]) {}\n'
     '    var body: some View {\n' + save_speakers + '\n    }\n}\n'
     'struct ExploreReleaseActionFixture: View {\n'
-    '    private enum Destination { case releasePage, history }; private let destination = Destination.history; private struct Feature { let action = "Open release history" }\n'
+    '    private enum Destination { case history }; private let destination = Destination.history; private struct Feature { let action = "Open release history" }\n'
     '    private let feature = Feature()\n'
     '    private let canExplore = true\n'
     '    private func onClose(_ destination: Destination) {}\n'

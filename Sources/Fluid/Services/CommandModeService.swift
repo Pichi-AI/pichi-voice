@@ -656,7 +656,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
                 // Ask before any command that is not provably read-only
                 // Pichi: and before a command that would send the profile's first image, whatever the approval setting.
-                if (SettingsStore.shared.commandModeConfirmBeforeExecute && Self.requiresConfirmation(tc.command)) || self.awaitsImageConsent(for: tc.imagePath) {
+                if (SettingsStore.shared.commandModeConfirmBeforeExecute && Self.requiresConfirmation(tc.command, workingDirectory: tc.workingDirectory)) || self.awaitsImageConsent(for: tc.imagePath) {
                     self.pendingCommand = PendingCommand(
                         id: tc.id,
                         command: tc.command,
@@ -795,8 +795,9 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     /// which writes, deletes or runs a program, so no option parsing is needed: zsh removes quotes
     /// and expands braces and globs before the command sees its arguments, which defeats any check
     /// of the raw text. find, git, rg and file are not listed for that reason, and git also runs
-    /// programs named in the repository's own configuration.
-    nonisolated static func requiresConfirmation(_ command: String) -> Bool {
+    /// programs named in the repository's own configuration. A read-only command still asks when
+    /// it may read a secret or expand a variable that may hold one (CommandModeSecretReads).
+    nonisolated static func requiresConfirmation(_ command: String, workingDirectory: String? = nil) -> Bool {
         let readOnlyCommands: Set<String> = [
             "ls", "cat", "head", "tail", "grep", "pwd", "which", "stat", "wc", "mdfind", "date", "echo",
         ]
@@ -842,7 +843,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             let name = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
             guard let name, readOnlyCommands.contains(name) else { return true }
         }
-        return false
+        return CommandModeSecretReads.mayReveal(command, workingDirectory: workingDirectory)
     }
 
     private func executeCommand(

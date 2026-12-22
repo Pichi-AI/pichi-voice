@@ -11,7 +11,6 @@ extension SettingsStore.Keys {
     static let meetingSpeakerProcessingMode = "MeetingSpeakerProcessingMode"
     static let meetingPIIRedactionEnabled = "MeetingPIIRedactionEnabled"
     static let meetingFollowCallMicrophone = "MeetingFollowCallMicrophone"
-    static let meetingAutoDetectBrowserDefaultEnabled = "MeetingAutoDetectBrowserDefaultEnabled"
     static let localAPIEnabled = "LocalAPIEnabled"
     static let automaticUpdateDownloads = SettingsStore.UpdateKeys.automaticUpdateDownloads
     static let editModeScreenContextRevision = "EditModeScreenContextRevision"

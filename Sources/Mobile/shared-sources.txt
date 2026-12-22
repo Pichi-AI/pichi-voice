@@ -243,6 +243,7 @@ Sources/Fluid/Services/Meeting/MeetingSavedSummary.swift
 Sources/Fluid/Services/Meeting/MeetingSummaryInput.swift
 
 # Protected publication uses the shared account/profile composition.
+Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActionPolicy.swift
 Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActivation.swift
 Sources/Fluid/Services/CloudPublication/PichiCloudPublicationService.swift
 Sources/Fluid/Services/CloudPublication/PichiProtectedPublicationPayload.swift

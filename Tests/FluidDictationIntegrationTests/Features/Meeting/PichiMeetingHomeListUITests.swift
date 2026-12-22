@@ -71,6 +71,27 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         Calendar.current.date(byAdding: .day, value: offset, to: now) ?? now
     }
 
+    func testRowActionsFollowEachMeetingsAvailabilityNotPageQuiescence() {
+        let busy = PichiMeetingUIFixtures.session("Processing call", state: .processing, startedAt: Date())
+        let saved = PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: Date())
+        func list(isQuiescent: Bool, available: Set<MeetingSessionID>?) -> MeetingHomeList {
+            MeetingHomeList(
+                sessions: [busy, saved], historyErrorMessage: nil, actionErrorMessage: nil, isLoading: false,
+                isQuiescent: isQuiescent, canStartRecording: true, actions: self.actions(Recorder()),
+                canRenameSession: available.map { ids in { (id: MeetingSessionID) in ids.contains(id) } },
+                canMutateSession: available.map { ids in { (id: MeetingSessionID) in ids.contains(id) } }
+            )
+        }
+        let perMeeting = list(isQuiescent: false, available: [saved.id])
+        XCTAssertTrue(perMeeting.isRenameEnabled(saved.id), "Processing another meeting must not lock this one")
+        XCTAssertTrue(perMeeting.isMutationEnabled(saved.id))
+        XCTAssertFalse(perMeeting.isRenameEnabled(busy.id))
+        XCTAssertFalse(perMeeting.isMutationEnabled(busy.id))
+        let legacy = list(isQuiescent: false, available: nil)
+        XCTAssertFalse(legacy.isRenameEnabled(saved.id), "Without an availability source the page lock applies")
+        XCTAssertTrue(list(isQuiescent: true, available: nil).isMutationEnabled(saved.id))
+    }
+
     func testRowsGroupByDayAndSearchMatchesTitlesAndSpeakers() async throws {
         let now = Date()
         var planning = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: now))

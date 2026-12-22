@@ -24,6 +24,10 @@ struct MeetingHomeList: View {
     let isQuiescent: Bool
     let canStartRecording: Bool
     let actions: MeetingHomeActions
+    /// Pichi: per-meeting availability from the coordinator, so processing one meeting leaves the others editable.
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canMutateSession: ((MeetingSessionID) -> Bool)? = nil
+    var canDeleteAudio: ((MeetingSession) -> Bool)? = nil
 
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
@@ -83,15 +87,24 @@ struct MeetingHomeList: View {
             TextField("Meeting title", text: self.$renameDraft)
             Button("Cancel", role: .cancel) { self.renameSessionID = nil }
             Button("Rename") {
-                if self.isQuiescent, let id = self.renameSessionID,
+                if let id = self.renameSessionID, self.isRenameEnabled(id),
                    self.sessions.contains(where: { $0.id == id })
                 {
                     self.actions.rename(id, self.renameDraft)
                 }
                 self.renameSessionID = nil
             }
-            .disabled(!self.isQuiescent || self.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!(self.renameSessionID.map(self.isRenameEnabled) ?? false)
+                || self.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+    }
+
+    func isRenameEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canRenameSession?(sessionID) ?? self.isQuiescent
+    }
+
+    func isMutationEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canMutateSession?(sessionID) ?? self.isQuiescent
     }
 
     private var header: some View {
@@ -220,6 +233,7 @@ struct MeetingHomeList: View {
         MeetingHomeRow(
             session: session,
             isQuiescent: self.isQuiescent,
+            canRename: self.isRenameEnabled(session.id),
             onSelect: { self.actions.openMeeting(session.id) },
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
@@ -247,7 +261,7 @@ struct MeetingHomeList: View {
             self.renameDraft = session.displayTitle
             self.renameSessionID = session.id
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isRenameEnabled(session.id))
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
@@ -278,7 +292,7 @@ struct MeetingHomeList: View {
             Button("Delete Audio (Keep Transcript)…", systemImage: "waveform.slash") {
                 self.actions.requestAudioDeletion(session.id)
             }
-            .disabled(!self.isQuiescent)
+            .disabled(!(self.canDeleteAudio?(session) ?? self.isQuiescent))
         }
         Divider()
         Button("Integrations…", systemImage: "link", action: self.actions.openIntegrations)
@@ -286,13 +300,14 @@ struct MeetingHomeList: View {
         Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
             self.actions.requestDeletion(session.id)
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isMutationEnabled(session.id))
     }
 }
 
 private struct MeetingHomeRow: View {
     let session: MeetingSession
     let isQuiescent: Bool
+    var canRename: Bool? = nil
     let onSelect: () -> Void
     let onRetry: () -> Void
     let onRename: (String) -> Void
@@ -337,7 +352,7 @@ private struct MeetingHomeRow: View {
             .buttonStyle(.plain)
             // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel(self.text.accessibilityLabel(status: self.statusText, source: self.sourceName))
-            .editableTitle(self.text.title, id: self.text.editableTitleID, enabled: self.isQuiescent, onRename: self.onRename)
+            .editableTitle(self.text.title, id: self.text.editableTitleID, enabled: self.canRename ?? self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
                     .buttonStyle(.borderless)

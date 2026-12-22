@@ -67,7 +67,7 @@ final nonisolated class IOSMeetingDebugFileRuntime: IOSMeetingCaptureRuntime, @u
     private let trackID: MeetingAudioTrackID
     private let originHostTime: UInt64
     private let writer: MeetingAudioChunkWriter?
-    private let memoryConsumer: (any MeetingMemoryAudioConsuming)?
+    private let liveIntake: IOSMeetingLiveIntake
     private let eventHandler: @Sendable (MeetingCaptureEvent) -> Void
     private let liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     private let lock = NSLock()
@@ -82,7 +82,9 @@ final nonisolated class IOSMeetingDebugFileRuntime: IOSMeetingCaptureRuntime, @u
          eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
          liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?) throws {
         self.input = input; self.trackID = trackID; self.originHostTime = originHostTime
-        self.writer = writer; self.memoryConsumer = memoryConsumer
+        self.writer = writer
+        self.liveIntake = IOSMeetingLiveIntake(consumer: memoryConsumer, recordsToFile: writer != nil,
+                                               trackID: trackID, eventHandler: eventHandler)
         self.eventHandler = eventHandler; self.liveAudioHandler = liveAudioHandler
     }
 
@@ -183,16 +185,7 @@ final nonisolated class IOSMeetingDebugFileRuntime: IOSMeetingCaptureRuntime, @u
 
     private func deliver(_ sample: CMSampleBuffer) throws {
         if let writer, !writer.enqueue(sample) { throw MeetingCapturePCMError.transcriptionStopped }
-        var liveRecognitionTookSample = true
-        if let memoryConsumer {
-            switch memoryConsumer.admit(sample) {
-            case .accepted: break
-            case .shed: liveRecognitionTookSample = false
-            case .rejected:
-                throw memoryConsumer.rejectionReason.map(MeetingCapturePCMError.transcriptionRejected)
-                    ?? .transcriptionStopped
-            }
-        }
+        let liveRecognitionTookSample = try self.liveIntake.admit(sample)
         // The same contract as the microphone runtime: a shed packet stays out of source activity.
         if liveRecognitionTookSample { self.liveAudioHandler?(.microphone, sample) }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)

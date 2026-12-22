@@ -118,6 +118,8 @@ struct DesktopCloudRecordingStatusView: View {
     @ObservedObject var account: AccountSessionService
     @ObservedObject var profiles: PrivateProfileService
     var showsActions = true
+    /// The wall clock the recording actions are evaluated at, the one the outbox store checks.
+    var now: () -> Date = Date.init
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -131,7 +133,8 @@ struct DesktopCloudRecordingStatusView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 DesktopCloudRecordingPanel(sessionID: self.sessionID, publication: self.publication,
-                                           account: self.account, profiles: self.profiles, showsActions: showsActions)
+                                           account: self.account, profiles: self.profiles, showsActions: showsActions,
+                                           now: self.now)
                     .id(self.profiles.sourceRevision.uuidString + self.sessionID.uuidString)
             }
         }
@@ -141,14 +144,19 @@ struct DesktopCloudRecordingStatusView: View {
 private struct DesktopCloudRecordingPanel: View {
     let sessionID: MeetingSessionID
     let showsActions: Bool
+    let now: () -> Date
     @ObservedObject var publication: PichiCloudPublicationService
     @ObservedObject var account: AccountSessionService
     @StateObject private var state: DesktopCloudPublicationPresentation
+    /// Changes when a shown Retry window opens or the system clock changes, so the actions are
+    /// evaluated again. Never the evaluation instant: that is `now()`, the store's wall clock.
+    @State private var actionClock = Date()
     @Environment(\.theme) private var theme
 
     init(sessionID: MeetingSessionID, publication: PichiCloudPublicationService,
-         account: AccountSessionService, profiles: PrivateProfileService, showsActions: Bool) {
+         account: AccountSessionService, profiles: PrivateProfileService, showsActions: Bool, now: @escaping () -> Date) {
         self.showsActions = showsActions
+        self.now = now
         self.sessionID = sessionID
         self.publication = publication
         self.account = account
@@ -178,7 +186,7 @@ private struct DesktopCloudRecordingPanel: View {
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                 }
-                if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status) {
+                if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status, now: self.now()) {
                     Button(DesktopCloudPublicationCopy.action(action)) { self.perform(action) }
                         .buttonStyle(.bordered)
                         .disabled(!self.state.isCurrent || self.state.isWorking ||
@@ -218,12 +226,24 @@ private struct DesktopCloudRecordingPanel: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await self.state.activateAndStart(.status(self.sessionID)) }
+        .task(id: [self.actionWake ?? .distantPast, self.actionClock]) {
+            guard let wake = self.actionWake else { return }
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSince(self.now()))))
+            if !Task.isCancelled { self.actionClock = Date() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in self.actionClock = Date() }
         .onDisappear { self.state.deactivate() }
         .sheet(item: self.assessmentBinding) { session in
             DesktopCloudAssessmentSheet(state: self.state, publication: self.publication, session: session)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cloud.recording.status")
+    }
+
+    /// The instant a shown status's Retry appears without any other change, if it will.
+    private var actionWake: Date? {
+        guard self.showsActions, let status else { return nil }
+        return PichiCloudPublicationActionPolicy.nextChange(for: status, after: self.now())
     }
 
     private var assessmentBinding: Binding<DesktopCloudPublicationPresentation.AssessmentSession?> {

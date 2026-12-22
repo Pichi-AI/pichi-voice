@@ -6,8 +6,9 @@ import Foundation
 /// bounds the response to observed mute state; visual polling is not an audio-source attestation.
 /// One owner must call `stop()` before retiring the capture attempt or its delivery queues.
 final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
-    /// The native tap proves acquisition time against its sample-count timeline before intake.
-    /// Keep this bound shared with that proof; it is not a future-time allowance for other PCM.
+    /// The gate's own bound on a caller-supplied acquisition host time, checked against the canonical
+    /// timestamp only without a recording clock context. No production capture supplies one now
+    /// (tests do); it is not a future-time allowance for other PCM.
     static let maximumAcquisitionDivergenceSeconds: Double = 0.020
     private static let acquisitionAttachmentKey = "ai.pichi.voice.microphoneAcquisitionInterval" as CFString
 
@@ -25,13 +26,13 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     }
 
     struct Configuration: Sendable {
+        /// The only policy: a confirmed transition remains effective until another transition or
+        /// stop. Call sites keep naming it so the admission contract stays visible where it is chosen.
         enum AdmissionPolicy: Equatable, Sendable {
-            case freshObservations
-            /// A confirmed transition remains effective until another transition or stop.
             case latchedTransitions
         }
 
-        var admissionPolicy: AdmissionPolicy = .freshObservations
+        var admissionPolicy: AdmissionPolicy = .latchedTransitions
         var quarantineSeconds: Double = 1
         var observationLeaseSeconds: Double = 0.75
         var maximumQueuedBytes: Int = 2 * 1024 * 1024
@@ -145,13 +146,8 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     @discardableResult
     func setAdmitted(_ value: Bool, observedAtHostTime observed: UInt64, unsafeStartHostTime: UInt64? = nil) -> Bool {
         let now = self.hostTime()
-        let boundary: UInt64?
-        if self.configuration.admissionPolicy == .latchedTransitions {
-            let supplied = unsafeStartHostTime ?? observed
-            boundary = supplied <= now ? supplied : 0
-        } else {
-            boundary = unsafeStartHostTime
-        }
+        let supplied = unsafeStartHostTime ?? observed
+        let boundary: UInt64? = supplied <= now ? supplied : 0
         return self.lock.withLock {
             guard !self.stopped else {
                 if !value, let boundary {
@@ -169,17 +165,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                   self.latestObservation.map({ observed >= $0 }) ?? true,
                   self.lastNegativeProcessedAt.map({ observed > $0 }) ?? true else {
                 // Rejected evidence is not a mute transition in a state-latched attempt.
-                if self.configuration.admissionPolicy == .freshObservations {
-                    self.closeEpochLocked(at: now, unsafeStart: unsafeStartHostTime)
-                    self.drainLocked(now: now)
-                }
                 return self.admitted
-            }
-            // A delayed timer must not let a fresh positive retroactively fill an observation
-            // gap. Close the old epoch before renewing, even if no PCM arrived during that gap.
-            if self.configuration.admissionPolicy == .freshObservations,
-               self.admitted, let previous = self.latestObservation, now - previous > self.leaseTicks {
-                self.closeEpochLocked(at: now)
             }
             self.latestObservation = observed
             if !self.admitted {
@@ -195,8 +181,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// Call from the adapter's existing non-real-time sample queue. The small PCM block is copied
     /// only after a bounded reservation; retaining an arbitrary system backing allocation is avoided.
     /// False is an intentional privacy rejection, not writer backpressure or permission to fall back.
-    /// The native tap supplies its independently validated acquisition host time. PCM without that
-    /// evidence keeps the strict canonical-clock admission path; its timestamps are never relaxed.
+    /// `acquisitionHostTime` has no production caller (tests only); without a recording clock context
+    /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
+    /// canonical-clock admission path; its timestamps are never relaxed.
     @discardableResult
     func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil,
                 deliveryQueue: DispatchQueue, delivery: @escaping @Sendable (CMSampleBuffer) -> Void) -> Bool {
@@ -206,7 +193,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
             return false
         }
         let item: Item? = self.lock.withLock {
-            guard self.freshLocked(now: now), let epochStart = self.epochStart,
+            guard self.intakeOpenLocked, let epochStart = self.epochStart,
                   self.startsInEpochLocked(metadata, epochStart: epochStart), metadata.end <= now,
                   // Independent CoreMedia scale conversions can differ by one native host tick
                   // at a contiguous 44.1 kHz boundary. This is rounding, not a reordered buffer.
@@ -217,7 +204,6 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                   self.retainedBuffers < self.configuration.maximumQueuedBuffers else {
                 self.rejectedBuffers += 1
                 // Backpressure drops this block; it must not invent a mute transition.
-                if self.configuration.admissionPolicy == .freshObservations { self.closeEpochLocked(at: now) }
                 return nil
             }
             let item = Item(metadata: metadata, generation: self.generation, queue: deliveryQueue, delivery: delivery)
@@ -232,7 +218,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         guard let item else { return false }
         var ownedSample = self.ownedCopy(sampleBuffer, metadata: metadata)
         return self.lock.withLock {
-            let current = item.generation == self.generation && self.freshLocked(now: self.hostTime())
+            let current = item.generation == self.generation && self.intakeOpenLocked
             let closedPrefix = item.approvedClosedPrefix && self.isApprovedLocked(item.metadata)
             guard item.state == .copying, current || closedPrefix, ownedSample != nil else {
                 if item.state == .copying { self.pending.removeAll { $0 === item } }
@@ -345,17 +331,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         }
     }
 
-    private func freshLocked(now: UInt64) -> Bool {
-        if self.configuration.admissionPolicy == .latchedTransitions {
-            return !self.stopped && self.admitted
-        }
-        guard !self.stopped, self.admitted, let observation = self.latestObservation,
-              now >= observation, now - observation <= self.leaseTicks else {
-            if self.admitted { self.closeEpochLocked(at: now) }
-            return false
-        }
-        return true
-    }
+    private var intakeOpenLocked: Bool { !self.stopped && self.admitted }
 
     private func permitsLocked(_ metadata: SampleMetadata, now: UInt64) -> Bool {
         // Converted output loses attachments and is checked again on its canonical timeline.
@@ -365,10 +341,8 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         let maturityMargin = self.clockContext == nil && self.usesAcquisitionClock ? self.acquisitionDivergenceTicks : 0
         guard maturityEnd <= now, now - maturityEnd >= self.quarantineTicks + maturityMargin else { return false }
         if self.isApprovedLocked(metadata) { return true }
-        return self.freshLocked(now: now)
+        return self.intakeOpenLocked
             && self.epochStart.map({ self.startsInEpochLocked(metadata, epochStart: $0) }) == true
-            && (self.configuration.admissionPolicy == .latchedTransitions
-                || self.latestObservation.map({ $0 >= metadata.end }) == true)
     }
 
     private func acquisitionMarginLocked(_ metadata: SampleMetadata) -> UInt64 {
@@ -399,12 +373,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                 return end > interval.start ? (interval.start, end) : nil
             }
         }
-        let confirmedThrough: UInt64? = self.configuration.admissionPolicy == .latchedTransitions ? now : self.latestObservation
-        if preserveConfirmedPrefix, self.admitted, let start = self.epochStart,
-           let confirmedThrough, confirmedThrough <= now, confirmedThrough > self.prefixSafetyTicks {
-            var end = confirmedThrough - self.prefixSafetyTicks
-            // Lease admission ends at its last positive proof; latched admission ends at the
-            // explicit close. An earlier key-up boundary may narrow either policy's grant.
+        if preserveConfirmedPrefix, self.admitted, let start = self.epochStart, now > self.prefixSafetyTicks {
+            var end = now - self.prefixSafetyTicks
+            // Latched admission ends at the explicit close. An earlier key-up boundary narrows it.
             if let safeBoundary { end = min(end, safeBoundary) }
             if end > start {
                 self.approvedIntervals.append((start, end))
@@ -428,7 +399,6 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     }
 
     private func drainLocked(now: UInt64) {
-        _ = self.freshLocked(now: now)
         while let item = self.pending.first {
             guard item.state == .pending, self.permitsLocked(item.metadata, now: now) else { break }
             self.pending.removeFirst()

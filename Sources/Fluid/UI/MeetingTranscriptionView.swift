@@ -545,6 +545,12 @@ struct MeetingTranscriptionView: View {
                     self.privateState.run { _ in await self.loadMeetingHistory() }
                 }
             }
+            .onChange(of: self.coordinator.latestCompletedSession?.updatedAt) { _, _ in
+                // A title saved after processing released the meeting can land after the reload above.
+                guard let session = self.coordinator.latestCompletedSession,
+                      self.historySnapshot.sessions.contains(where: { $0.id == session.id }) else { return }
+                self.historySnapshot.applyCommitted(session)
+            }
             .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
                 if let session = self.notesSession {
                     self.notes.show(session)
@@ -687,7 +693,10 @@ struct MeetingTranscriptionView: View {
                 isQuiescent: self.coordinator.isQuiescent,
                 isSummaryRunning: self.summaryActivity.selectionLock != nil
             ).canStartRecording,
-            actions: self.homeActions
+            actions: self.homeActions,
+            canRenameSession: { self.coordinator.canRenameSession($0) },
+            canMutateSession: { self.coordinator.canMutateSession($0) },
+            canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) }
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)
@@ -763,6 +772,11 @@ struct MeetingTranscriptionView: View {
             },
             canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
+            canRenameSession: { self.privateState.accepts(projection) && self.coordinator.canRenameSession($0) },
+            canEditSession: {
+                self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
+                    && self.coordinator.canMutateSession($0)
+            },
             onRepairSetup: self.repairRecordingSetup,
             onEditSetup: self.openMeetingSettings,
             isRetrying: self.isRetrying,
@@ -1220,7 +1234,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.isQuiescent, self.summaryActivity.selectionLock == nil else { return }
+        guard self.coordinator.canMutateSession(source.id), self.summaryActivity.selectionLock == nil else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -2070,6 +2084,8 @@ struct MeetingTranscriptionCanvas: View {
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
     let canUndoCorrection: (MeetingSessionID) -> Bool
     let isQuiescent: Bool
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canEditSession: ((MeetingSessionID) -> Bool)? = nil
     let onRepairSetup: () -> Void
     var onEditSetup: (() -> Void)? = nil
     let isRetrying: Bool
@@ -2150,7 +2166,8 @@ struct MeetingTranscriptionCanvas: View {
                         isStopping: isStopping,
                         notes: self.notes,
                         onStop: self.onStop,
-                        onRename: isStopping ? nil : { self.onRenameSession(session, $0) },
+                        // Stopping keeps the title editable; the coordinator carries the edit.
+                        onRename: isStopping ? self.renameAction(for: session) : { self.onRenameSession(session, $0) },
                         calendarChoices: isStopping ? [] : self.calendarChoices,
                         onChooseCalendarEvent: { self.onChooseCalendarEvent(session, $0) },
                         onDeclineCalendarEvent: { self.onDeclineCalendarEvent(session) },
@@ -2158,7 +2175,7 @@ struct MeetingTranscriptionCanvas: View {
                         notesTabSessionID: self.notesTabSessionID
                     )
                 case let .processing(session, stage):
-                    MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes)
+                    MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes, onRename: self.renameAction(for: session))
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         // The result canvas pads itself, so notices above it take the action error's inset.
@@ -2196,6 +2213,8 @@ struct MeetingTranscriptionCanvas: View {
                             isQuiescent: self.isQuiescent,
                             canUndo: self.canUndoCorrection(session.id),
                             notes: self.notes,
+                            canRename: self.canRenameSession?(session.id),
+                            canEdit: self.canEditSession?(session.id),
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -2237,6 +2256,14 @@ struct MeetingTranscriptionCanvas: View {
                 }
             }
         }
+    }
+}
+
+extension MeetingTranscriptionCanvas {
+    /// Stopping and processing keep the title editable; the coordinator carries the edit.
+    func renameAction(for session: MeetingSession) -> ((String) -> Void)? {
+        guard self.canRenameSession?(session.id) == true else { return nil }
+        return { self.onRenameSession(session, $0) }
     }
 }
 

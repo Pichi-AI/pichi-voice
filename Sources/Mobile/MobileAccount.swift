@@ -706,10 +706,10 @@ nonisolated enum MobileCloudCopy {
         case .withheld(let reason): return [text("status.withheld"), text("withheld." + reason.rawValue)]
         case .queued: return [text("status.queued")]
         case .sending: return [text("status.sending")]
-        case .retryScheduled(let date):
+        case .retryScheduled(let date, _):
             return [AppLocalization.format("cloud.status.retryScheduled",
                 date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))]
-        case .paused(let reason): return [pause(reason)]
+        case .paused(let reason, _): return [pause(reason)]
         case .accepted(let receipt):
             if draftsOnly { return [text(receipt.analysisState == .draft ? "analysis.draft" : "status.accepted")] }
             return [text("status.accepted"), text("analysis." + receipt.analysisState.rawValue)]
@@ -721,6 +721,54 @@ nonisolated enum MobileCloudCopy {
     }
     static func canUseNetwork(_ value: PichiCloudPublicationSnapshot) -> Bool {
         value.cloudSyncEnabled && (value.availability == .ready || value.availability == .paused)
+    }
+}
+
+/// How iOS presents the shared recording action table. The table chooses the action; this
+/// adds only mobile details: the legacy sheet for Send, a scheduled Retry shown disabled until
+/// its time, and the assessment button beside Refresh.
+nonisolated enum MobileCloudRecordingControl: Equatable {
+    case send(legacySheet: Bool)
+    case retry(waitsUntil: Date?)
+    case refresh(assessment: PichiPublicationReceipt?)
+
+    var action: PichiCloudPublicationRecordingAction {
+        switch self {
+        case .send: .send
+        case .retry: .retry
+        case .refresh: .reconcile
+        }
+    }
+
+    /// A saved free draft has no server analysis to refresh or assess, so `draftsOnly` leaves
+    /// an accepted recording without a control.
+    static func control(for status: PichiCloudPublicationStatus, legacySend: Bool, draftsOnly: Bool = false,
+                        now: Date = Date()) -> Self? {
+        switch PichiCloudPublicationActionPolicy.action(for: status, now: now) {
+        case .reconcile where draftsOnly: return nil
+        case .send: return .send(legacySheet: legacySend)
+        case .retry:
+            if case let .retryScheduled(date, _) = status, date > now { return .retry(waitsUntil: date) }
+            return .retry(waitsUntil: nil)
+        case .reconcile:
+            switch status {
+            case let .accepted(receipt), let .acceptedNeedsReview(receipt, _): return .refresh(assessment: Self.assessment(receipt))
+            default: return .refresh(assessment: nil)
+            }
+        case nil: return nil
+        }
+    }
+
+    /// The instant the control of `status` next changes with time alone: the shared table's
+    /// Retry window opening, or a shown scheduled Retry becoming enabled.
+    static func nextChange(for status: PichiCloudPublicationStatus, after now: Date) -> Date? {
+        var enabled: Date?
+        if case let .retry(waitsUntil) = Self.control(for: status, legacySend: false, now: now) { enabled = waitsUntil }
+        return [PichiCloudPublicationActionPolicy.nextChange(for: status, after: now), enabled].compactMap { $0 }.min()
+    }
+
+    private static func assessment(_ receipt: PichiPublicationReceipt) -> PichiPublicationReceipt? {
+        receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria ? receipt : nil
     }
 }
 
@@ -1010,9 +1058,14 @@ struct MobileCloudRecordingStatus: View {
     @ObservedObject var interaction: MobileCloudInteraction
     let recordingID: MeetingSessionID
     var showsActions = false
+    /// The wall clock the recording actions are evaluated at, the one the outbox store checks.
+    var now: () -> Date = Date.init
     @Environment(\.theme) private var theme
     @StateObject private var projection = MobileCloudRecordingProjection()
     @State private var statusPresentationID = UUID()
+    /// Changes when a shown action changes with time or the system clock changes, so the actions
+    /// are evaluated again. Never the evaluation instant: that is `now()`, the store's wall clock.
+    @State private var actionClock = Date()
 
     var body: some View {
         Group {
@@ -1052,6 +1105,12 @@ struct MobileCloudRecordingStatus: View {
             let pending = loadStatus()
             await withTaskCancellationHandler { await pending?.value } onCancel: { pending?.cancel() }
         }
+        .task(id: [actionWake ?? .distantPast, actionClock]) {
+            guard let wake = actionWake else { return }
+            try? await Task.sleep(for: .seconds(max(0, wake.timeIntervalSince(now()))))
+            if !Task.isCancelled { actionClock = Date() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in actionClock = Date() }
         .onDisappear { interaction.cancelStatusRead(presentationID: statusPresentationID) }
         .sheet(item: $projection.assessmentTarget) { target in
             MobileCloudAssessmentSheet(target: target, service: service, interaction: interaction)
@@ -1061,6 +1120,11 @@ struct MobileCloudRecordingStatus: View {
         }
     }
 
+    /// The instant a shown status's actions change without any other change, if they will.
+    private var actionWake: Date? {
+        guard showsActions, let status = service.snapshot.items[recordingID] ?? projection.loaded?.status else { return nil }
+        return MobileCloudRecordingControl.nextChange(for: status, after: now())
+    }
     private var canLoad: Bool {
         switch service.snapshot.availability {
         case .unconfigured, .signedOut, .profileUnavailable, .pausing, .protectedDataUnavailable: return false
@@ -1087,38 +1151,29 @@ struct MobileCloudRecordingStatus: View {
     }
     @ViewBuilder private func actions(_ status: PichiCloudPublicationStatus) -> some View {
         if MobileCloudCopy.canUseNetwork(service.snapshot) {
-            switch status {
-            case .queued:
-                if !service.savesDraftsOnly && service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID) {
-                    Button(MobileCloudCopy.text("action.send")) {
-                        guard interaction.publications.admit() != nil else { return }
-                        projection.legacyTarget = .init(recordingID: recordingID)
-                    }.disabled(interaction.action != nil)
-                        .accessibilityIdentifier("cloud.legacy.open.\(recordingID)")
-                } else {
-                    cloudButton("action.send", action: .send(recordingID)) { try await service.send(recordingID) }
-                }
-            case .retryScheduled(let date):
+            let legacySend = !service.savesDraftsOnly && service.isLegacySession && !service.snapshot.automaticRecordingIDs.contains(recordingID)
+            switch MobileCloudRecordingControl.control(for: status, legacySend: legacySend, draftsOnly: service.savesDraftsOnly, now: now()) {
+            case .send(legacySheet: true):
+                Button(MobileCloudCopy.text("action.send")) {
+                    guard interaction.publications.admit() != nil else { return }
+                    projection.legacyTarget = .init(recordingID: recordingID)
+                }.disabled(interaction.action != nil)
+                    .accessibilityIdentifier("cloud.legacy.open.\(recordingID)")
+            case .send:
+                cloudButton("action.send", action: .send(recordingID)) { try await service.send(recordingID) }
+            case .retry(let waitsUntil):
                 cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                    .disabled(date > Date())
-            case .paused(let reason):
-                switch reason {
-                case .userRequested, .profileTransition, .uncertainDelivery, .retryBudgetExhausted, .transportUnavailable:
-                    cloudButton("action.retry", action: .retry(recordingID)) { try await service.retry(recordingID) }
-                default: EmptyView()
-                }
-            case .accepted where service.savesDraftsOnly, .acceptedNeedsReview where service.savesDraftsOnly:
-                EmptyView()
-            case .accepted(let receipt), .acceptedNeedsReview(let receipt, _):
+                    .disabled(waitsUntil != nil)
+            case .refresh(let assessment):
                 cloudButton("action.refresh", action: .reconcile(recordingID)) { try await service.reconcile(recordingID) }
-                if receipt.analysisState == .needsParticipant || receipt.analysisState == .needsCriteria {
+                if let assessment {
                     Button(MobileCloudCopy.text("assessment.title")) {
                         guard interaction.publications.admit() != nil else { return }
-                        projection.assessmentTarget = .init(recordingID: recordingID, receipt: receipt)
+                        projection.assessmentTarget = .init(recordingID: recordingID, receipt: assessment)
                     }.disabled(interaction.action != nil)
                         .accessibilityIdentifier("cloud.assessment.open.\(recordingID)")
                 }
-            default: EmptyView()
+            case nil: EmptyView()
             }
         }
     }

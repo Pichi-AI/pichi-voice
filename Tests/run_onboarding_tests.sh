@@ -89,6 +89,8 @@ xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor \
     -module-cache-path "$task_test_dir/CloudModuleCache" \
     "$task_test_dir/CloudContractValues.swift" Tests/Support/StandaloneCloudPublicationUI.swift \
     Sources/Fluid/Account/PrivateProfileOperationOwner.swift Sources/Fluid/UI/DesktopAccountProjection.swift \
+    Sources/Fluid/Services/CloudPublication/PichiPublicationRetryPolicy.swift \
+    Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActionPolicy.swift \
     Sources/Fluid/UI/DesktopCloudPublicationPresentation.swift Sources/Fluid/UI/DesktopCloudPublicationCopy.swift \
     Sources/Fluid/UI/DesktopCloudPublicationView.swift Tests/DesktopCloudPublicationUITests.swift \
     -o "$task_test_dir/DesktopCloudPublicationUITests"
@@ -114,6 +116,8 @@ xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor -D 
     -module-cache-path "$task_test_dir/CloudModuleCache" \
     "$task_test_dir/CloudContractValues.swift" Tests/Support/StandaloneCloudPublicationUI.swift \
     Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
+    Sources/Fluid/Services/CloudPublication/PichiPublicationRetryPolicy.swift \
+    Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActionPolicy.swift \
     Sources/Fluid/UI/DesktopCloudPublicationPresentation.swift Sources/Fluid/UI/DesktopCloudPublicationCopy.swift \
     Tests/DesktopCloudPublicationFormatTests.swift -o "$task_test_dir/DesktopCloudPublicationFormatTests"
 "$task_test_dir/DesktopCloudPublicationFormatTests" "$task_test_dir/CloudCopy.bundle"

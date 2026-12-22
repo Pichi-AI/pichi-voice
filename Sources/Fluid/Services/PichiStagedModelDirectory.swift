@@ -56,12 +56,7 @@ nonisolated enum PichiStagedModelDirectory {
     /// passes `isComplete`, it moves back with RENAME_EXCL. Returns true when it did. Every
     /// other legacy backup stays where it is.
     static func restoreLegacyBackup(in root: URL, prefix: String, to target: URL, isComplete: (URL) -> Bool) -> Bool {
-        var status = stat()
-        guard lstat(target.path, &status) != 0, errno == ENOENT,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return false }
-        let complete = names.filter { $0.hasPrefix(prefix) && UUID(uuidString: String($0.dropFirst(prefix.count))) != nil }
-            .map { root.appendingPathComponent($0, isDirectory: true) }
-            .filter { lstat($0.path, &status) == 0 && status.st_mode & S_IFMT == S_IFDIR && isComplete($0) }
+        let complete = Self.legacyBackups(in: root, prefix: prefix, missingTarget: target).filter { isComplete($0) }
         guard complete.count == 1 else { return false }
         let result = complete[0].withUnsafeFileSystemRepresentation { source in
             target.withUnsafeFileSystemRepresentation { destination in
@@ -69,5 +64,34 @@ nonisolated enum PichiStagedModelDirectory {
             }
         }
         return result == 0
+    }
+
+    /// What `restoreLegacyBackup` weighs, so a caller can skip hashing backups it already
+    /// failed to restore: each candidate folder's name, and the inode, size, modification
+    /// and change time of each of `files` in it, or that it is missing. An added, removed,
+    /// replaced or rewritten candidate changes the value. Nil when the target exists or no
+    /// candidate is there: then the restore hashes nothing.
+    static func legacyBackupState(in root: URL, prefix: String, to target: URL, files: [String]) -> String? {
+        let candidates = Self.legacyBackups(in: root, prefix: prefix, missingTarget: target)
+        guard !candidates.isEmpty else { return nil }
+        var status = stat()
+        return candidates.map { folder in
+            ([folder.lastPathComponent] + files.map { file in
+                guard stat(folder.appendingPathComponent(file).path, &status) == 0 else { return "\(file) missing" }
+                let modified = status.st_mtimespec, changed = status.st_ctimespec
+                return "\(file) \(status.st_ino) \(status.st_size) \(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec)"
+            }).joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+
+    /// The `<prefix><UUID>` folders (not symbolic links) under `root`, by name, while `target`
+    /// is missing. None when the target exists or the root cannot be read.
+    private static func legacyBackups(in root: URL, prefix: String, missingTarget target: URL) -> [URL] {
+        var status = stat()
+        guard lstat(target.path, &status) != 0, errno == ENOENT,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
+        return names.filter { $0.hasPrefix(prefix) && UUID(uuidString: String($0.dropFirst(prefix.count))) != nil }.sorted()
+            .map { root.appendingPathComponent($0, isDirectory: true) }
+            .filter { lstat($0.path, &status) == 0 && status.st_mode & S_IFMT == S_IFDIR }
     }
 }
