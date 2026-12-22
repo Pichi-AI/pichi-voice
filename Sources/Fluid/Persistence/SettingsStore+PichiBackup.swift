@@ -28,7 +28,7 @@ extension SettingsStore {
 
     func restorePichiPreferences(
         from preferences: PichiBackupPreferences?,
-        meetingIsActive: @autoclosure () -> Bool = AppServices.shared.hasActiveMeetingSessionActivity
+        meetingIsActive: @autoclosure @MainActor () -> Bool = AppServices.shared.hasActiveMeetingSessionActivity
     ) {
         guard let preferences else { return }
         if let theme = preferences.themePreference { self.themePreference = theme }
