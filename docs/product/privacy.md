@@ -51,6 +51,8 @@ distribution sends analytics and identifies its configured destination.
 
 An analytics-enabled build may also ask two short questions: how likely you are to recommend Pichi Voice and, after a crash, what you were doing when the app stopped working. Nothing is sent unless you press **Send**. An answer goes to the same PostHog project and contains only your score or text, the app version and the platform. It gets a new random ID and is not linked to your usage analytics. The questions do not depend on **Share Detailed Anonymous Analytics**. The number of your recordings and the time a question was last shown, which decide when to ask, stay on your Mac.
 
+On the page of a finished meeting an analytics-enabled build may ask how the recording turned out. Nothing is sent unless you press **Send**; a comment is optional. The rating goes to the same PostHog project and the team's Slack channel with the call service, the app version and the platform. It contains no recording, transcript, meeting title or participants, gets a new random ID and is not linked to your usage analytics. It does not depend on **Share Detailed Anonymous Analytics**. The list of meetings already rated or dismissed stays on your Mac.
+
 ## Meeting microphones
 
 Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.

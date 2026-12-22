@@ -1953,6 +1953,7 @@ struct MeetingTranscriptionCanvas: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
+                        PichiMeetingRatingView(session: session)
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,

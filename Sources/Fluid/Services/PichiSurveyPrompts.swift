@@ -41,8 +41,21 @@ struct PichiSurveyAnswer: Equatable {
     /// a new random ID, as a Feedback form message does, so it cannot be joined to a profile or installation.
     func analyticsItem(surveyID: String, appVersion: String) throws -> AnalyticsOutboxItem {
         guard self.isValid else { throw FeedbackClient.Failure.invalid }
+        var responses: [String: Any] = [:]
+        switch self.prompt {
+        case .nps:
+            responses["$survey_response"] = String(self.score ?? 0)
+            if !self.trimmedText.isEmpty { responses["$survey_response_1"] = self.trimmedText }
+        case .crash:
+            responses["$survey_response"] = self.trimmedText
+        }
+        return try Self.analyticsItem(surveyID: surveyID, appVersion: appVersion, responses: responses)
+    }
+
+    /// The `survey sent` event shared by every in-app survey, with the given responses.
+    static func analyticsItem(surveyID: String, appVersion: String, responses: [String: Any]) throws -> AnalyticsOutboxItem {
         let eventID = UUID().uuidString.lowercased()
-        var properties: [String: Any] = [
+        let properties: [String: Any] = [
             "distinct_id": UUID().uuidString.lowercased(),
             "platform": "macos",
             "$os": "macOS",
@@ -50,14 +63,7 @@ struct PichiSurveyAnswer: Equatable {
             "$survey_id": surveyID,
             "$survey_submission_id": eventID,
             "$survey_completed": true,
-        ]
-        switch self.prompt {
-        case .nps:
-            properties["$survey_response"] = String(self.score ?? 0)
-            if !self.trimmedText.isEmpty { properties["$survey_response_1"] = self.trimmedText }
-        case .crash:
-            properties["$survey_response"] = self.trimmedText
-        }
+        ].merging(responses) { _, response in response }
         let payload: [String: Any] = ["uuid": eventID, "event": AnalyticsEvent.surveySent.rawValue, "properties": properties]
         return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
     }

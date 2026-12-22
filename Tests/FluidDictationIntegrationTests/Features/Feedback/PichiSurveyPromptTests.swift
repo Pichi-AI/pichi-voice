@@ -325,6 +325,9 @@ final class PichiSurveyPromptTests: XCTestCase {
         distribution.crashSurveyID = "survey"
         XCTAssertThrowsError(try distribution.validate())
         distribution.crashSurveyID = self.crashSurveyID
+        distribution.meetingRatingSurveyID = "rating"
+        XCTAssertThrowsError(try distribution.validate())
+        distribution.meetingRatingSurveyID = "01a29d76-94a1-0000-0ea4-918330d152e5"
         XCTAssertNoThrow(try distribution.validate())
     }
 
