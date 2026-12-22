@@ -528,7 +528,7 @@ struct ContentView: View {
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
-        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
+        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet, isDictating: self.asr.isRunningOrStarting))
 
         return withSurveys
             .environment(\.fluidToolbarTrailingInset, self.toolbarTrailingInset)
