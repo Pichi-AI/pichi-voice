@@ -499,12 +499,9 @@ extension MeetingProcessingPipeline {
                 var speech = speech
                 speech.sourceTrack = track
                 let partial: MeetingLivePartial?
-                let admission: String
                 if let privacyContext {
                     partial = try await privacyContext.previewSpeech(speech)
-                    admission = await privacyContext.speechAdmissionDiagnosticFields
                 } else {
-                    admission = "privacy=false"
                     partial = speech.speechPreview(id: speechPreviewID)
                 }
                 try Task.checkCancellation()
@@ -512,7 +509,7 @@ extension MeetingProcessingPipeline {
                 DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
                     let nativeTiming = speech.speechObservationHasNativeTiming.map { String($0) } ?? "legacy"
                     let coverageEnd = partial?.end.map { String($0) } ?? "none"
-                    DebugLogger.shared.info("speech_preview visible=\(partial != nil) sourceSegments=\(speech.segments.count) nativeTiming=\(nativeTiming) sealed=\(speech.speechObservationIsFinal) coverageEnd=\(coverageEnd) \(admission)", source: "MeetingMemoryAudio")
+                    DebugLogger.shared.info("speech_preview visible=\(partial != nil) sourceSegments=\(speech.segments.count) nativeTiming=\(nativeTiming) sealed=\(speech.speechObservationIsFinal) coverageEnd=\(coverageEnd) privacy=\(privacyContext != nil)", source: "MeetingMemoryAudio")
                 }
             }
         } else { observeSpeech = nil }

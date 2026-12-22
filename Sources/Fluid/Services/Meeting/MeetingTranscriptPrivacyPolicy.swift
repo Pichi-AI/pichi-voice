@@ -881,8 +881,6 @@ actor MeetingTranscriptPrivacyContext {
     /// One bounded raw hypothesis belongs to one growing PCM window. It never
     /// enters NER until words agree with the next observation or the window seals.
     private var previousSpeechObservation: SpeechObservation?
-    /// Aggregate support fields only, read after the owned observation completes.
-    private(set) var speechAdmissionDiagnosticFields = ""
     /// Optional attempt-owned rule-hit ledger (issue #182). Hits are computed after the
     /// cancellation check and committed with the prefix/pending update of the same call.
     private let ruleHits: MeetingPrivacyRuleHitLedger?
@@ -910,15 +908,9 @@ actor MeetingTranscriptPrivacyContext {
         guard !isProcessing else { throw MeetingPrivacyPublicationError.unsupportedLegacyPublication }
         isProcessing = true
         var completed = false
-        var diagnosticRawUTF16 = 0
-        var diagnosticStableUTF16 = 0
-        var diagnosticPreviewUTF16 = 0
         defer {
             if !completed { lastSafePreview = nil; lastSafePreviewIdentity = nil; previousSpeechObservation = nil }
             isProcessing = false
-            // Scalar publication evidence only. Raw hypotheses, detected values,
-            // names and model outputs never enter the support logger.
-            speechAdmissionDiagnosticFields = "rawUTF16=\(diagnosticRawUTF16) stableUTF16=\(diagnosticStableUTF16) previewUTF16=\(diagnosticPreviewUTF16) pendingSegments=\(pending.count) sealed=\(batch.speechObservationIsFinal) completed=\(completed)"
         }
         try Task.checkCancellation()
         if self.speakerNameFormat == nil { self.speakerNameFormat = batch.speakerNameFormat }
@@ -955,9 +947,7 @@ actor MeetingTranscriptPrivacyContext {
                 if previousSpeechObservation?.identity != identity { previousSpeechObservation = nil }
                 preview = lastSafePreviewIdentity == identity ? lastSafePreview : nil
             } else { preview = currentTrack == nil || continues ? lastSafePreview : nil }
-            let visible = preview ?? preservedPreview
-            diagnosticPreviewUTF16 = visible?.text.utf16.count ?? 0
-            return visible
+            return preview ?? preservedPreview
         }
         var combined = batch
         combined.speakerNameFormat = self.speakerNameFormat
@@ -972,7 +962,6 @@ actor MeetingTranscriptPrivacyContext {
             remaining -= count
         }
         let rawText = ordered.map(\.text).joined(separator: " ")
-        diagnosticRawUTF16 = rawText.utf16.count
         let stableCount: Int
         if batch.speechObservationIsFinal {
             stableCount = rawText.utf16.count
@@ -980,17 +969,13 @@ actor MeetingTranscriptPrivacyContext {
                   previous.belongsToSameWindow(as: batch, trackID: currentTrack, firstSegmentID: ordered.first?.id) {
             stableCount = MeetingSpeechHypothesisStability.stableUTF16Count(previous: previous.text, current: rawText)
         } else { stableCount = 0 }
-        diagnosticStableUTF16 = stableCount
         if let currentTrack, let first = ordered.first {
             previousSpeechObservation = SpeechObservation(trackID: currentTrack, firstSegmentID: first.id,
                 identity: batch.speechObservationIdentity, text: rawText)
         }
         guard stableCount > 0 else {
             completed = true
-            let preview = continues ? lastSafePreview : nil
-            let visible = preview ?? preservedPreview
-            diagnosticPreviewUTF16 = visible?.text.utf16.count ?? 0
-            return visible
+            return (continues ? lastSafePreview : nil) ?? preservedPreview
         }
         _ = try MeetingTranscriptPrivacyPolicy.stablePrefix(in: rawText, utf16Count: stableCount)
         var admitted: [MeetingTranscriptSegment] = []
@@ -1034,12 +1019,10 @@ actor MeetingTranscriptPrivacyContext {
         // placeholder. Until that physical window seals, its sampled end is not
         // evidence that the displayed words cover newly captured audio.
         if !batch.permitsSpeechPreviewCoverage { preview?.end = nil }
-        let visible = preview ?? preservedPreview
-        diagnosticPreviewUTF16 = visible?.text.utf16.count ?? 0
         lastSafePreview = preview
         lastSafePreviewIdentity = preview == nil ? nil : batch.speechObservationIdentity
         completed = true
-        return visible
+        return preview ?? preservedPreview
     }
 
     func redact(_ batch: MeetingPCMTranscriptBatch) async throws -> MeetingPCMTranscriptBatch {
