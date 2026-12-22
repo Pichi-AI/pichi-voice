@@ -124,6 +124,13 @@ final class PichiMeetingPageUITests: XCTestCase {
             && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
     }
 
+    /// The setup of a new recording is the only screen with nothing to type into: the list has its search, and a
+    /// meeting being recorded or transcribed has its notes. The notes model still holds the meeting shown before it.
+    private func isShowingSetup(_ host: PichiMeetingUIHost) -> Bool {
+        host.descendants(NSTextField.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
+            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
+    }
+
     private func isShowingParagraph(_ text: String, in host: PichiMeetingUIHost) -> Bool {
         host.textView(showing: text, editable: false) != nil
     }
@@ -446,7 +453,8 @@ final class PichiMeetingPageUITests: XCTestCase {
         let processingShown = await self.offersNewRecording(whileProcessing: started, fixture, in: host)
         XCTAssertTrue(processingShown, host.dump())
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
-        await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != started.id }
+        let setup = await host.settle(timeout: 2) { self.isShowingSetup(host) }
+        XCTAssertTrue(setup, host.dump())
 
         fixture.processing.failure = CocoaError(.fileReadCorruptFile)
         fixture.processing.finish()
@@ -507,9 +515,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(processingShown, host.dump())
 
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45), "The processing page offers a new recording")
-        let setup = await host.settle(timeout: 2) {
-            AppServices.shared.meetingNotes?.sessionID != first.id && !self.isShowingHome(host)
-        }
+        let setup = await host.settle(timeout: 2) { self.isShowingSetup(host) }
         XCTAssertTrue(setup, "The setup replaces the processing page\n\(host.dump())")
         XCTAssertTrue(fixture.coordinator.isProcessing, "Opening the setup does not stop the transcription")
 
@@ -545,7 +551,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         let processingShown = await self.offersNewRecording(whileProcessing: first, fixture, in: host)
         XCTAssertTrue(processingShown, host.dump())
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
-        let setup = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != first.id }
+        let setup = await host.settle(timeout: 2) { self.isShowingSetup(host) }
         XCTAssertTrue(setup, host.dump())
         let (second, secondStop) = try await self.recordAndStop(fixture, title: "Second call")
         _ = try await firstStop.value
