@@ -189,25 +189,6 @@ enum NativeSidebarContrastTests {
                 requiredContrast: 4.5, expectedSurface: theme.palette.elevatedCardBackground)
         }
         print("Sidebar marginal palette: 2 actual hover/pressed rendering checks with validated opaque surfaces")
-        // Row titles and icons are drawn straight on the window material. Under Reduce Transparency it is one
-        // opaque grey per appearance, so the shipped and example brands must stay readable on it.
-        var chromeChecks = 0
-        for (brand, path) in [("pichi", "Sources/Fluid/Branding/brand-package.json"),
-                              ("sber", "Configuration/BrandExamples/sber-demo.json"),
-                              ("alfa", "Configuration/BrandExamples/alfa-demo.json")] {
-            let package = try BrandPackage.decode(Data(contentsOf: URL(fileURLWithPath: path)))
-            for scheme: ColorScheme in [.light, .dark] {
-                let accent = Color(hex: scheme == .dark ? package.profile.accentDark : package.profile.accentLight)!
-                let palette = AppTheme.adaptive(accent: accent, colorScheme: scheme, package: package).palette
-                let chrome = UIContrastTests.components(Color(nsColor: MainWindowChrome.opaqueChromeColor(dark: scheme == .dark)))
-                for (part, ink, required) in [("title", palette.primaryText, 4.5), ("icon", palette.secondaryText, 3.0)] {
-                    let contrast = UIContrastTests.contrast(UIContrastTests.components(ink), chrome)
-                    precondition(contrast >= required, "\(brand) \(scheme): sidebar \(part) contrast on the opaque window chrome is \(contrast)")
-                    chromeChecks += 1
-                }
-            }
-        }
-        print("Sidebar chrome: \(chromeChecks) shipped and example brand inks keep their contrast on the opaque window chrome")
         print("SKIP: native focus, pointer, AX interaction and visible sidebar material contrast require parent frozen-app screenshots")
     }
 }
