@@ -3123,6 +3123,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             && (stopResult.liveAudioShed || self.liveAudioShedSessionID == session.id)
         if shedSavedPCM { await self.processing.cancelMemoryAudio(sessionID: session.id) }
         let recoverSavedPCM = shedSavedPCM || (joinedDeferredPCM && liveDeferred && session.hasRetryableAudio)
+        // The microphone is closed and the audio saved, so the next recording may start already while this
+        // one's audio is prepared, long before the pipeline reports its first stage.
+        self.state = .processing(session.id, .pending)
         let processed = try await self.process(
             session,
             generation: generation,

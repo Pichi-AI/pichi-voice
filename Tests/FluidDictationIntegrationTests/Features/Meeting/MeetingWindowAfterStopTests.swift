@@ -170,7 +170,6 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         let processing = GatedProcessingController()
-        // Stop shows processing at the pipeline's first progress report, as the real one sends.
         processing.stageBeforeGate = .transcribing
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
         let started = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
@@ -1019,6 +1018,36 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         _ = try await coordinator.stopAndTranscribe()
         try await self.waitUntil("The meeting must be transcribed after the recording") {
             (try? await inner.load(id: first.id))?.state == .completed
+        }
+    }
+
+    /// Once the microphone is closed the next recording can start, even while the saved audio is still being
+    /// prepared and no transcription stage was reported.
+    func testNextRecordingStartsBeforeTheFirstTranscriptionStage() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let first = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        try await self.waitUntil("Processing must be preparing") { processing.didStart }
+        XCTAssertEqual(coordinator.state, .processing(first.id, .pending))
+        XCTAssertTrue(coordinator.canStartNewRecording)
+
+        let second = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        _ = try await stop.value
+        XCTAssertTrue(coordinator.isRecording)
+        XCTAssertEqual(coordinator.activeSession?.id, second.id)
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        processing.openGate()
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The first meeting must be transcribed afterwards") {
+            (try? await store.load(id: first.id))?.state == .completed
         }
     }
 
