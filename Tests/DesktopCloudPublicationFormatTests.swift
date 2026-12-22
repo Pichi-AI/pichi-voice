@@ -23,7 +23,9 @@ import Foundation
                 check(!actual.contains("%@") && !actual.contains("cloud.status."), "No literal placeholder or key may escape")
                 check(actual.components(separatedBy: dateText).count == 2, "Display the retry date exactly once")
             }
-            check(DesktopCloudPublicationCopy.availabilityLabel(.ready, language: language, bundle: bundle) == readiness,
+            let ready = PichiCloudPublicationSnapshot(availability: .ready, cloudSyncEnabled: true, items: [:])
+            check(DesktopCloudPublicationCopy.availability(ready, accountState: .signedIn,
+                  language: language, bundle: bundle) == readiness,
                   "Readiness alone must not claim consent ON")
             let disabled = PichiCloudPublicationSnapshot(availability: .ready, cloudSyncEnabled: false, items: [:])
             check(DesktopCloudPublicationCopy.availability(disabled, accountState: .signedIn,

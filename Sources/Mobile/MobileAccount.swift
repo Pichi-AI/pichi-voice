@@ -255,37 +255,6 @@ final class MobileCloudInteraction: ObservableObject {
     func waitUntilFinished() async { await retirement?.value }
 }
 
-/// These are presentation-safe service codes, never raw provider errors or user data.
-/// The shared catalog owns the wording for both native platforms.
-nonisolated enum MobileAccountCopy {
-    static func error(_ error: AccountError, language: PichiInterfaceLanguage = AppLocalization.language,
-                      bundle: Bundle = .main) -> String {
-        let fallback: String
-        switch error {
-        case .unconfigured: fallback = "Sign-in is not configured for this app. You can continue using this device."
-        case .isolationRequired: fallback = "Sign-in is not available yet. You can continue using this device."
-        case .busy: fallback = "An account operation is still finishing. Try again shortly."
-        case .cancelled: fallback = "Sign-in was cancelled. You can continue as guest."
-        case .invalidCallback, .invalidState: fallback = "Sign-in could not be verified. Please try again."
-        case .invalidToken, .invalidAccount: fallback = "Your account could not be verified. Please sign in again."
-        case .invalidConfiguration: fallback = "Sign-in is unavailable in this app configuration."
-        case .invalidResponse: fallback = "The account service returned an invalid response. Please try again."
-        case .credentialsUnavailable: fallback = "Account cleanup could not finish. Retry sign-out before signing in again."
-        case .networkUnavailable: fallback = "The account service could not be reached. Check your connection and try again."
-        case .reauthenticationRequired: fallback = "Please sign in again to reconnect your account."
-        case .permissionDenied: fallback = "Your account does not have access to this workspace."
-        case .workspaceUnavailable: fallback = "This workspace is no longer available. Choose another workspace."
-        case .staleOperation: fallback = "Your account changed. Please try again from the current account."
-        case .revocationUnavailable: fallback = "Signed out on this device. The server could not confirm revocation of this device's session."
-        case .previousAccountReturned: fallback = "The same account was returned. Try switching again and choose a different account."
-        case .captchaRequired: fallback = "This sign-in requires a browser verification that this app cannot complete. Wait for the sign-in limit to expire before trying again."
-        case .browserLoginRequired: fallback = "This account requires browser sign-in. Password sign-in is unavailable for this account."
-        case .rateLimited: fallback = "Too many sign-in attempts. Wait before trying again."
-        }
-        return AppLocalization.text("account.error.\(error.rawValue)", language: language, bundle: bundle, defaultValue: fallback)
-    }
-}
-
 #if os(iOS)
 import SwiftUI
 
@@ -394,7 +363,7 @@ private struct MobileAccountPanel: View {
             if let error = session.presentationError ?? interaction.error {
                 Text(session.isLegacySession && error == .revocationUnavailable
                     ? AppLocalization.text("account.legacy.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm sign-out on all devices.")
-                    : MobileAccountCopy.error(error)).font(theme.typography.bodySmall)
+                    : AppLocalization.text("account.error.\(error.rawValue)")).font(theme.typography.bodySmall)
                     .foregroundStyle(theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("account.error")
