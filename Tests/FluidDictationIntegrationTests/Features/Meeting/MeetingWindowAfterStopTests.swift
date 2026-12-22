@@ -793,6 +793,77 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         }
     }
 
+    /// Record Again on a meeting that is being transcribed puts it aside, not away: with audio kept only
+    /// until transcription, marking it as replaced would delete the audio it is waiting with.
+    func testRecordAgainKeepsTheAudioOfAMeetingThatWaitsForItsTranscription() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var first = try await self.storeRetryable(in: store, title: "First")
+        first.recoveryResolvedAt = nil
+        try await store.save(first)
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+
+        let second = try await coordinator.recordAgain(from: first.id, configuration: self.makeRecordingConfiguration())
+        _ = try await retry.value
+        XCTAssertEqual(coordinator.activeSession?.id, second.id)
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        await coordinator.sweepExpiredAudio()
+        let waiting = try await store.load(id: first.id)
+        XCTAssertNil(waiting?.recoveryResolvedAt, "A meeting that waits for its transcription is not dismissed")
+        XCTAssertNil(waiting?.retention.audioDeletedAt)
+        XCTAssertEqual(waiting?.hasRetryableAudio, true)
+
+        processing.openGate()
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The first meeting must be transcribed from its audio") {
+            (try? await store.load(id: first.id))?.state == .completed
+        }
+        let finished = try await store.load(id: first.id)
+        XCTAssertEqual(finished?.transcriptSegments.map(\.text), ["Transcript of \(first.id)"])
+    }
+
+    /// A meeting dismissed earlier and asked for again is due for retention, but its queued transcription
+    /// needs the audio first.
+    func testRetentionSparesTheAudioOfAQueuedMeeting() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .never
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let first = try await self.storeRetryable(in: store, title: "First")
+        let second = try await self.storeRetryable(in: store, title: "Second")
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id))
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        await coordinator.sweepExpiredAudio()
+        let queued = try await store.load(id: second.id)
+        XCTAssertNotNil(queued?.recoveryResolvedAt, "The fixture is due for retention")
+        XCTAssertNil(queued?.retention.audioDeletedAt)
+        XCTAssertEqual(queued?.hasRetryableAudio, true)
+
+        processing.openGate()
+        _ = try await retry.value
+        try await self.waitUntil("The queued meeting must be transcribed") {
+            (try? await store.load(id: second.id))?.state == .completed
+        }
+        XCTAssertEqual(processing.processedIDs, [first.id, second.id])
+    }
+
     /// Without saved audio a transcription cannot be repeated, so nothing may interrupt it.
     func testMeetingWithoutSavedAudioIsNeverPutAside() async throws {
         let dir = self.makeTempDirectory()

@@ -1385,7 +1385,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             else {
                 throw CancellationError()
             }
-            if let resolvingSourceID {
+            // A meeting waiting for its transcription is not replaced by the new one: resolving it would
+            // let retention delete the audio it is waiting with.
+            if let resolvingSourceID, !self.waitingProcessing.contains(resolvingSourceID) {
                 // Keep the start reservation held while serializing the explicit
                 // Record Again resolution against queued corrections/deletes.
                 await self.flushQueuedPersistence()
@@ -1686,7 +1688,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard offer.state == .interrupted || offer.state == .failed else {
                 throw MeetingCoordinatorError.activityInProgress
             }
-            offer.recoveryResolvedAt = Date()
+            if !self.waitingProcessing.contains(offer.id) { offer.recoveryResolvedAt = Date() }
             offer.updatedAt = Date()
             await self.save(offer, logging: "retry_resolve_offer")
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
@@ -2549,7 +2551,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// A quiescent active slot (resolved offer, parked completed session) is safe to sweep.
+    /// A meeting waiting for its transcription still needs its audio, whatever its age.
     private func isSafeToSweep(sessionID: MeetingSessionID) -> Bool {
+        guard !self.waitingProcessing.contains(sessionID) else { return false }
         guard self.activeSession?.id == sessionID else { return true }
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
@@ -2716,7 +2720,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         if var session = self.activeSession,
            session.state == .interrupted || session.state == .failed
         {
-            session.recoveryResolvedAt = Date()
+            if !self.waitingProcessing.contains(session.id) { session.recoveryResolvedAt = Date() }
             session.updatedAt = Date()
             self.enqueuePersistence(session)
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
