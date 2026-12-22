@@ -37,13 +37,8 @@ final nonisolated class MeetingMuteControlLocator {
 
     struct LocatedControl: Sendable {
         let windowID: UInt32
-        let processID: Int32
-        let windowFrame: CGRect
-        let buttonFrame: CGRect
         let iconFrame: CGRect
-        let iconCropInWindow: CGRect
         let geometryRevision: UInt64
-        let cacheHit: Bool
         /// Compared in memory to pin this attempt to one Meet document; never logged.
         let documentURL: String?
         let semanticState: MeetingMuteSemanticState
@@ -172,7 +167,7 @@ final nonisolated class MeetingMuteControlLocator {
             var reader = Reader()
             if let cache = self.cache, cache.platform == platform, cache.inventory == inventory,
                let current = eligible.only(where: { $0.windowID == cache.descriptor.windowID && $0.processID == cache.descriptor.processID }),
-               let result = try self.resolve(cache, descriptor: current, reader: &reader, hit: true) {
+               let result = try self.resolve(cache, descriptor: current, reader: &reader) {
                 return result
             }
             self.invalidate()
@@ -182,7 +177,7 @@ final nonisolated class MeetingMuteControlLocator {
             let found = try self.discover(platform: platform, windows: eligible, inventory: inventory, reader: &reader)
             guard found.count == 1, let cache = found.first else { self.scheduleRetry(inventory); return nil }
             self.cache = cache
-            guard let result = try self.resolve(cache, descriptor: cache.descriptor, reader: &reader, hit: false) else {
+            guard let result = try self.resolve(cache, descriptor: cache.descriptor, reader: &reader) else {
                 self.invalidate(); return nil
             }
             return result
@@ -198,7 +193,7 @@ final nonisolated class MeetingMuteControlLocator {
         self.nextDiscoveryAllowed = ContinuousClock.now.advanced(by: .seconds(1))
     }
 
-    private func resolve(_ cache: Cache, descriptor: WindowDescriptor, reader: inout Reader, hit: Bool) throws -> LocatedControl? {
+    private func resolve(_ cache: Cache, descriptor: WindowDescriptor, reader: inout Reader) throws -> LocatedControl? {
         guard try reader.validate(cache.path),
               let windowFrame = try reader.frame(cache.window), Self.sameWindow(windowFrame, descriptor.frame),
               (try reader.value(cache.window, kAXMinimizedAttribute as String) as? Bool) != true,
@@ -227,10 +222,8 @@ final nonisolated class MeetingMuteControlLocator {
         guard let icon = Self.iconRect(platform: cache.platform, button: buttonFrame, window: windowFrame, disclosure: disclosure) else { return nil }
         let current = Geometry(windowID: descriptor.windowID, processID: descriptor.processID, window: windowFrame, button: buttonFrame, icon: icon)
         if current != self.geometry { self.revision &+= 1; self.geometry = current }
-        return LocatedControl(windowID: descriptor.windowID, processID: descriptor.processID,
-            windowFrame: windowFrame, buttonFrame: buttonFrame, iconFrame: icon,
-            iconCropInWindow: icon.offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY),
-            geometryRevision: self.revision, cacheHit: hit, documentURL: cache.webAreaURL,
+        return LocatedControl(windowID: descriptor.windowID, iconFrame: icon,
+            geometryRevision: self.revision, documentURL: cache.webAreaURL,
             semanticState: try self.semanticState(cache, reader: &reader))
     }
 
