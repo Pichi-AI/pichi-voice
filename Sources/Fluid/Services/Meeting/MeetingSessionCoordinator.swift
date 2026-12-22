@@ -4459,13 +4459,25 @@ extension MeetingSessionCoordinator {
     /// Writes the pipeline's own copy. A title set during the write is written right after it,
     /// so neither the rename nor this copy's newer transcript can be lost.
     private func savePipelineCopy(_ session: inout MeetingSession) async throws {
-        repeat {
-            self.applyPipelineTitleEdit(to: &session)
-            try await self.store.save(session)
-            if let edit = self.pipelineTitleEdit, edit.sessionID == session.id, edit.title == session.title {
-                self.pipelineTitleEdit?.isSaved = true
+        self.applyPipelineTitleEdit(to: &session)
+        try await self.store.save(session)
+        self.markPipelineTitleSaved(in: session)
+        while self.applyPipelineTitleEdit(to: &session) {
+            do {
+                try await self.store.save(session)
+            } catch {
+                // This copy is already on disk without the title, so the pipeline must not fail over
+                // it. The unsaved edit is written again once the pipeline releases the meeting.
+                self.logFailure(.save, error, " context=title_during_processing session=\(session.id)")
+                return
             }
-        } while self.applyPipelineTitleEdit(to: &session)
+            self.markPipelineTitleSaved(in: session)
+        }
+    }
+
+    private func markPipelineTitleSaved(in session: MeetingSession) {
+        guard let edit = self.pipelineTitleEdit, edit.sessionID == session.id, edit.title == session.title else { return }
+        self.pipelineTitleEdit?.isSaved = true
     }
 
     /// Saves a title that no pipeline write carried, once the pipeline released the meeting.
@@ -4485,7 +4497,7 @@ extension MeetingSessionCoordinator {
             return try await self.renameSavedSession(sessionID: edit.sessionID, to: edit.title,
                                                      expectedOwnership: nil, releasingPipelineEdit: true)
         } catch {
-            DebugLogger.shared.warning("Meeting title could not be saved after processing: \(error.localizedDescription)", source: "MeetingSessionCoordinator")
+            self.logFailure(.save, error, " context=title_after_processing session=\(edit.sessionID)")
             return nil
         }
     }
