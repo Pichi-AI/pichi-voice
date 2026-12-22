@@ -45388,19 +45388,19 @@
         }
       }
     },
-    "Save transcriptions for stats tracking. Disable for privacy.": {
+    "Save dictation and file transcripts for history and stats. Disable for privacy.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save transcriptions for stats tracking. Disable for privacy."
+            "value": "Save dictation and file transcripts for history and stats. Disable for privacy."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранять расшифровки для статистики. Для конфиденциальности можно отключить."
+            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить."
           }
         }
       }
@@ -45624,6 +45624,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранено на этом Mac"
+          }
+        }
+      }
+    },
+    "Not saved: gone after you quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved: gone after you quit"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не сохранено: после выхода из приложения пропадёт"
+          }
+        }
+      }
+    },
+    "History is off: new results are not saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History is off: new results are not saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "История выключена: новые результаты не сохраняются"
           }
         }
       }

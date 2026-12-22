@@ -741,7 +741,7 @@ struct FileTranscriptionProfileView: View {
             }
             Divider()
             HStack {
-                Text("Saved on this Mac")
+                Text(self.settings.saveTranscriptionHistory ? "Saved on this Mac" : "History is off: new results are not saved")
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer()
@@ -843,6 +843,9 @@ struct FileTranscriptionProfileView: View {
                     Label(Duration.seconds(entry.duration).formatted(.time(pattern: .hourMinuteSecond)), systemImage: "clock")
                     if !entry.speakerSegments.isEmpty {
                         Label("Speaker labels", systemImage: "person.2")
+                    }
+                    if entry.isSessionOnly {
+                        Label("Not saved: gone after you quit", systemImage: "clock.badge.xmark")
                     }
                 }
                 .font(self.theme.typography.caption)

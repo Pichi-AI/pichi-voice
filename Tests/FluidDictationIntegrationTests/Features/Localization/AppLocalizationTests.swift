@@ -298,7 +298,7 @@ final class AppLocalizationTests: XCTestCase {
 
         let descriptions = [
             "Automatically copy transcribed text to clipboard as a backup.",
-            "Save transcriptions for stats tracking. Disable for privacy.",
+            "Save dictation and file transcripts for history and stats. Disable for privacy.",
             "Store actual microphone audio locally with dictation history. Disabled by default.",
             "Skip Saturday and Sunday when calculating usage streaks. Perfect for weekday-only users.",
             "Avoid transcription when a recording up to four seconds contains only clear silence. Disabled by default to preserve quiet speech.",

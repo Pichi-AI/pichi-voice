@@ -816,7 +816,7 @@ struct SettingsView: View {
 
                                         self.optionToggleRow(
                                             title: "Save Transcription History",
-                                            description: "Save transcriptions for stats tracking. Disable for privacy.",
+                                            description: "Save dictation and file transcripts for history and stats. Disable for privacy.",
                                             isOn: Binding(
                                                 get: { SettingsStore.shared.saveTranscriptionHistory },
                                                 set: {

@@ -26,6 +26,8 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     let speakerSegments: [SpeakerTranscriptSegment]
     let speakerLabelingNotice: String?
     let speakerLabelingGaps: [SpeakerTranscriptGap]
+    /// Made while history saving was off: kept in memory until the app quits, never written.
+    var isSessionOnly = false
 
     init(
         id: UUID = UUID(),
@@ -160,12 +162,14 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     let entryID = UUID()
     fileprivate let store: FileTranscriptionHistoryStore
     fileprivate let preferences: PrivateProfileFileHistoryWrite
+    /// The history setting when the job started.
+    fileprivate let savesHistory: Bool
     fileprivate var pending: TranscriptionResult?
     fileprivate var finished = false
     fileprivate var operationFinished = false
     fileprivate var revoked = false
-    fileprivate init(store: FileTranscriptionHistoryStore, preferences: PrivateProfileFileHistoryWrite) {
-        self.store = store; self.preferences = preferences
+    fileprivate init(store: FileTranscriptionHistoryStore, preferences: PrivateProfileFileHistoryWrite, savesHistory: Bool) {
+        self.store = store; self.preferences = preferences; self.savesHistory = savesHistory
     }
     func finish() { self.store.finish(self) }
 }
@@ -194,6 +198,8 @@ final class FileTranscriptionHistoryStore: ObservableObject {
     var admittedWriteCount: Int { self.admissions.count }
     private var canAccess: Bool { !self.retiring && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false }
     private let maxEntries = 50
+    /// "Save Transcription History". Read by key so this store needs no settings service.
+    private var savesHistory: Bool { self.defaults.object(forKey: "SaveTranscriptionHistory") as? Bool ?? true }
 
     private enum Keys {
         static let fileTranscriptionHistory = "FileTranscriptionHistoryEntries"
@@ -233,7 +239,7 @@ final class FileTranscriptionHistoryStore: ObservableObject {
         guard self.profile.map({ $0.id == preferences.profile.id && $0.generation == preferences.profile.generation }) != false else {
             preferences.finish(); throw CancellationError()
         }
-        let admission = FileTranscriptionHistoryWriteAdmission(store: self, preferences: preferences)
+        let admission = FileTranscriptionHistoryWriteAdmission(store: self, preferences: preferences, savesHistory: self.savesHistory)
         self.admissions[admission.entryID] = admission
         return admission
     }
@@ -246,13 +252,16 @@ final class FileTranscriptionHistoryStore: ObservableObject {
               current.generation == admission.preferences.profile.generation else { throw CancellationError() }
         guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         admission.pending = result
-        var entries = self.retainedEntries.filter { $0.id != result.id }
-        entries.insert(FileTranscriptionEntry(from: result), at: 0)
-        if entries.count > self.maxEntries { entries = Array(entries.prefix(self.maxEntries)) }
-        let data = try JSONEncoder().encode(entries)
-        do { try admission.preferences.save(data) }
-        catch is CancellationError { admission.pending = nil; throw CancellationError() }
-        catch { throw error }
+        var entry = FileTranscriptionEntry(from: result)
+        // Off when the job started or when it finished means the result is not written.
+        entry.isSessionOnly = !(admission.savesHistory && self.savesHistory)
+        let entries = self.capped([entry] + self.retainedEntries.filter { $0.id != result.id })
+        if !entry.isSessionOnly {
+            let data = try self.persistedData(entries)
+            do { try admission.preferences.save(data) }
+            catch is CancellationError { admission.pending = nil; throw CancellationError() }
+            catch { throw error }
+        }
         self.retainedEntries = entries
         admission.pending = nil
         if self.canAccess {
@@ -320,15 +329,12 @@ final class FileTranscriptionHistoryStore: ObservableObject {
         guard self.canAccess else { return }
         guard !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
-        let entry = FileTranscriptionEntry(from: result)
-        self.entries.insert(entry, at: 0)
-
-        if self.entries.count > self.maxEntries {
-            self.entries.removeLast()
-        }
+        var entry = FileTranscriptionEntry(from: result)
+        entry.isSessionOnly = !self.savesHistory
+        self.entries = self.capped([entry] + self.entries)
 
         self.selectedEntryID = entry.id
-        self.saveEntries()
+        if !entry.isSessionOnly { self.saveEntries() }
 
         DebugLogger.shared.debug(
             "Added file transcription to history (total: \(self.entries.count))",
@@ -369,6 +375,19 @@ final class FileTranscriptionHistoryStore: ObservableObject {
 
     // MARK: - Persistence
 
+    /// Session-only results never push a saved one out of history.
+    private func capped(_ entries: [FileTranscriptionEntry]) -> [FileTranscriptionEntry] {
+        var counts: [Bool: Int] = [:]
+        return entries.filter { entry in
+            counts[entry.isSessionOnly, default: 0] += 1
+            return counts[entry.isSessionOnly, default: 0] <= self.maxEntries
+        }
+    }
+
+    private func persistedData(_ entries: [FileTranscriptionEntry]) throws -> Data {
+        try JSONEncoder().encode(entries.filter { !$0.isSessionOnly })
+    }
+
     private func loadEntries() {
         guard self.canAccess else { return }
         // Skip an entry this build cannot read instead of emptying the history;
@@ -390,7 +409,7 @@ final class FileTranscriptionHistoryStore: ObservableObject {
 
     private func saveEntries() {
         guard self.canAccess else { return }
-        if let encoded = try? JSONEncoder().encode(self.entries) {
+        if let encoded = try? self.persistedData(self.entries) {
             self.defaults.set(encoded, forKey: Keys.fileTranscriptionHistory)
         }
         self.objectWillChange.send()
