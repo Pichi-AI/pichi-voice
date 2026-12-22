@@ -94,6 +94,7 @@ final class AppServices: ObservableObject {
         return owner
     }
     private var accountRestorationTask: Task<Void, Never>?
+    private var accountValidationTask: Task<Void, Never>?
     @Published private(set) var hasRestoredAccount = false
 
     func restoreAccountBeforePrivateUI() async {
@@ -106,16 +107,22 @@ final class AppServices: ObservableObject {
                     return
                 }
                 guard !Task.isCancelled, !self.isTerminating else { return }
-                await session.restore()
+                // The saved profile opens from local data. The server confirms it below, after
+                // the window has its content, so a slow network does not hold the launch.
+                await session.restore(deferringServerValidation: true)
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
                 if current.isReadable {
                     PrivateProfileStorage.select(current)
                     AnalyticsService.shared.recordInstallationMode(isGuest: current.isGuest)
                 }
-                await publication.activateAfterAccountCommand()
                 guard !Task.isCancelled, !self.isTerminating else { return }
                 self.hasRestoredAccount = true
+                self.accountValidationTask = Task { @MainActor in
+                    if session.isAwaitingLegacyServerValidation { await session.restoreAfterConnectivity() }
+                    guard !Task.isCancelled, !self.isTerminating else { return }
+                    await publication.activateAfterAccountCommand()
+                }
             }
         }
         await self.accountRestorationTask?.value
@@ -788,6 +795,9 @@ final class AppServices: ObservableObject {
         self.accountRestorationTask?.cancel()
         await self.accountRestorationTask?.value
         self.accountRestorationTask = nil
+        self.accountValidationTask?.cancel()
+        await self.accountValidationTask?.value
+        self.accountValidationTask = nil
         await self._cloudPublicationActivation?.shutdown()
         await self.accountSession.shutdown()
         self.privateAIStartupWarmup?.cancel()
