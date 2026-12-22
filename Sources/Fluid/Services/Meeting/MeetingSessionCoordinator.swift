@@ -342,6 +342,16 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// recognition, so a new recording gives it this long to finish first.
     var liveTextFinishGrace: Duration = .seconds(2)
     var waitingProcessingRetryDelay: Duration = .seconds(5)
+    /// iPhone and iPad show a meeting by its own saved state, so a continued transcription that failed leaves
+    /// the active slot at once: the next Start would otherwise dismiss a failure nobody saw, and retention
+    /// would delete its audio. The Mac page shows the failure first and sets it aside when it is left.
+    var setsAsideContinuedFailures: Bool = {
+        #if os(iOS)
+        return true
+        #else
+        return false
+        #endif
+    }()
 
     private var sweepPending = false
     private var isReadingRetentionSessions = false
@@ -3123,6 +3133,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             && (stopResult.liveAudioShed || self.liveAudioShedSessionID == session.id)
         if shedSavedPCM { await self.processing.cancelMemoryAudio(sessionID: session.id) }
         let recoverSavedPCM = shedSavedPCM || (joinedDeferredPCM && liveDeferred && session.hasRetryableAudio)
+        // The microphone is closed and the audio saved, so the next recording may start already while this
+        // one's audio is prepared, long before the pipeline reports its first stage.
+        self.state = .processing(session.id, .pending)
         let processed = try await self.process(
             session,
             generation: generation,
@@ -3777,6 +3790,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if error is CancellationError {
                 self.restoreStoredTranscript(&session, from: inputSession)
+                // A cancel noticed while the result was being saved drops that result, so its completed
+                // attempt goes too: a restart would show the old text as the finished transcript.
+                session.processingAttempts = inputSession.processingAttempts
                 if requestedLanguageCode != nil, let lastIndex = session.processingAttempts.indices.last {
                     session.processingAttempts[lastIndex].errorCode = "cancelled"
                     session.processingAttempts[lastIndex].completedAt = Date()
@@ -4918,6 +4934,12 @@ extension MeetingSessionCoordinator {
                     // The meeting keeps its Retry button.
                     if self.nextWaitingProcessing == next { self.waitingProcessing.remove(next.sessionID) }
                 }
+                guard self.setsAsideContinuedFailures else { continue }
+                // An edit of another meeting holds the slot only for the length of its save.
+                while self.isMutatingSession || self.isDeleting, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if !self.waitingProcessing.contains(next.sessionID) { self.setAsideUnseenFailure(next.sessionID) }
             }
         }
     }
