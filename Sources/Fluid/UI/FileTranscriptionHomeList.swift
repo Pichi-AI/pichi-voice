@@ -56,7 +56,9 @@ struct FileTranscriptionHomeList: View {
             get: { self.renamingEntry != nil },
             set: { if !$0 { self.renamingEntry = nil } }
         )) {
+            // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.
             TextField("Transcript title", text: self.$renameDraft)
+                .id(self.renamingEntry?.id)
             Button("Cancel", role: .cancel) { self.renamingEntry = nil }
             Button("Rename") {
                 if let entry = self.renamingEntry {

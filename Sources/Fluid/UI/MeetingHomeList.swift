@@ -89,7 +89,9 @@ struct MeetingHomeList: View {
             get: { self.renameSessionID != nil },
             set: { if !$0 { self.renameSessionID = nil } }
         )) {
+            // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.
             TextField("Meeting title", text: self.$renameDraft)
+                .id(self.renameSessionID)
             Button("Cancel", role: .cancel) { self.renameSessionID = nil }
             Button("Rename") {
                 if let id = self.renameSessionID, self.isRenameEnabled(id),
