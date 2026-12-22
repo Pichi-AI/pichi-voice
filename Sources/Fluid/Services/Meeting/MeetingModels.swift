@@ -1607,6 +1607,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             guard self.title.hasSuffix(stamp), self.title.count > stamp.count else { return self.title }
             return String(self.title.dropLast(stamp.count))
         }
+        // Pichi: the app's own names follow the interface language. An in-room recording can carry its name in any
+        // language, so its kind names it; the plain "Meeting" stays plain in every kind.
+        if defaultBase == "Meeting" { return AppLocalization.text(defaultBase, language: language, bundle: bundle) }
         guard self.mode == .inRoom else { return defaultBase }
         return AppLocalization.text("In-room meeting", language: language, bundle: bundle)
     }

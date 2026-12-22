@@ -559,7 +559,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
                 + "Local Ollama context is limited to 16K; more time does not guarantee better quality. "
                 + "Speech recognition is paused until processing finishes or is cancelled.", endpoint)
             XCTAssertEqual(config.timeBudgetNotice(language: .russian),
-                "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». "
+                "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Речь и ИИ». "
                 + "Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. "
                 + "Распознавание речи приостановлено до завершения или отмены обработки.", endpoint)
         }
@@ -577,7 +577,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
             "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. "
             + "More time does not guarantee better quality.")
         XCTAssertEqual(config.timeBudgetNotice(language: .russian),
-            "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». "
+            "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Речь и ИИ». "
             + "Дополнительное время не гарантирует лучшее качество.")
     }
 

@@ -83,7 +83,7 @@ enum SpeechProviderFilter: String, CaseIterable, Identifiable {
     }
 
     var displayName: String {
-        self == .nvidia ? AppBrand.text("FluidVoice / NVIDIA") : AppLocalization.text(self.rawValue)
+        self == .nvidia ? "FluidVoice / NVIDIA" : AppLocalization.text(self.rawValue) // Pichi: a maker keeps its own name.
     }
 }
 
