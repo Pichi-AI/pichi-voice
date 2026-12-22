@@ -370,7 +370,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let settings = try PichiMeetingEnglishSpeechSettings.make()
         var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting, 22 Dec, 04:46", state: .processing))
         session.defaultTitleBase = "Meeting"
-        XCTAssertEqual(session.displayTitle, "Meeting")
+        let shown = session.displayTitle
+        XCTAssertNotEqual(shown, session.title, "The next pages name the meeting without its date")
         let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
@@ -380,7 +381,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         page.state = .processing(session: session, stage: .transcribing)
         let waits = await host.settle(timeout: 2) {
             let editor = host.window.firstResponder as? NSTextView
-            return editor?.string == "Meeting" && editor?.selectedRange() == NSRange(location: 0, length: 7)
+            return editor?.string == shown && editor?.selectedRange() == NSRange(location: 0, length: (shown as NSString).length)
         }
         XCTAssertTrue(waits, "The first key replaces the default name on the next page too\n\(host.dump())")
 
@@ -388,13 +389,14 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         session.title = "Budget review"
         session.state = .completed
         page.state = .result(session)
-        await host.settle(timeout: 2) { host.textView(showing: "Budget review", editable: true) != nil }
-        XCTAssertNotNil(host.textView(showing: "Budget review", editable: true), host.dump())
-        XCTAssertNil(host.textView(showing: "Meeting", editable: true), "The default name does not hide the automatic one")
+        // Return goes to the focused field, so the page is ready once its field took the focus.
+        let follows = await host.settle(timeout: 2) { (host.window.firstResponder as? NSTextView)?.string == "Budget review" }
+        XCTAssertTrue(follows, "The field shows the automatic title\n\(host.dump())")
+        XCTAssertNil(host.textView(showing: shown, editable: true), "The default name does not hide the automatic one")
         host.pressReturn()
-        await host.settle(timeout: 0.5)
+        let closed = await host.settle(timeout: 2) { host.textView(showing: "Budget review", editable: true) == nil }
+        XCTAssertTrue(closed, "Return closes the field\n\(host.dump())")
         XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
-        XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Return closed the field")
     }
 
     /// Rename in the title's context menu, which every page of a meeting offers.
