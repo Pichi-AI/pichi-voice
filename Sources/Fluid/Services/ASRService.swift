@@ -2302,7 +2302,7 @@ final class ASRService: ObservableObject {
             let report = await self.directAudioLifecycleController.stop(
                 retainPrepared: retainDirectPreparedCapture,
                 reason: reason,
-                recoveringRoute: self.isRecoveringAudioRoute
+                recoveringRoute: self.isRecoveringAudioRoute || self.lostMicrophoneSessionID == self.benchmarkSessionID
             )
             DebugLogger.shared.debug(
                 "CLOSE_DETAIL audioCallerResumed uptime=\(ProcessInfo.processInfo.systemUptime) awaitMs=\((ProcessInfo.processInfo.systemUptime - captureAwaitStartedAt) * 1000)",
@@ -2411,6 +2411,9 @@ final class ASRService: ObservableObject {
     private let audioEngineStandbyNanoseconds: UInt64 = 8_000_000_000
     private var isEngineTapInstalled = false
     private var isRecoveringAudioRoute = false
+    /// The recording whose microphone could not be recovered. Its Stop runs after recovery has returned,
+    /// so it keeps the recovery deadline: Core Audio may never answer for a microphone that is gone.
+    private var lostMicrophoneSessionID: Int?
 
     private var audioLevelSubject = PassthroughSubject<CGFloat, Never>()
     var audioLevelPublisher: AnyPublisher<CGFloat, Never> {
@@ -6092,6 +6095,7 @@ final class ASRService: ObservableObject {
             // The recording's owner finishes it through the ordinary Stop, so the words already
             // said reach History and the next recording is admitted. That Stop awaits this
             // recovery task, so it runs after this one returns.
+            self.lostMicrophoneSessionID = failedSessionID
             Task { await PrivateProfileService.shared.requestCaptureStop(id: captureID) }
         } else if self.isRunning {
             // This task keeps recovery ownership until its defer runs. User Stop
