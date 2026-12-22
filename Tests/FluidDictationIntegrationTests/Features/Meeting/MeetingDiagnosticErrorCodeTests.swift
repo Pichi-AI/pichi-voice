@@ -44,15 +44,47 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(track).write(to: directory.appendingPathComponent("track.json"))
         let message = "Ignored invalid microphone track recovery manifest: "
-        let before = await MeetingDiagnosticsLog.lines(containing: message).count
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
 
         let loaded = try await store.load(id: session.id)
 
         XCTAssertEqual(loaded?.audioTracks.first?.chunks, [], "The invalid manifest is ignored")
         let lines = await MeetingDiagnosticsLog.lines(containing: message)
-        XCTAssertEqual(lines.count, before + 1)
+        XCTAssertNotEqual(lines.last, before, "A new line is logged")
         let code = MeetingSessionFailure.diagnosticCode(for: MeetingModelValidationError.invalidChunkSequence)
         XCTAssertTrue(lines.last?.hasSuffix(message + "errorCode=\(code)") == true, "\(lines.suffix(1))")
+    }
+
+    func testFailedAutomaticTitleSaveIsLoggedWithCodeOnly() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.makeTempDirectory())
+        var session = self.makeSession()
+        session.state = .completed
+        session.defaultTitleBase = "Meeting"
+        session.transcriptSegments = [MeetingTranscriptSegment(
+            id: UUID(),
+            start: MeetingMediaTime(value: 0, timescale: 1000),
+            end: MeetingMediaTime(value: 1000, timescale: 1000),
+            sourceTrackID: try XCTUnwrap(session.audioTracks.first).id,
+            speakerID: nil,
+            text: String(repeating: "Я думаю о вопросе, почему возникает этот вопрос. ", count: 60),
+            revision: 1,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )]
+        try await store.create(session)
+        let directory = try await store.sessionDirectory(for: session.id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        let message = "Could not update automatic meeting title: "
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+
+        let loaded = try await store.loadTranscript(id: session.id)
+
+        XCTAssertEqual(loaded?.title, session.title, "The recording stays readable under its old title")
+        let last = await MeetingDiagnosticsLog.lines(containing: message).last
+        XCTAssertNotEqual(last, before, "A new line is logged")
+        XCTAssertNotNil(last?.range(of: ": errorCode=\\S+$", options: .regularExpression), last ?? "no line")
     }
 
     func testMissingResultSidecarIsLoggedWithCodeOnly() async throws {

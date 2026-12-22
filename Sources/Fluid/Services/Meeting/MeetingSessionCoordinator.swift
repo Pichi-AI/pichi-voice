@@ -3360,7 +3360,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
         var diagnosticOutcome = MeetingProcessingOutcome.failed
-        var diagnosticFailure: MeetingSessionFailure?
+        var diagnosticFailureCode: String?
         var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
@@ -3370,9 +3370,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
                 line += " handbackMs=\(handbackMs)"
             }
-            if let failure = diagnosticFailure, inputSession.piiRedactionEnabled != true {
+            if let code = diagnosticFailureCode, inputSession.piiRedactionEnabled != true {
                 // One bounded line; never add meeting titles, transcripts or audio contents.
-                let code = String(failure.code.prefix(128)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
                 line += " errorCode=\(code)"
                 self.processingFailureCodesLogged &+= 1
             }
@@ -3609,7 +3608,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             let failure = Self.failure(from: error, domain: .processing,
                 recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
-            diagnosticFailure = failure
+            diagnosticFailureCode = MeetingSessionFailure.diagnosticCode(for: error)
             self.failureReporter(.processing, error)
             self.processingFailuresReported &+= 1
             // A failed completed-session save must not durably publish a sidecar or overwrite the

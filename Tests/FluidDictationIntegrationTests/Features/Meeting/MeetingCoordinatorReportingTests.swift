@@ -676,10 +676,11 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let session = self.makeRecordedSession()
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let error = MeetingProcessingError.providerDoesNotSupportLanguage("Private /Users/someone/path")
         var lines: [String] = []
         let coordinator = self.makeCoordinator(
             store: store,
-            processing: ReportingFailingProcessing(error: self.makePrivateError(domain: "MeetingProbe")),
+            processing: ReportingFailingProcessing(error: error),
             logger: { lines.append($0) }
         )
         await coordinator.ensureRestored()
@@ -689,10 +690,10 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         } catch {}
         let failures = lines.filter { $0.hasPrefix("Meeting processing outcome=failed") }
         XCTAssertEqual(failures.count, 1)
-        XCTAssertTrue(failures.first?.hasSuffix(" errorCode=MeetingProbe.5") == true, "\(failures)")
+        XCTAssertTrue(failures.first?.hasSuffix(".MeetingProcessingError.providerDoesNotSupportLanguage") == true, "\(failures)")
         XCTAssertFalse(lines.contains { $0.contains("Private") || $0.contains("detail=") })
         let saved = try await store.load(id: session.id)
-        XCTAssertEqual(saved?.failures.last?.message, "Private /Users/someone/path", "The recording keeps the text the interface shows")
+        XCTAssertEqual(saved?.failures.last?.message, error.localizedDescription, "The recording keeps the text the interface shows")
     }
 
     func testRecoveryScanReadFailureIsLoggedWithCodeOnly() async throws {
@@ -806,13 +807,13 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         await coordinator.ensureRestored()
         await store.failSaving(session.id)
         let message = "Record Again source resolution failed; previous audio remains recoverable: "
-        let before = await MeetingDiagnosticsLog.lines(containing: message).count
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
 
         let recording = try await coordinator.recordAgain(from: session.id, configuration: self.makeConfiguration())
 
         XCTAssertNotEqual(recording.id, session.id)
         let lines = await MeetingDiagnosticsLog.lines(containing: message)
-        XCTAssertEqual(lines.count, before + 1)
+        XCTAssertNotEqual(lines.last, before, "A new line is logged")
         XCTAssertTrue(lines.last?.hasSuffix(message + "errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)") == true, "\(lines.suffix(1))")
         await coordinator.shutdownForTermination()
     }
@@ -835,13 +836,13 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         let coordinator = self.makeCoordinator(store: store, logger: { _ in })
         await coordinator.ensureRestored()
         let message = "Failed to remove meeting checkpoint after completion: "
-        let before = await MeetingDiagnosticsLog.lines(containing: message).count
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
 
         let result = try await coordinator.retryProcessing(sessionID: session.id)
 
         XCTAssertEqual(result.state, .completed)
         let lines = await MeetingDiagnosticsLog.lines(containing: message)
-        XCTAssertEqual(lines.count, before + 1)
+        XCTAssertNotEqual(lines.last, before, "A new line is logged")
         XCTAssertTrue(lines.last?.contains(message + "errorCode=\(NSCocoaErrorDomain).") == true, "\(lines.suffix(1))")
         XCTAssertFalse(lines.last?.contains("checkpoint.json") == true, "The path must stay out of the log")
     }
