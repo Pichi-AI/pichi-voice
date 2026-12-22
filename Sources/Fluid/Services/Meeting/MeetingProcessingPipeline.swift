@@ -657,6 +657,7 @@ private final class MeetingProviderLanguagePin {
         case none
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -664,6 +665,7 @@ private final class MeetingProviderLanguagePin {
         case none
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -689,6 +691,9 @@ private final class MeetingProviderLanguagePin {
         case let .cohere(language):
             self.desired = .cohere(language)
             self.restoration = .cohere(settings.selectedCohereLanguage)
+        case let .cohereV2(language):
+            self.desired = .cohereV2(language)
+            self.restoration = .cohereV2(settings.selectedCohereV2Language)
         case let .nemotron(language):
             self.desired = .nemotron(language)
             self.restoration = .nemotron(settings.selectedNemotronLanguage)
@@ -701,6 +706,7 @@ private final class MeetingProviderLanguagePin {
         case .none: break
         case let .apple(identifier): self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language): self.settings.selectedCohereLanguage = language
+        case let .cohereV2(language): self.settings.selectedCohereV2Language = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
         }
     }
@@ -713,6 +719,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language):
             self.settings.selectedCohereLanguage = language
+        case let .cohereV2(language):
+            self.settings.selectedCohereV2Language = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
         }

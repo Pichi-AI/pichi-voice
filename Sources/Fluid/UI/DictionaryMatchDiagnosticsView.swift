@@ -47,7 +47,7 @@ struct DictionaryMatchDiagnosticsView: View {
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.theme.palette.secondaryText)
                             Text(sample.score.map { String(format: "%.3f", $0) } ?? "—")
-                                .monospacedDigit()
+                                .fluidMonospacedDigit()
                                 .font(self.theme.typography.bodyStrong)
                                 .foregroundStyle((sample.score ?? -.infinity) >= Float(self.threshold) ? self.theme.palette.accent : self.theme.palette.primaryText)
                         }
@@ -62,7 +62,7 @@ struct DictionaryMatchDiagnosticsView: View {
                 HStack {
                     Text("Match level")
                     Spacer()
-                    Text(String(format: "%.2f", self.threshold)).monospacedDigit()
+                    Text(String(format: "%.2f", self.threshold)).fluidMonospacedDigit()
                 }
                 .font(self.theme.typography.bodyStrong)
                 Slider(value: self.$threshold, in: 0.4...0.95, step: 0.01) { editing in
@@ -103,7 +103,7 @@ struct DictionaryMatchDiagnosticsView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                     FluidDropdownPicker(
                         "Recording",
-                        selectedTitle: self.history.first(where: { $0.id == self.historyID }).map { "\($0.timestamp.formatted(date: .omitted, time: .shortened)) · \(String(($0.clipboardText ?? $0.rawText).prefix(60)))" } ?? "Choose a recording",
+                        selectedTitle: self.history.first(where: { $0.id == self.historyID }).map { "\($0.timestamp.formatted(date: .omitted, time: .shortened)) · \(String(($0.clipboardText ?? $0.rawText).prefix(60)))" } ?? AppLocalization.text("Choose a recording"),
                         selection: self.$historyID
                     ) {
                         Text("Choose a recording").tag(UUID?.none)

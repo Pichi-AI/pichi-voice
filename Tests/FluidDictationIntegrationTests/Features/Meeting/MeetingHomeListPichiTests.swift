@@ -208,8 +208,8 @@ final class MeetingHomeListPichiTests: XCTestCase {
             (2 * 3600 + 5 * 60 + 30, "2h 5m", "2 ч 5 мин"),
         ]
         for entry in cases {
-            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .english), entry.english)
-            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .russian), entry.russian)
+            XCTAssertEqual(MeetingTimeText.duration(entry.duration, language: .english), entry.english)
+            XCTAssertEqual(MeetingTimeText.duration(entry.duration, language: .russian), entry.russian)
         }
     }
 

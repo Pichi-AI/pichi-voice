@@ -15,7 +15,7 @@ struct DashboardRecommendationsView: View {
                     Text("Recommendations for your Mac")
                         .font(self.theme.typography.sectionTitle)
                         .fixedSize(horizontal: false, vertical: true)
-                    ThemedCard(style: .subtle, padding: 0) {
+                    FluidSurfaceCard(padding: 0) {
                         VStack(spacing: 0) {
                             ForEach(self.controller.recommendations) { recommendation in
                                 self.card(recommendation)
@@ -39,13 +39,14 @@ struct DashboardRecommendationsView: View {
         let working = operation.activeID == recommendation.id
         let installed = recommendation.kind == .speech ? self.installations.isInstalled(modelID: recommendation.modelID) : recommendation.installed
         let error = operation.failedID == recommendation.id ? operation.error : nil
+        let name = AppLocalization.text(recommendation.name)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(recommendation.kind == .speech ? "Speech recognition" : "AI cleanup", systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
+                    Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
-                    Text(recommendation.name)
+                    Text(name)
                         .font(self.theme.typography.bodyStrong)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -56,11 +57,11 @@ struct DashboardRecommendationsView: View {
                     }
                     .fluidGlassAction(circular: true, quiet: true)
                     .disabled(operation.isBusy)
-                    .accessibilityLabel("Dismiss \(recommendation.name) recommendation")
+                    .accessibilityLabel("Dismiss \(name) recommendation")
                     .help("Hide this recommendation. The model remains available in Settings.")
                 }
             }
-            Text(recommendation.detail)
+            Text(AppLocalization.text(recommendation.detail))
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -74,14 +75,14 @@ struct DashboardRecommendationsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: operation.fraction)
                         .progressViewStyle(.linear)
-                        .tint(self.theme.palette.accent)
-                        .accessibilityLabel("\(recommendation.name) progress")
+                        .tint(self.theme.look.data)
+                        .accessibilityLabel("\(name) progress")
                     HStack {
-                        Text(operation.message).font(self.theme.typography.caption)
+                        Text(AppLocalization.text(operation.message)).font(self.theme.typography.caption)
                         Spacer(minLength: 8)
                         if let fraction = operation.fraction {
                             Text(fraction, format: .percent.precision(.fractionLength(0)))
-                                .font(self.theme.typography.caption).monospacedDigit()
+                                .font(self.theme.typography.caption).fluidMonospacedDigit()
                         }
                     }
                     Button("Cancel") { operation.cancel() }
@@ -102,11 +103,12 @@ struct DashboardRecommendationsView: View {
                 Button {
                     self.controller.use(recommendation)
                 } label: {
-                    Label(error != nil ? "Try again" : (installed ? "Use model" : "Download & use"), systemImage: installed ? "arrow.right" : "arrow.down")
+                    Label(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use")), systemImage: installed ? "arrow.right" : "arrow.down")
                 }
-                .fluidGlassAction(prominent: true)
+                .fluidGlassAction(prominent: recommendation.id == self.controller.recommendations.first?.id)
                 .disabled(self.controller.actionsBlocked || self.content.isProcessing || (recommendation.kind == .speech && !self.installations.canUseModelActions))
-                .accessibilityLabel("\(installed ? "Use" : "Download and use") \(recommendation.name) for \(recommendation.kind == .speech ? "speech recognition" : "AI cleanup")")
+                .accessibilityLabel(AppLocalization.format(installed ? "Use %@" : "Download and use %@", name))
+                .accessibilityHint(recommendation.kind == .speech ? "Speech recognition" : "AI cleanup")
             }
         }
         .padding(20)

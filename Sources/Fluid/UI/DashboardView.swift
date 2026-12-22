@@ -72,16 +72,13 @@ struct DashboardView: View {
     @ObservedObject private var contentState = NotchContentState.shared
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @StateObject private var recommendations: DashboardRecommendationsController
     @StateObject private var screenPermission = DictationScreenPermissionController()
     @State private var screenPermissionRequestTask: Task<Void, Never>?
     @State private var statsOwner = UUID()
     @State private var greeting = "Welcome back"
     @State private var greetingName = ""
-    @State private var statisticsHovered = false
     @FocusState private var statisticsFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         asr: ASRService,
@@ -137,16 +134,16 @@ struct DashboardView: View {
                             self.actionColumn(horizontal: layout.hasHorizontalActions)
                         }
                     }
-                    .fluidPageContent()
+                    .fluidPageContent(width: .overview)
                 }
             }
         }
-        .background(self.theme.palette.contentBackground)
+        .fluidCanvas()
         .onAppear {
             self.stats.activate(self.statsOwner)
             let hour = Calendar.current.component(.hour, from: Date())
             let salutation = hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")
-            let name = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+            let name = MacUser.firstName
             self.greeting = salutation
             self.greetingName = name
         }
@@ -185,7 +182,7 @@ struct DashboardView: View {
             .foregroundStyle(self.theme.palette.primaryText)
             .fixedSize(horizontal: false, vertical: true)
             Button {
-                self.selectedSidebarItem = .voiceEngine
+                AppNavigationRouter.shared.request(.speechModel)
             } label: {
                 Label(AppLocalization.format("Transcript language: %@", self.transcriptLanguageName), systemImage: "globe")
                     .font(self.theme.typography.captionStrong)
@@ -233,16 +230,12 @@ struct DashboardView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            // Keyboard focus reuses the hover border instead of the heavy system ring,
-            // which otherwise lands on this card every time the dashboard opens.
-            .dashboardTile(hovered: self.statisticsHovered || self.statisticsFocused, horizontalPadding: 8, verticalPadding: 8)
         }
-        .buttonStyle(.plain)
+        .fluidCardButton(padding: self.theme.metrics.spacing.sm, isHighlighted: self.statisticsFocused)
+        .fluidLeadGlow()
         .focused(self.$statisticsFocused)
         .focusEffectDisabled()
         .disabled(self.busy)
-        .onHover { self.statisticsHovered = $0 && !self.busy }
-        .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.statisticsHovered)
         .help(AppLocalization.text("Open your full stats"))
         .accessibilityHint(AppLocalization.text("Opens the Stats page"))
     }
@@ -250,7 +243,7 @@ struct DashboardView: View {
     private func stat(_ title: String, value: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(AppLocalization.text(title)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-            Text(value).font(.fluidSystem(size: 27, weight: .semibold)).monospacedDigit()
+            Text(value).font(.fluidSystem(size: 27, weight: .semibold)).fluidMonospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
             Text(AppLocalization.text(detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
         }
@@ -264,24 +257,27 @@ struct DashboardView: View {
                 Text("Recent dictations").font(self.theme.typography.sectionTitle)
                 Spacer()
                 Button("View all") { self.selectedSidebarItem = .history }
-                    .buttonStyle(.plain).foregroundStyle(self.theme.palette.accentText)
+                    .fluidGlassAction(quiet: true)
                     .disabled(self.busy)
             }
-            ThemedCard(style: .subtle, padding: 0) {
+            FluidSurfaceCard(padding: 0) {
                 if self.history.isLoading && self.history.entries.isEmpty {
                     ProgressView("Loading history…").frame(maxWidth: .infinity).padding(32)
                 } else if self.history.entries.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "text.bubble").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.palette.accentText)
+                        Image(systemName: "text.bubble").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.look.secondaryText)
                         Text("Your words start here").font(self.theme.typography.bodyStrong)
                         Text("Your recent dictations will appear here after you speak.")
                             .font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
                 } else {
-                    VStack(spacing: 2) {
-                        ForEach(Array(self.history.entries.prefix(4))) { entry in
-                            DashboardRecentRow(entry: entry)
+                    // "6m ago" stays true while the cached page sits open.
+                    TimelineView(.everyMinute) { _ in
+                        VStack(spacing: 2) {
+                            ForEach(Array(self.history.entries.prefix(4))) { entry in
+                                DashboardRecentRow(entry: entry)
+                            }
                         }
                     }
                 }
@@ -296,36 +292,38 @@ struct DashboardView: View {
                 Text("Recent meeting transcriptions").font(self.theme.typography.sectionTitle)
                 Spacer()
                 Button("View all") { self.openMeetings(.home) }
-                    .buttonStyle(.plain).foregroundStyle(self.theme.palette.accent)
+                    .fluidGlassAction(quiet: true)
                     .disabled(self.busy)
                     .accessibilityLabel("View all meetings")
             }
-            ThemedCard(style: .subtle, padding: 0) {
+            FluidSurfaceCard(padding: 0) {
                 if !self.meetingHistory.hasLoaded {
                     ProgressView("Loading meetings…").frame(maxWidth: .infinity).padding(32)
                 } else if let errorMessage = self.meetingHistory.errorMessage, sessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(errorMessage).font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
                         Button("Try again") { Task { await self.meetingHistory.refresh() } }
-                            .buttonStyle(.borderless).foregroundStyle(self.theme.palette.accent)
+                            .fluidAction()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
                 } else if sessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "person.2.wave.2").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.palette.accent)
+                        Image(systemName: "person.2.wave.2").font(.fluidSystem(size: 24)).foregroundStyle(self.theme.look.secondaryText)
                         Text("Your meetings, transcribed").font(self.theme.typography.bodyStrong)
                         Text(AppBrand.text("Record a meeting in FluidMeet to see its transcript here."))
                             .font(self.theme.typography.bodySmall).foregroundStyle(.secondary)
                         Button(AppBrand.text("Open FluidMeet")) { self.openMeetings(.home) }
-                            .buttonStyle(.borderless).foregroundStyle(self.theme.palette.accent)
+                            .fluidAction()
                             .disabled(self.busy)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(24)
                 } else {
-                    VStack(spacing: 2) {
-                        ForEach(sessions) { session in
-                            DashboardRecentMeetingRow(session: session) { self.openMeetings(.meeting(session.id)) }
-                                .disabled(self.busy)
+                    TimelineView(.everyMinute) { _ in
+                        VStack(spacing: 2) {
+                            ForEach(sessions) { session in
+                                DashboardRecentMeetingRow(session: session) { self.openMeetings(.meeting(session.id)) }
+                                    .disabled(self.busy)
+                            }
                         }
                     }
                 }
@@ -349,7 +347,7 @@ struct DashboardView: View {
     private func setupItem(for requirement: DashboardSetupStatus.Requirement) -> SetupItem {
         switch requirement {
         case .voiceModel:
-            .init(title: "Voice model", icon: "waveform", detail: "Pick your engine", action: { self.selectedSidebarItem = .voiceEngine })
+            .init(title: "Voice model", icon: "waveform", detail: "Choose a speech model", action: { AppNavigationRouter.shared.request(.speechModel) })
         case .microphone:
             .init(title: "Microphone", icon: "mic", detail: "Set up voice input", action: {
                 if self.asr.micStatus == .notDetermined { self.asr.requestMicAccess() } else { self.asr.openSystemSettingsForMic() }
@@ -422,48 +420,28 @@ struct DashboardView: View {
         let layout = horizontal
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-        return ThemedCard(style: .standard, padding: 20) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Make it yours").font(self.theme.typography.sectionTitle)
-                FluidGlassControlGroup {
-                    layout {
-                        if !self.shortcut.isEmpty {
-                            VStack(spacing: 18) {
-                                Text("YOUR SHORTCUT")
-                                    .font(.fluidSystem(size: 10, weight: .semibold))
-                                    .tracking(1.4).foregroundStyle(self.theme.palette.secondaryText)
-                                self.shortcutKey
-                                if self.settings.primaryDictationShortcuts.count > 1 {
-                                    Text("+\(self.settings.primaryDictationShortcuts.count - 1) more")
-                                        .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                                }
-                                Button(action: self.openShortcutSettings) {
-                                    HStack(spacing: 6) {
-                                        Text("Change shortcut")
-                                        Image(systemName: "arrow.up.right").font(.fluidSystem(size: 10, weight: .medium))
-                                    }
-                                    .font(self.theme.typography.captionStrong)
-                                }
-                                .fluidOutlinedButton()
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16).padding(.horizontal, 14)
+        return VStack(alignment: .leading, spacing: 18) {
+            Text("Make it yours").font(self.theme.typography.sectionTitle)
+            FluidGlassControlGroup {
+                layout {
+                    if !self.shortcut.isEmpty {
+                        self.shortcutCard
                             .disabled(self.busy)
-                            .frame(width: horizontal ? 220 : nil)
-                        }
+                    }
+                    FluidSurfaceCard(padding: 0) {
                         VStack(alignment: .leading, spacing: 0) {
-                            DashboardQuickAction(title: "Vocabulary", detail: "Names & terms", icon: "text.book.closed") {
+                            FluidNavigationRow(title: "Vocabulary", detail: "Names & terms") {
                                 self.selectedSidebarItem = .customDictionary
                             }
                             .disabled(self.busy)
-                            Divider().padding(.leading, 46).padding(.trailing, 12)
-                            DashboardQuickAction(title: "Writing style", detail: "Make it sound like you", icon: "wand.and.stars") {
-                                self.selectedSidebarItem = .cleanupStyles
+                            FluidNavigationRow.separator()
+                            FluidNavigationRow(title: "Writing style", detail: "Make it sound like you") {
+                                AppNavigationRouter.shared.request(.cleanupStyles)
                             }
                             .disabled(self.busy)
                         }
-                        .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -483,7 +461,7 @@ struct DashboardView: View {
                 Button { self.settings.fluidIntelligenceInvitationDismissed = true } label: {
                     Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidGlassAction(circular: true, quiet: true)
                 .accessibilityLabel(AppBrand.text("Dismiss Fluid Intelligence invitation"))
                 .help(AppLocalization.text("Hide this invitation. You can still try it from Help."))
             }
@@ -494,27 +472,47 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var shortcutKey: some View {
-        Button(action: self.openShortcutSettings) {
-            Text(self.settings.primaryDictationShortcuts.first?.displayString ?? AppLocalization.text("Off"))
-                .font(.fluidSystem(size: 25, weight: .medium))
-                .lineLimit(2).minimumScaleFactor(0.5)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+    /// The key that starts dictation, with any extra shortcuts counted beside it.
+    private var shortcutCard: some View {
+        let look = self.theme.look
+        let spacing = self.theme.metrics.spacing
+        let extra = self.settings.primaryDictationShortcuts.count - 1
+        return Button(action: self.openShortcutSettings) {
+            HStack(spacing: spacing.md) {
+                VStack(alignment: .leading, spacing: spacing.xs) {
+                    Text("Dictation shortcut")
+                        .fluidText(.label)
+                        .foregroundStyle(look.secondaryText)
+                    HStack(alignment: .firstTextBaseline, spacing: spacing.sm) {
+                        Text(self.settings.primaryDictationShortcuts.first?.displayString ?? AppLocalization.text("Off"))
+                            .fluidText(.itemTitle)
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        if extra > 0 {
+                            Text("+\(extra) more")
+                                .fluidText(.label)
+                                .foregroundStyle(look.tertiaryText)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                FluidActionLabel(title: "Change")
+            }
         }
-        .buttonStyle(FluidOutlinedButtonStyle(height: 64, fillsWidth: true))
-        .frame(width: 126, height: 64)
-        .help(AppLocalization.format("%@ — Change your dictation shortcuts", self.shortcut))
-        .accessibilityLabel(AppLocalization.format("Dictation shortcuts: %@", self.shortcut))
+        .fluidCardButton()
+        .help("Change your dictation shortcuts")
+        .accessibilityLabel("Dictation shortcuts: \(self.shortcut)")
+        .accessibilityHint("Change")
     }
 }
 
 private struct DashboardRecentRow: View {
     let entry: TranscriptionHistoryEntry
     @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
     @State private var copied = false
     @State private var copyRevision = 0
-    @State private var hovered = false
 
     var body: some View {
         Button {
@@ -532,25 +530,23 @@ private struct DashboardRecentRow: View {
                     HStack(spacing: 6) {
                         Text(self.entry.appName.isEmpty ? AppLocalization.text("Unknown app") : self.entry.appName)
                         Text("·")
-                        Text(self.entry.timestamp, style: .date)
+                        Text(self.entry.relativeTimeString(locale: self.locale))
                     }
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if self.copied {
                     Text("Copied").font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.accentText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 Image(systemName: self.copied ? "checkmark" : "doc.on.doc")
-                    .foregroundStyle(self.copied ? self.theme.palette.accentText : self.theme.palette.secondaryText)
+                    .foregroundStyle(self.copied ? self.theme.look.text : self.theme.look.secondaryText)
             }
             .padding(18)
-            .background(self.hovered ? self.theme.palette.elevatedCardBackground : self.theme.palette.cardBackground)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
         .disabled(self.entry.clipboardText == nil)
-        .onHover { self.hovered = $0 && self.entry.clipboardText != nil }
         .help(AppLocalization.text(self.copied ? "Copied" : "Click anywhere to copy dictation"))
         .accessibilityLabel(AppLocalization.text(self.copied ? "Copied dictation" : "Copy dictation"))
         .accessibilityValue(self.entry.previewText)
@@ -566,21 +562,20 @@ private struct DashboardRecentMeetingRow: View {
     let session: MeetingSession
     let action: () -> Void
     @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Button(action: self.action) {
             HStack(spacing: 12) {
                 Image(systemName: "person.2.wave.2")
-                    .foregroundStyle(self.theme.palette.accent)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(self.session.displayTitle).font(self.theme.typography.bodySmallStrong).lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(MeetingHomeRowText.durationText(self.session.duration))
+                        Text(MeetingTimeText.duration(self.session.duration))
                         Text("·")
-                        Text(self.session.startedAt, style: .date)
+                        Text(MeetingTimeText.relative(self.session.startedAt, locale: self.locale))
                     }
                     .font(self.theme.typography.caption).foregroundStyle(.secondary)
                 }
@@ -589,45 +584,12 @@ private struct DashboardRecentMeetingRow: View {
                     .font(.fluidSystem(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .padding(18)
-            .background(self.theme.palette.accent.opacity(self.hovered && self.isEnabled ? 0.06 : 0))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { self.hovered = $0 }
+        .fluidSelectableRow(isSelected: false, cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius)
         .help("Open meeting transcript")
         .accessibilityElement(children: .combine)
         .accessibilityHint(AppBrand.text("Opens the meeting transcript in FluidMeet"))
-    }
-}
-
-private struct DashboardQuickAction: View {
-    let title: String
-    let detail: String
-    let icon: String
-    let action: () -> Void
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Button(action: self.action) {
-            HStack(spacing: 12) {
-                Image(systemName: self.icon)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(AppLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
-                    Text(AppLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.fluidSystem(size: 10, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 16)
-        }
-        .buttonStyle(FluidOutlinedButtonStyle(fillsWidth: true))
     }
 }
 
@@ -638,14 +600,13 @@ private struct DashboardSetupCard: View {
     var actionTitle = "Set up"
     let action: () -> Void
     @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
 
     var body: some View {
         Button(action: self.action) {
             HStack(spacing: 12) {
-                FluidIconTile(icon: self.icon, tint: self.theme.palette.accent)
+                Image(systemName: self.icon)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(AppLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
                     Text(AppLocalization.text(self.detail)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
@@ -655,45 +616,12 @@ private struct DashboardSetupCard: View {
                 Spacer(minLength: 0)
                 Text(AppLocalization.text(self.actionTitle))
                     .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.accentText)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .dashboardTile(hovered: self.hovered)
         }
-        .buttonStyle(.plain)
-        .onHover { self.hovered = $0 && self.isEnabled }
-        .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.hovered)
+        .fluidCardButton(padding: self.theme.metrics.spacing.sm)
         .accessibilityLabel("\(AppLocalization.text(self.title)), \(AppLocalization.text(self.detail))")
-    }
-}
-
-private struct DashboardTileModifier: ViewModifier {
-    let hovered: Bool
-    let horizontalPadding: CGFloat
-    let verticalPadding: CGFloat
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        content
-            .padding(.horizontal, self.horizontalPadding)
-            .padding(.vertical, self.verticalPadding)
-            .background(Color.primary.opacity(self.hovered ? 0.05 : 0), in: shape)
-            .contentShape(shape)
-    }
-}
-
-private extension View {
-    /// Hover tint only. The page panel is the container, so rows are not their own cards.
-    func dashboardTile(
-        hovered: Bool,
-        horizontalPadding: CGFloat = 8,
-        verticalPadding: CGFloat = 8
-    ) -> some View {
-        modifier(DashboardTileModifier(
-            hovered: hovered,
-            horizontalPadding: horizontalPadding,
-            verticalPadding: verticalPadding
-        ))
     }
 }

@@ -317,15 +317,16 @@ struct MeetingTranscriptionView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
     let onOpenVoiceEngine: () -> Void
+    let onOpenSettings: (MeetingSettingsSection) -> Void
+    let isSettingsEditor: Bool
     let resumingSummarySessionID: MeetingSessionID?
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var didLoadSettingsSources = false
     @State private var cachedSystemDefaultMicrophoneUID: String?
-    /// Which tab the settings sheet opens on; set just before it is shown.
-    @State private var meetingSettingsInitialSection: MeetingSettingsSection = .recording
     @State private var applications: [MeetingApplicationOption] = []
     @State private var microphones: [MeetingMicrophoneOption] = []
     @State private var isRefreshingSources = false
@@ -356,7 +357,9 @@ struct MeetingTranscriptionView: View {
         historySnapshot: MeetingHistorySnapshot,
         requestedRoute: Binding<MeetingRoute?> = .constant(nil),
         resumingSummarySessionID: MeetingSessionID? = nil,
-        onOpenVoiceEngine: @escaping () -> Void
+        onOpenVoiceEngine: @escaping () -> Void,
+        onOpenSettings: @escaping (MeetingSettingsSection) -> Void,
+        isSettingsEditor: Bool = false
     ) {
         self.coordinator = coordinator
         self.asrService = asrService
@@ -366,6 +369,8 @@ struct MeetingTranscriptionView: View {
         self._requestedRoute = requestedRoute
         self.resumingSummarySessionID = resumingSummarySessionID
         self.onOpenVoiceEngine = onOpenVoiceEngine
+        self.onOpenSettings = onOpenSettings
+        self.isSettingsEditor = isSettingsEditor
         if let resumingSummarySessionID, coordinator.state != .completed(resumingSummarySessionID) {
             // The selection lives in the private projection, which owns this view's private payloads.
             self._privateState = StateObject(wrappedValue: {
@@ -377,12 +382,17 @@ struct MeetingTranscriptionView: View {
     }
 
     var body: some View {
+        if self.isSettingsEditor {
+            self.settingsEditor()
+        } else {
+            self.workspace
+        }
+    }
+
+    private var workspace: some View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
-        self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
-            .sheet(isPresented: self.$privateState.isShowingMeetingSettings) {
-                self.recordingSettingsSheet(projection: projection)
-            }
+        return self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
             .alert(
                 "Delete Meeting?",
                 isPresented: self.deleteMeetingIsPresented
@@ -510,6 +520,12 @@ struct MeetingTranscriptionView: View {
                 self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
                 self.regenerateDefaultTitleIfNeeded()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSetupDidSave)) { _ in
+                guard self.privateState.capture() != nil else { return }
+                self.privateState.pendingBackupSetupRefresh = true
+                self.applyPendingBackupSetupRefresh()
+                self.privateState.run { _ in await self.refreshModelReadiness() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
                 guard self.privateState.capture() != nil else { return }
                 self.privateState.pendingBackupSetupRefresh = true
@@ -538,7 +554,7 @@ struct MeetingTranscriptionView: View {
                 self.selectPreferredApplication(from: self.applications.map(\.identity))
             }
             .onChange(of: self.appServices.meetingAutomaticTarget) { _, _ in
-                guard self.privateState.setupDraft.applicationAudioScope == .selectedApplication, self.privateState.setupDraft.usesAutomaticApplication, !self.privateState.isShowingMeetingSettings,
+                guard self.privateState.setupDraft.applicationAudioScope == .selectedApplication, self.privateState.setupDraft.usesAutomaticApplication,
                       self.coordinator.isQuiescent, !self.isStarting else { return }
                 self.selectPreferredApplication(from: self.applications.map(\.identity))
                 self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
@@ -553,6 +569,9 @@ struct MeetingTranscriptionView: View {
                 guard let session = self.coordinator.latestCompletedSession,
                       self.historySnapshot.sessions.contains(where: { $0.id == session.id }) else { return }
                 self.historySnapshot.applyCommitted(session)
+            }
+            .onReceive(self.coordinator.generatedTitleSaved) { saved in
+                self.historySnapshot.applyCommitted(saved)
             }
             .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
                 if let session = self.notesSession {
@@ -576,27 +595,6 @@ struct MeetingTranscriptionView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 self.refreshMeetingPresentationOnActivation()
             }
-    }
-
-    private func recordingSettingsSheet(projection: MeetingViewPrivateProjection.Stamp?) -> some View {
-        MeetingRecordingSettingsSheet(
-            draft: self.$privateState.setupDraft,
-            retentionPolicy: self.$privateState.draftMeetingAudioRetentionPolicy,
-            applications: self.applications,
-            microphones: self.microphones,
-            readiness: self.readiness,
-            isFirstSetup: !SettingsStore.shared.meetingRecordingDefaults.isConfigured,
-            onRefreshSources: self.refreshSourcesFromUserAction,
-            onOpenMicrophoneSettings: { Self.openMicrophoneSettings() },
-            onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
-            onOpenVoiceEngine: self.onOpenVoiceEngine,
-            onCancel: self.cancelMeetingSettings,
-            onSave: { if self.privateState.accepts(projection) { self.saveMeetingSettings() } },
-            onModelImported: { self.privateState.run { _ in await self.refreshModelReadiness() } },
-            initialSection: self.meetingSettingsInitialSection
-        )
-        .background(FluidSheetOutsideDismiss(onCancel: self.cancelMeetingSettings))
-        .interactiveDismissDisabled()
     }
 
     private var deleteMeetingIsPresented: Binding<Bool> {
@@ -699,7 +697,8 @@ struct MeetingTranscriptionView: View {
             actions: self.homeActions,
             canRenameSession: { self.coordinator.canRenameSession($0) },
             canMutateSession: { self.coordinator.canMutateSession($0) },
-            canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) }
+            canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)
@@ -727,9 +726,15 @@ struct MeetingTranscriptionView: View {
             rename: MeetingHomeActions.renamingListedSession(in: listed) { self.renameMeetingSession(source: $0, to: $1) },
             recordAgain: { self.recordAgain($0) },
             openIntegrations: self.openMeetingIntegrations,
-            openSettings: self.openMeetingSettings
+            openSettings: self.openMeetingSettings,
+            autoGenerateTitle: self.autoGenerateTitleAction.map { MeetingHomeActions.forListedSession(in: listed, $0) }
         )
         .admitted { self.privateState.accepts(projection) }
+    }
+
+    /// Nil where this macOS has no on-device model.
+    private var autoGenerateTitleAction: ((MeetingSession) -> Void)? {
+        AppleIntelligenceMeetingTitler.isSupported ? { self.autoGenerateMeetingTitle(source: $0) } : nil
     }
 
     private func canvas(for state: MeetingTranscriptionCanvasState) -> some View {
@@ -794,7 +799,11 @@ struct MeetingTranscriptionView: View {
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: { if self.privateState.accepts(projection) { self.chooseCalendarEvent(source: $0, event: $1) } },
             onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
-            resumingSummarySessionID: self.resumingSummarySessionID
+            resumingSummarySessionID: self.resumingSummarySessionID,
+            onAutoGenerateTitle: self.autoGenerateTitleAction.map { action in
+                { if self.privateState.accepts(projection) { action($0) } }
+            },
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
     }
 
@@ -929,7 +938,7 @@ struct MeetingTranscriptionView: View {
                     ? (self.cachedSpeakerModelReady
                         ? AppLocalization.format("%@ and speaker model installed", self.meetingModel.displayName)
                         : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.meetingModel.displayName))
-                    : AppLocalization.format("Import %@ in Voice Engine before transcription", self.meetingModel.displayName))
+                    : AppLocalization.format("Import %@ in Speech & AI before transcription", self.meetingModel.displayName))
                 : (modelReady ? AppLocalization.text("Speaker model installed · transcription prepares after Stop") : AppLocalization.text("Speaker model downloads before transcription")),
             modelReady: modelReady,
             storageStatus: self.cachedStorageStatus.text(language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian),
@@ -1011,7 +1020,7 @@ struct MeetingTranscriptionView: View {
     @MainActor
     private func refreshSources(requestPermissions: Bool) async {
         guard let stamp = self.privateState.capture() else { return }
-        guard !self.isRefreshingSources else { return }
+        guard SettingsStore.shared.fluidMeetEnabled, !self.isRefreshingSources else { return }
         self.isRefreshingSources = true
         await self.refreshModelReadiness()
         guard self.privateState.accepts(stamp) else { self.isRefreshingSources = false; return }
@@ -1303,6 +1312,22 @@ struct MeetingTranscriptionView: View {
         }
     }
 
+    /// Named under the same profile check as a rename, because the title is saved with the meeting.
+    private func autoGenerateMeetingTitle(source: MeetingSession) {
+        self.privateState.actionErrorMessage = nil
+        self.privateState.run { stamp in
+            do {
+                await self.notes.flushAndWait()
+                let saved = try await self.coordinator.autoGenerateTitle(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
+                guard self.privateState.accepts(stamp) else { return }
+                self.historySnapshot.applyCommitted(saved)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
     /// Calendar choices change only the live recording, under the same profile check as a rename.
     private func chooseCalendarEvent(source: MeetingSession, event: MeetingCalendarEvent) {
         self.privateState.actionErrorMessage = nil
@@ -1456,13 +1481,13 @@ struct MeetingTranscriptionView: View {
         }
         let configuration = MeetingCaptureConfiguration(
             mode: session.mode,
-            title: session.defaultTitleBase ?? session.title,
+            title: session.automaticTitleBase ?? session.title,
             languageCode: session.languageCode,
             platform: session.platform,
             application: application,
             applicationAudioScope: session.applicationAudioScope,
             microphone: microphone,
-            timestampDefaultTitle: session.defaultTitleBase != nil
+            timestampDefaultTitle: session.automaticTitleBase != nil
         )
         return self.settings.applyingMeetingRecordingPreferences(to: configuration)
     }
@@ -1634,11 +1659,11 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    /// Restore updates future setup only; a running meeting and an open editing sheet
-    /// keep their draft until the existing activity/dismissal events reach a safe point.
+    /// Restore updates future setup only; a running meeting
+    /// keeps its draft until the existing activity/dismissal events reach a safe point.
     private var canRefreshSetupAfterBackupRestore: Bool {
         self.coordinator.isQuiescent && !self.isStarting && !self.isStopping &&
-            !self.isRetrying && !self.isRefreshingSources && !self.privateState.isShowingMeetingSettings
+            !self.isRetrying && !self.isRefreshingSources
     }
 
     /// Refresh only the future app choice. An open sheet or active capture keeps
@@ -1660,6 +1685,10 @@ struct MeetingTranscriptionView: View {
     private func applyPendingBackupSetupRefresh() {
         guard self.privateState.pendingBackupSetupRefresh, self.canRefreshSetupAfterBackupRestore else { return }
         self.privateState.pendingBackupSetupRefresh = false
+        self.loadSavedSetup()
+    }
+
+    private func loadSavedSetup() {
         var restoredDraft = MeetingTranscriptionSetupDraft(settings: .shared)
         if self.privateState.setupDraft.titleWasEdited {
             restoredDraft.title = self.privateState.setupDraft.title
@@ -1679,32 +1708,81 @@ struct MeetingTranscriptionView: View {
 
     private func finishRestoredMeetingSettingsIfPending() -> Bool {
         guard self.privateState.pendingBackupSetupRefresh else { return false }
-        // A backup imported in another window supersedes this older sheet. Closing
-        // it must not write its stale language/mode over the restored preferences.
-        self.privateState.isShowingMeetingSettings = false
-        self.applyPendingBackupSetupRefresh()
+        // A restored backup supersedes the recording preferences currently being edited.
+        self.privateState.pendingBackupSetupRefresh = false
+        self.loadSavedSetup()
+        self.privateState.actionErrorMessage = AppLocalization.text("Settings were restored from a backup. Review them before saving.")
         return true
     }
 
-    /// Opens FluidMeet settings on the Integrations tab, from a meeting's More menu.
+    private func settingsEditor() -> some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            if let actionErrorMessage = self.privateState.actionErrorMessage {
+                Text(actionErrorMessage)
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if self.didLoadSettingsSources {
+                self.recordingSettings
+                    .id(self.profileService.projectionRevision)
+            } else {
+                ProgressView(AppBrand.text("Loading FluidMeet settings"))
+            }
+        }
+        // A hidden private profile saves nothing, so its recording settings wait for the unlock.
+        .disabled(!self.profileService.isPrivateDataVisible)
+        .task(id: self.profileService.projectionRevision) {
+            guard !self.didLoadSettingsSources else { return }
+            await self.refreshSources(requestPermissions: false)
+            guard !Task.isCancelled else { return }
+            self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
+            self.didLoadSettingsSources = true
+        }
+        .onChange(of: self.profileService.projectionRevision) { _, _ in
+            // Another profile starts from its own saved setup, never from the previous draft.
+            self.privateState.clearPayloads()
+            self.didLoadSettingsSources = false
+        }
+        .onChange(of: self.privateState.setupDraft.mode) { _, _ in
+            self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+        }
+        .onChange(of: self.privateState.setupDraft.usesAutomaticApplication) { _, automatic in
+            if automatic { self.selectPreferredApplication(from: self.applications.map(\.identity)) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
+            guard self.privateState.capture() != nil else { return }
+            self.privateState.pendingBackupSetupRefresh = true
+        }
+    }
+
+    private var recordingSettings: some View {
+        MeetingRecordingSettings(
+            draft: self.$privateState.setupDraft,
+            retentionPolicy: self.$privateState.draftMeetingAudioRetentionPolicy,
+            applications: self.applications,
+            microphones: self.microphones,
+            readiness: self.readiness,
+            isFirstSetup: !SettingsStore.shared.meetingRecordingDefaults.isConfigured,
+            onRefreshSources: self.refreshSourcesFromUserAction,
+            onOpenMicrophoneSettings: { Self.openMicrophoneSettings() },
+            onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
+            onOpenVoiceEngine: self.onOpenVoiceEngine,
+            onCancel: self.cancelMeetingSettings,
+            onSave: self.saveMeetingSettings,
+            onModelImported: { self.privateState.run { _ in await self.refreshModelReadiness() } }
+        )
+    }
+
     private func openMeetingIntegrations() {
-        self.openMeetingSettings(section: .integrations)
+        self.onOpenSettings(.integrations)
     }
 
     private func openMeetingSettings() {
-        self.openMeetingSettings(section: .recording)
-    }
-
-    private func openMeetingSettings(section: MeetingSettingsSection) {
-        guard self.privateState.capture() != nil else { return }
-        self.meetingSettingsInitialSection = section
-        self.privateState.setupDraft.autoDetectEnabled = SettingsStore.shared.meetingAutoDetectEnabled
-        self.privateState.setupDraft.browserDetectionEnabled = SettingsStore.shared.meetingAutoDetectBrowserEnabled
-        self.privateState.setupDraft.followCallMicrophone = SettingsStore.shared.meetingFollowCallMicrophone
-        self.privateState.setupDraft.applicationSelectionWasEdited = false
-        self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
-        self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-        self.privateState.isShowingMeetingSettings = true
+        self.onOpenSettings(.recording)
     }
 
     private func repairRecordingSetup() {
@@ -1721,21 +1799,19 @@ struct MeetingTranscriptionView: View {
         if self.finishRestoredMeetingSettingsIfPending() { return }
         self.privateState.setupDraft = self.privateState.setupDraftBeforeEditing
         self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-        self.privateState.isShowingMeetingSettings = false
-        self.applyPendingSourceChoiceRefresh()
         self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
     }
 
-    private func saveMeetingSettings() {
-        if self.finishRestoredMeetingSettingsIfPending() { return }
+    private func saveMeetingSettings() -> Bool {
+        guard SettingsStore.shared.fluidMeetEnabled, !self.finishRestoredMeetingSettingsIfPending() else { return false }
         guard let microphone = self.microphones.first(where: { $0.id == self.privateState.setupDraft.selectedMicrophoneID }) else {
             self.privateState.actionErrorMessage = AppLocalization.text("Choose an available microphone before saving.")
-            return
+            return false
         }
 
         // Persist explicit intent by stable bundle; Automatic clears the saved manual source.
         let settings = SettingsStore.shared
-        guard self.privateState.capture() != nil else { return }
+        guard self.privateState.capture() != nil else { return false }
         let application = self.applications.first { $0.id == self.privateState.setupDraft.selectedApplicationID }?.identity
         if self.privateState.setupDraft.applicationSelectionWasEdited,
            self.privateState.setupDraft.mode == .onlineCall,
@@ -1743,7 +1819,7 @@ struct MeetingTranscriptionView: View {
            !self.privateState.setupDraft.usesAutomaticApplication, application == nil
         {
             self.privateState.actionErrorMessage = AppLocalization.text("Choose an available audio source or Automatic before saving.")
-            return
+            return false
         }
         // Preserve a source chosen elsewhere unless this sheet explicitly edited it.
         var defaults = settings.meetingRecordingDefaults.preferringLastPickedApplication(settings.meetingRecentApplication)
@@ -1762,6 +1838,8 @@ struct MeetingTranscriptionView: View {
         defaults.languageCode = self.privateState.setupDraft.languageCode
         settings.saveMeetingRecordingSource(defaults, recentApplication: recentApplication)
         let previousRetentionPolicy = settings.meetingAudioRetentionPolicy
+        // A detection prompt can change these preferences while Settings is open.
+        // Save only switches changed in the current settings visit.
         if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled {
             settings.meetingAutoDetectEnabled = self.privateState.setupDraft.autoDetectEnabled
         }
@@ -1772,6 +1850,7 @@ struct MeetingTranscriptionView: View {
             settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
         }
         settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
+        NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
         if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {
             self.privateState.run { _ in await self.coordinator.sweepExpiredAudio() }
         }
@@ -1779,12 +1858,11 @@ struct MeetingTranscriptionView: View {
         self.privateState.setupDraft.applicationSelectionWasEdited = false
         self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
         self.privateState.actionErrorMessage = nil
-        self.privateState.isShowingMeetingSettings = false
-        self.applyPendingSourceChoiceRefresh()
         self.selectPreferredApplication(from: self.applications.map(\.identity))
-        // Import is applied immediately inside the sheet; Save must rediscover the installed
+        // Import is applied immediately inside Settings; Save must rediscover the installed
         // model even when no source selection changed and no app-activation event follows.
         self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+        return true
     }
 
     private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
@@ -2047,7 +2125,8 @@ extension MeetingHomeActions {
             rename: { if admits() { self.rename($0, $1) } },
             recordAgain: { if admits() { self.recordAgain($0) } },
             openIntegrations: { if admits() { self.openIntegrations() } },
-            openSettings: { if admits() { self.openSettings() } }
+            openSettings: { if admits() { self.openSettings() } },
+            autoGenerateTitle: self.autoGenerateTitle.map { action in { if admits() { action($0) } } }
         )
     }
 
@@ -2115,6 +2194,8 @@ struct MeetingTranscriptionCanvas: View {
     var onChooseCalendarEvent: (MeetingSession, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSession) -> Void = { _ in }
     var resumingSummarySessionID: MeetingSessionID? = nil
+    var onAutoGenerateTitle: ((MeetingSession) -> Void)? = nil
+    var titlesBeingGenerated: Set<MeetingSessionID> = []
 
     @Environment(\.theme) private var theme
 
@@ -2246,6 +2327,8 @@ struct MeetingTranscriptionCanvas: View {
                             },
                             onUndo: { await self.onUndoCorrection(session) },
                             onRenameSession: { title in self.onRenameSession(session, title) },
+                            onAutoGenerateTitle: self.onAutoGenerateTitle.map { action in { action(session) } },
+                            isGeneratingTitle: self.titlesBeingGenerated.contains(session.id),
                             onRetranscribe: { languageCode in self.onRetranscribe(session.id, languageCode) },
                             onAssignSpeakers: { names in await self.onAssignSpeakers(session, names) },
                             onClose: self.onCloseSelection,
@@ -2699,4 +2782,8 @@ private struct MeetingHomeStatus: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(self.title). \(self.detail)")
     }
+}
+
+private extension Notification.Name {
+    static let meetingRecordingSetupDidSave = Self("MeetingRecordingSetupDidSave")
 }

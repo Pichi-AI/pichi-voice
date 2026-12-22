@@ -4,7 +4,7 @@ import SwiftUI
 struct OnboardingAIEnhancementStepView: View {
     @ObservedObject var setup: OnboardingAISetupController
     @Binding var finalText: String
-    let shortcutDisplay: String
+    let shortcuts: [String]
     let isRunning: Bool
     let isListening: Bool
     let isRecordingShortcut: Bool
@@ -100,7 +100,7 @@ struct OnboardingAIEnhancementStepView: View {
                         .foregroundStyle(self.theme.palette.primaryText)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 660)
-                    Text("Connect Ollama or LM Studio in AI Providers to process text locally. Meeting summaries have their own local AI settings.")
+                    Text("Connect Ollama or LM Studio in Speech & AI to process text locally. Meeting summaries have their own local AI settings.")
                         .font(.fluidSystem(size: 15))
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .multilineTextAlignment(.center)
@@ -338,14 +338,14 @@ struct OnboardingAIEnhancementStepView: View {
                             Text(bytes.replacingOccurrences(of: " downloaded", with: " ready").replacingOccurrences(of: " download", with: ""))
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.theme.palette.secondaryText)
-                                .monospacedDigit()
+                                .fluidMonospacedDigit()
                                 .fixedSize()
                         }
                     }
                     Text(AppLocalization.text(self.downloadProgressTitle))
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
-                        .monospacedDigit()
+                        .fluidMonospacedDigit()
                 } else {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -479,7 +479,7 @@ struct OnboardingAIEnhancementStepView: View {
             isRunning: self.isListening,
             isProcessing: self.contentState.isProcessing,
             isActive: !self.isShowingIntroduction,
-            shortcutDisplay: self.shortcutDisplay
+            shortcuts: self.shortcuts
         )
         .onChange(of: self.isRunning) { _, running in
             if running { self.practice.beginAttempt() }

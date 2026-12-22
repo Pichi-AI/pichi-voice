@@ -10,7 +10,7 @@ final class PichiMainSidebarRowTests: XCTestCase {
     private static let rowInset: CGFloat = 8
 
     private static let items: [SidebarItem] = [
-        .welcome, .voiceEngine, .aiEnhancements, .cleanupStyles, .fileTranscription, .meetingTranscription,
+        .welcome, .models, .fileTranscription, .meetingTranscription,
         .customDictionary, .stats, .history, .changelog, .feedback, .commandMode, .rewriteMode,
     ]
 

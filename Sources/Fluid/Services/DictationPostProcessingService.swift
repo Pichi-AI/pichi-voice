@@ -362,7 +362,8 @@ final class DictationPostProcessingService {
                     appName: "",
                     bundleID: "",
                     windowTitle: "",
-                    appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+                    appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+                    dictationStyle: settings.cleanupMode(forApp: nil).fluidIntelligenceStyle
                 )
             )
             settings.recordFluidIntelligenceUse(output: response.outputText)

@@ -18,7 +18,6 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var pendingBackupSetupRefresh = false
     @Published var pendingSourceChoiceRefresh = false
     @Published var draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-    @Published var isShowingMeetingSettings = false
     @Published var actionErrorMessage: String?
     @Published var selectedHistorySessionID: MeetingSessionID?
     @Published var resumedSummarySession: MeetingSession?
@@ -84,7 +83,7 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
         selectedHistorySessionID = nil; resumedSummarySession = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
         renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
-        isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
+        pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
         draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
         // Clear private titles and unsaved settings without writing into any profile's defaults.
         setupDraft = MeetingTranscriptionSetupDraft(settings: .shared)

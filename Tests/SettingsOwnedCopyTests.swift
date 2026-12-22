@@ -22,28 +22,39 @@ nonisolated final class BrandPackageStore: @unchecked Sendable {
         precondition(condition(), message)
     }
 
+    /// The words a row shows: its rendered step without the emphasis marks, which are put back to compare whole texts.
+    static func shown(_ steps: [String]) -> [String] {
+        steps.map { step in
+            SettingsCopyFixture.renderInstruction(step).runs.reduce(into: "") { text, run in
+                let words = String(SettingsCopyFixture.renderInstruction(step)[run.range].characters)
+                let strong = run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+                text += strong ? "**\(words)**" : words
+            }
+        }
+    }
+
     static func main() throws {
         self.check(Bundle.main.localizations.contains("ru"), "Fixture must use the actual compiled catalog")
         for language in ["en", "ru"] {
             UserDefaults.standard.set(language, forKey: PichiInterfaceLanguage.defaultsKey)
             for name in ["Pichi Voice", "Сбер Голос", "100%@ Ё Voice", "Output device"] {
                 let fresh = SettingsCopyFixture(asr: .init(micStatus: .notDetermined), appDisplayName: name)
-                let microphone = fresh.microphoneSteps()
+                let microphone = Self.shown(fresh.microphoneSteps())
                 let expected = language == "ru"
                     ? ["Нажмите **Разрешить доступ** выше", "Выберите **Разрешить** в системном диалоге"]
                     : ["Click **Grant Access** above", "Choose **Allow** in the system dialog"]
                 self.check(microphone == expected, "Microphone permission instructions must use the chosen interface language")
                 let denied = SettingsCopyFixture(asr: .init(micStatus: .denied), appDisplayName: name)
-                let deniedSteps = denied.microphoneSteps()
-                let access = fresh.accessibilitySteps()
+                let deniedSteps = Self.shown(denied.microphoneSteps())
+                let access = Self.shown(fresh.accessibilitySteps())
                 self.check(deniedSteps.count == 3 && access.count == 4, "Localization must not change the guided action count")
                 let expectedDenied = language == "ru"
-                    ? ["Нажмите **Открыть настройки** выше", "Найдите **\(name)** в списке доступа к микрофону", "Включите доступ к микрофону для **\(name)**"]
-                    : ["Click **Open Settings** above", "Find **\(name)** in the microphone list", "Toggle **\(name) ON** to allow access"]
+                    ? ["Нажмите **Открыть настройки** выше", "Найдите **\(name)** в списке доступа к микрофону", "Включите **\(name)**, чтобы разрешить доступ"]
+                    : ["Click **Open Settings** above", "Find **\(name)** in the microphone list", "Turn **\(name)** on to allow access"]
                 self.check(deniedSteps == expectedDenied, "Every denied microphone step must localize while preserving literal brand arguments")
                 let expectedAccess = language == "ru"
                     ? ["Нажмите **Открыть настройки Универсального доступа** выше", "В настройках Универсального доступа нажмите кнопку **+**", "Выберите **\(name)**. При необходимости нажмите ниже **Показать в Finder**", "Нажмите **Открыть** и включите **\(name)** в списке"]
-                    : ["Click **Open Accessibility Settings** above", "In the Accessibility window, click the **+ button**", "Select **\(name)**; use **Reveal in Finder** below if needed", "Click **Open**, then toggle **\(name) ON** in the list"]
+                    : ["Click **Open Accessibility Settings** above", "In the Accessibility window, click the **+ button**", "Select **\(name)**; use **Reveal in Finder** below if needed", "Click **Open**, then turn **\(name)** on in the list"]
                 self.check(access == expectedAccess, "Every Accessibility step must localize while preserving imported names and punctuation")
                 for step in microphone + deniedSteps + access {
                     // The production renderer consumes already localized Markdown as data.

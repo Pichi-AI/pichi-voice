@@ -50,8 +50,13 @@ final class PichiCachedPageTests: XCTestCase {
         }
     }
 
-    private var baseInputs: AppPageInputs {
-        AppPageInputs(colorScheme: .light, accentColor: .brand, accessibilityEnabled: true, isSettingsPresented: false)
+    private var baseInputs: AppPageInputs { self.inputs(customAccent: nil) }
+
+    private func inputs(customAccent: String?) -> AppPageInputs {
+        AppPageInputs(
+            colorScheme: .light, accentColor: .brand, customAccentColorHex: customAccent,
+            accessibilityEnabled: true, isSettingsPresented: false
+        )
     }
 
     private func host(
@@ -100,8 +105,7 @@ final class PichiCachedPageTests: XCTestCase {
         coordinator.update(self.host(.stats, inputs: self.baseInputs, recorder: recorder), container: container)
         XCTAssertEqual(recorder.builds, [.stats], "Unchanged inputs keep the built page")
 
-        var accent = self.baseInputs
-        accent.customAccentHex = "#FF3366"
+        let accent = self.inputs(customAccent: "#FF3366")
         coordinator.update(self.host(.stats, inputs: accent, recorder: recorder), container: container)
         XCTAssertEqual(recorder.builds.count, 2, "A custom accent restyles the cached page")
         coordinator.update(self.host(.stats, inputs: accent, recorder: recorder), container: container)

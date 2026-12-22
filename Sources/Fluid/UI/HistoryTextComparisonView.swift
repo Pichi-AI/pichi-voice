@@ -60,18 +60,21 @@ struct HistoryTextComparisonView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
             if self.hasComparisonSource {
-                HStack {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
                     if self.showChanges, let message = self.comparisonMessage {
-                        Text(AppLocalization.text(message)).foregroundStyle(self.theme.palette.secondaryText)
+                        Text(AppLocalization.text(message))
                             .lineLimit(1).help(AppLocalization.text(message))
                     }
                     Spacer()
-                    Toggle("Show changes", isOn: self.$showChanges).fluidSwitch()
-                        .fixedSize()
+                    Text("Show changes")
+                        .accessibilityHidden(true)
+                    Toggle("Show changes", isOn: self.$showChanges)
+                        .fluidSettingsSwitch()
                 }
-                .font(self.theme.typography.caption)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .frame(minHeight: 24)
             }
             self.section(title: "Final text", content: self.entry.clipboardText ?? "", isOriginal: false)
@@ -123,19 +126,25 @@ struct HistoryTextComparisonView: View {
     }
 
     private func section(title: String, content: String, isOriginal: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            self.sectionHeader(title: title, content: content, isOriginal: isOriginal)
-            self.transcript(content: content, isOriginal: isOriginal)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if isOriginal {
-                self.dictionaryReplacementActions
-                self.inlineStatus
-                self.savedAudioActions
+        VStack(alignment: .leading, spacing: 0) {
+            FluidGroupHeader(title: title) {
+                self.enhancementBadge(isOriginal: isOriginal)
+                self.copyButton(content, isOriginal: isOriginal)
+            }
+            FluidSettingsGroup {
+                FluidSettingsBlock {
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                        self.transcript(content: content, isOriginal: isOriginal)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if isOriginal {
+                            self.dictionaryReplacementActions
+                            self.inlineStatus
+                            self.savedAudioActions
+                        }
+                    }
+                }
             }
         }
-        .padding(20)
-        .background { RoundedRectangle(cornerRadius: 16).fill(self.theme.palette.cardBackground) }
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.cardBorder.opacity(0.5)) }
     }
 
     @ViewBuilder private var dictionaryReplacementActions: some View {
@@ -179,26 +188,6 @@ struct HistoryTextComparisonView: View {
                 ? (result.negativeSaved ? "Model version restored. Negative example saved." : "Model version restored. Negative example unavailable.")
                 : "This text changed. Select the replacement again."
             self.rejectionTask = nil
-        }
-    }
-
-    private func sectionHeader(title: String, content: String, isOriginal: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                self.sectionTitle(title)
-                self.enhancementBadge(isOriginal: isOriginal)
-                Spacer(minLength: 8)
-                self.copyButton(content, isOriginal: isOriginal)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    self.sectionTitle(title)
-                    Spacer(minLength: 8)
-                    self.copyButton(content, isOriginal: isOriginal)
-                }
-                self.enhancementBadge(isOriginal: isOriginal)
-            }
         }
     }
 
@@ -272,26 +261,16 @@ struct HistoryTextComparisonView: View {
         self.savedAudioStatus = queued > 0 ? "Pronunciation sample queued" : "Pronunciation sample unavailable"
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(AppLocalization.text(title)).font(self.theme.typography.bodyStrong)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     @ViewBuilder
     private func enhancementBadge(isOriginal: Bool) -> some View {
         if isOriginal ? self.entry.correctedRawText != nil : (self.entry.wasAIProcessed || self.entry.originalProcessedText != nil) {
-            Text(AppLocalization.text((isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.accentText)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(self.theme.palette.elevatedCardBackground, in: Capsule())
-                .overlay(Capsule().stroke(self.theme.palette.accent.opacity(0.1), lineWidth: 1))
-                .fixedSize(horizontal: false, vertical: true)
+            FluidChip(text: (isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")
         }
     }
 
     private func copyButton(_ content: String, isOriginal: Bool) -> some View {
         Button { self.copy(content) } label: { Image(systemName: "doc.on.doc") }
-            .buttonStyle(.plain).foregroundStyle(self.theme.palette.secondaryText)
+            .fluidGlassAction(circular: true, quiet: true)
             .help(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
             .accessibilityLabel(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
             .fixedSize()
@@ -302,7 +281,7 @@ struct HistoryTextComparisonView: View {
         paragraph.lineSpacing = 5
         let attributes: [NSAttributedString.Key: Any] = [
             .font: self.theme.typography.nativeBodyFont,
-            .foregroundColor: NSColor(isOriginal ? self.theme.palette.secondaryText : self.theme.palette.primaryText),
+            .foregroundColor: NSColor(isOriginal ? self.theme.look.secondaryText : self.theme.look.text),
             .paragraphStyle: paragraph,
         ]
         if isOriginal {
@@ -345,7 +324,7 @@ struct HistoryTextComparisonView: View {
         for run in isOriginal ? comparison.original : comparison.final {
             var runAttributes = attributes
             if run.changed {
-                runAttributes[.foregroundColor] = NSColor(self.theme.palette.readableText(.green))
+                runAttributes[.foregroundColor] = NSColor(self.theme.look.added)
                 runAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
             result.append(NSAttributedString(string: run.text, attributes: runAttributes))

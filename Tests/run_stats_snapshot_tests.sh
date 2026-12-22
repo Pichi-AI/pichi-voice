@@ -26,6 +26,11 @@ for source, marker, name in [
     text = Path(source).read_text()
     assert text.count(marker) == 1, source
     (out / name).write_text(text.split(marker)[0])
+# The heatmap draws the shared tooltip, which lives beside the headline card.
+marker = 'struct StatsTooltip: View {'
+assert hero.count(marker) == 1
+start = hero.index(marker)
+(out / 'StatsTooltip.swift').write_text('import SwiftUI\n' + hero[start:hero.index('\n}', start) + 3])
 (out / 'SettingsFixture.swift').write_text(Path('Tests/UIContrastTests.swift').read_text().split('@main')[0])
 theme = Path('Sources/Fluid/Theme/ThemeEnvironment.swift').read_text()
 start = theme.index('struct AdaptiveAppTheme<Content: View>: View {')
@@ -51,14 +56,19 @@ xcrun swiftc -O -parse-as-library -module-cache-path "$task_test_dir/ModuleCache
     Sources/Fluid/Branding/AppBrand.swift "$task_test_dir/BrandPackageTypes.swift" \
     Tests/Support/StandaloneBrandPackageStore.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \
+    Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
     "$task_test_dir/ThemeEnvironment.swift" Sources/Fluid/Theme/NativeButtonStyles.swift \
     Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift Sources/Fluid/Theme/Components/FluidDropdown.swift \
+    Sources/Fluid/Theme/Components/FluidGlassControls.swift Sources/Fluid/Theme/Components/FluidPageLayout.swift \
+    Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
+    Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
+    Sources/Fluid/UI/AppNavigationState.swift \
     Sources/Fluid/Services/DictionaryAcousticEvidence.swift Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
     "$task_test_dir/SettingsFixture.swift" "$task_test_dir/HistoryValue.swift" "$task_test_dir/AudioValue.swift" \
     Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     Sources/Fluid/Persistence/SourceTranscriptCorrection.swift \
     Tests/StatsSnapshotStoreFixtures.swift Sources/Fluid/UI/StatsSnapshot.swift \
-    Sources/Fluid/UI/StatsActivityPeriod.swift Sources/Fluid/UI/StatsHeatmapView.swift Sources/Fluid/UI/StatsSnapshotStore.swift \
+    Sources/Fluid/UI/StatsActivityPeriod.swift "$task_test_dir/StatsTooltip.swift" Sources/Fluid/UI/StatsHeatmapView.swift Sources/Fluid/UI/StatsSnapshotStore.swift \
     Tests/StatsSnapshotTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests" "$task_test_dir/StatsCatalog.bundle"

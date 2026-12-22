@@ -38,7 +38,7 @@ struct AppSearchResultsView: View {
                         Button("Retry") { self.service.retry() }
                             .buttonStyle(.plain)
                             .font(self.theme.typography.sidebarItem)
-                            .foregroundStyle(self.theme.palette.accentText)
+                            .foregroundStyle(self.theme.look.text)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, self.theme.metrics.spacing.md)
@@ -67,7 +67,7 @@ struct AppSearchResultsView: View {
                             }
                             .buttonStyle(.plain)
                             .font(self.theme.typography.sidebarItem)
-                            .foregroundStyle(self.theme.palette.accentText)
+                            .foregroundStyle(self.theme.look.secondaryText)
                             .sidebarOptionHover(isSelected: false, reduceMotion: self.reduceMotion)
                             .accessibilityLabel(AppLocalization.format(self.expanded.contains(group.kind) ? "Show fewer %@ results" : "Show all %@ results", AppLocalization.text(group.kind.title)))
                         }
@@ -78,7 +78,8 @@ struct AppSearchResultsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .fluidSmallScrollbars()
+            // The sidebar list paints a see-through material that shows the desktop behind the
+            // window; the sidebar's own solid color shows instead, as under the page list.
             .scrollContentBackground(.hidden)
             .accentColor(self.theme.palette.accent)
             .onChange(of: self.cursor) { _, target in
@@ -133,11 +134,11 @@ struct AppSearchResultsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(hit.title)
                     .font(self.theme.typography.sidebarItem)
-                    .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.primaryText)
+                    .foregroundStyle(self.theme.look.text)
                     .lineLimit(1)
                 Text(hit.snippet)
                     .font(.fluidSystem(.caption))
-                    .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.secondaryText)
+                    .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

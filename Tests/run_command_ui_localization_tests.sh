@@ -100,12 +100,16 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Branding/AppBrand.swift "$task_test_dir/BrandPackage.swift" \
     Sources/Fluid/Branding/BrandDistribution.swift Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \
+    Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
     Sources/Fluid/Theme/NativeButtonStyles.swift \
     Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
-    Sources/Fluid/Theme/Components/FluidGlassControls.swift \
+    Sources/Fluid/Theme/Components/FluidGlassControls.swift Sources/Fluid/Theme/Components/FluidPageLayout.swift \
+    Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
+    Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
+    Sources/Fluid/UI/AppNavigationState.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidEditControls.swift \
     Sources/Fluid/Theme/Components/EditableTitle.swift Sources/Fluid/Theme/Components/FluidScrollView.swift \
     "$task_test_dir/CommandMarkdownContent.swift" Sources/Fluid/Views/CommandMessageView.swift \
-    Sources/Fluid/Views/CommandSessionSidebar.swift Tests/CommandUILocalizationTests.swift \
+    Sources/Fluid/Views/CommandSessionSidebar.swift Sources/Fluid/Views/CommandWorkspacePresentation.swift Tests/CommandUILocalizationTests.swift \
     -o "$task_bundle_dir/Contents/MacOS/tests"
 "$task_bundle_dir/Contents/MacOS/tests" "$task_test_dir" "$(git rev-parse --short=8 HEAD)"

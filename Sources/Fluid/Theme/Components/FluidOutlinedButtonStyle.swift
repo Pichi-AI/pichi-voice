@@ -1,73 +1,31 @@
 import SwiftUI
 
-/// Neutral action button, matching the shared dropdown surface.
-/// Prominent primary actions retain their accent-filled styles.
+/// Secondary actions share the same pill and respect the surrounding native control size.
 struct FluidOutlinedButtonStyle: ButtonStyle {
     var height: CGFloat? = nil
     var fillsWidth = false
     var foreground: Color? = nil
-    var borderColor: Color? = nil
+    var emphasized = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        Control(
-            configuration: configuration,
-            height: self.height,
-            fillsWidth: self.fillsWidth,
-            foreground: self.foreground,
-            borderColor: self.borderColor
-        )
+    @Environment(\.controlSize) var controlSize
+
+    private var controlHeight: CGFloat {
+        if let height { return height }
+        #if os(iOS)
+        return 44
+        #else
+        switch self.controlSize {
+        case .mini: return 26
+        case .small: return 30
+        case .large, .extraLarge: return 40
+        default: return FluidButtonSize.small.controlHeight
+        }
+        #endif
     }
 
-    private struct Control: View {
-        let configuration: ButtonStyle.Configuration
-        let height: CGFloat?
-        let fillsWidth: Bool
-        let foreground: Color?
-        let borderColor: Color?
-        @Environment(\.theme) private var theme
-        @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.controlSize) private var controlSize
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var isHovered = false
-
-        private var controlHeight: CGFloat {
-            if let height { return height }
-            #if os(iOS)
-            return 44
-            #else
-            switch self.controlSize {
-            case .mini: return 26
-            case .small: return 30
-            case .large, .extraLarge: return 40
-            default: return 34
-            }
-            #endif
-        }
-
-        var body: some View {
-            let highlighted = self.isEnabled && self.isHovered
-            let pressed = self.isEnabled && self.configuration.isPressed
-            let destructive = self.configuration.role == .destructive
-            let tone = destructive ? Color.red : self.theme.palette.accent
-            let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-            self.configuration.label
-                .font(self.theme.typography.bodySmall)
-                .fontWeight(.medium)
-                .foregroundStyle(self.isEnabled ? self.theme.palette.readableText(self.foreground ?? (destructive ? tone : self.theme.palette.primaryText)) : self.theme.palette.secondaryText)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: self.fillsWidth ? .infinity : nil)
-                .frame(minHeight: self.controlHeight)
-                .background {
-                    shape.fill(self.theme.palette.elevatedCardBackground)
-                }
-                .overlay {
-                    shape.strokeBorder(highlighted || pressed ? tone.opacity(0.45) : (self.borderColor ?? self.theme.palette.cardBorder), lineWidth: 1)
-                }
-                .contentShape(shape)
-                .onHover { self.isHovered = $0 }
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.14), value: highlighted)
-                .animation(self.reduceMotion ? nil : .easeOut(duration: 0.1), value: pressed)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        FluidActionStyle(minimumHeight: self.controlHeight, fillsWidth: self.fillsWidth, emphasized: self.emphasized, tone: self.foreground)
+            .makeBody(configuration: configuration)
     }
 }
 

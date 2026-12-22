@@ -2486,17 +2486,11 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(decoded.displayTitle, "original.wav")
     }
 
-    func testSettingsSheetOnlySaysCloseWhenLeavingDiscardsNothing() {
-        typealias Sheet = MeetingRecordingSettingsSheet
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: false), "Close")
-        XCTAssertEqual(
-            Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: true),
-            "Cancel",
-            "edits made on another tab would be thrown away"
-        )
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .recording, hasUnsavedChanges: false), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .automation, hasUnsavedChanges: true), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: true, section: .integrations, hasUnsavedChanges: false), "Not now")
+    func testFluidMeetSettingsOnlyShowSaveForEditsOrFirstRecordingSetup() {
+        typealias Settings = MeetingRecordingSettings
+        XCTAssertFalse(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: true, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: true))
     }
 
     func testNotesSetupDraftDoesNotPersistDetectionChanges() {
@@ -2951,30 +2945,22 @@ final class MeetingRecoveryTests: XCTestCase {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()
         let fixture = self.makeMeetingUISetupFixture()
-        let sections: [(String, MeetingSettingsSection)] = [
-            ("recording", .recording),
-            ("automation", .automation),
-            ("integrations", .integrations),
-        ]
-        for (name, section) in sections {
-            let sheet = MeetingRecordingSettingsSheet(
-                draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
-                retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
-                applications: fixture.applications,
-                microphones: fixture.microphones,
-                readiness: fixture.readiness,
-                isFirstSetup: false,
-                onRefreshSources: { actions.record() },
-                onOpenMicrophoneSettings: { actions.record() },
-                onOpenScreenRecordingSettings: { actions.record() },
-                onOpenVoiceEngine: { actions.record() },
-                onCancel: { actions.record() },
-                onSave: { actions.record() },
-                initialSection: section
-            )
-            for scheme in [ColorScheme.dark, .light] {
-                try self.renderMeetingUI(sheet, name: "settings-\(name)", width: 820, height: 700, scheme: scheme)
-            }
+        let sheet = MeetingRecordingSettings(
+            draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
+            retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
+            applications: fixture.applications,
+            microphones: fixture.microphones,
+            readiness: fixture.readiness,
+            isFirstSetup: false,
+            onRefreshSources: { actions.record() },
+            onOpenMicrophoneSettings: { actions.record() },
+            onOpenScreenRecordingSettings: { actions.record() },
+            onOpenVoiceEngine: { actions.record() },
+            onCancel: { actions.record() },
+            onSave: { actions.record(); return true }
+        )
+        for scheme in [ColorScheme.dark, .light] {
+            try self.renderMeetingUI(sheet, name: "fluidmeet-settings", width: 570, height: 700, scheme: scheme)
         }
         XCTAssertEqual(actions.count, 0, "Opening settings sections must not save, request permissions, or write draft bindings")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")
@@ -2985,10 +2971,10 @@ final class MeetingRecoveryTests: XCTestCase {
         var draft = fixture.draft
         draft.autoDetectEnabled = false
         draft.followCallMicrophone = true
-        let sheet = MeetingRecordingSettingsSheet(draft: Binding(get: { draft }, set: { draft = $0 }), retentionPolicy: .constant(.days7),
+        let sheet = MeetingRecordingSettings(draft: Binding(get: { draft }, set: { draft = $0 }), retentionPolicy: .constant(.days7),
             applications: fixture.applications, microphones: fixture.microphones, readiness: fixture.readiness, isFirstSetup: false,
             onRefreshSources: {}, onOpenMicrophoneSettings: {}, onOpenScreenRecordingSettings: {}, onOpenVoiceEngine: {},
-            onCancel: {}, onSave: {}, initialSection: .automation)
+            onCancel: {}, onSave: { true })
         let host = NSHostingView(rootView: sheet.frame(width: 820, height: 700))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -10425,6 +10411,23 @@ final class MeetingRecoveryTests: XCTestCase {
         let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(first))
         XCTAssertEqual(restored.title, first.title)
         XCTAssertEqual(restored.defaultTitleBase, "Meeting")
+        // Screens show the date beside the name, so the shown name drops the stamp.
+        XCTAssertEqual(first.displayTitle, "Meeting")
+        XCTAssertEqual(named.displayTitle, "Weekly planning")
+    }
+
+    func testOldDefaultTitleWithoutMetadataShowsWithoutItsStamp() throws {
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.title = "ChatGPT call" + MeetingSession.defaultTitleStamp(session.startedAt)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        json.removeValue(forKey: "defaultTitleBase")
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(restored.displayTitle, "ChatGPT call")
+        // The stored title is untouched; only what screens show changes.
+        XCTAssertEqual(restored.title, session.title)
+
+        session.title = "Standup · Dec 4"
+        XCTAssertEqual(session.displayTitle, "Standup · Dec 4")
     }
 
     func testGeneratedTitleKeepsTranscriptLanguageAndExcludesStartInEitherInterface() throws {
@@ -10930,6 +10933,29 @@ final class MeetingRecoveryTests: XCTestCase {
             with: MeetingTranscriptExporter.json(for: reloaded)) as? [String: Any])
         XCTAssertEqual(exported["title"] as? String, requestedTitle)
         XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id))
+    }
+
+    func testRenamingToTheShownNameKeepsADefaultTitleDefault() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.defaultTitleBase = "Meeting"
+        session.title = "Meeting" + MeetingSession.defaultTitleStamp(session.startedAt)
+        try await store.create(session)
+
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+        )
+
+        let unchanged = try await coordinator.renameSession(sessionID: session.id, to: " Meeting ")
+        XCTAssertEqual(unchanged.title, session.title)
+        XCTAssertEqual(unchanged.defaultTitleBase, "Meeting")
+
+        let renamed = try await coordinator.renameSession(sessionID: session.id, to: "Meeting notes")
+        XCTAssertEqual(renamed.title, "Meeting notes")
+        XCTAssertEqual(renamed.displayTitle, "Meeting notes")
+        XCTAssertNil(renamed.defaultTitleBase)
     }
 
     func testRenameSessionNoOpWhenTitleIsIdentical() async throws {

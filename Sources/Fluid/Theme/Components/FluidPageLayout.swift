@@ -2,10 +2,24 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Shared geometry for content inside the main window panel.
+/// Shared page geometry. Pane interiors and readable document columns retain their own layouts.
 enum FluidPageLayout {
     static let inset: CGFloat = 20
     static let sectionSpacing: CGFloat = 20
+
+    enum Width {
+        case overview, standard, reading, form, expanding
+
+        var maximum: CGFloat {
+            switch self {
+            case .expanding: .infinity
+            case .overview: 1440
+            case .standard: 1080
+            case .reading: 880
+            case .form: 720
+            }
+        }
+    }
 }
 
 private struct FluidPageToolbarVisibleKey: EnvironmentKey {
@@ -52,16 +66,7 @@ private struct FluidPageToolbarStoreKey: EnvironmentKey {
     static let defaultValue: FluidPageToolbarStore? = nil
 }
 
-private struct FluidToolbarPairedForegroundKey: EnvironmentKey {
-    static let defaultValue: Color? = nil
-}
-
 extension EnvironmentValues {
-    fileprivate var fluidToolbarPairedForeground: Color? {
-        get { self[FluidToolbarPairedForegroundKey.self] }
-        set { self[FluidToolbarPairedForegroundKey.self] = newValue }
-    }
-
     /// Set while a page is built ahead of its first visit; it must not start user-visible work.
     var fluidPagePrewarmState: FluidPagePrewarmState? {
         get { self[FluidPagePrewarmStateKey.self] }
@@ -151,38 +156,21 @@ private struct FluidPageToolbarAnchor: NSViewRepresentable {
 }
 
 private struct FluidPageActions<Actions: View>: ViewModifier {
-    @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.fluidPageToolbarStore) private var store
     @Environment(\.fluidPageToolbarPage) private var page
     let enabled: Bool
     let actions: Actions
 
     func body(content: Content) -> some View {
-        // Keep the portable palette and its physical scheme together when
-        // AppKit rehosts actions. The native glass can retain an older scheme.
-        let pageTheme = self.theme
-        let pageColorScheme = pageTheme.palette.nativeColorScheme(fallback: pageTheme.variant ?? self.colorScheme)
-        return content.background(FluidPageToolbarAnchor(
+        content.background(FluidPageToolbarAnchor(
             store: self.store,
             page: self.page,
             actions: self.enabled ? AnyView(
-                self.pairedActions(theme: pageTheme, colorScheme: pageColorScheme)
+                self.actions
+                    .buttonStyle(.automatic)
+                    .labelStyle(FluidToolbarLabelStyle())
             ) : nil
         ))
-    }
-
-    private func pairedActions(theme: AppTheme, colorScheme: ColorScheme) -> some View {
-        self.actions
-            .buttonStyle(FluidOutlinedButtonStyle())
-            .labelStyle(FluidToolbarLabelStyle())
-            // Nested controls may retain an explicit automatic button style.
-            // Pair their labels with this surface as well as the shared style.
-            .background(theme.palette.elevatedCardBackground,
-                        in: RoundedRectangle(cornerRadius: theme.metrics.corners.md, style: .continuous))
-            .environment(\.fluidToolbarPairedForeground, theme.palette.readableText(theme.palette.primaryText))
-            .environment(\.theme, theme)
-            .environment(\.colorScheme, colorScheme)
     }
 }
 
@@ -208,34 +196,25 @@ private struct FluidToolbarLabelStyle: LabelStyle {
     }
 }
 
-/// A page action owns an opaque surface, so even nested Image labels must use
-/// its paired ink. Other toolbar items retain native ink or their explicit tone.
-private struct FluidToolbarIconStyle: ViewModifier {
-    @Environment(\.fluidToolbarPairedForeground) private var pairedForeground
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    let foreground: Color?
-
-    func body(content: Content) -> some View {
-        let pairedInk = self.pairedForeground.map { self.isEnabled ? $0 : self.theme.palette.secondaryText }
-        content.foregroundStyle(self.foreground ?? pairedInk ?? .primary)
-    }
-}
-
 extension View {
-    // Native glass can choose an appearance independently of the app palette.
-    // Color.primary resets inherited brand ink; HierarchicalShapeStyle.primary
-    // would merely reuse that inherited foreground style.
+    @ViewBuilder
     func fluidToolbarIcon(foreground: Color? = nil) -> some View {
-        self.modifier(FluidToolbarIconStyle(foreground: foreground))
-            .font(.system(size: 17, weight: .medium))
+        let icon = self.font(.system(size: 17, weight: .medium))
             .imageScale(.medium)
             .frame(width: 22, height: 22)
+        // Pichi: without its own ink a symbol follows the title bar, which dims it when disabled.
+        if let foreground {
+            icon.foregroundStyle(foreground)
+        } else {
+            icon
+        }
     }
 
-    func fluidPageContent() -> some View {
-        self.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(FluidPageLayout.inset)
+    /// A page narrower than the window sits in its middle, so every page shares one center line.
+    func fluidPageContent(width: FluidPageLayout.Width = .expanding) -> some View {
+        self.padding(FluidPageLayout.inset)
+            .frame(maxWidth: width.maximum, alignment: .leading)
+            .frame(maxWidth: .infinity)
     }
 
     func fluidPageActions<Actions: View>(enabled: Bool = true, @ViewBuilder actions: () -> Actions) -> some View {

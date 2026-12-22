@@ -22,7 +22,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         var body: some View {
             MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
                                      requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
-                                     onOpenVoiceEngine: {})
+                                     onOpenVoiceEngine: {}, onOpenSettings: { _ in })
                 // Page changes swap screens at once; an off-screen window may never finish a transition.
                 .transaction { $0.disablesAnimations = true; $0.animation = nil }
         }

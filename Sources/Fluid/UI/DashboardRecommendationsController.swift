@@ -57,9 +57,19 @@ final class DashboardRecommendationsController: ObservableObject {
         let hardware = await PrivateAIMacHardware.current()
         guard !Task.isCancelled else { return }
         var result: [DashboardModelRecommendation] = []
-        if let model = DashboardModelRecommendationPolicy.speechModel(
-            memoryBytes: hardware.memoryBytes, language: selection.language, available: SettingsStore.SpeechModel.availableModels
-        ), DashboardModelRecommendationPolicy.shouldSuggestSpeech(targetID: model.id, selectedID: selection.speech.id, dismissedID: self.dismissals.modelID(for: .speech)) {
+        let available = SettingsStore.SpeechModel.availableModels
+        var speechModels: [SettingsStore.SpeechModel] = []
+        if DashboardModelRecommendationPolicy.canFeatureCohere(
+            memoryBytes: hardware.memoryBytes, language: selection.language, available: available
+        ) {
+            speechModels.append(.cohereV2)
+        }
+        if let match = DashboardModelRecommendationPolicy.speechModel(memoryBytes: hardware.memoryBytes, language: selection.language, available: available) {
+            speechModels.append(match)
+        }
+        for model in speechModels where DashboardModelRecommendationPolicy.shouldSuggestSpeech(
+            targetID: model.id, selectedID: selection.speech.id, dismissedID: self.dismissals.dismissedID(for: .speech, targetID: model.id)
+        ) {
             result.append(DashboardModelRecommendation(
                 kind: .speech,
                 modelID: model.id,
@@ -86,7 +96,7 @@ final class DashboardRecommendationsController: ObservableObject {
                 selectedID: selection.cleanupID,
                 enabled: selection.usesPrivateAI,
                 ready: selectedReady,
-                dismissedID: self.dismissals.modelID(for: .cleanup)
+                dismissedID: self.dismissals.dismissedID(for: .cleanup, targetID: model.id)
             ) {
                 result.append(DashboardModelRecommendation(
                     kind: .cleanup,
@@ -99,19 +109,21 @@ final class DashboardRecommendationsController: ObservableObject {
             }
         }
         guard !Task.isCancelled, !self.operation.isBusy, revision == self.refreshRevision, selection == Selection(settings: self.settings) else { return }
-        self.recommendations = result
+        self.recommendations = result.filter { self.dismissals.dismissedID(for: $0.kind, targetID: $0.modelID) == nil }
     }
 
     static func speechDetail(for model: SettingsStore.SpeechModel, languageID: String?) -> String {
         switch model {
+        case .cohereV2:
+            return AppLocalization.text("Dictate in 14 languages with automatic language detection on your Mac.")
         case .fluidParakeetPro:
-            return "Our most accurate speech model, running privately on your Mac."
+            return AppLocalization.text("Our most accurate speech model, running privately on your Mac.")
         case .fluidParakeetMini:
-            return "Accurate on-device dictation with a lighter memory footprint."
+            return AppLocalization.text("Accurate on-device dictation with a lighter memory footprint.")
         default:
-            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0)?.displayName }
-            let match = language.map { "The best match for \($0) on your Mac." } ?? "A strong match for your language."
-            return model.supportsStreaming ? match : "\(match) Your words appear when you stop talking."
+            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0) }.map { VoiceEngineLanguageCatalog.nameInSentence(forLanguageID: $0.id) }
+            let match = language.map { AppLocalization.format("The best match for %@ on your Mac.", $0) } ?? AppLocalization.text("A strong match for your language.")
+            return model.supportsStreaming ? match : match + " " + AppLocalization.text("Your words appear when you stop talking.")
         }
     }
 
@@ -156,7 +168,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     self.operation.report("Checking model…")
                     let status = try await PrivateAIIntegrationService.shared.verifyModel(model)
                     guard status.state == .ready else {
-                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? "The model could not be activated. Please try again."])
+                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? AppLocalization.text("The model could not be activated. Please try again.")])
                     }
                 }
             },
@@ -190,6 +202,10 @@ final class DashboardRecommendationsController: ObservableObject {
         reset: () -> Void, prepare: () async throws -> Void
     ) async throws {
         let previous = settings.selectedSpeechModel
+        let previousCohereLanguage = settings.selectedCohereV2Language
+        let boundLanguage = VoiceEngineLanguageCatalog.boundLanguageID(settings: settings)
+        let cohereLanguage: SettingsStore.CohereV2Language? = model == .cohereV2 ? (boundLanguage.flatMap(SettingsStore.CohereV2Language.init(rawValue:)) ?? .auto) : nil
+        if let cohereLanguage { settings.selectedCohereV2Language = cohereLanguage }
         let previousLanguage = settings.selectedWhisperLanguageCode
         let whisperLanguage = model.isWhisperModel ? languageID.flatMap(VoiceEngineLanguageCatalog.whisperLanguageCode(for:)) : nil
         if let whisperLanguage { settings.selectedWhisperLanguageCode = whisperLanguage }
@@ -201,6 +217,9 @@ final class DashboardRecommendationsController: ObservableObject {
             if settings.selectedSpeechModel == model {
                 if let whisperLanguage, settings.selectedWhisperLanguageCode == whisperLanguage {
                     settings.selectedWhisperLanguageCode = previousLanguage
+                }
+                if let cohereLanguage, settings.selectedCohereV2Language == cohereLanguage {
+                    settings.selectedCohereV2Language = previousCohereLanguage
                 }
                 settings.selectedSpeechModel = previous
                 reset()

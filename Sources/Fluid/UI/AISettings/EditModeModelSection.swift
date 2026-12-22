@@ -41,7 +41,7 @@ struct EditModeLocalModelRow: View {
                 Text(AppLocalization.format("Downloading %@%%", String(Int(self.controller.fraction * 100))))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
             }
         } else if let error = self.controller.error {
             Text(error)

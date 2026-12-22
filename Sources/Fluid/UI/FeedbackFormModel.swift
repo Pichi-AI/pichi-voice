@@ -59,6 +59,8 @@ final class FeedbackFormModel: ObservableObject {
     @Published private(set) var sending = false
     @Published var sent = false
     @Published private(set) var error: String?
+    /// Another screen filled in the note, so the page says so until it is sent.
+    @Published private(set) var showsFilledInNote = false
 
     let delivery: FeedbackDelivery
     let meetingPlatforms: [FeedbackMeetingPlatformOption]
@@ -78,6 +80,15 @@ final class FeedbackFormModel: ObservableObject {
         self.meetingPlatforms = meetingPlatforms ?? FeedbackMeetingPlatformOption.available
         self.loadRecentMeeting = loadRecentMeeting
         self.composeEmail = composeEmail
+    }
+
+    func take(_ draft: FeedbackDraft) {
+        self.category = draft.category
+        self.message = draft.message
+        self.includeDetails = draft.includeDetails
+        self.sent = false
+        self.error = nil
+        self.showsFilledInNote = true
     }
 
     var draft: FeedbackSubmission {
@@ -136,6 +147,7 @@ final class FeedbackFormModel: ObservableObject {
             self.message = ""
             self.email = ""
             self.includeDetails = false
+            self.showsFilledInNote = false
         case .handedToMail:
             break
         case let .failed(message):

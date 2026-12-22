@@ -1332,7 +1332,7 @@ private struct CorrectionOverlayReadinessRing: View {
                 Text("\(self.progress)/\(self.total)")
                     .font(.fluidSystem(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(self.isReady ? self.accent : self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
 
                 Text(AppLocalization.text(self.isReady ? "Ready" : "correct", locale: self.interfaceLocale))
                     .font(.fluidSystem(size: 8.5, weight: .medium))

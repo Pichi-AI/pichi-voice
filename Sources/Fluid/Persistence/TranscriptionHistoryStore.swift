@@ -247,9 +247,10 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
     }
 
     /// Relative time string for display
-    var relativeTimeString: String {
+    func relativeTimeString(locale: Locale) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
+        formatter.locale = locale
         return formatter.localizedString(for: self.timestamp, relativeTo: Date())
     }
 

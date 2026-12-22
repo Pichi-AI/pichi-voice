@@ -88,6 +88,27 @@ struct MeetingDocumentTitle: View {
     }
 }
 
+/// Keep the count on the title's baseline and center the actions beside the title.
+/// How meeting lists write a meeting's length and start, so every list reads the same.
+enum MeetingTimeText {
+    /// Whole minutes in the interface language, at least one, with hours from an hour on.
+    static func duration(_ duration: TimeInterval, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        let totalMinutes = max(0, Int(duration / 60))
+        if totalMinutes >= 60 {
+            return AppLocalization.format("%lldh %lldm", language: language, bundle: .main, arguments: [totalMinutes / 60, totalMinutes % 60])
+        }
+        return AppLocalization.format("%lldm", language: language, bundle: .main, arguments: [max(1, totalMinutes)])
+    }
+
+    /// Same wording as History: "3d ago".
+    static func relative(_ date: Date, locale: Locale = AppLocalization.locale) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.locale = locale
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
 /// Document navigation, deliberately quieter than the primary recording action.
 struct MeetingDocumentTabs: View {
     @Binding var selection: MeetingDocumentSection

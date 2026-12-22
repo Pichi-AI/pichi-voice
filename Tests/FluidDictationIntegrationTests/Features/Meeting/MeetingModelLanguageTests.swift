@@ -46,25 +46,25 @@ final class MeetingModelLanguageTests: XCTestCase {
     func testSettingsListTheModelsOwnLanguagesWithAutomaticDetectionFirst() {
         let locale = Locale(identifier: "en")
         for (model, _) in self.registered {
-            let options = MeetingRecordingSettingsSheet.languageOptions(modelID: model.rawValue, locale: locale)
+            let options = MeetingRecordingSettings.languageOptions(modelID: model.rawValue, locale: locale)
             XCTAssertEqual(Set(options.map(\.code)), Factory.registeredLanguageCodes(for: model.rawValue), "\(model)")
             XCTAssertEqual(options.count, Set(options.map(\.code)).count, "\(model)")
             XCTAssertFalse(options.contains { $0.name.isEmpty }, "\(model)")
             if options.contains(where: { $0.code == "auto" }) { XCTAssertEqual(options.first?.code, "auto", "\(model)") }
         }
-        XCTAssertEqual(MeetingRecordingSettingsSheet.languageOptions(modelID: Model.gigaam.rawValue, locale: locale).map(\.name), ["Russian"])
-        XCTAssertEqual(MeetingRecordingSettingsSheet.languageName("ru", locale: Locale(identifier: "ru")), "Русский")
+        XCTAssertEqual(MeetingRecordingSettings.languageOptions(modelID: Model.gigaam.rawValue, locale: locale).map(\.name), ["Russian"])
+        XCTAssertEqual(MeetingRecordingSettings.languageName("ru", locale: Locale(identifier: "ru")), "Русский")
     }
 
     func testSettingsNameTheModelMeetingsUse() {
         let locale = Locale(identifier: "en")
-        let same = MeetingRecordingSettingsSheet.languageDetail(selected: .gigaam, meeting: .gigaam, locale: locale)
+        let same = MeetingRecordingSettings.languageDetail(selected: .gigaam, meeting: .gigaam, locale: locale)
         XCTAssertTrue(same.contains(Model.gigaam.displayName))
         XCTAssertFalse(same.contains("no meeting mode"))
-        let substituted = MeetingRecordingSettingsSheet.languageDetail(selected: .whisperBase, meeting: .parakeetTDT, locale: locale)
+        let substituted = MeetingRecordingSettings.languageDetail(selected: .whisperBase, meeting: .parakeetTDT, locale: locale)
         XCTAssertTrue(substituted.contains(Model.whisperBase.displayName))
         XCTAssertTrue(substituted.contains(Model.parakeetTDT.displayName))
-        XCTAssertTrue(MeetingRecordingSettingsSheet.languageDetail(selected: .whisperBase, meeting: .whisperBase, locale: locale)
+        XCTAssertTrue(MeetingRecordingSettings.languageDetail(selected: .whisperBase, meeting: .whisperBase, locale: locale)
             .contains("Intel"))
     }
 
@@ -285,7 +285,7 @@ final class MeetingModelLanguageTests: XCTestCase {
         var saves = 0
     }
 
-    /// Hosts the sheet in a window that is never shown and presses Return, its Save shortcut.
+    /// Hosts the page in a window that is never shown and presses Return, its Save shortcut.
     private func openSheetAndPressSave(model: Model, language: String) async throws -> SheetProbe {
         let settings = SettingsStore.shared
         let defaults = UserDefaults.standard
@@ -300,19 +300,20 @@ final class MeetingModelLanguageTests: XCTestCase {
         probe.draft.mode = .inRoom
         let microphone = MeetingMicrophoneOption(identity: .init(captureDeviceID: "mic-1", displayName: "Mic"))
         probe.draft.selectedMicrophoneID = microphone.id
-        let view = MeetingRecordingSettingsSheet(
+        let view = MeetingRecordingSettings(
             draft: Binding(get: { probe.draft }, set: { probe.draft = $0 }),
             retentionPolicy: .constant(settings.meetingAudioRetentionPolicy),
             applications: [],
             microphones: [microphone],
             readiness: .checking,
-            isFirstSetup: false,
+            // The page offers Save only for edits or a first setup.
+            isFirstSetup: true,
             onRefreshSources: {},
             onOpenMicrophoneSettings: {},
             onOpenScreenRecordingSettings: {},
             onOpenVoiceEngine: {},
             onCancel: {},
-            onSave: { probe.saves += 1 }
+            onSave: { probe.saves += 1; return true }
         )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 720), styleMask: [.titled],
                               backing: .buffered, defer: false)

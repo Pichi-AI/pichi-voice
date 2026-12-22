@@ -9,6 +9,7 @@ import SwiftUI
 /// `.system` keeps Apple's native font. `.named("AvenirNext-Regular")` uses an installed
 /// PostScript font name. `.newYork` uses Apple’s native serif at every size and weight.
 /// Invalid names fall back to the original system design.
+/// Pichi keeps the native font: the parent's bundled Schibsted Grotesk has no Russian letters.
 enum FluidTypography {
     enum Role { case body, title }
     enum Family {
@@ -132,6 +133,26 @@ extension Font {
     }
 }
 
+extension Text {
+    /// Fixed-width digits for numbers that change in place. Apple's font keeps its comma and colon
+    /// narrow in that mode; the bundled faces widen them ("4 , 528"), so they keep their own digits.
+    func fluidMonospacedDigit() -> Text {
+        FluidTypography.overridesStandard ? self : self.monospacedDigit()
+    }
+}
+
+extension View {
+    /// See `Text.fluidMonospacedDigit()`.
+    @ViewBuilder
+    func fluidMonospacedDigit() -> some View {
+        if FluidTypography.overridesStandard {
+            self
+        } else {
+            self.monospacedDigit()
+        }
+    }
+}
+
 #if canImport(AppKit)
 extension NSFont {
     static func fluidSystemFont(ofSize size: CGFloat, weight: NSFont.Weight = .regular,
@@ -146,7 +167,10 @@ extension NSFont {
     static func fluidFont(ofSize size: CGFloat, weight: NSFont.Weight, design: Font.Design,
                           role: FluidTypography.Role = .body, style: BrandStyle? = AppBrand.package.style) -> NSFont {
         if let name = FluidTypography.name(for: design), let font = NSFont(name: name, size: size) {
-            let descriptor = font.fontDescriptor.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+            // A weight trait on the named face keeps that face; asking the family picks the file
+            // for the weight (Inter-SemiBold for .semibold).
+            guard let family = font.familyName else { return font }
+            let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
             return NSFont(descriptor: descriptor, size: size) ?? font
         }
         let resolved = FluidTypography.systemDesign(for: design, role: role, style: style)

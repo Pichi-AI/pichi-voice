@@ -522,17 +522,8 @@ struct CustomDictionaryView: View {
             ),
             isCustomWordsPresented: self.$isCustomWordsPresented
         ) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
-                    .fluidSwitch()
-                    .onChange(of: self.vocabBoostingEnabled) { _, enabled in
-                        if self.isProfileVisible { SettingsStore.shared.vocabularyBoostingEnabled = enabled }
-                    }
-                self.customWordsPopover
-            }
-            .padding(self.theme.metrics.spacing.md)
-            .foregroundStyle(self.theme.palette.primaryText)
-            .background(self.theme.palette.cardBackground)
+            self.customWordsPopover(showsBoostingSwitch: true)
+                .padding(self.theme.metrics.spacing.md)
         }
     }
 
@@ -565,7 +556,7 @@ struct CustomDictionaryView: View {
                 Button(action: self.closeAddWord) {
                     Label("Dictionary", systemImage: "chevron.left")
                 }
-                .fluidGlassAction()
+                .fluidAction()
                 .disabled(self.isTrainingBusy)
                 .help(self.isTrainingBusy ? "Pause learning before leaving" : "Back to your words")
                 self.trainReplacementSection
@@ -573,6 +564,7 @@ struct CustomDictionaryView: View {
             .fluidPageContent()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fluidCanvas()
     }
 
     /// Resetting on open, not close, keeps the outgoing page unchanged while it slides away.
@@ -591,27 +583,7 @@ struct CustomDictionaryView: View {
     }
 
     private func settingsIconTile(systemName: String) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.82))
-                .overlay(
-                    LinearGradient(
-                        colors: [.white.opacity(0.1), .clear],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.accent.opacity(0.35), lineWidth: 1)
-                )
-
-            Image(systemName: systemName)
-                .font(.fluidSystem(size: 15, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accentText)
-        }
-        .frame(width: 34, height: 34)
+        FluidGlyphTile(systemImage: systemName, size: 34)
     }
 
     private var trainReplacementSection: some View {
@@ -620,11 +592,13 @@ struct CustomDictionaryView: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     Button { self.wizardStep = self.manualReturnStep } label: {
                         Label("Back", systemImage: "chevron.left")
-                    }.fluidGlassAction()
-                    Text("Add a correction").font(self.theme.typography.sectionTitle)
+                    }.fluidAction()
+                    Text("Add a correction")
+                        .fluidText(.groupTitle)
+                        .foregroundStyle(self.theme.look.text)
                     Text(AppBrand.text("When FluidVoice types the wrong version, we’ll change it to your word."))
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
                     self.manualReplacementComposer
                 }
             } else {
@@ -827,7 +801,7 @@ struct CustomDictionaryView: View {
 
             if !self.manualDuplicateTriggers.isEmpty {
                 Label("Already used: \(self.manualDuplicateTriggers.joined(separator: ", "))", systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.theme.palette.warning)
             }
 
@@ -838,12 +812,12 @@ struct CustomDictionaryView: View {
                     }
 
                     Image(systemName: "arrow.right")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.tertiaryText)
 
                     Text(CustomDictionaryManualEntry.replacementDisplayText(self.sanitizedManualReplacement))
-                        .font(self.theme.typography.captionStrong)
-                        .foregroundStyle(self.theme.palette.accentText)
+                        .fluidText(.label).fontWeight(.semibold)
+                        .foregroundStyle(self.theme.look.text)
                 }
             }
 
@@ -854,7 +828,7 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Save correction", systemImage: "checkmark")
             }
-            .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+            .fluidAction(.primary)
             .disabled(!self.canAddManualReplacement)
         }
     }
@@ -862,7 +836,7 @@ struct CustomDictionaryView: View {
     private var manualTriggerField: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Text("Replace")
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
 
             TextField("fluid voice, fluid boys", text: self.$manualDraft.triggers)
                 .dictionaryInputChrome()
@@ -870,15 +844,15 @@ struct CustomDictionaryView: View {
                 .onSubmit { self.addManualReplacementIfValid() }
 
             Text("Separate different versions with commas. Enter only commas to replace comma punctuation.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         }
     }
 
     private var manualReplacementField: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Text("With")
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
             TextField(AppBrand.text("FluidVoice"), text: self.$manualDraft.replacement)
                 .dictionaryInputChrome()
                 .focused(self.$manualReplacementFocused)
@@ -890,8 +864,8 @@ struct CustomDictionaryView: View {
                     self.manualReplacementFocused = true
                 }
             Text("The spelling you want in your transcription.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         }
     }
 
@@ -900,8 +874,8 @@ struct CustomDictionaryView: View {
             Text(AppLocalization.text(self.pronunciationEnabled
                 ? "Pronunciation matching is on for dictation. Dictation and finished meetings use saved spelling corrections."
                 : "Voice training is off. Enable “Learn from your pronunciation” in Settings → Experimental."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+        .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle(AppLocalization.text("Save complete dictation audio with accepted corrections"), isOn: Binding(
                 get: { self.settings.dictionaryCorrectionArchiveEnabled },
@@ -1130,16 +1104,16 @@ struct CustomDictionaryView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("Your Dictionary")
-                            .font(self.theme.typography.sectionTitle)
+                            .fluidText(.groupTitle)
                         if !self.entries.isEmpty {
                             Text("(\(self.entries.count))")
-                                .font(self.theme.typography.captionSmall)
-                                .foregroundStyle(self.theme.palette.tertiaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.tertiaryText)
                         }
                     }
                     Text(AppBrand.text("Words and phrases FluidVoice will correct automatically."))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1156,9 +1130,9 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Modify", systemImage: "slider.horizontal.3")
             }
-            .fluidGlassAction()
+            .fluidAction()
             .help("Modify dictionary replacements")
-            .popover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
                 self.yourDictionaryPopover
             }
 
@@ -1176,14 +1150,14 @@ struct CustomDictionaryView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text("Spoken Formatting")
-                        .font(self.theme.typography.sectionTitle)
+                        .fluidText(.groupTitle)
                     Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
-                        .font(self.theme.typography.captionSmall)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.tertiaryText)
                 }
                 Text("Use a start word to safely insert formatting actions, punctuation, and symbols.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1201,9 +1175,9 @@ struct CustomDictionaryView: View {
                     .frame(width: Self.DictionaryHeaderControlLayout.actionButtonLabelWidth)
             }
             .frame(width: Self.DictionaryHeaderControlLayout.actionButtonWidth)
-            .fluidButton(.compact, size: .medium)
+            .fluidAction()
             .help("Modify spoken formatting")
-            .popover(isPresented: self.$isPunctuationDictionaryPresented, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$isPunctuationDictionaryPresented, arrowEdge: .top) {
                 self.punctuationDictionaryPopover
             }
 
@@ -1254,11 +1228,11 @@ struct CustomDictionaryView: View {
             HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your Dictionary")
-                        .font(self.theme.typography.sectionTitle)
+                        .fluidText(.groupTitle)
 
                     Text(AppBrand.text("FluidVoice automatically corrects these words and phrases."))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -1279,10 +1253,10 @@ struct CustomDictionaryView: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Saved Replacements")
-                        .font(self.theme.typography.captionStrong)
+                        .fluidText(.label).fontWeight(.semibold)
                     Text("Applied to dictation and finished meeting transcripts.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 if self.entries.isEmpty {
@@ -1307,21 +1281,21 @@ struct CustomDictionaryView: View {
     private var yourDictionaryHelpNote: some View {
         Label {
             Text("Add a word using the guided steps. You can record your voice or enter a known mistake.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         } icon: {
             Image(systemName: "info.circle")
                 .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accentText)
+                .foregroundStyle(self.theme.look.text)
         }
         .padding(self.theme.metrics.spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1336,16 +1310,16 @@ struct CustomDictionaryView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("Custom Words")
-                            .font(self.theme.typography.sectionTitle)
+                            .fluidText(.groupTitle)
                         if !self.boostTerms.isEmpty {
                             Text("(\(self.boostTerms.count))")
-                                .font(self.theme.typography.captionSmall)
-                                .foregroundStyle(self.theme.palette.tertiaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.tertiaryText)
                         }
                     }
                     Text("Help the Parakeet voice engine recognize names, products, and uncommon terms.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1362,11 +1336,11 @@ struct CustomDictionaryView: View {
             } label: {
                 Label("Modify", systemImage: "slider.horizontal.3")
             }
-            .fluidGlassAction()
+            .fluidAction()
             .disabled(!self.vocabBoostingEnabled)
             .help(AppLocalization.text(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words."))
-            .popover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
-                self.customWordsPopover
+            .fluidPopover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
+                self.customWordsPopover(showsBoostingSwitch: false)
             }
 
             self.customWordsBoostingToggle
@@ -1385,16 +1359,16 @@ struct CustomDictionaryView: View {
             .help("Improve recognition of your custom words when using Parakeet.")
     }
 
-    private var customWordsPopover: some View {
+    private func customWordsPopover(showsBoostingSwitch: Bool) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Custom Words")
-                        .font(self.theme.typography.sectionTitle)
+                        .fluidText(.groupTitle)
 
                     Text("Best for rare names and terms that sound different from everyday words.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -1403,20 +1377,34 @@ struct CustomDictionaryView: View {
                     self.closeCustomWords()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .frame(width: 28, height: 28)
                 }
-                .fluidGlassAction(circular: true)
+                .fluidGlassAction(circular: true, quiet: true)
                 .help("Close")
+                .accessibilityLabel("Close")
+            }
+
+            if showsBoostingSwitch {
+                HStack {
+                    Text("Boosting")
+                        .fluidText(.body).fontWeight(.semibold)
+                        .foregroundStyle(self.theme.look.text)
+                    Spacer()
+                    Toggle("Boosting", isOn: self.$vocabBoostingEnabled)
+                        .labelsHidden()
+                        .fluidSwitch()
+                        .onChange(of: self.vocabBoostingEnabled) { _, enabled in
+                            if self.isProfileVisible { SettingsStore.shared.vocabularyBoostingEnabled = enabled }
+                        }
+                }
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Use cautiously")
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.label).fontWeight(.semibold)
+                    .foregroundStyle(self.theme.look.text)
                 Text(AppBrand.text("FluidVoice may sometimes use these words when you meant something similar."))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1429,7 +1417,7 @@ struct CustomDictionaryView: View {
                     } label: {
                         Label("Add Word", systemImage: "plus")
                     }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
 
                     Spacer()
                 }
@@ -1438,10 +1426,10 @@ struct CustomDictionaryView: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Saved Words")
-                        .font(self.theme.typography.captionStrong)
+                        .fluidText(.label).fontWeight(.semibold)
                     Text("These words get extra recognition help while Boosting is enabled.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 if self.boostTerms.isEmpty {
@@ -1471,7 +1459,7 @@ struct CustomDictionaryView: View {
 
             if self.boostHasError {
                 Label(AppLocalization.text(self.boostStatusMessage), systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.theme.palette.warning)
             }
         }
@@ -1487,31 +1475,31 @@ struct CustomDictionaryView: View {
     private var boostWordEditor: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             Text(AppLocalization.text(self.boostEditorTitle))
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Word or Phrase")
-                    .font(self.theme.typography.captionStrong)
+                    .fluidText(.label).fontWeight(.semibold)
                 TextField(AppBrand.text("FluidVoice"), text: self.$boostTermText)
-                    .font(self.theme.typography.bodySmall)
+                    .fluidText(.body)
                     .dictionaryInputChrome()
                     .onSubmit { self.saveBoostTermIfValid() }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Word Priority")
-                    .font(self.theme.typography.captionStrong)
+                    .fluidText(.label).fontWeight(.semibold)
                 AppSegmentedPicker(title: "Word Priority", options: BoostStrengthPreset.allCases.map {
                     (value: $0, title: AppLocalization.text($0.rawValue))
                 }, selection: self.$boostTermStrength)
                 Text(AppLocalization.text(self.boostTermStrength.hint))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
 
             if self.isBoostTermDuplicate {
                 Text("This word already exists.")
-                    .font(self.theme.typography.caption)
+                    .fluidText(.label)
                     .foregroundStyle(self.theme.palette.warning)
             }
 
@@ -1521,29 +1509,29 @@ struct CustomDictionaryView: View {
                 Button("Clear") {
                     self.clearBoostTermFields()
                 }
-                .fluidGlassAction()
+                .fluidAction()
 
                 Spacer()
 
                 Button("Cancel") {
                     self.dismissBoostTermEditor()
                 }
-                .fluidGlassAction()
+                .fluidAction()
 
                 Button("Save Word") {
                     self.saveBoostTermIfValid()
                 }
-                .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                .fluidAction(.primary)
                 .disabled(!self.canSaveBoostTerm)
             }
         }
         .padding(self.theme.metrics.spacing.md)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1554,7 +1542,7 @@ struct CustomDictionaryView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text("Spoken Formatting")
-                            .font(self.theme.typography.sectionTitle)
+                            .fluidText(.groupTitle)
 
                         Button {
                             withAnimation(self.reduceMotion ? nil : .easeOut(duration: 0.14)) {
@@ -1571,8 +1559,8 @@ struct CustomDictionaryView: View {
                     }
 
                     Text("Use one start word for formatting actions, punctuation, and symbols.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -1602,10 +1590,10 @@ struct CustomDictionaryView: View {
                     HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Start Word")
-                                .font(self.theme.typography.captionStrong)
+                                .fluidText(.label).fontWeight(.semibold)
                             Text("Say this first so normal words do not change.")
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             TextField("literal", text: self.$punctuationPrefix)
                                 .dictionaryInputChrome()
                                 .onSubmit { self.savePunctuationDictionaryPrefix() }
@@ -1614,10 +1602,10 @@ struct CustomDictionaryView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Try Saying")
-                                .font(self.theme.typography.captionStrong)
+                                .fluidText(.label).fontWeight(.semibold)
                             Text(AppBrand.text("Examples of what FluidVoice will type."))
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             self.punctuationTrySayingPreview
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1663,20 +1651,20 @@ struct CustomDictionaryView: View {
             Image(systemName: self.punctuationAutoConvertEnabled ? "checkmark.circle.fill" : "pause.circle.fill")
                 .foregroundStyle(
                     self.punctuationAutoConvertEnabled
-                        ? self.theme.palette.accent
-                        : self.theme.palette.secondaryText
+                        ? self.theme.look.text
+                        : self.theme.look.secondaryText
                 )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppLocalization.text(self.punctuationAutoConvertEnabled ? "Spoken Formatting is On" : "Spoken Formatting is Off"))
-                    .font(self.theme.typography.bodySmallStrong)
+                    .fluidText(.body).fontWeight(.semibold)
                 Text(AppLocalization.text(
                     self.punctuationAutoConvertEnabled
                         ? "Formatting actions and punctuation will run after the start word."
                         : "Your rules stay saved, but they will not change dictated text."
                 ))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
             }
 
             Spacer()
@@ -1684,7 +1672,6 @@ struct CustomDictionaryView: View {
             Toggle("Spoken Formatting", isOn: self.$punctuationAutoConvertEnabled)
                 .labelsHidden()
                 .fluidSwitch()
-                .tint(self.theme.palette.accent)
                 .accessibilityLabel("Spoken Formatting")
                 .onChange(of: self.punctuationAutoConvertEnabled) { _, newValue in
                     if self.isProfileVisible { SettingsStore.shared.autoConvertPunctuationEnabled = newValue }
@@ -1693,10 +1680,10 @@ struct CustomDictionaryView: View {
         .padding(self.theme.metrics.spacing.md)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1705,10 +1692,10 @@ struct CustomDictionaryView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Formatting Actions")
-                    .font(self.theme.typography.bodySmallStrong)
+                    .fluidText(.body).fontWeight(.semibold)
                 Text("Fixed invisible actions with spoken phrases you can personalize.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
 
             VStack(spacing: self.theme.metrics.spacing.sm) {
@@ -1728,10 +1715,10 @@ struct CustomDictionaryView: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Punctuation")
-                        .font(self.theme.typography.bodySmallStrong)
+                        .fluidText(.body).fontWeight(.semibold)
                     Text("Spoken names that type punctuation or symbols after the start word.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -1774,19 +1761,19 @@ struct CustomDictionaryView: View {
         return HStack(spacing: self.theme.metrics.spacing.md) {
             Text(action.displaySymbol)
                 .font(.fluidSystem(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(self.theme.palette.accentText)
+                .foregroundStyle(self.theme.look.text)
                 .frame(width: 32, height: 32)
                 .background(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                        .fill(self.theme.palette.contentBackground.opacity(0.7))
+                        .fill(self.theme.look.sheet)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppLocalization.text(action.title))
-                    .font(self.theme.typography.bodySmallStrong)
+                    .fluidText(.body).fontWeight(.semibold)
                 Text(rule.aliases.isEmpty ? AppLocalization.text("No spoken phrases set") : rule.aliases.joined(separator: ", "))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .lineLimit(1)
             }
 
@@ -1800,7 +1787,6 @@ struct CustomDictionaryView: View {
             Toggle(action.title, isOn: self.formattingActionEnabledBinding(for: action))
                 .labelsHidden()
                 .fluidSwitch()
-                .tint(self.theme.palette.accent)
                 .disabled(rule.aliases.isEmpty)
                 .help(rule.aliases.isEmpty ? AppLocalization.text("Add a spoken phrase before enabling this action.") : AppLocalization.format("Enable %@", AppLocalization.text(action.title)))
         }
@@ -1808,10 +1794,10 @@ struct CustomDictionaryView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1819,14 +1805,14 @@ struct CustomDictionaryView: View {
     private func formattingActionEditor(_ action: SettingsStore.SpokenFormattingAction) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Text(AppLocalization.format("Edit %@ Phrases", AppLocalization.text(action.title)))
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
             Text("Enter one phrase per line. Clearing every phrase disables this action.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
 
             TextEditor(text: self.$formattingActionAliasesText)
                 .fluidSmallScrollbars()
-                .font(self.theme.typography.bodySmall)
+                .fluidText(.body)
                 .frame(minHeight: 68, maxHeight: 92)
                 .scrollContentBackground(.hidden)
                 .dictionaryInputChrome(minHeight: 68)
@@ -1848,10 +1834,10 @@ struct CustomDictionaryView: View {
         .padding(self.theme.metrics.spacing.md)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.accent.opacity(0.35), lineWidth: 1)
+                        .stroke(self.theme.look.edge, lineWidth: 1)
                 )
         )
     }
@@ -1863,17 +1849,17 @@ struct CustomDictionaryView: View {
             Text("When you say \"\(self.punctuationPreviewPrefix) comma\", it types \",\".")
             Text("Add one spoken phrase per line. Formatting actions always keep their fixed output.")
         }
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.secondaryText)
+        .fluidText(.label)
+        .foregroundStyle(self.theme.look.secondaryText)
         .fixedSize(horizontal: false, vertical: true)
         .padding(self.theme.metrics.spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1889,36 +1875,36 @@ struct CustomDictionaryView: View {
                 typed: AppLocalization.text("New Line")
             )
         }
-        .font(self.theme.typography.caption)
+        .fluidText(.label)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, self.theme.metrics.spacing.md)
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
 
     private func punctuationExampleText(spoken: String, typed: String) -> Text {
         Text("When you say ")
-            .foregroundStyle(self.theme.palette.secondaryText) +
+            .foregroundStyle(self.theme.look.secondaryText) +
             Text("\"\(spoken)\"")
-            .foregroundStyle(self.theme.palette.accentText) +
+            .foregroundStyle(self.theme.look.text) +
             Text(", it types ")
-            .foregroundStyle(self.theme.palette.secondaryText) +
+            .foregroundStyle(self.theme.look.secondaryText) +
             Text("\"\(typed)\"")
-            .foregroundStyle(self.theme.palette.accentText)
+            .foregroundStyle(self.theme.look.text)
     }
 
     private var punctuationRuleEditor: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             Text(AppLocalization.text(self.punctuationEditorTitle))
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
@@ -1957,10 +1943,10 @@ struct CustomDictionaryView: View {
         .padding(self.theme.metrics.spacing.md)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -1968,13 +1954,13 @@ struct CustomDictionaryView: View {
     private var punctuationAliasesEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What You Say")
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
             Text("One way per line, like comma or full stop.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
             TextEditor(text: self.$punctuationAliasesText)
                 .fluidSmallScrollbars()
-                .font(self.theme.typography.bodySmall)
+                .fluidText(.body)
                 .frame(minHeight: 64, maxHeight: 86)
                 .scrollContentBackground(.hidden)
                 .dictionaryInputChrome(minHeight: 64)
@@ -1985,14 +1971,14 @@ struct CustomDictionaryView: View {
     private var punctuationSymbolEditor: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What It Types")
-                .font(self.theme.typography.captionStrong)
+                .fluidText(.label).fontWeight(.semibold)
             TextField(",", text: self.$punctuationSymbolText)
-                .font(self.theme.typography.bodySmallStrong)
+                .fluidText(.body).fontWeight(.semibold)
                 .dictionaryInputChrome()
                 .frame(width: 92)
             Text("One punctuation symbol, like , or ?.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         }
     }
 
@@ -2004,14 +1990,14 @@ struct CustomDictionaryView: View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Image(systemName: "plus.circle")
                 .font(.fluidSystem(.title3))
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .foregroundStyle(self.theme.look.tertiaryText)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppLocalization.text(title))
-                    .font(self.theme.typography.bodySmallStrong)
+                    .fluidText(.body).fontWeight(.semibold)
                 Text(AppLocalization.text(detail))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
 
             if let action {
@@ -2024,10 +2010,10 @@ struct CustomDictionaryView: View {
         .padding(self.theme.metrics.spacing.md)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
                 )
         )
     }
@@ -3250,13 +3236,11 @@ private struct VoiceMatchingSettingsRow: View {
     }
 }
 
+/// Dictionary text fields on the shared field chrome: quiet grey, a neutral edge on focus.
 private struct DictionaryInputChrome: ViewModifier {
     let minHeight: CGFloat
 
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
-    @State private var isHovered = false
 
     func body(content: Content) -> some View {
         content
@@ -3266,39 +3250,7 @@ private struct DictionaryInputChrome: ViewModifier {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(minHeight: self.minHeight)
-            .background(self.background)
-            .contentShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous))
-            .shadow(
-                color: self.isFocused ? self.theme.palette.accent.opacity(0.16) : .clear,
-                radius: 7
-            )
-            .onHover { hovering in
-                if self.reduceMotion {
-                    self.isHovered = hovering
-                } else {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        self.isHovered = hovering
-                    }
-                }
-            }
-    }
-
-    private var background: some View {
-        RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-            .fill(
-                self.isFocused
-                    ? self.theme.palette.accent.opacity(0.08)
-                    : self.theme.palette.primaryText.opacity(self.isHovered ? 0.075 : 0.055)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                    .stroke(
-                        self.isFocused
-                            ? self.theme.palette.accent
-                            : self.theme.palette.primaryText.opacity(self.isHovered ? 0.38 : 0.26),
-                        lineWidth: self.isFocused ? 1.5 : 1
-                    )
-            )
+            .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
     }
 }
 
@@ -3806,25 +3758,25 @@ private struct ReplacementConfirmationToast: View {
         VStack(spacing: self.theme.metrics.spacing.sm) {
             ZStack {
                 Circle()
-                    .fill(self.theme.palette.elevatedCardBackground)
+                    .fill(self.theme.look.quietFill)
                     .frame(width: 58, height: 58)
 
                 Circle()
-                    .stroke(self.theme.palette.accent.opacity(0.24), lineWidth: 1)
+                    .stroke(self.theme.look.edge, lineWidth: 1)
                     .frame(width: 58, height: 58)
 
                 Image(systemName: "checkmark")
                     .font(.fluidSystem(size: 25, weight: .bold))
-                    .foregroundStyle(self.theme.palette.accentText)
+                    .foregroundStyle(self.theme.look.text)
             }
 
             VStack(spacing: 3) {
                 Text(AppLocalization.text(self.confirmation.title))
-                    .font(self.theme.typography.sectionTitle)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.groupTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Text(AppLocalization.text(self.confirmation.detail))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .multilineTextAlignment(.center)
             }
         }
@@ -3833,16 +3785,10 @@ private struct ReplacementConfirmationToast: View {
         .padding(.vertical, self.theme.metrics.spacing.lg)
         .background(
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground.opacity(0.96))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(self.theme.palette.accent.opacity(0.3), lineWidth: 1)
-                )
-                .shadow(
-                    color: self.theme.palette.accent.opacity(0.24),
-                    radius: 24,
-                    x: 0,
-                    y: 10
+                        .stroke(self.theme.look.edge, lineWidth: 1)
                 )
                 .shadow(
                     color: Color.black.opacity(0.16),
@@ -3885,7 +3831,7 @@ private struct DictionaryTrainingReadinessRing: View {
                 Text("\(self.progress)/\(self.total)")
                     .font(self.theme.typography.sectionTitle)
                     .foregroundStyle(self.isReady ? self.theme.palette.accentText : self.theme.palette.primaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
 
                 Text(AppLocalization.text(self.usesVoiceMatching ? "samples" : "covered"))
                     .font(self.theme.typography.captionSmall)
@@ -3949,15 +3895,15 @@ private struct DictionaryPreviewChip: View {
 
     var body: some View {
         Text(self.text)
-            .font(self.theme.typography.caption)
+            .fluidText(.label)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(self.theme.palette.cardBackground.opacity(0.85))
+                    .fill(self.theme.look.sheet)
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(self.theme.palette.cardBorder.opacity(0.35), lineWidth: 1)
+                            .stroke(self.theme.look.edge.opacity(0.35), lineWidth: 1)
                     )
             )
     }
@@ -3988,14 +3934,6 @@ private enum BoostStrengthPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var badgeColor: Color {
-        switch self {
-        case .mild: return .blue
-        case .balanced: return Color.fluidGreen
-        case .strong: return .orange
-        }
-    }
-
     static func nearest(for weight: Float) -> Self {
         if weight < 8.5 { return .mild }
         if weight > 11.5 { return .strong }
@@ -4015,19 +3953,18 @@ struct BoostTermRow: View {
     var body: some View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Text(self.term.text)
-                .font(self.theme.typography.bodySmallStrong)
+                .fluidText(.body).fontWeight(.semibold)
 
             Spacer()
 
             if let weight = self.term.weight {
                 let strength = BoostStrengthPreset.nearest(for: weight)
                 Text(AppLocalization.text(strength.rawValue))
-                    .font(self.theme.typography.bodySmallStrong)
+                    .fluidText(.body).fontWeight(.semibold)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(self.theme.palette.elevatedCardBackground))
-                    .overlay(Capsule().stroke(strength.badgeColor.opacity(0.25), lineWidth: 1))
-                    .foregroundStyle(self.theme.palette.readableText(strength.badgeColor))
+                    .background(Capsule().fill(self.theme.look.quietFill))
+                    .foregroundStyle(self.theme.look.text)
             }
 
             HStack(spacing: 2) {
@@ -4035,31 +3972,27 @@ struct BoostTermRow: View {
                     self.onEdit()
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle())
+                .fluidGlassAction(circular: true, quiet: true)
                 .help("Configure \(self.term.text)")
 
                 Button(role: .destructive) {
                     self.onDelete()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle(foreground: .red, borderColor: .red))
+                .fluidGlassAction(circular: true, tone: self.theme.look.secondaryText, quiet: true)
                 .help("Delete \(self.term.text)")
             }
         }
         .padding(.horizontal, self.theme.metrics.spacing.md)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.52))
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+                .fill(self.theme.look.surface)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
+                        .stroke(self.theme.look.edge, lineWidth: 1)
                 )
         )
     }
@@ -4079,8 +4012,8 @@ struct DictionaryEntryRow: View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(CustomDictionaryManualEntry.replacementDisplayText(self.entry.replacement))
-                    .font(self.theme.typography.bodySmallStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.body).fontWeight(.semibold)
+                    .foregroundStyle(self.theme.look.text)
                     .fixedSize(horizontal: false, vertical: true)
                 DictionarySavedSpellingsView(entry: self.entry, heardVariants: self.heardVariants)
             }
@@ -4112,10 +4045,10 @@ struct DictionaryEntryRow: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.52))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.28), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.28), lineWidth: 1)
                 )
         )
     }
@@ -4131,19 +4064,19 @@ private struct PunctuationDictionaryRuleRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
             Text(self.rule.aliases.joined(separator: ", "))
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.primaryText)
+                .fluidText(.label).fontWeight(.semibold)
+                .foregroundStyle(self.theme.look.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(systemName: "arrow.right")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.tertiaryText)
 
             Text(self.rule.symbol)
-                .font(self.theme.typography.bodySmallStrong)
-                .foregroundStyle(self.theme.palette.accentText)
+                .fluidText(.body).fontWeight(.semibold)
+                .foregroundStyle(self.theme.look.text)
                 .frame(width: 60, alignment: .leading)
                 .lineLimit(1)
 
@@ -4173,10 +4106,10 @@ private struct PunctuationDictionaryRuleRow: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.52))
+                .fill(self.theme.look.sheet)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.28), lineWidth: 1)
+                        .stroke(self.theme.look.edge.opacity(0.28), lineWidth: 1)
                 )
         )
     }
@@ -4210,27 +4143,27 @@ struct AddDictionaryEntrySheet: View {
             // Header
             HStack {
                 Text("Add Dictionary Entry")
-                    .font(.fluidSystem(.headline))
+                    .fluidText(.sheetTitle)
                 Spacer()
                 Button("Cancel") { self.dismiss() }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
-            Divider()
+            FluidHairline()
 
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     // Triggers input
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Misheard Words (triggers)")
-                            .font(.fluidSystem(.subheadline).weight(.medium))
+                            .fluidText(.rowTitle)
                         Text("Add one version per line. Commas can be saved too.")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
                         TextEditor(text: self.$triggersText)
                             .fluidSmallScrollbars()
-                            .font(.fluidSystem(.body))
+                            .fluidText(.body)
                             .frame(minHeight: 54, maxHeight: 76)
                             .scrollContentBackground(.hidden)
                             .dictionaryInputChrome(minHeight: 54)
@@ -4243,7 +4176,7 @@ struct AddDictionaryEntrySheet: View {
                                 Text("Duplicate triggers: \(self.duplicateTriggers.joined(separator: ", "))")
                                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                             }
-                            .font(.fluidSystem(.caption))
+                            .fluidText(.label)
                         }
                     }
 
@@ -4252,10 +4185,10 @@ struct AddDictionaryEntrySheet: View {
                     // Replacement input
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Correct Spelling (replacement)")
-                            .font(.fluidSystem(.subheadline).weight(.medium))
+                            .fluidText(.rowTitle)
                         Text("This is what will appear in the final transcription.")
-                            .font(.fluidSystem(.caption))
-                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
                         TextField(AppBrand.text("FluidVoice"), text: self.$replacement)
                             .dictionaryInputChrome()
                             .onSubmit { self.saveIfValid() }
@@ -4273,12 +4206,12 @@ struct AddDictionaryEntrySheet: View {
             }
             .frame(minHeight: 0, maxHeight: .infinity)
 
-            Divider()
+            FluidHairline()
             // Save button
             HStack {
                 Spacer()
                 Button("Add Replacement") { self.saveIfValid() }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
                     .disabled(!self.canSave)
                     .keyboardShortcut(.return, modifiers: [])
             }
@@ -4326,17 +4259,17 @@ private struct DictionaryReplacementPreview: View {
                 Text("Corrected")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.fluidSystem(.caption))
-            .foregroundStyle(self.theme.palette.secondaryText)
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.secondaryText)
 
             GridRow(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(self.triggers, id: \.self) { trigger in
                         Text(trigger)
-                            .font(.fluidSystem(.body))
+                            .fluidText(.body)
                             .foregroundStyle(
                                 self.duplicateTriggers.contains(trigger)
-                                    ? Color.orange : self.theme.palette.primaryText
+                                    ? self.theme.palette.warning : self.theme.look.text
                             )
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -4344,15 +4277,15 @@ private struct DictionaryReplacementPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: "arrow.right")
-                    .font(.fluidSystem(.body).weight(.medium))
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .accessibilityHidden(true)
 
                 Text(CustomDictionaryManualEntry.replacementDisplayText(
                     CustomDictionaryManualEntry.sanitizedReplacement(self.replacement)
                 ))
-                .font(.fluidSystem(.body).weight(.semibold))
-                .foregroundStyle(self.theme.palette.accentText)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -4361,7 +4294,7 @@ private struct DictionaryReplacementPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(self.theme.palette.primaryText.opacity(0.035))
+                .fill(self.theme.look.text.opacity(0.035))
         )
     }
 }
@@ -4403,29 +4336,31 @@ struct EditDictionaryEntrySheet: View {
         VStack(alignment: .leading, spacing: 16) {
             // Header
             HStack {
-                Text("Edit Dictionary Entry")
-                    .font(.fluidSystem(.headline))
+                Text("Edit word")
+                    .fluidText(.sheetTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Spacer()
                 Button("Cancel") { self.dismiss() }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
             }
 
-            Divider()
+            FluidHairline()
 
             ScrollViewReader { scroll in
                 FluidScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         // Triggers input
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Misheard Words (triggers)")
-                                .font(.fluidSystem(.subheadline).weight(.medium))
+                            Text("Misheard as")
+                                .fluidText(.rowTitle)
+                                .foregroundStyle(self.theme.look.text)
                             Text("Add one version per line. Commas can be saved too.")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             TextEditor(text: self.$triggersText)
                                 .fluidSmallScrollbars()
-                                .font(.fluidSystem(.body))
+                                .fluidText(.body)
                                 .frame(minHeight: 54, maxHeight: 76)
                                 .scrollContentBackground(.hidden)
                                 .dictionaryInputChrome(minHeight: 54)
@@ -4435,10 +4370,10 @@ struct EditDictionaryEntrySheet: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                                    Text("Duplicate triggers: \(self.duplicateTriggers.joined(separator: ", "))")
-                                        .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                                    Text("Already used by another word: \(self.duplicateTriggers.joined(separator: ", "))")
+                                        .foregroundStyle(self.theme.look.secondaryText)
                                 }
-                                .font(.fluidSystem(.caption))
+                                .fluidText(.label)
                             }
                         }
                         .disabled(self.isTestBusy)
@@ -4448,11 +4383,12 @@ struct EditDictionaryEntrySheet: View {
 
                         // Replacement input
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Correct Spelling (replacement)")
-                                .font(.fluidSystem(.subheadline).weight(.medium))
+                            Text("Correct spelling")
+                                .fluidText(.rowTitle)
+                                .foregroundStyle(self.theme.look.text)
                             Text("This is what will appear in the final transcription.")
-                                .font(.fluidSystem(.caption))
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.secondaryText)
                             TextField(AppBrand.text("FluidVoice"), text: self.$replacement)
                                 .dictionaryInputChrome()
                                 .onSubmit { self.saveIfValid() }
@@ -4468,7 +4404,7 @@ struct EditDictionaryEntrySheet: View {
                         }
 
                         if self.isTestingWord {
-                            Divider()
+                            FluidHairline()
                             DictionaryWordPlayground(
                                 word: self.entry.replacement,
                                 onPracticeMore: nil,
@@ -4488,24 +4424,25 @@ struct EditDictionaryEntrySheet: View {
             }
             .frame(minHeight: 0, maxHeight: .infinity)
 
-            Divider()
+            FluidHairline()
             // Save button
             HStack {
                 Button(AppLocalization.text(self.isTestingWord ? "Hide test" : "Test word")) {
                     self.isTestingWord.toggle()
                 }
-                .fluidGlassAction(quiet: true)
+                .fluidAction()
                 .disabled(self.hasUnsavedChanges || self.isCaptureBusy || self.isTestBusy)
                 .help(AppLocalization.text(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut."))
                 Spacer()
                 Button("Save Changes") { self.saveIfValid() }
-                    .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                    .fluidAction(.primary)
                     .disabled(!self.canSave || self.isTestBusy)
                     .keyboardShortcut(.return, modifiers: [])
             }
         }
         .padding(20)
         .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
+        .background(self.theme.look.sheet)
         .frame(minHeight: 360, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: self.isTestingWord ? 780 : 600)
         .background(self.theme.palette.windowBackground)
         .appTheme(self.theme)
@@ -4602,7 +4539,9 @@ private struct DictionaryCaseMatchingToggle: View {
     var body: some View {
         HStack {
             Text("Match case")
-                .font(self.theme.typography.bodySmallStrong)
+                .fluidText(.body)
+                .fontWeight(.semibold)
+                .foregroundStyle(self.theme.look.text)
             Spacer()
             Toggle("Match case", isOn: self.$isOn)
                 .labelsHidden()

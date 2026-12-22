@@ -1,13 +1,24 @@
 import SwiftUI
 
+/// A note another screen fills in for the user. Everything in it stays visible and editable.
+struct FeedbackDraft: Equatable {
+    let category: FeedbackCategory
+    let message: String
+    let includeDetails: Bool
+}
+
 /// One calm surface: what kind of note, the note, how to reach you, send. Extras live in a
 /// single quiet footer line so nothing competes with the message itself.
 struct FeedbackView: View {
     @Environment(\.theme) private var theme
+    /// Taken once when it arrives, then cleared, so later visits start empty.
+    @Binding var pendingDraft: FeedbackDraft?
     @StateObject private var model: FeedbackFormModel
     @FocusState private var messageFocused: Bool
+    @FocusState private var emailFocused: Bool
 
-    @MainActor init(model: FeedbackFormModel? = nil) {
+    @MainActor init(pendingDraft: Binding<FeedbackDraft?> = .constant(nil), model: FeedbackFormModel? = nil) {
+        self._pendingDraft = pendingDraft
         self._model = StateObject(wrappedValue: model ?? FeedbackFormModel())
     }
 
@@ -35,22 +46,18 @@ struct FeedbackView: View {
     }
 
     var body: some View {
-        FluidScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                    Text(AppBrand.text("Make FluidVoice better."))
-                        .font(self.theme.typography.title)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("Something in your way? Have an idea? Tell us.")
-                        .font(self.theme.typography.body)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                }
+                FluidPageHeader(title: "Make FluidVoice better.", subtitle: "Something in your way? Have an idea? Tell us.")
 
                 if self.delivery == .support {
-                    ThemedCard {
+                    FluidSurfaceCard {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Share feedback through the support page for this brand.")
+                                .fluidText(.body)
+                                .foregroundStyle(self.theme.look.text)
                             Link("Open support", destination: AppBrand.supportURL)
+                                .fluidAction()
                         }
                     }
                 } else if self.model.sent {
@@ -62,10 +69,28 @@ struct FeedbackView: View {
 
                 self.footer
             }
-            .fluidPageContent()
+            .fluidPageContent(width: .form)
         }
-        .background(self.theme.palette.contentBackground)
+        .fluidCanvas()
+        .onAppear(perform: self.takePendingDraft)
+        .onChange(of: self.pendingDraft) { _, _ in self.takePendingDraft() }
         .task { await self.model.prefillMeetingPlatform() }
+    }
+
+    private func takePendingDraft() {
+        guard let draft = self.pendingDraft else { return }
+        self.pendingDraft = nil
+        self.model.take(draft)
+    }
+
+    private var filledInNote: some View {
+        Text("We filled this in for you. Add anything you noticed, or just send it.")
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.highlightText)
+            .padding(.horizontal, self.theme.metrics.spacing.md)
+            .padding(.vertical, self.theme.metrics.spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(self.theme.look.highlightFill, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous))
     }
 
     // MARK: - Category
@@ -76,7 +101,7 @@ struct FeedbackView: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.categoryChips }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(AppLocalization.text("Feedback type"))
+        .accessibilityLabel("Feedback type")
     }
 
     private var categoryChips: some View {
@@ -87,16 +112,14 @@ struct FeedbackView: View {
                 self.messageFocused = true
             } label: {
                 Label(AppLocalization.text(category.rawValue), systemImage: category.icon)
-                    .font(self.theme.typography.bodySmallStrong)
-                    .foregroundStyle(selected ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(selected ? self.theme.look.text : self.theme.look.secondaryText)
                     .padding(.horizontal, self.theme.metrics.spacing.lg)
                     .frame(height: 34)
-                    .background(self.theme.palette.primaryText.opacity(selected ? 0.10 : 0.04), in: Capsule())
-                    .overlay(Capsule().strokeBorder(self.theme.palette.separator.opacity(selected ? 0.9 : 0.5), lineWidth: 1))
+                    .background(self.theme.look.quietFill, in: Capsule())
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
-            .meetingHoverFeedback()
+            .fluidSelectableRow(isSelected: selected, cornerRadius: 999, fillsWidth: false)
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
@@ -106,6 +129,9 @@ struct FeedbackView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+                if self.model.showsFilledInNote {
+                    self.filledInNote
+                }
                 self.messageField
 
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
@@ -116,28 +142,28 @@ struct FeedbackView: View {
             }
             .padding(self.theme.metrics.spacing.xl)
 
-            Rectangle()
-                .fill(self.theme.palette.separator)
-                .frame(height: 1)
+            FluidHairline()
 
             self.sendRow
                 .padding(.horizontal, self.theme.metrics.spacing.xl)
                 .padding(.vertical, self.theme.metrics.spacing.lg)
         }
         .background(self.surface)
+        .fluidLeadGlow()
         .disabled(self.model.sending)
     }
 
     private var messageField: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Text(AppLocalization.text(self.model.category.prompt))
-                .font(self.theme.typography.bodyStrong)
-                .foregroundStyle(self.theme.palette.primaryText)
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: self.$model.message)
                     .fluidSmallScrollbars()
-                    .font(self.theme.typography.body)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.text)
                     .scrollContentBackground(.hidden)
                     .focused(self.$messageFocused)
                     .padding(self.theme.metrics.spacing.sm)
@@ -145,26 +171,26 @@ struct FeedbackView: View {
                     .accessibilityLabel(AppLocalization.text(self.model.category.prompt))
                 if self.model.message.isEmpty {
                     Text(AppLocalization.text(self.model.category.hint))
-                        .font(self.theme.typography.body)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.tertiaryText)
                         .padding(.horizontal, self.theme.metrics.spacing.md + 1)
                         .padding(.vertical, self.theme.metrics.spacing.lg)
                         .allowsHitTesting(false)
                 }
             }
-            .background(self.fieldSurface(focused: self.messageFocused))
+            .fluidFieldChrome(isFocused: self.messageFocused, padding: 0)
 
             HStack(alignment: .firstTextBaseline) {
-                Text(AppLocalization.text(self.overLimit ? "Please shorten your message before sending." : "Leave out passwords and private information."))
-                    .foregroundStyle(self.overLimit ? self.theme.palette.warning : self.theme.palette.tertiaryText)
+                Text(self.overLimit ? "Please shorten your message before sending." : "Leave out passwords and private information.")
+                    .foregroundStyle(self.overLimit ? self.theme.look.text : self.theme.look.tertiaryText)
                 Spacer(minLength: self.theme.metrics.spacing.sm)
                 if self.nearLimit {
                     Text("\(self.messageCount) / \(FeedbackSubmission.messageLimit)")
-                        .monospacedDigit()
-                        .foregroundStyle(self.overLimit ? self.theme.palette.warning : self.theme.palette.tertiaryText)
+                        .fluidMonospacedDigit()
+                        .foregroundStyle(self.overLimit ? self.theme.look.text : self.theme.look.tertiaryText)
                 }
             }
-            .font(self.theme.typography.caption)
+            .fluidText(.label)
         }
     }
 
@@ -172,67 +198,77 @@ struct FeedbackView: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 Text("Email")
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.rowTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Text("optional")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
             }
-            TextField("", text: self.$model.email, prompt: Text("you@example.com").foregroundColor(self.theme.palette.tertiaryText))
+            TextField("", text: self.$model.email, prompt: Text(verbatim: "you@example.com").foregroundColor(self.theme.look.tertiaryText))
                 .textFieldStyle(.plain)
-                .font(self.theme.typography.body)
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.text)
+                .focused(self.$emailFocused)
                 .padding(.horizontal, self.theme.metrics.spacing.md)
                 .frame(height: 38)
-                .background(self.fieldSurface(focused: false))
-                .accessibilityLabel(AppLocalization.text("Your email, optional"))
+                .fluidFieldChrome(isFocused: self.emailFocused, padding: 0)
+                .accessibilityLabel("Your email, optional")
             if self.emailLooksWrong {
-                Text("That doesn’t look like an email address.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
+                Label("That doesn’t look like an email address.", systemImage: "exclamationmark.triangle")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.text)
             }
         }
     }
 
     private var meetingRow: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Picker(selection: self.$model.meetingPlatform) {
-                Text("Not about a meeting").tag(FeedbackMeetingPlatform.notAboutMeeting)
-                ForEach(self.model.meetingPlatforms) { platform in
-                    Text(verbatim: platform.name).tag(FeedbackMeetingPlatform.module(platform.id))
-                }
-                Text("Other video call").tag(FeedbackMeetingPlatform.other)
-            } label: {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
                 Text("Video call")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.text)
+                Spacer(minLength: self.theme.metrics.spacing.sm)
+                FluidDropdownPicker("Video call", selectedTitle: self.meetingPlatformTitle, selection: self.$model.meetingPlatform) {
+                    Text("Not about a meeting").tag(FeedbackMeetingPlatform.notAboutMeeting)
+                    ForEach(self.model.meetingPlatforms) { platform in
+                        Text(verbatim: platform.name).tag(FeedbackMeetingPlatform.module(platform.id))
+                    }
+                    Text("Other video call").tag(FeedbackMeetingPlatform.other)
+                }
             }
-            .pickerStyle(.menu)
-            .fixedSize()
             if self.model.recentMeeting != nil {
                 Text("Filled in from today’s recording. Change it if it’s wrong.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
             }
+        }
+    }
+
+    private var meetingPlatformTitle: String {
+        switch self.model.meetingPlatform {
+        case .notAboutMeeting: AppLocalization.text("Not about a meeting")
+        case let .module(id): self.model.meetingPlatforms.first { $0.id == id }?.name ?? id
+        case .other: AppLocalization.text("Other video call")
         }
     }
 
     private var detailsRow: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Toggle(isOn: self.$model.includeDetails) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Text("Include app version, macOS and models")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("No recordings or logs.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                }
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Text("Include app version, macOS and models")
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.text)
+                Text("No recordings or logs.")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                Spacer(minLength: self.theme.metrics.spacing.sm)
+                Toggle("Include app version, macOS and models", isOn: self.$model.includeDetails)
+                    .fluidSettingsSwitch()
             }
-            .fluidSwitch()
             if self.model.includeDetails {
                 Text(FeedbackSubmission.appDetails)
                     .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .textSelection(.enabled)
             }
         }
@@ -252,29 +288,23 @@ struct FeedbackView: View {
         }
     }
 
-    @ViewBuilder private var deliveryNote: some View {
-        if let recipient = self.model.recipient {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                if let error = self.model.error {
-                    Label(error, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(self.theme.palette.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(AppLocalization.format("Review and send the draft to %@ in your mail app.", recipient))
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                    .textSelection(.enabled)
+    private var deliveryNote: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+            if let error = self.model.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(self.theme.look.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .font(self.theme.typography.caption)
-        } else if let error = self.model.error {
-            Label(error, systemImage: "exclamationmark.circle")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.warning)
-                .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(self.model.sending ? AppLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
+            if let recipient = self.model.recipient {
+                Text(AppLocalization.format("Review and send the draft to %@ in your mail app.", recipient))
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .textSelection(.enabled)
+            } else if self.model.error == nil {
+                Text(self.model.sending ? AppLocalization.text("Sending…") : AppBrand.text("Goes straight to the FluidVoice team."))
+                    .foregroundStyle(self.theme.look.tertiaryText)
+            }
         }
+        .fluidText(.label)
     }
 
     private var sendButton: some View {
@@ -284,11 +314,11 @@ struct FeedbackView: View {
                 if self.model.sendsThroughMail {
                     Text("Open email draft")
                 } else {
-                    Text(AppLocalization.text(self.model.error == nil ? "Send feedback" : "Try again"))
+                    Text(self.model.error == nil ? "Send feedback" : "Try again")
                 }
             }
         }
-        .fluidGlassAction(prominent: true)
+        .fluidAction(.primary)
         .disabled(!self.model.canSend)
         .keyboardShortcut(.return, modifiers: .command)
     }
@@ -297,19 +327,16 @@ struct FeedbackView: View {
 
     private var confirmation: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(self.theme.palette.success)
-                .accessibilityHidden(true)
             Text("Thank you. It’s in.")
-                .font(self.theme.typography.title)
-                .foregroundStyle(self.theme.palette.primaryText)
+                .fluidText(.detailTitle)
+                .foregroundStyle(self.theme.look.text)
             Button("Send another") { self.model.sent = false }
-                .fluidGlassAction()
+                .fluidAction()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(self.theme.metrics.spacing.xxl)
         .background(self.surface)
+        .fluidLeadGlow()
         .accessibilityElement(children: .combine)
     }
 
@@ -320,33 +347,25 @@ struct FeedbackView: View {
             Text(AppBrand.text("Enjoying FluidVoice?"))
             if let url = Self.starURL {
                 Link("Star it on GitHub", destination: url)
+                    .fluidGlassAction(quiet: true)
             }
             if let url = Self.sponsorURL {
-                Text("·").accessibilityHidden(true)
                 Link("Support development", destination: url)
+                    .fluidGlassAction(quiet: true)
             }
         }
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.tertiaryText)
-        .tint(self.theme.palette.secondaryText)
+        .fluidText(.label)
+        .foregroundStyle(self.theme.look.tertiaryText)
         .padding(.top, self.theme.metrics.spacing.sm)
     }
 
     // MARK: - Surfaces
 
-    /// Flat: a hairline, no shadow, no material. The page stays quiet around the message.
     private var surface: some View {
-        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-        return shape
-            .fill(self.theme.palette.cardBackground)
-            .overlay(shape.strokeBorder(self.theme.palette.separator, lineWidth: 1))
-    }
-
-    private func fieldSurface(focused: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-        return shape
-            .fill(self.theme.palette.contentBackground)
-            .overlay(shape.strokeBorder(focused ? self.theme.palette.secondaryText.opacity(0.5) : self.theme.palette.separator, lineWidth: 1))
+        Color.clear.fluidLit(
+            self.theme.look.card,
+            in: RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous)
+        )
     }
 
     // MARK: - Submit

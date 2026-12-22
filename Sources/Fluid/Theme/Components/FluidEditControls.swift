@@ -23,47 +23,34 @@ struct FluidPencilShape: Shape {
 }
 
 struct FluidHoverIconButtonStyle: ButtonStyle {
+    var padding: CGFloat = 4
+
     func makeBody(configuration: Configuration) -> some View {
-        HoverContent(configuration: configuration)
+        HoverContent(configuration: configuration, padding: self.padding)
     }
 
     private struct HoverContent: View {
         let configuration: ButtonStyle.Configuration
+        let padding: CGFloat
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.theme) private var theme
         @State private var isHovered = false
 
         var body: some View {
             self.configuration.label
-                .foregroundStyle(self.isHovered && self.isEnabled ? self.theme.palette.accentText : self.theme.palette.secondaryText)
-                .padding(4)
-                .background(RoundedRectangle(cornerRadius: 7).fill(!self.isEnabled || self.isHovered || self.configuration.isPressed ? self.theme.palette.elevatedCardBackground : .clear))
+                // Grey like every other quiet control: the symbol darkens and a soft fill shows.
+                .foregroundStyle(self.isHovered && self.isEnabled ? self.theme.look.text : self.theme.look.secondaryText)
+                .padding(self.padding)
+                .background(RoundedRectangle(cornerRadius: 7).fill(
+                    FluidInteractionVisuals.fill(
+                        self.theme.palette,
+                        isHovered: self.isEnabled && self.isHovered,
+                        isPressed: self.isEnabled && self.configuration.isPressed
+                    )
+                ))
                 .contentShape(Rectangle())
+                .opacity(self.isEnabled ? 1 : 0.4)
                 .onHover { self.isHovered = $0 }
         }
-    }
-}
-
-/// macOS plain TextField drops a prompt Text's foreground attributes when it
-/// bridges to AppKit. Keep the native editor and draw its empty-state hint with
-/// the same explicit palette and inherited font as the surrounding search UI.
-struct ThemeSearchField: View {
-    let title: LocalizedStringKey
-    @Binding var text: String
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        TextField(self.title, text: self.$text, prompt: Text(verbatim: ""))
-            .textFieldStyle(.plain)
-            .overlay(alignment: .leading) {
-                if self.text.isEmpty {
-                    Text(self.title)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .accessibilityLabel(Text(self.title))
     }
 }

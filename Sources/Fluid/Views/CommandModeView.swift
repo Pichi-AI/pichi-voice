@@ -416,7 +416,7 @@ struct CommandModeView: View {
         }
         .padding(16)
         .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.warning.opacity(0.45)) }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.separator) }
     }
 
     // MARK: - Composer
@@ -425,7 +425,7 @@ struct CommandModeView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let issue = self.settings.commandModeReadinessIssue {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(self.theme.palette.warning)
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(self.theme.palette.primaryText)
                     Text(issue).font(self.theme.typography.caption)
                 }
                 .foregroundStyle(self.theme.palette.secondaryText)
@@ -437,12 +437,12 @@ struct CommandModeView: View {
                 if let error = self.attachmentError {
                     Text(error)
                         .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.warning)
+                        .foregroundStyle(self.theme.palette.primaryText)
                 }
                 TextField("Ask anything…", text: self.inputText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(self.theme.typography.statement)
-                    .lineLimit(3...8)
+                    .lineLimit(1...8)
                     .focused(self.$composerFocused)
                     .onSubmit { self.submitCommand() }
                     .accessibilityLabel(AppLocalization.text("Message"))
@@ -459,7 +459,7 @@ struct CommandModeView: View {
                 }
             }
             .padding(20)
-            .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(self.theme.look.card.top, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(
@@ -468,6 +468,8 @@ struct CommandModeView: View {
                     )
                     .allowsHitTesting(false)
             }
+            // Where the page starts: the box you type in.
+            .fluidLeadGlow(cornerRadius: 24, isEmphasized: self.isDropTargeted)
         }
     }
 
@@ -488,13 +490,13 @@ struct CommandModeView: View {
                     .font(.fluidSystem(size: 16))
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
-            .buttonStyle(.plain)
+            .fluidGlassAction(circular: true, quiet: true)
             .help("Remove image")
             .accessibilityLabel("Remove image")
             if self.selectedModelDoesAcceptImages == false {
                 Text("The selected model can't view images. Pick another model or remove the image.")
                     .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
+                    .foregroundStyle(self.theme.palette.primaryText)
             }
         }
     }
@@ -510,7 +512,7 @@ struct CommandModeView: View {
         } label: {
             Label(self.settings.commandModeConfirmBeforeExecute ? "Ask first" : "Run directly", systemImage: self.settings.commandModeConfirmBeforeExecute ? "checkmark.shield" : "exclamationmark.shield")
         }
-        .fluidDropdownStyle(appearance: .inline, tone: self.settings.commandModeConfirmBeforeExecute ? self.theme.palette.secondaryText : self.theme.palette.warning)
+        .fluidDropdownStyle(appearance: .inline, tone: self.settings.commandModeConfirmBeforeExecute ? self.theme.palette.secondaryText : self.theme.palette.primaryText)
         .accessibilityLabel(AppLocalization.text("Command approval"))
         .accessibilityValue(AppLocalization.text(self.settings.commandModeConfirmBeforeExecute ? "Ask before risky commands" : "Run without asking"))
         .help(AppLocalization.text("Choose whether potentially destructive commands require your approval"))
@@ -577,7 +579,7 @@ struct CommandModeView: View {
         .disabled(!self.canChangeSession)
         .help(self.sessionBlockingReason ?? AppLocalization.text("Search models across verified providers"))
         .accessibilityLabel(AppLocalization.text("Choose model"))
-        .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+        .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
             CommandModelPicker(
                 options: self.modelOptions,
                 selectedProviderID: self.selectedModelProviderID,

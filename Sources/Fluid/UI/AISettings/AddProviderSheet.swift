@@ -13,6 +13,7 @@ struct AddProviderSheet<Logo: View>: View {
     @State private var modelFetchID: UUID?
     @State private var modelFetchError: String?
     @State private var showingManualModel = false
+    @FocusState private var focusedField: String?
 
     private var providers: [AIEnhancementSettingsViewModel.ProviderItemData] {
         let added = Set(self.viewModel.cachedAddedProviderItems.map(\.id))
@@ -22,89 +23,30 @@ struct AddProviderSheet<Logo: View>: View {
     }
 
     var body: some View {
-        FluidGlassControlGroup {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack {
-                    if self.isEditing && !self.draft.providerID.isEmpty {
-                        self.logo(self.draft.providerID, self.draft.name)
-                    } else {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.fluidSystem(size: 26)).foregroundStyle(self.theme.palette.accentText)
-                            .frame(width: 48, height: 48)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(self.isEditing ? self.draft.name : AppLocalization.text("Add a provider")).font(self.theme.typography.title)
-                        Text(self.isEditing ? AppLocalization.text("Add connection details to get started.") : AppBrand.text("Your preferred models. Connected to FluidVoice."))
-                            .font(self.theme.typography.body).foregroundStyle(self.theme.palette.secondaryText)
-                    }
-                    Spacer()
-                    Button("Cancel") {
-                        guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
-                        self.dismiss()
-                    }
-                        .keyboardShortcut(.cancelAction)
-                        .fluidGlassAction()
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            HStack {
+                Text(self.isEditing ? self.draft.name : AppLocalization.text("Add Provider"))
+                    .fluidText(.detailTitle)
+                    .foregroundStyle(self.theme.look.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Cancel") {
+                    guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
+                    self.dismiss()
                 }
-                Divider()
-                if self.isEditing {
-                    self.form
-                } else {
-                    FluidScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            Text("Choose a provider").font(self.theme.typography.bodyStrong)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                                ForEach(self.providers) { provider in
-                                    Button {
-                                        self.draft = ProviderSetupDraft(
-                                            providerID: provider.id,
-                                            name: provider.name,
-                                            baseURL: ModelRepository.shared.defaultBaseURL(for: provider.id)
-                                        )
-                                        self.isEditing = true
-                                    } label: {
-                                        HStack(spacing: 14) {
-                                            self.logo(provider.id, provider.name).accessibilityHidden(true)
-                                            VStack(alignment: .leading, spacing: 5) {
-                                                Text(provider.name).font(self.theme.typography.bodyStrong)
-                                                Text(AppLocalization.text(["ollama", "lmstudio"].contains(provider.id) ? "Local connection" : "Connect with an API key"))
-                                                    .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right").accessibilityHidden(true)
-                                        }
-                                        .padding(16).frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                                        .contentShape(RoundedRectangle(cornerRadius: 16))
-                                    }
-                                    .buttonStyle(ProviderChoiceStyle())
-                                }
-                                Button {
-                                    self.draft = ProviderSetupDraft(name: "Custom Provider")
-                                    self.isEditing = true
-                                } label: {
-                                    HStack(spacing: 14) {
-                                        Image(systemName: "server.rack").font(.fluidSystem(size: 24))
-                                            .foregroundStyle(self.theme.palette.accentText).frame(width: 38, height: 38)
-                                        VStack(alignment: .leading, spacing: 5) {
-                                            Text("Custom Provider").font(self.theme.typography.bodyStrong)
-                                            Text("Your service or server")
-                                                .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "plus").foregroundStyle(self.theme.palette.accentText)
-                                    }.padding(16).contentShape(RoundedRectangle(cornerRadius: 16))
-                                }
-                                .buttonStyle(ProviderChoiceStyle())
-                            }
-                        }
-                    }
-                    Label("Adding a provider won’t change your current dictation setup.", systemImage: "info.circle")
-                        .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                }
+                .keyboardShortcut(.cancelAction)
+                .fluidAction()
+            }
+
+            if self.isEditing {
+                self.form
+            } else {
+                self.providerCatalog
             }
         }
-        .padding(28)
+        .padding(self.theme.metrics.spacing.xxl)
         .frame(width: 720, height: 650)
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.look.sheet)
         .disabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
         .interactiveDismissDisabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
         .onChange(of: self.draft.connectionIdentity) { _, _ in
@@ -114,11 +56,67 @@ struct AddProviderSheet<Logo: View>: View {
         .onDisappear { self.cancelModelFetch() }
     }
 
+    private var providerCatalog: some View {
+        let spacing = self.theme.metrics.spacing.md
+        return FluidScrollView {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: spacing) {
+                ForEach(self.providers) { provider in
+                    self.providerChoice(
+                        provider.name,
+                        detail: ["ollama", "lmstudio"].contains(provider.id) ? "Local connection" : "API key",
+                        makeDraft: {
+                            ProviderSetupDraft(
+                                providerID: provider.id,
+                                name: provider.name,
+                                baseURL: ModelRepository.shared.defaultBaseURL(for: provider.id)
+                            )
+                        }
+                    ) {
+                        self.logo(provider.id, provider.name)
+                    }
+                }
+                self.providerChoice(
+                    AppLocalization.text("Custom Provider"),
+                    detail: "Your service or server",
+                    makeDraft: { ProviderSetupDraft(name: "Custom Provider") }
+                ) {
+                    FluidGlyphTile(systemImage: "server.rack", size: 38)
+                }
+            }
+        }
+    }
+
+    private func providerChoice<Icon: View>(
+        _ name: String,
+        detail: String,
+        makeDraft: @escaping () -> ProviderSetupDraft,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        Button {
+            self.draft = makeDraft()
+            self.isEditing = true
+        } label: {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                icon().accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    Text(name).fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                    Text(AppLocalization.text(detail)).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fluidCardButton()
+    }
+
     private var form: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    FluidManagementGroup(title: "Connection details") {
+                    FluidSettingsGroup(title: "Connection details") {
                         if self.draft.providerID.isEmpty {
                             self.field("Name") { TextField("Custom Provider", text: self.$draft.name) }
                             self.field("Server URL") { TextField("https://your-server.com/v1", text: self.$draft.baseURL) }
@@ -127,21 +125,27 @@ struct AddProviderSheet<Logo: View>: View {
                             SecureField("Enter API key", text: self.$draft.apiKey)
                         }
                         if let provider = CloudTextProvider.descriptor(for: self.draft.providerID) {
-                            ProviderConnectionFields(provider: provider, options: self.$draft.connectionOptions)
+                            FluidSettingsBlock {
+                                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                                    ProviderConnectionFields(provider: provider, options: self.$draft.connectionOptions)
+                                }
+                            }
                         }
-                        if let website = ModelRepository.shared.providerWebsiteURL(for: self.draft.providerID), let url = URL(string: website.url) {
-                            Link(destination: url) { Label(AppLocalization.text(website.label), systemImage: "arrow.up.right").font(self.theme.typography.caption) }
+                        if let website = ModelRepository.shared.providerWebsiteURL(for: self.draft.providerID),
+                           let url = URL(string: website.url)
+                        {
+                            FluidSettingsBlock {
+                                Link(destination: url) { Label(AppLocalization.text(website.label), systemImage: "arrow.up.right") }
+                                    .fluidAction()
+                            }
                         }
                     }
                     self.modelSection
-                    Label("Your current dictation setup stays unchanged.", systemImage: "info.circle")
-                        .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 }
             }
-            .textFieldStyle(.roundedBorder)
             if self.saveFailed {
-                Text("Couldn’t save this provider. Check Keychain access and try again.")
-                    .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.readableText(.red))
+                Label("Couldn’t save this provider. Check Keychain access and try again.", systemImage: "exclamationmark.triangle")
+                    .fluidText(.label).foregroundStyle(self.theme.look.text)
             }
             Spacer()
             HStack {
@@ -149,7 +153,7 @@ struct AddProviderSheet<Logo: View>: View {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
                     self.cancelModelFetch(); self.isEditing = false; self.saveFailed = false; self.showingManualModel = false
                 }
-                    .fluidGlassAction()
+                .fluidAction()
                 Spacer()
                 Button("Add Provider") {
                     guard !self.isSubmitting, !self.viewModel.isSavingProviderCredentials else { return }
@@ -161,55 +165,61 @@ struct AddProviderSheet<Logo: View>: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .fluidGlassAction(prominent: true)
+                .fluidAction(.primary)
                 .disabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials || self.modelFetchID != nil || !self.draft.isValid || self.viewModel.isTestingConnection || self.viewModel.isFetchingModels)
             }
         }
     }
 
     private var modelSection: some View {
-        FluidManagementGroup(title: "Model") {
-            HStack(spacing: 8) {
-                SearchableModelPicker(
-                    models: self.draft.fetchedModels,
-                    selectedModel: Binding(
-                        get: { self.draft.model },
-                        set: { self.draft.selectFetchedModel($0) }
-                    ),
-                    selectionEnabled: !self.draft.fetchedModels.isEmpty,
-                    controlWidth: 430,
-                    controlHeight: 36
-                )
-                Button(action: self.fetchModels) {
-                    if self.modelFetchID != nil {
-                        ProgressView().controlSize(.small).frame(width: 16, height: 16)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
+        FluidSettingsGroup(title: "Model") {
+            FluidSettingsBlock {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        SearchableModelPicker(
+                            models: self.draft.fetchedModels,
+                            selectedModel: Binding(
+                                get: { self.draft.model },
+                                set: { self.draft.selectFetchedModel($0) }
+                            ),
+                            selectionEnabled: !self.draft.fetchedModels.isEmpty,
+                            controlWidth: 430,
+                            controlHeight: AISettingsLayout.providerRowControlHeight
+                        )
+                        Button(action: self.fetchModels) {
+                            Group {
+                                if self.modelFetchID != nil {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                            }
+                            .fluidToolbarIcon()
+                        }
+                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .disabled(!self.draft.isValid || self.modelFetchID != nil)
+                        .help("Load models from this provider")
+                        .accessibilityLabel("Load models")
+                        Button { self.showingManualModel.toggle() } label: {
+                            Image(systemName: "plus").fluidToolbarIcon()
+                        }
+                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .help("Enter a model ID manually")
+                        .accessibilityLabel("Enter model ID manually")
+                    }
+                    if self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Enter your API key to load models.")
+                            .fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+                    }
+                    if let error = self.modelFetchError {
+                        Label(AppLocalization.text(error), systemImage: "exclamationmark.triangle")
+                            .fluidText(.label).foregroundStyle(self.theme.look.text)
+                            .textSelection(.enabled)
                     }
                 }
-                .fluidGlassAction()
-                .disabled(!self.draft.isValid || self.modelFetchID != nil)
-                .help("Load models from this provider")
-                .accessibilityLabel("Load models")
-                Button { self.showingManualModel.toggle() } label: {
-                    Image(systemName: "plus")
-                }
-                .fluidGlassAction()
-                .help("Enter a model ID manually")
-                .accessibilityLabel("Enter model ID manually")
             }
             if self.showingManualModel {
                 self.field("Model ID") { TextField("Enter a model ID", text: self.$draft.model) }
-            }
-            Text(AppLocalization.text(
-                self.draft.requiresAPIKey && self.draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? "Enter your API key, then load models with the reload button."
-                    : "Load models with the reload button, or use + to enter a model ID."
-            ))
-            .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-            if let error = self.modelFetchError {
-                Text(AppLocalization.text(error)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.readableText(.red))
-                    .textSelection(.enabled)
             }
         }
     }
@@ -253,20 +263,16 @@ struct AddProviderSheet<Logo: View>: View {
     }
 
     private func field<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(AppLocalization.text(title)).font(self.theme.typography.bodyStrong)
-            control().textFieldStyle(.roundedBorder).controlSize(.large).accessibilityLabel(title)
+        let field = control()
+        return FluidSettingsBlock {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Text(AppLocalization.text(title)).fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                field
+                    .textFieldStyle(.plain)
+                    .focused(self.$focusedField, equals: title)
+                    .fluidFieldChrome(isFocused: self.focusedField == title)
+                    .accessibilityLabel(AppLocalization.text(title))
+            }
         }
-    }
-}
-
-private struct ProviderChoiceStyle: ButtonStyle {
-    @Environment(\.theme) private var theme
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(self.theme.palette.primaryText)
-            .background(
-                configuration.isPressed ? FluidBrandColors.blue.opacity(0.12) : self.theme.palette.cardBackground,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
     }
 }

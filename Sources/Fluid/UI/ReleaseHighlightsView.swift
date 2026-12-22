@@ -14,15 +14,15 @@ struct ReleaseHighlightsView: View {
                     Text(AppBrand.format("FLUIDVOICE %@", self.content.displayVersion))
                         .font(self.theme.typography.captionStrong)
                         .tracking(2)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                     Text("What’s new in this release")
                         .font(.fluidSystem(size: 30, weight: .semibold, role: .title))
-                        .foregroundStyle(self.theme.palette.primaryText)
+                        .foregroundStyle(self.theme.look.text)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle = self.content.subtitle(for: self.locale) {
                         Text(subtitle)
                             .font(self.theme.typography.body)
-                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .foregroundStyle(self.theme.look.secondaryText)
                     }
                 }
                 Spacer()
@@ -41,12 +41,12 @@ struct ReleaseHighlightsView: View {
             .fixedSize(horizontal: false, vertical: true)
             Text(AppLocalization.text("Always here in Help → What’s new."))
                 .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .foregroundStyle(self.theme.look.tertiaryText)
                 .frame(maxWidth: .infinity)
         }
         .padding(30)
         .frame(width: 800)
-        .background(self.theme.palette.contentBackground)
+        .background(self.theme.look.sheet)
         .onExitCommand { self.onClose(nil) }
     }
 
@@ -64,19 +64,19 @@ struct ReleaseHighlightsView: View {
                 Text(AppLocalization.text(feature.eyebrow))
                     .font(.fluidSystem(size: 9, weight: .semibold))
                     .tracking(1)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .padding(.bottom, 8)
             }
             if !feature.title.characters.isEmpty {
                 Text(feature.title)
                     .font(.fluidSystem(size: 17, weight: .semibold, role: .title))
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .foregroundStyle(self.theme.look.text)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 10)
             }
             Text(feature.detail)
                 .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 68, alignment: .topLeading)

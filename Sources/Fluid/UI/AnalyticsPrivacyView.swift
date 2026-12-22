@@ -12,7 +12,7 @@ struct AnalyticsPrivacyView: View {
                         .font(.fluidSystem(size: 18, weight: .semibold))
                     Text(AppLocalization.text(AnalyticsConfig.fromBundle().isConfigured ? "Daily activity and optional detailed analytics" : "Telemetry is disabled in this distribution"))
                         .font(.fluidSystem(size: 12))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
 
                 Spacer()
@@ -21,11 +21,11 @@ struct AnalyticsPrivacyView: View {
                     .fluidOutlinedButton()
             }
 
-            Divider().opacity(0.4)
+            FluidHairline().opacity(0.4)
 
             self.contactInfoView
 
-            Divider().opacity(0.4)
+            FluidHairline().opacity(0.4)
 
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -83,7 +83,7 @@ struct AnalyticsPrivacyView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(self.theme.palette.contentBackground)
+        .background(self.theme.look.sheet)
     }
 
     private var contactInfoView: some View {
@@ -93,11 +93,11 @@ struct AnalyticsPrivacyView: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(self.theme.palette.cardBackground)
+                    .fill(self.theme.look.sheet)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1)
+                    .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
             )
     }
 
@@ -105,7 +105,8 @@ struct AnalyticsPrivacyView: View {
         var text = AttributedString(AppLocalization.text("For privacy questions, contact our support team."))
         if let range = text.range(of: AppLocalization.text("support team")) {
             text[range].link = AppBrand.supportURL
-            text[range].foregroundColor = self.theme.palette.accentText
+            text[range].foregroundColor = self.theme.look.text
+            text[range].underlineStyle = .single
         }
 
         return text
@@ -114,14 +115,14 @@ struct AnalyticsPrivacyView: View {
     private func sectionTitle(_ text: String) -> some View {
         Text(AppLocalization.text(text))
             .font(.fluidSystem(size: 12, weight: .semibold))
-            .foregroundStyle(self.theme.palette.accentText)
+            .foregroundStyle(self.theme.look.text)
             .padding(.top, 4)
     }
 
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text("•")
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .foregroundStyle(self.theme.look.secondaryText)
             Text(AppLocalization.text(text))
                 .font(.fluidSystem(size: 13))
                 .foregroundStyle(self.theme.palette.primaryText)

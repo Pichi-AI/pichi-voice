@@ -3,9 +3,9 @@ import AppKit
 import SwiftUI
 import XCTest
 
-/// Pichi: release cards open each later section with extra space, mark bullets, size headings by level and
-/// show the release date; the changelog page shows the saved notes of the current update channel and
-/// publishes its refresh action to the window toolbar. A prewarmed page never fetches release notes.
+/// Pichi: release cards size headings by level, keep each note on its own line and show the release date;
+/// the changelog page shows the saved notes of the current update channel and publishes its refresh action to
+/// the window toolbar. A prewarmed page never fetches release notes.
 @MainActor
 final class PichiChangelogPageTests: XCTestCase {
     /// The shape of the page's saved notes, as `ChangelogView` encodes them.
@@ -42,16 +42,7 @@ final class PichiChangelogPageTests: XCTestCase {
         }
     }
 
-    func testLaterHeadingsOpenASpacedSectionInLightAndDark() {
-        for theme in [AppTheme.light, .dark] {
-            let later = self.size(self.card(self.release("First paragraph.\n\n## Section\n\nSecond paragraph."), theme: theme), theme: theme)
-            let leading = self.size(self.card(self.release("## Section\n\nFirst paragraph.\n\nSecond paragraph."), theme: theme), theme: theme)
-            XCTAssertEqual(later.height - leading.height, theme.metrics.spacing.lg, accuracy: 1,
-                           "Only a heading after other notes gets the section gap")
-        }
-    }
-
-    func testBulletsCarryAMarkerAndSectionHeadingsOutsizeSubheadings() throws {
+    func testHeadingsOutsizeTheNotesAndBulletsCarryNoMarker() throws {
         let section = try self.block("## Faster start")
         let subsection = try self.block("### Faster start")
         let bullet = try self.block("- Faster start")
@@ -62,7 +53,8 @@ final class PichiChangelogPageTests: XCTestCase {
                 self.size(ChangelogNoteBlock(block: $0, theme: theme), theme: theme, width: nil).width
             }
             XCTAssertGreaterThan(widths[0], widths[1], "A section heading uses the larger title role")
-            XCTAssertGreaterThan(widths[2], widths[3] + 10, "A bullet puts its marker before the same text")
+            XCTAssertGreaterThan(widths[1], widths[3], "A subheading still outsizes the notes")
+            XCTAssertEqual(widths[2], widths[3], accuracy: 0.5, "Each note is its own line, without a marker")
         }
     }
 

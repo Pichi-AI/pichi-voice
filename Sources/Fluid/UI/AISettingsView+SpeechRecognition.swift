@@ -39,7 +39,7 @@ extension VoiceEngineSettingsView {
                             )
                     )
 
-                FluidScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 6) {
                             Image(systemName: "info.circle")
@@ -61,12 +61,12 @@ extension VoiceEngineSettingsView {
                             .fluidDropdownStyle()
                             Menu {
                                 ForEach(ModelSortOption.allCases) { option in
-                                    Button(AppLocalization.text(option.rawValue)) {
+                                    Button(option.rawValue) {
                                         self.viewModel.modelSortOption = option
                                     }
                                 }
                             } label: {
-                                Text("Sort by: \(AppLocalization.text(self.viewModel.modelSortOption.rawValue))")
+                                Text("Sort by: \(self.viewModel.modelSortOption.rawValue)")
                             }
                             .fluidDropdownStyle()
                         }
@@ -86,8 +86,8 @@ extension VoiceEngineSettingsView {
                                         .font(self.theme.typography.sectionTitle)
                                         .foregroundStyle(self.voiceEngineTitleText)
                                     Label(
-                                        AppLocalization.text(self.viewModel.installations.isChecking ? "Checking downloaded models…"
-                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below.")),
+                                        self.viewModel.installations.isChecking ? "Checking downloaded models…"
+                                            : (self.viewModel.installations.state == .failed ? "Couldn't check downloaded models. Try again." : "No active model yet. Download and activate one below."),
                                         systemImage: self.viewModel.installations.canUseModelActions ? "arrow.down.circle" : "info.circle"
                                     )
                                     .font(self.theme.typography.bodySmall)
@@ -102,7 +102,7 @@ extension VoiceEngineSettingsView {
                             Divider().padding(.vertical, 2)
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(AppLocalization.text(hasActiveModel ? "Other Models" : "Available Models"))
+                                Text(hasActiveModel ? "Other Models" : "Available Models")
                                     .font(self.theme.typography.sectionTitle)
                                     .foregroundStyle(self.voiceEngineTitleText)
                                 LazyVStack(spacing: 8) {
@@ -137,82 +137,73 @@ extension VoiceEngineSettingsView {
     /// Stats panel showing speed/accuracy bars that animate when model changes
     var modelStatsPanel: some View {
         let model = self.viewModel.previewSpeechModel
-        let metadata = self.viewModel.speechModelLibraryMetadata(model)
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 20) {
-                self.speechModelLogoView(for: model, size: 36)
                 VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(LocalizedStringKey(model.humanReadableName))
+                            Text(model.humanReadableName)
                                 .font(.fluidSystem(size: 16, weight: .bold))
                                 .foregroundStyle(self.theme.palette.primaryText)
 
                             if let badge = model.badgeText {
-                                Text(AppLocalization.text(badge))
+                                Text(badge)
                                     .font(.fluidSystem(.caption2))
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Capsule().fill(self.theme.palette.elevatedCardBackground))
-                                    .foregroundStyle(badge == AppBrand.text("FluidVoice Pick") ? self.theme.palette.accentText : self.theme.palette.readableText(self.theme.palette.warning))
-                            }
-
-                            Button {
-                                self.isShowingSpeechModelDetails = true
-                            } label: {
-                                Image(systemName: "info.circle")
-                                    .font(self.theme.typography.bodySmall)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(self.voiceEngineSecondaryText)
-                            .help(AppLocalization.text("Model details"))
-                            .accessibilityLabel(AppLocalization.text("Model details"))
-                            .popover(isPresented: self.$isShowingSpeechModelDetails) {
-                                self.speechModelDetails(for: model)
+                                    .background(Capsule().fill(badge == "FluidVoice Pick" ? .cyan.opacity(0.2) : .orange.opacity(0.2)))
+                                    .foregroundStyle(badge == "FluidVoice Pick" ? .cyan : .orange)
                             }
 
                             Spacer()
                         }
 
-                        Text(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
+                        Text(model.cardDescription)
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.voiceEngineSecondaryText)
                             .lineLimit(2)
+
+                        if let descriptor = model.parakeetDescriptor {
+                            Text(descriptor.creditLine)
+                                .font(self.theme.typography.caption)
+                                .foregroundStyle(self.voiceEngineSecondaryText)
+                                // A fixed vertical size here can push the page above the toolbar.
+                                .lineLimit(2)
+                        }
                     }
 
                     HStack(spacing: 8) {
-                        Label(AppLocalization.text(self.viewModel.speechModelDownloadSize(model)), systemImage: "internaldrive")
+                        Label(self.viewModel.speechModelDownloadSize(model), systemImage: "internaldrive")
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.voiceEngineSecondaryText)
 
-                        if let hardware = metadata?.hardwareLabel ?? (model.requiresAppleSilicon ? "Apple Silicon" : nil) {
-                            Text(AppLocalization.text(hardware))
+                        if model.requiresAppleSilicon {
+                            Text("Apple Silicon")
                                 .font(self.theme.typography.bodySmallStrong)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Capsule().fill(self.theme.palette.elevatedCardBackground))
-                                .foregroundStyle(self.theme.palette.accentText)
-                                .help(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
+                                .background(Capsule().fill(self.theme.palette.accent.opacity(0.2)))
+                                .foregroundStyle(self.theme.palette.accent)
                         }
 
-                        Text(LocalizedStringKey(model.languageSupport))
+                        Text(model.languageSupport)
                             .font(self.theme.typography.bodySmallStrong)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(.quaternary))
                             .foregroundStyle(self.voiceEngineSecondaryText)
-                            .help(model.supportedLanguageNames ?? model.supportedLanguageCodes ?? AppLocalization.text(model.languageSupport))
 
                         Spacer()
                     }
 
-                    if let reason = self.viewModel.speechModelExecutionStatus(model)?.fallbackReason {
-                        Label(AppLocalization.text(reason), systemImage: "exclamationmark.triangle.fill")
+                    if let supportedLanguageCodes = model.supportedLanguageCodes {
+                        Text(supportedLanguageCodes)
                             .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(self.voiceEngineSecondaryText)
+                            .lineLimit(2)
+                            .help(model.supportedLanguageNames ?? supportedLanguageCodes)
                     }
 
                     // Memory warning for large models
@@ -220,16 +211,16 @@ extension VoiceEngineSettingsView {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                            Text(AppLocalization.text(memoryWarning))
+                                .foregroundStyle(.orange)
+                            Text(memoryWarning)
                                 .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                                .foregroundStyle(.orange)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
-                                .fill(self.theme.palette.cardBackground)
+                                .fill(.orange.opacity(0.1))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6)
                                         .stroke(.orange.opacity(0.3), lineWidth: 1)
@@ -257,61 +248,13 @@ extension VoiceEngineSettingsView {
                             label: "Accuracy"
                         )
                     }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help(metadata.map { AppLocalization.text($0.performanceExplanation) } ?? AppLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
+                    .frame(width: 140, alignment: .center)
+                    .help("Relative ratings for comparing models, not measured transcription accuracy.")
                     .animation(.spring(response: 0.5, dampingFraction: 0.7), value: model.id)
-                } else {
-                    self.unratedModelLabel.frame(width: 140, alignment: .center)
                 }
             }
         }
         .padding(.vertical, 6)
-    }
-
-    private func speechModelDetails(for model: SettingsStore.SpeechModel) -> some View {
-        let metadata = self.viewModel.speechModelLibraryMetadata(model)
-
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(model.displayName)
-                .font(self.theme.typography.sectionTitle)
-
-            Text(AppLocalization.text(metadata?.cardDescription ?? model.cardDescription))
-
-            if let creditLine = model.creditLine {
-                Text(AppLocalization.text(creditLine))
-                    .font(self.theme.typography.caption)
-            }
-
-            if let metadata {
-                Text(AppLocalization.text(metadata.features))
-                Label(AppLocalization.text(metadata.processor), systemImage: "cpu")
-                Label(AppLocalization.text(metadata.recommendedMemory), systemImage: "memorychip")
-                    .help("Recommended system RAM, not measured model memory usage. The size above is disk space.")
-            }
-
-            if let execution = self.viewModel.speechModelExecutionStatus(model) {
-                Label(
-                    AppLocalization.format("Configured execution: %@", AppLocalization.text(execution.backend.label)),
-                    systemImage: "cpu"
-                )
-                .help("The configured execution device is not a live utilization measurement.")
-            }
-
-            Text(LocalizedStringKey(model.languageSupport))
-            if let codes = model.supportedLanguageCodes {
-                Text(codes)
-                    .help(model.supportedLanguageNames ?? codes)
-            }
-
-            if let source = model.modelFolderSourceLabel {
-                Label(AppLocalization.format("Model source: %@", AppLocalization.text(source)), systemImage: "internaldrive")
-            }
-        }
-        .font(self.theme.typography.bodySmall)
-        .foregroundStyle(self.voiceEngineSecondaryText)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 360, alignment: .leading)
-        .padding(16)
     }
 
     func speechModelCard(for model: SettingsStore.SpeechModel) -> some View {
@@ -328,14 +271,14 @@ extension VoiceEngineSettingsView {
                         .stroke(isSelected ? Color.fluidGreen : self.theme.palette.cardBorder.opacity(0.5), lineWidth: 1)
                 )
 
-            self.speechModelLogoView(for: model)
+            FluidModelLogo(mark: .speech(model))
                 .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(LocalizedStringKey(model.humanReadableName))
+                Text(model.humanReadableName)
                     .font(self.theme.typography.bodyStrong)
                     .foregroundStyle(self.voiceEngineTitleText)
-                self.speechModelSubtitle(for: model)
+                Text(self.speechModelSubtitle(for: model))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.voiceEngineSecondaryText)
 
@@ -344,7 +287,7 @@ extension VoiceEngineSettingsView {
                         HStack(spacing: 4) {
                             Image(systemName: "bolt.fill")
                                 .font(.fluidSystem(size: 11))
-                                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                                .foregroundStyle(.yellow)
                             Text("Speed \(Int(model.speedPercent * 100))%")
                                 .font(self.theme.typography.bodyStrong)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
@@ -353,13 +296,11 @@ extension VoiceEngineSettingsView {
                         HStack(spacing: 4) {
                             Image(systemName: "target")
                                 .font(.fluidSystem(size: 11))
-                                .foregroundStyle(self.theme.palette.accentText)
+                                .foregroundStyle(Color.fluidGreen)
                             Text("Acc \(Int(model.accuracyPercent * 100))%")
                                 .font(self.theme.typography.bodyStrong)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                         }
-                    } else {
-                        self.unratedModelLabel
                     }
 
                     if isSelected && !isActive {
@@ -368,7 +309,6 @@ extension VoiceEngineSettingsView {
                             .foregroundStyle(self.voiceEngineSecondaryText)
                     }
                 }
-                .help(self.viewModel.speechModelLibraryMetadata(model).map { AppLocalization.text($0.performanceExplanation) } ?? AppLocalization.text("Relative ratings for comparing models, not measured transcription accuracy."))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -381,19 +321,6 @@ extension VoiceEngineSettingsView {
                         .foregroundStyle(self.voiceEngineSecondaryText)
                 }
                 .accessibilityLabel("Deleting \(model.humanReadableName)")
-            } else if self.viewModel.importingModel == model {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.mini)
-                    Text(AppLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : (self.viewModel.isRestoringDefaultModelSource ? "Changing model source..." : "Importing...")))
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.voiceEngineSecondaryText)
-                    Button(AppLocalization.text(self.viewModel.isCancellingModelImport ? "Cancelling…" : "Cancel")) {
-                        self.viewModel.cancelModelImport()
-                    }
-                    .fluidOutlinedButton()
-                    .controlSize(.small)
-                    .disabled(self.viewModel.isCancellingModelImport)
-                }
             } else if self.viewModel.downloadingModel == model {
                 // This specific model is currently being downloaded
                 HStack(spacing: 8) {
@@ -416,27 +343,20 @@ extension VoiceEngineSettingsView {
                         } else {
                             ProgressView()
                                 .controlSize(.mini)
-                            Text(AppLocalization.text(self.viewModel.asr.modelPreparationStatusText))
+                            Text(self.viewModel.asr.modelPreparationStatusText)
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                         }
                     }
 
-                    Button(AppLocalization.text(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Cancel")) {
+                    Button(self.viewModel.isCancellingModelDownload ? "Cancelling…" : "Cancel") {
                         self.viewModel.cancelSpeechModelDownload()
                     }
                     .fluidOutlinedButton()
                     .controlSize(.small)
                     .disabled(self.viewModel.isCancellingModelDownload)
                 }
-            } else if (
-                self.viewModel.asr.isDownloadingModel
-                    || self.viewModel.asr.isLoadingModel
-                    || self.viewModel.asr.isCancellingModelPreparation
-            )
-                && isConfiguredActive
-                && !self.viewModel.asr.isAsrReady
-            {
+            } else if self.viewModel.isPreparingSelectedModel, isConfiguredActive {
                 // Active model is loading/downloading (for Activate flow)
                 HStack(spacing: 8) {
                     VStack(alignment: .trailing, spacing: 4) {
@@ -459,13 +379,13 @@ extension VoiceEngineSettingsView {
                         } else {
                             ProgressView()
                                 .controlSize(.mini)
-                            Text(AppLocalization.text(self.viewModel.asr.modelPreparationStatusText))
+                            Text(self.viewModel.asr.modelPreparationStatusText)
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.voiceEngineSecondaryText)
                         }
                     }
 
-                    Button(AppLocalization.text(self.viewModel.asr.isCancellingModelPreparation ? "Cancelling…" : "Cancel")) {
+                    Button(self.viewModel.asr.isCancellingModelPreparation ? "Cancelling…" : "Cancel") {
                         self.viewModel.cancelActiveModelPreparation()
                     }
                     .fluidOutlinedButton()
@@ -503,8 +423,8 @@ extension VoiceEngineSettingsView {
                             .font(self.theme.typography.bodySmallStrong)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(self.theme.palette.elevatedCardBackground))
-                            .foregroundStyle(self.theme.palette.primaryText)
+                            .background(Capsule().fill(Color.fluidGreen.opacity(0.25)))
+                            .foregroundStyle(Color.fluidGreen)
                     } else {
                         // A failed or cancelled locale download leaves Apple Speech configured but not ready.
                         // Keep the picker so people can switch back to an installed locale.
@@ -527,7 +447,7 @@ extension VoiceEngineSettingsView {
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.fluidSystem(size: 15))
-                                    .foregroundStyle(self.theme.palette.readableText(.red))
+                                    .foregroundStyle(.red.opacity(0.7))
                             }
                             .buttonStyle(.plain)
                             .disabled(self.viewModel.areSpeechModelActionsBlocked)
@@ -539,13 +459,7 @@ extension VoiceEngineSettingsView {
                 }
             } else {
                 ZStack(alignment: .trailing) {
-                    if model.requiresFolderImport {
-                        Button("Import model folder") {
-                            self.viewModel.importSpeechModel(model)
-                        }
-                        .fluidGlassAction(prominent: true)
-                        .disabled(self.viewModel.areSpeechModelActionsBlocked)
-                    } else if model.requiresExternalArtifacts {
+                    if model.requiresExternalArtifacts {
                         HStack(spacing: 8) {
                             if model.externalCoreMLSpec?.sourceURL != nil {
                                 Button {
@@ -588,24 +502,6 @@ extension VoiceEngineSettingsView {
                 }
                 .frame(width: model.requiresExternalArtifacts ? 150 : 120, alignment: .trailing)
             }
-            if model.supportsFolderImport && model.supportsAutomaticDownload {
-                Menu {
-                    if let source = model.defaultDownloadSourceName {
-                        Button(AppLocalization.format("Use %@ model (default)", source)) {
-                            self.viewModel.useDefaultSpeechModelSource(model)
-                        }
-                    }
-                    Button(AppLocalization.text("Import model folder...")) {
-                        self.viewModel.importSpeechModel(model)
-                    }
-                } label: {
-                    Text(AppLocalization.text("Other options"))
-                        .font(self.theme.typography.bodySmall)
-                }
-                .help(AppLocalization.text("Download the default model or import a supported local model folder."))
-                .accessibilityLabel(AppLocalization.text("Other model options"))
-                .disabled(self.viewModel.areSpeechModelActionsBlocked)
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -626,6 +522,7 @@ extension VoiceEngineSettingsView {
         .onTapGesture {
             self.viewModel.previewSpeechModel = model
         }
+        .opacity(self.viewModel.asr.isRunning ? 0.6 : 1.0)
         .allowsHitTesting(!self.viewModel.asr.isRunning)
     }
 
@@ -650,6 +547,23 @@ extension VoiceEngineSettingsView {
                 }
             } label: { Label(self.settings.selectedCohereLanguage.displayName, systemImage: "globe") }
                 .fluidDropdownStyle()
+        } else if model.isCohereV2Model {
+            Menu {
+                ForEach(SettingsStore.CohereV2Language.allCases) { language in
+                    Button {
+                        guard language != self.settings.selectedCohereV2Language else { return }
+                        self.settings.selectedCohereV2Language = language
+                    } label: {
+                        HStack {
+                            Text(language.displayName)
+                            if language == self.settings.selectedCohereV2Language {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: { Label(self.settings.selectedCohereV2Language.displayName, systemImage: "globe") }
+                .fluidDropdownStyle()
         } else if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320 {
             self.nemotronLanguagePickerButton
         } else if model == .appleSpeechAnalyzer {
@@ -665,14 +579,14 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.selectedAppleSpeechLocaleName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingAppleSpeechLocalePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingAppleSpeechLocalePicker, arrowEdge: .bottom) {
             self.appleSpeechLocalePickerPopover
         }
     }
 
     private var selectedAppleSpeechLocaleName: String {
         let localeIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
-        return AppLocalization.locale.localizedString(forIdentifier: localeIdentifier) ?? localeIdentifier
+        return Locale.current.localizedString(forIdentifier: localeIdentifier) ?? localeIdentifier
     }
 
     private var filteredAppleSpeechLocaleOptions: [AppleSpeechLocaleOption] {
@@ -696,7 +610,7 @@ extension VoiceEngineSettingsView {
 
             Divider()
 
-            FluidScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(self.filteredAppleSpeechLocaleOptions) { option in
                         Button {
@@ -718,7 +632,7 @@ extension VoiceEngineSettingsView {
         .task {
             guard #available(macOS 26, *) else { return }
             let identifiers = await AppleSpeechAnalyzerProvider.supportedLocaleIdentifiers()
-            self.appleSpeechLocaleOptions = VoiceEngineLanguageCatalog.appleSpeechLocaleOptions(identifiers: identifiers, displayLocale: AppLocalization.locale)
+            self.appleSpeechLocaleOptions = VoiceEngineLanguageCatalog.appleSpeechLocaleOptions(identifiers: identifiers)
         }
     }
 
@@ -730,7 +644,7 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.selectedWhisperLanguageName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingWhisperLanguagePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingWhisperLanguagePicker, arrowEdge: .bottom) {
             self.whisperLanguagePickerPopover
         }
     }
@@ -771,7 +685,7 @@ extension VoiceEngineSettingsView {
 
             Divider()
 
-            FluidScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if self.normalizedWhisperLanguageSearchText.isEmpty ||
                         "automatic".contains(self.normalizedWhisperLanguageSearchText)
@@ -809,20 +723,18 @@ extension VoiceEngineSettingsView {
             }
         }
         .frame(width: 280, height: 420)
-        .foregroundStyle(self.theme.palette.primaryText)
-        .background(self.theme.palette.cardBackground)
     }
 
     private func whisperLanguagePickerRow(title: String, isSelected: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(AppLocalization.text(title))
+            Text(title)
                 .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.theme.palette.primaryText)
+                .foregroundStyle(.primary)
             Spacer(minLength: 12)
             if isSelected {
                 Image(systemName: "checkmark")
                     .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.accentText)
+                    .foregroundStyle(self.theme.palette.accent)
             }
         }
         .contentShape(Rectangle())
@@ -832,8 +744,8 @@ extension VoiceEngineSettingsView {
 
     private func languageChipLabel(_ title: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "globe").foregroundStyle(self.theme.palette.accentText)
-            Text(AppLocalization.text(title)).lineLimit(1)
+            Image(systemName: "globe").foregroundStyle(self.theme.palette.accent)
+            Text(title).lineLimit(1)
             FluidDropdownChevron()
         }
         .font(self.theme.typography.bodySmall)
@@ -842,18 +754,15 @@ extension VoiceEngineSettingsView {
         .fluidDropdownSurface()
     }
 
-    @ViewBuilder
-    private func speechModelSubtitle(for model: SettingsStore.SpeechModel) -> some View {
-        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) {
-            // Declared language-support copy is a UI key; Text observes the inherited locale.
-            Text(LocalizedStringKey(model.languageSupport))
-        } else {
-            switch model {
-            case .nemotronStreaming, .nemotronStreaming320:
-                Text("Nemotron Speech 3.5 - Streaming Capable")
-            default:
-                Text(model.displayName)
-            }
+    private func speechModelSubtitle(for model: SettingsStore.SpeechModel) -> String {
+        if [.fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro].contains(model) || model.isCohereV2Model {
+            return model.languageSupport
+        }
+        switch model {
+        case .nemotronStreaming, .nemotronStreaming320:
+            return "Nemotron Speech 3.5 - Streaming Capable"
+        default:
+            return model.displayName
         }
     }
 
@@ -864,13 +773,13 @@ extension VoiceEngineSettingsView {
             self.languageChipLabel(self.settings.selectedNemotronLanguage.compactDisplayName)
         }
         .buttonStyle(.plain)
-        .popover(isPresented: self.$isShowingNemotronLanguagePicker, arrowEdge: .bottom) {
+        .fluidPopover(isPresented: self.$isShowingNemotronLanguagePicker, arrowEdge: .bottom) {
             self.nemotronLanguagePickerPopover
         }
     }
 
     private var nemotronLanguagePickerPopover: some View {
-        FluidScrollView(.vertical, showsIndicators: true) {
+        ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(SettingsStore.NemotronLanguage.allCases) { language in
                     Button {
@@ -880,12 +789,12 @@ extension VoiceEngineSettingsView {
                         HStack(spacing: 8) {
                             Text(language.displayName)
                                 .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.primaryText)
+                                .foregroundStyle(.primary)
                             Spacer(minLength: 12)
                             if language == self.settings.selectedNemotronLanguage {
                                 Image(systemName: "checkmark")
                                     .font(self.theme.typography.bodySmall)
-                                    .foregroundStyle(self.theme.palette.accentText)
+                                    .foregroundStyle(self.theme.palette.accent)
                             }
                         }
                         .contentShape(Rectangle())
@@ -898,8 +807,6 @@ extension VoiceEngineSettingsView {
             .padding(.vertical, 6)
         }
         .frame(width: 260, height: 532)
-        .foregroundStyle(self.theme.palette.primaryText)
-        .background(self.theme.palette.cardBackground)
     }
 
     var modelStatusView: some View {
@@ -912,7 +819,7 @@ extension VoiceEngineSettingsView {
                         .foregroundStyle(self.voiceEngineSecondaryText)
                 }
             } else if self.viewModel.asr.isAsrReady {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(self.theme.palette.accentText).font(self.theme.typography.bodySmall)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.fluidGreen).font(self.theme.typography.bodySmall)
                 Text("Ready").font(self.theme.typography.bodySmall).foregroundStyle(self.voiceEngineSecondaryText)
 
                 Button(action: { Task { await self.viewModel.deleteModels() } }) {
@@ -921,11 +828,11 @@ extension VoiceEngineSettingsView {
                         Text("Delete")
                     }
                     .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.readableText(.red))
+                    .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
             } else if self.viewModel.asr.modelsExistOnDisk {
-                Image(systemName: "doc.fill").foregroundStyle(self.theme.palette.accentText).font(self.theme.typography.bodySmall)
+                Image(systemName: "doc.fill").foregroundStyle(self.theme.palette.accent).font(self.theme.typography.bodySmall)
                 Text("Cached")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.voiceEngineSecondaryText)
@@ -936,7 +843,7 @@ extension VoiceEngineSettingsView {
                         Text("Delete")
                     }
                     .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.readableText(.red))
+                    .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
             } else {
@@ -952,7 +859,7 @@ extension VoiceEngineSettingsView {
                             .font(self.theme.typography.bodySmall)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(self.theme.palette.accentText)
+                        .foregroundStyle(self.theme.palette.accent)
                     }
 
                     Button(action: { Task { await self.viewModel.downloadModels() } }) {
@@ -975,19 +882,6 @@ extension VoiceEngineSettingsView {
                 .fill(self.theme.palette.cardBackground.opacity(0.8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(self.theme.palette.cardBorder.opacity(0.5), lineWidth: 1))
         )
-    }
-
-    // MARK: - Speech Model Logo View
-
-    private func speechModelLogoView(for model: SettingsStore.SpeechModel, size: CGFloat = 28) -> some View {
-        SpeechModelProviderMark(presentation: model.provider.presentation,
-            providerColor: Color(hex: model.brandColorHex), size: size)
-    }
-
-    private var unratedModelLabel: some View {
-        Label(AppLocalization.text("Ratings unavailable"), systemImage: "chart.bar")
-            .font(self.theme.typography.caption)
-            .foregroundStyle(self.voiceEngineSecondaryText)
     }
 }
 

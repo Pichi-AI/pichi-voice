@@ -20,8 +20,8 @@ struct MeetingModelSettingsSection: View {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                         Text("Identify each speaker")
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
                         self.status
                     }
                     Spacer(minLength: self.theme.metrics.spacing.md)
@@ -46,8 +46,8 @@ struct MeetingModelSettingsSection: View {
                                 : AppLocalization.text("Automatic speaker separation requires Apple Silicon. GigaAM can transcribe recordings on Intel with unknown speaker identities.")
                         )
                     }
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, self.theme.metrics.spacing.sm)
                 } label: {
@@ -55,8 +55,8 @@ struct MeetingModelSettingsSection: View {
                         .meetingHoverFeedback(cornerRadius: self.theme.metrics.corners.sm)
                 }
                 .disclosureGroupStyle(FluidDisclosureGroupStyle())
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .fluidText(.label).fontWeight(.semibold)
+                .foregroundStyle(self.theme.look.secondaryText)
             }
         }
         .task(id: ObjectIdentifier(self.store)) { self.store.prepareInBackground() }
@@ -71,27 +71,27 @@ struct MeetingModelSettingsSection: View {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 ProgressView().controlSize(.small)
                 Text("Checking model…")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
         case let .downloading(fraction):
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 ProgressView(value: fraction)
                     .frame(maxWidth: 220)
                 Text(fraction < 1 ? "Downloading · \(Int(fraction * 100))%" : AppLocalization.text("Installing…"))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fluidMonospacedDigit()
             }
         case .ready:
             Label(self.processingMode == .streaming
                 ? AppLocalization.text("Ready · runs during recording")
                 : AppLocalization.text("Ready · runs after recording"), systemImage: "checkmark.circle.fill")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.success)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
         case let .failed(message):
             Text(message)
-                .font(self.theme.typography.caption)
+                .fluidText(.label)
                 .foregroundStyle(self.theme.palette.warning)
                 .fixedSize(horizontal: false, vertical: true)
         }

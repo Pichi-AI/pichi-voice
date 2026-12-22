@@ -20,7 +20,9 @@ Sources/Fluid/Account/PrivateProfileRoot.swift
 Sources/Fluid/Account/PrivateProfileSources.swift
 Sources/Fluid/Branding/AppBrand.swift
 Sources/Fluid/Branding/AppModelPaths.swift
+Sources/Fluid/Branding/BrandCopyText.swift
 Sources/Fluid/Branding/BrandDistribution.swift
+Sources/Fluid/Branding/BrandLook.swift
 Sources/Fluid/Branding/BrandPackage.swift
 Sources/Fluid/Branding/BrandMarkView.swift
 Sources/Fluid/Localization/AppLocalization.swift
@@ -28,6 +30,7 @@ Sources/Fluid/Networking/CompactSpeechModelArchiveTransport.swift
 Sources/Fluid/Networking/ModelDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveInstaller.swift
+Sources/Fluid/Persistence/SettingsStore+CohereV2Language.swift
 Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift
 Sources/Fluid/Persistence/SettingsStore+NemotronLanguage.swift
 Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift
@@ -37,6 +40,7 @@ Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift
 Sources/Fluid/Services/ASRActivityLease.swift
 Sources/Fluid/Services/ASRService+iOS.swift
 Sources/Fluid/Services/AudioBufferConverter.swift
+Sources/Fluid/Services/CohereV2SpeechModelCatalog.swift
 Sources/Fluid/Services/AudioSpectrumMeter.swift
 Sources/Fluid/Services/AutomaticDictionaryCorrectionDetector.swift
 Sources/Fluid/Services/BuiltInDictionary.swift
@@ -198,9 +202,13 @@ Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
 Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
 Sources/Fluid/Theme/AppTheme.swift
+Sources/Fluid/Theme/AppThemeLook.swift
 Sources/Fluid/Theme/Components/FluidDropdown.swift
 Sources/Fluid/Theme/Components/FluidGlassControls.swift
+Sources/Fluid/Theme/Components/FluidListControls.swift
+Sources/Fluid/Theme/Components/FluidLookControls.swift
 Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift
+Sources/Fluid/Theme/Components/FluidSettingsControls.swift
 Sources/Fluid/Theme/Components/OnboardingComponents.swift
 Sources/Fluid/Theme/Components/OnboardingFittedContent.swift
 Sources/Fluid/Theme/Components/OnboardingStepCard.swift
@@ -261,6 +269,8 @@ Sources/MobileActivity/MobileRecordingActivityAttributes.swift
 Sources/Fluid/Services/Meeting/MeetingUniversalTitleEngine.swift
 
 Sources/Fluid/Services/Meeting/MeetingAutomaticNaming.swift
+
+Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift
 
 Sources/Fluid/Services/Meeting/MeetingTitleLanguage.swift
 

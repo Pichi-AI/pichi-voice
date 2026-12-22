@@ -23,6 +23,7 @@ struct CommandSessionSidebar: View {
         let id: String
         let title: String
         let preview: String
+        let failureSummary: String?
         let relativeTime: String
         let group: SessionGroup
         let isArchived: Bool
@@ -90,7 +91,7 @@ struct CommandSessionSidebar: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.palette.contentBackground)
+        .background(self.theme.look.canvas)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AppLocalization.text("Command sessions"))
         .onChange(of: self.scope) { _, _ in self.keyboardSessionID = nil }
@@ -339,7 +340,7 @@ struct CommandSessionSidebar: View {
                             .fixedSize()
                             .opacity(self.showsActions ? 0 : 1)
                     }
-                    Text(self.row.preview)
+                    Text(self.row.failureSummary ?? self.row.preview)
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .lineLimit(1)
@@ -439,6 +440,7 @@ struct CommandSessionSidebar: View {
                 id: session.id,
                 title: session.title,
                 preview: preview.isEmpty ? AppLocalization.text("No messages yet") : preview,
+                failureSummary: message.flatMap { $0.stepType == .failure ? CommandFailurePresentation.summary(for: $0.content).map { AppLocalization.text($0) } : nil },
                 relativeTime: formatter.localizedString(for: session.updatedAt, relativeTo: now),
                 group: group,
                 isArchived: session.isArchived

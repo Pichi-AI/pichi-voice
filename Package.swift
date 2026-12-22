@@ -16,7 +16,7 @@ let package = Package(
         .package(path: "Vendor/RussianMorphology"),
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.28.1"),
         .package(url: "https://github.com/mxcl/AppUpdater.git", from: "1.0.0"),
-        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "386f7195670b77f2954c7ee143ec63fcb50b6c3b"),
+        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "7f06da9ef6fae6eed4715e0651fbfa091a8eec12"),
         .package(url: "https://github.com/mxcl/PromiseKit", from: "6.0.0"),
         .package(url: "https://github.com/altic-dev/DynamicNotchKit.git", revision: "50dc8565469cc80bbbe3c0d5dd902585a2d67986"),
         .package(path: "Vendor/TranscribeCpp"),

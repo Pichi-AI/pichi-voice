@@ -33,11 +33,16 @@ xcrun swiftc -parse-as-library \
     Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Theme/FluidTypography.swift \
     Sources/Fluid/Theme/AppTheme.swift \
+    Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
     "$task_test_dir/ThemeEnvironment.swift" \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
+    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift Sources/Fluid/Theme/NativeButtonStyles.swift \
+    Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidGlassControls.swift \
+    Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
+    Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
     Sources/Fluid/UI/AppNavigationState.swift \
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift \
+    Sources/Fluid/Theme/Components/FluidPopupLayout.swift \
     "$task_test_dir/DashboardLayout.swift" \
     Tests/PagePresentationTests.swift \
     -o "$task_test_dir/tests"

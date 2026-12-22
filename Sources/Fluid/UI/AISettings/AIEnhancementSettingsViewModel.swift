@@ -2235,11 +2235,11 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                       $0.mode.normalized == mode.normalized
               })
         else {
-            return mode.normalized == .dictate ? SettingsStore.DictationModeLabels.externalDefault : "Built-in Default"
+            return mode.normalized == .dictate ? SettingsStore.DictationModeLabels.externalDefault : AppLocalization.text("Built-in Default")
         }
 
         let trimmed = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Untitled Prompt" : trimmed
+        return trimmed.isEmpty ? AppLocalization.text("Untitled Prompt") : trimmed
     }
 
     func promptRoutingScope(for mode: SettingsStore.PromptMode) -> SettingsStore.PromptRoutingScope {

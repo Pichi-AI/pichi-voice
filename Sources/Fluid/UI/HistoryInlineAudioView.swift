@@ -9,32 +9,37 @@ struct HistoryInlineAudioView: View {
     @StateObject private var playback = HistoryInlineAudioPlayback()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recording").font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
-            if let errorMessage = self.playback.errorMessage {
-                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
-                    .font(.fluidSystem(.callout)).foregroundStyle(self.theme.palette.secondaryText)
-            } else if self.playback.hasPlayer {
-                HStack(spacing: 12) {
-                    Button { self.playback.togglePlayback() } label: {
-                        Image(systemName: self.playback.isPlaying ? "pause.fill" : "play.fill")
+        let look = self.theme.look
+        FluidSettingsGroup(title: "Recording") {
+            FluidSettingsBlock {
+                if let errorMessage = self.playback.errorMessage {
+                    Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
+                        .fluidText(.body)
+                        .foregroundStyle(look.text)
+                } else if self.playback.hasPlayer {
+                    HStack(spacing: self.theme.metrics.spacing.md) {
+                        Button { self.playback.togglePlayback() } label: {
+                            Image(systemName: self.playback.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .fluidGlassAction(circular: true, quiet: true)
+                        .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
+                        Text(Self.timeLabel(self.playback.elapsed)).fluidMonospacedDigit().frame(width: 42)
+                        Slider(
+                            value: Binding(get: { self.playback.elapsed }, set: { self.playback.setPosition($0) }),
+                            in: 0...max(self.playback.duration, 0.01)
+                        ) { editing in
+                            self.playback.seek(editing: editing)
+                        }
+                        .tint(look.switchOn)
+                        .accessibilityLabel(AppLocalization.text("Recording position"))
+                        Text(Self.timeLabel(self.playback.duration)).fluidMonospacedDigit().frame(width: 42)
                     }
-                    .fluidGlassAction(circular: true)
-                    .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
-                    Text(Self.timeLabel(self.playback.elapsed)).monospacedDigit().frame(width: 42)
-                    Slider(value: Binding(get: { self.playback.elapsed }, set: { self.playback.setPosition($0) }),
-                           in: 0...max(self.playback.duration, 0.01)) { editing in
-                        self.playback.seek(editing: editing)
-                    }
-                    .tint(self.theme.palette.accent)
-                    .accessibilityLabel(AppLocalization.text("Recording position"))
-                    Text(Self.timeLabel(self.playback.duration)).monospacedDigit().frame(width: 42)
+                    .fluidText(.label)
+                    .foregroundStyle(look.secondaryText)
+                    .frame(minHeight: 40)
+                } else {
+                    ProgressView("Loading recording…").controlSize(.small)
                 }
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(minHeight: 40)
-            } else {
-                ProgressView("Loading recording…").controlSize(.small)
             }
         }
         .onAppear { self.playback.start(entry: self.entry) }

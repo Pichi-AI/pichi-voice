@@ -43,7 +43,8 @@ for path, markers, name in [
     ('Sources/Fluid/Persistence/DictationAudioHistoryStore.swift',
      ['nonisolated struct DictationAudioMetadata:'], 'AudioValues.swift'),
     ('Sources/Fluid/UI/TranscriptionHistoryView.swift',
-     ['nonisolated struct HistoryPinRevealRequest:', 'nonisolated enum HistorySelectionRevealPolicy {'],
+     ['nonisolated struct HistoryPinRevealRequest:', 'nonisolated enum HistorySelectionRevealPolicy {',
+      'nonisolated struct HistoryColumnLayout {'],
      'HistoryRevealValues.swift'),
 ]:
     text = Path(path).read_text()

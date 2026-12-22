@@ -40,6 +40,7 @@ final class MeetingAutoDetector {
         /// Browser tier only: the meeting service behind the tab, e.g. "Google Meet".
         var serviceName: String? = nil
         var communicationModuleID: String? = nil
+        var browserCallEvidence: String? = nil
     }
 
     static func serviceName(forEvidenceKey key: String) -> String? {
@@ -905,7 +906,8 @@ final class MeetingAutoDetector {
             cta: cta,
             serviceName: Self.serviceName(forEvidenceKey: evidenceKey),
             communicationModuleID: record.communicationModuleID
-                ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: record.bundleIdentifier)
+                ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: record.bundleIdentifier),
+            browserCallEvidence: evidenceKey.hasPrefix("url:") ? String(evidenceKey.dropFirst(4)) : nil
         ))
     }
 

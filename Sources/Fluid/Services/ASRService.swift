@@ -561,7 +561,14 @@ final class ASRService: ObservableObject {
     @Published private(set) var isCancellingModelPreparation: Bool = false
     @Published var modelsExistOnDisk: Bool = false
     @Published var downloadProgress: Double? = nil
-    @Published var modelPreparationPhase: ModelPreparationPhase? = nil
+    @Published var modelPreparationPhase: ModelPreparationPhase? = nil {
+        // A percent belongs to the step it was reported in; a new step starts without one.
+        didSet { if self.modelPreparationPhase != oldValue { self.setupProgress = nil } }
+    }
+
+    /// How far the set-up after a download has got, from 0 to 1, when the provider reports it. Only meaningful while
+    /// `modelPreparationPhase` is `.optimizing` or `.loading`.
+    @Published private(set) var setupProgress: Double? = nil
     @Published var downloadingModelId: String? = nil // Tracks which model is currently being downloaded
     @Published private(set) var isCancellingModelDownload: Bool = false
     @Published private(set) var isDictionaryTrainingCaptureActive: Bool = false
@@ -1221,6 +1228,7 @@ final class ASRService: ObservableObject {
     private var fluidAudioProvider: FluidAudioProvider?
     private var parakeetRealtimeProvider: ParakeetRealtimeProvider?
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
+    private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var gigaamProvider: PichiGigaAMProvider?
     private var whisperProvider: WhisperProvider?
@@ -1333,6 +1341,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.gigaamProvider = nil
         self.whisperProvider = nil
@@ -1374,6 +1383,8 @@ final class ASRService: ObservableObject {
             return self.getParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return self.getExternalCoreMLProvider()
+        case .cohereV2, .cohereV2Nano:
+            return self.getCohereV2Provider(for: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1423,6 +1434,16 @@ final class ASRService: ObservableObject {
         let provider = ExternalCoreMLTranscriptionProvider(modelOverride: SettingsStore.shared.selectedSpeechModel)
         self.externalCoreMLProvider = provider
         DebugLogger.shared.info("ASRService: Created external CoreML provider", source: "ASRService")
+        return provider
+    }
+
+    private func getCohereV2Provider(for model: SettingsStore.SpeechModel) -> CohereV2Provider {
+        if let existing = self.cohereV2Providers[model] {
+            return existing
+        }
+        let provider = CohereV2Provider(model: model)
+        self.cohereV2Providers[model] = provider
+        DebugLogger.shared.info("ASRService: Created \(provider.name) provider", source: "ASRService")
         return provider
     }
 
@@ -1530,6 +1551,8 @@ final class ASRService: ObservableObject {
             return ParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return ExternalCoreMLTranscriptionProvider(modelOverride: model)
+        case .cohereV2, .cohereV2Nano:
+            return CohereV2Provider(model: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return NemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1825,6 +1848,8 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.gigaamProvider = nil
+        self.cohereV2Providers.removeAll()
+        self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
@@ -4943,6 +4968,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.gigaamProvider = nil
         self.whisperProvider = nil
@@ -5167,6 +5193,9 @@ final class ASRService: ObservableObject {
         }
 
         // NOW it's safe to clear the buffer
+        if #available(macOS 15.0, *), let cohereV2 = self.transcriptionProvider as? CohereV2Provider {
+            await cohereV2.cancelStreamingSession()
+        }
         self.audioBuffer.clear()
         self.streamingWorkState.endSession(stoppingSessionID)
         self.recordingBufferHandoffGate.complete(bufferHandoffToken)
@@ -7533,6 +7562,9 @@ final class ASRService: ObservableObject {
         }
 
         self.modelPreparationPhase = progress.phase
+        if progress.phase == .optimizing || progress.phase == .loading {
+            self.setupProgress = progress.fractionCompleted
+        }
     }
 
     private struct ModelDownloadAnalyticsState {
@@ -7597,6 +7629,9 @@ final class ASRService: ObservableObject {
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
                 // checkpoint. Explicit Update/Delete owns that choice instead.
+                throw error
+            }
+            if #available(macOS 15.0, *), let cohereV2 = provider as? CohereV2Provider, cohereV2.preservesInstalledWeights {
                 throw error
             }
             firstError = error
@@ -7706,7 +7741,7 @@ final class ASRService: ObservableObject {
                 NSLocalizedDescriptionKey: "Another model operation is already in progress. Try deleting again when it finishes.",
             ])
         }
-        guard !model.usesAppleLogo, model != .qwen3Asr else {
+        guard model.canRemoveDownloadedFiles else {
             throw NSError(domain: "ASRService", code: -2003, userInfo: [
                 NSLocalizedDescriptionKey: AppBrand.text("This model cannot be deleted from FluidVoice."),
             ])
@@ -7744,6 +7779,9 @@ final class ASRService: ObservableObject {
         if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320,
            let cached = self.nemotronProviders[model.nemotronProviderMode]
         {
+            return cached
+        }
+        if model.isCohereV2Model, let cached = self.cohereV2Providers[model] {
             return cached
         }
         return self.getProvider(for: model)
