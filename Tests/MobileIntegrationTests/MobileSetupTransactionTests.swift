@@ -178,6 +178,37 @@ final class MobileSetupTransactionTests: XCTestCase {
         XCTAssertGreaterThan(speakerChecks, checksBefore)
     }
 
+    func testLabelsTurnedOnAfterSetupPrepareTheSpeakerModelWithoutTheOwnerVoiceModel() async throws {
+        var labels = false, speechChecks = 0
+        nonisolated(unsafe) var speakerChecks = 0
+        let artifact = MeetingNemotronModelArtifact(packageURL: URL(fileURLWithPath: "/synthetic-unused"),
+            totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic",
+            profile: .experimentalFast128FP16CPU)
+        let voice = SetupVoiceResourceProbe()
+        let selected = MeetingDiarizationModelStore(validate: { speakerChecks += 1; return artifact },
+            validateVoice: { throw URLError(.unsupportedURL) },
+            installVoice: { _ in throw URLError(.unsupportedURL) })
+        let canonical = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.fileDoesNotExist) },
+            installVoice: { _ in voice.begin(); throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: { speechChecks += 1 }, voiceStore: canonical,
+            speakerStore: { _ in selected }, speakerLabelsEnabled: { labels })
+        let checksBefore = speakerChecks
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speakerChecks, checksBefore)
+        XCTAssertEqual(voice.starts, 0, "Without labels nothing about voices is requested")
+
+        labels = true
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(resources.phase, .ready, "The optional voice model does not hold the recording back")
+        XCTAssertGreaterThan(speakerChecks, checksBefore)
+        XCTAssertEqual(voice.starts, 1)
+
+        labels = false
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speechChecks, 2, "Turning labels off again needs nothing new")
+    }
+
     func testBackgroundAndEnrollmentJoinTheCanonicalVoiceInstallation() async throws {
         let voice = SetupVoiceResourceProbe()
         let started = expectation(description: "Canonical voice installation has started")
