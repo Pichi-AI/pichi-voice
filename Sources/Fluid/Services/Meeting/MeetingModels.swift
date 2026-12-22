@@ -1978,6 +1978,11 @@ extension MeetingSession {
     nonisolated var hasRetryableAudio: Bool {
         self.retention.audioDeletedAt == nil && self.endedAt != nil && self.hasFinalizedAudio
     }
+
+    /// The list and the meeting page both offer the saved audio first, before a new recording.
+    nonisolated var offersTranscriptionRetry: Bool {
+        self.hasRetryableAudio && (self.state == .failed || self.state == .interrupted)
+    }
 }
 
 nonisolated enum MeetingDomainError: LocalizedError, Equatable {

@@ -11,6 +11,27 @@ enum PichiHostedAccessibility {
         test.addTeardownBlock { @MainActor in self.set(false) }
     }
 
+    /// The first element with this identifier in the tree below a hosting view.
+    static func element(_ identifier: String, under root: NSObject) -> NSObject? {
+        var pending = [root]
+        while let node = pending.popLast() {
+            if self.value(of: node, "accessibilityIdentifier") as? String == identifier { return node }
+            pending += (self.value(of: node, "accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject }
+        }
+        return nil
+    }
+
+    static func press(_ element: NSObject) {
+        let selector = NSSelectorFromString("accessibilityPerformPress")
+        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
+        _ = element.perform(selector)
+    }
+
+    private static func value(of node: NSObject, _ name: String) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return node.responds(to: selector) ? node.perform(selector)?.takeUnretainedValue() : nil
+    }
+
     private static func set(_ isOn: Bool) {
         // Called by selector because the Swift name is deprecated and AppKit has no other in-process setter.
         let selector = NSSelectorFromString("accessibilitySetValue:forAttribute:")
