@@ -311,6 +311,19 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertTrue(finished.showsIncompleteTranscriptNotice)
     }
 
+    func testAFinishedRecordingWithoutSpeechExplainsItsEmptyPage() async throws {
+        let rig = try CoordinatorRig()
+        rig.processing.findsSpeech = false
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertFalse(finished.hasTranscriptText, "Copy and export have nothing to offer")
+        XCTAssertEqual(finished.missingTranscriptReason, "Your captured audio is preserved")
+    }
+
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
         let rig = try CoordinatorRig()
         rig.coordinator.transcribesAfterUnexpectedStop = true
@@ -545,6 +558,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
     private final class Processing: MeetingProcessingControlling {
         private(set) var runs = 0
         var isHeld = false
+        var findsSpeech = true
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
@@ -552,9 +566,10 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             progress(.transcribing)
             while isHeld { try await Task.sleep(for: .milliseconds(10)) }
             let track = try XCTUnwrap(session.audioTracks.first)
-            return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
+            let speech = MeetingTranscriptSegment(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
                 end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
-                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)],
+                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            return .init(speakers: [], segments: findsSpeech ? [speech] : [],
                 attempt: .init(id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                     pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: "synthetic",
                     asrModel: "synthetic", diarizationModel: nil, lastCompletedTrackID: track.id, errorCode: nil))

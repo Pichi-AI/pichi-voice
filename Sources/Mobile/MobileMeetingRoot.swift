@@ -848,13 +848,15 @@ struct MobileMeetingRoot: View {
                         Button { copyTranscript(session) } label: {
                             Label(AppLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                                 .frame(minHeight: 44)
-                        }.accessibilityIdentifier("transcript.copy")
+                        }.disabled(!session.hasTranscriptText).accessibilityIdentifier("transcript.copy")
                             .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
                         Menu {
                             Button(AppLocalization.text("Export as Text")) { exportTranscript(session, json: false) }
+                                .disabled(!session.hasTranscriptText)
                             Button(AppLocalization.text("Export as JSON")) { exportTranscript(session, json: true) }
+                                .disabled(!session.hasTranscriptText)
                             Button(AppLocalization.text("Export Protected Transcript")) { exportProtectedTranscript(session) }
-                                .disabled(!MeetingTranscriptExporter.canExportProtectedTranscript(session))
+                                .disabled(!session.hasTranscriptText || !MeetingTranscriptExporter.canExportProtectedTranscript(session))
                                 .accessibilityIdentifier("transcript.exportProtected")
                             if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
                                 if session.hasRetryableAudio {
@@ -928,6 +930,15 @@ struct MobileMeetingRoot: View {
                     }
                     if let message = playback.errorMessage {
                         Text(AppLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
+                    }
+                    if let reason = session.missingTranscriptReason {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
+                            Text(AppLocalization.text("No transcript text")).font(theme.typography.bodyStrong)
+                            Text(AppLocalization.text(reason)).font(theme.typography.body)
+                                .foregroundStyle(theme.palette.secondaryText)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("transcript.empty")
                     }
                     LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.xl) {
                         ForEach(paragraphs) { paragraph in
@@ -1640,6 +1651,19 @@ extension MeetingSession {
 
     /// Mobile capture and rename views share the canonical date-free title renderer.
     var mobileTitle: String { displayTitle }
+
+    /// Whether the page has words to show, copy or export. Echo is in none of them.
+    var hasTranscriptText: Bool {
+        transcriptSegments.contains { !$0.isEcho && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Why a finished recording has no text, as a string key. Nil with text or while it is still arriving.
+    var missingTranscriptReason: String? {
+        guard state == .completed, !hasTranscriptText else { return nil }
+        if retention.audioDeletedAt != nil { return "No transcript text is available. The captured audio has been deleted." }
+        return hasFinalizedAudio ? "Your captured audio is preserved"
+            : "There is no transcript text or saved audio available for this recording."
+    }
 
     /// Until processing ends the text is still arriving, so a gap is not yet a missing part.
     var showsIncompleteTranscriptNotice: Bool { state == .completed && hasIncompleteTranscriptCoverage }
