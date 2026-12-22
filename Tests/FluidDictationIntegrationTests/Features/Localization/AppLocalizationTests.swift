@@ -323,7 +323,6 @@ final class AppLocalizationTests: XCTestCase {
 
         let descriptions = [
             "Automatically copy transcribed text to clipboard as a backup.",
-            "Save dictation and file transcripts for history and stats. Disable for privacy.",
             "Store actual microphone audio locally with dictation history. Disabled by default.",
             "Skip Saturday and Sunday when calculating usage streaks. Perfect for weekday-only users.",
             "Avoid transcription when a recording up to four seconds contains only clear silence. Disabled by default to preserve quiet speech.",
@@ -335,6 +334,10 @@ final class AppLocalizationTests: XCTestCase {
             XCTAssertNotEqual(AppLocalization.text(description, language: .russian, bundle: .main), description)
             XCTAssertEqual(AppLocalization.text(description, language: .english, bundle: .main), description)
         }
+        // Turning history off leaves the Command Mode chats in place, so the privacy setting says so.
+        let historyDescription = "Save dictation and file transcripts for history and stats. Disable for privacy."
+        XCTAssertTrue(AppLocalization.text(historyDescription, language: .english, bundle: .main).contains("Command Mode chats"))
+        XCTAssertTrue(AppLocalization.text(historyDescription, language: .russian, bundle: .main).contains("Чаты режима команд"))
         let privacyCopy = AppLocalization.text("For privacy questions, contact our support team.", language: .russian, bundle: .main)
         XCTAssertEqual(privacyCopy, "По вопросам конфиденциальности обратитесь в службу поддержки.")
         XCTAssertNotNil(privacyCopy.range(of: AppLocalization.text("support team", language: .russian, bundle: .main)))

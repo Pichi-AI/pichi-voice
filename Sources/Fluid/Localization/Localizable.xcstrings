@@ -45958,13 +45958,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save dictation and file transcripts for history and stats. Disable for privacy."
+            "value": "Save dictation and file transcripts for history and stats. Disable for privacy. Command Mode chats are saved separately."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить."
+            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить. Чаты режима команд сохраняются отдельно."
           }
         }
       }
