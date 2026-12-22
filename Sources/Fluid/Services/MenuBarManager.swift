@@ -305,12 +305,13 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             }
         }
 
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             meetingCoordinator.$state,
             meetingCoordinator.$activeSession,
-            meetingCoordinator.$latestCompletedSession
+            meetingCoordinator.$latestCompletedSession,
+            meetingCoordinator.$waitingProcessing
         )
-        .map { state, activeSession, latestCompletedSession in
+        .map { state, activeSession, latestCompletedSession, _ in
             (profile: PrivateProfileStorage.current, state: state,
              activeSession: activeSession, latestCompletedSession: latestCompletedSession)
         }
@@ -377,8 +378,10 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 sourceName: activeSourceName,
                 startedAt: nil
             )
-        case let .interrupted(id) where self.meetingCoordinator?.waitingProcessing.contains(id) == true:
+        case let .interrupted(id) where self.meetingCoordinator?.waitingProcessing.contains(id) == true,
+             let .completed(id) where self.meetingCoordinator?.waitingProcessing.contains(id) == true:
             // Pichi: put aside for the next recording; its transcription continues by itself.
+            // A repeated one keeps its earlier result, so it comes back as completed.
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .processing,
                 sourceName: activeSourceName,
