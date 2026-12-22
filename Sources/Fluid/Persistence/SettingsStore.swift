@@ -133,7 +133,8 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
-        if refreshDeviceState { self.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false) }
+        // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
+        if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
         // canonicalization may consult ModelRepository/SettingsStore again.
         DispatchQueue.main.async { self.refreshProviderAPIKeys() }
@@ -3058,7 +3059,7 @@ final class SettingsStore: ObservableObject {
 
     func initializeAppSettings() {
         #if os(macOS)
-        self.refreshLaunchAtStartupStatus(clearError: true)
+        Task { await self.refreshLaunchAtStartupStatusInBackground(logMismatch: true) }
 
         // Apply dock visibility setting on app launch
         let dockVisible = self.showInDock
