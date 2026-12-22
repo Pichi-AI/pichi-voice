@@ -549,6 +549,9 @@ struct MeetingTranscriptionView: View {
                     self.privateState.run { _ in await self.loadMeetingHistory() }
                 }
             }
+            .onChange(of: self.unseenFailureID, initial: true) { _, id in
+                if let id { self.coordinator.setAsideUnseenFailure(id) }
+            }
             .onChange(of: self.coordinator.resumedProcessing, initial: true) { _, resumed in
                 self.keepPage(whileContinuing: resumed)
             }
@@ -874,6 +877,15 @@ struct MeetingTranscriptionView: View {
     private var pageFocus: MeetingPageFocus {
         MeetingPageFocus(state: self.coordinator.state, leftSessionID: self.privateState.leftSessionID,
                          isWaiting: { self.coordinator.waitingProcessing.contains($0) })
+    }
+
+    /// A transcription that failed while the page showed something else.
+    private var unseenFailureID: MeetingSessionID? {
+        guard self.pageFocus.isLeft, self.coordinator.isQuiescent else { return nil }
+        switch self.coordinator.state {
+        case let .interrupted(id), let .failed(.some(id), _): return id
+        default: return nil
+        }
     }
 
     private var isCaptureIdle: Bool {
@@ -1694,6 +1706,7 @@ struct MeetingTranscriptionView: View {
             self.prepareNewMeetingDraft()
             return true
         }
+        if let id = self.unseenFailureID { self.coordinator.setAsideUnseenFailure(id) }
         do {
             try self.coordinator.resetForNewMeeting()
             self.prepareNewMeetingDraft()

@@ -424,6 +424,40 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(homeAgain, "The list holds the finished meeting\n\(host.dump())")
     }
 
+    /// A transcription that fails behind the setup was never shown, so Back and New Recording must not
+    /// dismiss it: retention deletes the audio of a dismissed meeting, here right away.
+    func testFailureBehindAnotherPageKeepsTheOnlyAudio() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.hasLoaded }
+        let (started, stop) = try await self.recordAndStop(fixture, title: "Lost call")
+        let processingShown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == started.id
+        }
+        XCTAssertTrue(processingShown, host.dump())
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != started.id }
+
+        fixture.processing.failure = CocoaError(.fileReadCorruptFile)
+        fixture.processing.finish()
+        _ = try? await stop.value
+        await host.settle(timeout: 2) { fixture.coordinator.isQuiescent && fixture.coordinator.activeSession == nil }
+        XCTAssertNil(fixture.coordinator.activeSession, "The unseen failure waits in the list, not under the page")
+        host.keyEquivalent("[", keyCode: 33)
+        let home = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        host.keyEquivalent("n", keyCode: 45)
+        await host.settle(timeout: 0.5)
+
+        let stored = try await fixture.store.load(id: started.id)
+        XCTAssertEqual(stored?.state, .failed)
+        XCTAssertNil(stored?.recoveryResolvedAt, "Nobody dismissed the failure")
+        XCTAssertNil(stored?.retention.audioDeletedAt)
+        XCTAssertEqual(stored?.hasRetryableAudio, true, "Retry still has the audio")
+    }
+
     /// Command-N on the processing page opens the setup, and the recording started meanwhile takes the
     /// microphone; the transcription continues by itself after it, behind the new meeting's result.
     func testNewRecordingStartsFromTheProcessingPage() async throws {

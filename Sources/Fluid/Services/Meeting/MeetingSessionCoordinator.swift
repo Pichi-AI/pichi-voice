@@ -1838,6 +1838,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.state = .idle
             }
         }
+        // The deleted meeting may have been the offer the queue waited behind.
+        self.continueWaitingProcessing()
     }
 
     @discardableResult
@@ -2656,6 +2658,21 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.speakers = previousSpeakers
             return true
         }
+    }
+
+    /// Pichi: a transcription that failed behind another page was never shown, so nothing the person does
+    /// next may count as dismissing it: a dismissed meeting's audio is deleted by retention. The meeting
+    /// leaves the active slot unresolved and keeps its audio and Retry in history.
+    func setAsideUnseenFailure(_ sessionID: MeetingSessionID) {
+        guard let session = self.activeSession, session.id == sessionID,
+              session.state == .interrupted || session.state == .failed,
+              !self.isRecording, !self.isProcessing, !self.hasBlockingActivityTask, !self.isDeleting, !self.isMutatingSession
+        else { return }
+        self.enqueuePersistence(session)
+        self.activeSession = nil
+        self.trackHealth = [:]
+        self.state = .idle
+        self.continueWaitingProcessing()
     }
 
     func resetForNewMeeting() throws {

@@ -754,6 +754,45 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
     }
 
+    /// A failure that keeps the active slot holds the queue; deleting that meeting, or setting it aside
+    /// because its page was left, lets the queue go on. Setting aside never counts as a dismissal.
+    func testQueueContinuesOnceAFailedMeetingLeavesTheSlot() async throws {
+        for deletes in [true, false] {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = MeetingSessionStore(rootDirectory: dir)
+            let first = try await self.storeRetryable(in: store, title: "First")
+            let second = try await self.storeRetryable(in: store, title: "Second")
+            var unresolved = first
+            unresolved.recoveryResolvedAt = nil
+            try await store.save(unresolved)
+            let processing = GatedProcessingController()
+            processing.stageBeforeGate = .transcribing
+            processing.segments = self.transcript(of:)
+            processing.failure = CocoaError(.fileReadCorruptFile)
+            let coordinator = self.makeCoordinator(store: store, processing: processing)
+            let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+            try await self.waitForProcessing(coordinator)
+            XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id))
+            processing.openGate()
+            _ = try? await retry.value
+            try await self.waitUntil("The failure must be settled") { coordinator.isQuiescent }
+            XCTAssertEqual(coordinator.activeSession?.id, first.id)
+            XCTAssertTrue(coordinator.waitingProcessing.contains(second.id))
+
+            processing.failure = nil
+            if deletes { try await coordinator.deleteSession(id: first.id) } else { coordinator.setAsideUnseenFailure(first.id) }
+            try await self.waitUntil("The queued meeting must be transcribed") {
+                (try? await store.load(id: second.id))?.state == .completed
+            }
+            let left = try await store.load(id: first.id)
+            if deletes { XCTAssertNil(left) } else {
+                XCTAssertEqual(left?.state, .failed)
+                XCTAssertNil(left?.recoveryResolvedAt)
+            }
+        }
+    }
+
     /// Without saved audio a transcription cannot be repeated, so nothing may interrupt it.
     func testMeetingWithoutSavedAudioIsNeverPutAside() async throws {
         let dir = self.makeTempDirectory()
