@@ -24,6 +24,21 @@ parser.add_argument('--mutation', choices=['ambient_cancel', 'clipboard_focus', 
 args = parser.parse_args()
 def read(path, reference=''):
     return subprocess.check_output(['git', 'show', f'{reference}:{path}'], cwd=repo, text=True) if reference else (repo / path).read_text()
+def lasting_limits(text):
+    """Lines that shorten the limit of the whole process, set on the system-wide element, and do not put it back."""
+    lines, system, found = text.splitlines(), set(), []
+    for index, line in enumerate(lines):
+        system.update(re.findall(r'let (\w+) = AXUIElementCreateSystemWide\(\)', line))
+        limited = re.search(r'AXUIElementSetMessagingTimeout\((\w+), ', line)
+        restores = 'defer { AccessibilityMessagingTimeout.configure() }'
+        if limited and limited.group(1) in system and restores not in '\n'.join(lines[index + 1:index + 2]):
+            found.append(index + 1)
+    return found
+# macOS offers no way to read this limit back, so every place that sets one is checked here.
+sample = 'let system = AXUIElementCreateSystemWide()\nAXUIElementSetMessagingTimeout(system, 0.05)\n'
+assert lasting_limits(sample) == [2] and not lasting_limits(sample + 'defer { AccessibilityMessagingTimeout.configure() }')
+lasting = {str(path.relative_to(repo)): lines for path in sorted((repo / 'Sources').rglob('*.swift')) if (lines := lasting_limits(path.read_text()))}
+assert not lasting, f'These limits stay for every later question to every app: {lasting}'
 def block(text, marker):
     assert text.count(marker) == 1, f'Expected one source boundary: {marker}'
     start = text.index(marker)
@@ -83,7 +98,8 @@ clipboard_doubles=clipboard_doubles.replace('private final class','@MainActor fi
 literal=block(read('Sources/Fluid/Services/ASRService+DictationLiteralFormatting.swift'),'struct DictationLiteralOutputPlan: Equatable {')
 assessment=read('Sources/Fluid/Services/DeliveryTargetAssessment.swift').replace('import ApplicationServices\n','').replace('import AppKit\n','')
 analytics=block(read('Sources/Fluid/Analytics/AnalyticsEvent.swift'),'enum AnalyticsInsertionPath: String {')
-fixture='import Foundation\nimport CoreFoundation\n'+clipboard_types+'\n'+literal+'\n'+analytics+'\n'+assessment+'\n'
+limits=read('Sources/Fluid/Services/AccessibilityMessagingTimeout.swift').replace('import ApplicationServices\n','')
+fixture='import Foundation\nimport CoreFoundation\n'+limits+'\n'+clipboard_types+'\n'+literal+'\n'+analytics+'\n'+assessment+'\n'
 for marker in ('final class PasteRecoveryEvidence {', 'final class PasteRecoverySequence {'):
     fixture+='@MainActor '+block(read('Sources/Fluid/Services/PasteVerifier.swift'),marker)+'\n'
 fixture+='extension Notification.Name { static let fluidPasteRecoveryAvailable = Notification.Name("synthetic.pasteRecovery") }\n'

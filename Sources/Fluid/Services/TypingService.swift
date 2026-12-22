@@ -347,6 +347,7 @@ final class TypingService {
 
         let systemWideElement = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        defer { AccessibilityMessagingTimeout.configure() } // Pichi: the limit above is the whole app's.
         var focusedElementRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
             systemWideElement,
@@ -454,6 +455,7 @@ final class TypingService {
     private nonisolated static func isExactFocusedElement(_ expectedElement: AXUIElement) -> Bool {
         let systemWideElement = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        defer { AccessibilityMessagingTimeout.configure() } // Pichi: the limit above is the whole app's.
         var focusedElementRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
             systemWideElement,
@@ -562,6 +564,7 @@ final class TypingService {
         }
         let systemWideElement = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWideElement, 0.25)
+        defer { AccessibilityMessagingTimeout.configure() } // Pichi: the limit above is the whole app's.
         var focusedElementRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedUIElementAttribute as CFString, &focusedElementRef) == .success,
               let focusedElementRef,
@@ -611,6 +614,7 @@ final class TypingService {
         }
         let systemWideElement = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWideElement, 0.05)
+        defer { AccessibilityMessagingTimeout.configure() } // Pichi: the limit above is the whole app's.
         var focusedElementRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
             systemWideElement,

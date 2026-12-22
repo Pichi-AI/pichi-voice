@@ -63,6 +63,7 @@ final class DictionaryCorrectionEditorGeometry {
     func frame() -> CGRect? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.08)
+        defer { AccessibilityMessagingTimeout.configure() }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }

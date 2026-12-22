@@ -48,7 +48,16 @@ nonisolated let kAXInsertionPointLineNumberAttribute = "AXInsertionPointLineNumb
 nonisolated func AXIsProcessTrusted() -> Bool { syntheticAX.trusted }
 nonisolated func AXUIElementCreateSystemWide() -> AXUIElement { syntheticAX.system }
 nonisolated func AXUIElementCreateApplication(_ pid: pid_t) -> AXUIElement { .init("app", pid: pid, role: "AXApplication") }
-@discardableResult nonisolated func AXUIElementSetMessagingTimeout(_ element: AXUIElement, _ seconds: Float) -> AXError { .success }
+/// As on macOS, a limit set on the system-wide element is the limit of the whole process.
+nonisolated(unsafe) var syntheticProcessLimit = AccessibilityMessagingTimeout.seconds
+nonisolated(unsafe) var shortenedProcessLimits = 0
+@discardableResult nonisolated func AXUIElementSetMessagingTimeout(_ element: AXUIElement, _ seconds: Float) -> AXError {
+    if element === syntheticAX.system {
+        syntheticProcessLimit = seconds
+        if seconds < AccessibilityMessagingTimeout.seconds { shortenedProcessLimits += 1 }
+    }
+    return .success
+}
 nonisolated func AXUIElementGetTypeID() -> CFTypeID { 123 }
 nonisolated func CFGetTypeID(_ value: CFTypeRef) -> CFTypeID { value is SyntheticAXElement ? 123 : (value is AXValue ? 125 : 124) }
 nonisolated func CFEqual(_ left: CFTypeRef?, _ right: CFTypeRef?) -> Bool {
@@ -735,6 +744,8 @@ nonisolated final class UserDefaults: @unchecked Sendable {
         await viewCancellation()
         #endif
         PasteDeliveryCoordinator.shared.runPendingSettlementForTesting()
+        check(shortenedProcessLimits > 0 && syntheticProcessLimit == AccessibilityMessagingTimeout.seconds,
+              "A short limit for one question about the focus must not stay for every other app; now \(syntheticProcessLimit) s")
         print("Typing focus identity: \(checks) checks PASS; actual helper/prepare/stop selection/typing/Rewrite intents; synthetic AX and paste backend only, no UI, TCC, CGEvent or clipboard")
     }
 }

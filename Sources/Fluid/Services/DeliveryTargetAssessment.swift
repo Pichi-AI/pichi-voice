@@ -53,6 +53,7 @@ enum DeliveryTargetAssessment: Equatable {
         guard AXIsProcessTrusted() else { return (.unknown(reason: "accessibility_not_trusted"), nil, 0, nil) }
         let systemWide = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, 0.05)
+        defer { AccessibilityMessagingTimeout.configure() } // Pichi: the limit above is the whole app's.
         var focusedRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(
             systemWide,
