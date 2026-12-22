@@ -390,6 +390,8 @@ files = ink_snippet('Sources/Fluid/UI/FileTranscriptionView.swift',
     '\n            }\n            .frame(maxWidth: .infinity, alignment: .leading)')
 # As above, this isolated render fixture supplies the production projection's binding.
 files = files.replace('self.$privateProjection.searchQuery', 'self.$searchQuery').replace('self.privateProjection.searchQuery', 'self.searchQuery')
+# The note about a switched-off history changes no search ink; this fixture keeps the history on.
+files = files.replace('self.settings.saveTranscriptionHistory', 'true')
 def chart_block(source, start, height, offset=0):
     first = source.index(start, offset)
     last = source.index(f'.frame(height: {height})', first) + len(f'.frame(height: {height})')
