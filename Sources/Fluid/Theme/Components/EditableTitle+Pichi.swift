@@ -6,11 +6,17 @@ import SwiftUI
 /// text over. Not observed, so a keystroke redraws nothing but the field.
 @MainActor
 final class EditableTitleDraft {
-    private var open: (id: String, text: String)?
+    private var open: (id: String, text: String, title: String)?
 
-    func text(for id: String) -> String? { self.open?.id == id ? self.open?.text : nil }
+    /// The text the field of the next page goes on with. A field nobody typed into still shows the title it opened
+    /// with, so another title, such as the automatic one, ends it as it does on the same page.
+    func text(for id: String, title: String) -> String? {
+        guard let open = self.open, open.id == id else { return nil }
+        if open.text == open.title, open.title != title { self.discard(); return nil }
+        return open.text
+    }
 
-    func keep(_ text: String, for id: String) { self.open = (id, text) }
+    func keep(_ text: String, for id: String, title: String) { self.open = (id, text, title) }
 
     func discard() { self.open = nil }
 
@@ -36,6 +42,7 @@ extension EnvironmentValues {
 /// The open field also takes dictated text, as a name field of any other app does.
 struct EditableTitleDraftKeeper: ViewModifier {
     let id: String
+    let title: String
     let enabled: Bool
     @Binding var editing: Bool
     @Binding var draft: String
@@ -49,7 +56,7 @@ struct EditableTitleDraftKeeper: ViewModifier {
             .background { if self.editing { DictationTextTarget() } }
             .onChange(of: self.editing ? self.draft : nil) { _, text in
                 if let text {
-                    self.kept?.keep(text, for: self.id)
+                    self.kept?.keep(text, for: self.id, title: self.title)
                 } else if self.enabled {
                     self.kept?.discard()
                 }
@@ -67,13 +74,13 @@ struct EditableTitleDraftKeeper: ViewModifier {
     }
 
     private func resume() {
-        guard self.enabled, !self.editing, let kept = self.kept, let text = kept.text(for: self.id) else { return }
+        guard self.enabled, !self.editing, let kept = self.kept, let text = kept.text(for: self.id, title: self.title) else { return }
         if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, editor.string != text {
             // The person types somewhere else by now.
             return kept.discard()
         }
         self.draft = text
-        self.isResumed = true
+        self.isResumed = text != self.title
         self.editing = true
     }
 

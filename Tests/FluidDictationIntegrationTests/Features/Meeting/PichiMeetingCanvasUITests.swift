@@ -362,6 +362,31 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(page.renamed, [])
     }
 
+    /// The field was opened and nothing typed. It waits for the first key through the change of the page, but gives
+    /// way to the automatic title, which Return would otherwise replace with the old name.
+    func testAnUntouchedTitleFieldGivesWayToTheAutomaticTitle() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Call", state: .processing))
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        _ = try await self.openTitleField(showing: "Call", in: host)
+
+        page.state = .processing(session: session, stage: .transcribing)
+        await host.settle(timeout: 0.5)
+        XCTAssertNotNil(host.textView(showing: "Call", editable: true), "The page changed under an open field\n\(host.dump())")
+        session.state = .completed
+        session.title = "Budget review"
+        page.state = .result(session)
+        await host.settle(timeout: 0.5)
+        XCTAssertNil(host.textView(showing: "Call", editable: true), "The old name does not hide the automatic one\n\(host.dump())")
+        XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Nobody opened the field of the new title")
+        XCTAssertEqual(page.renamed, [])
+    }
+
     /// Rename in the title's context menu, which every page of a meeting offers.
     private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
         let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
