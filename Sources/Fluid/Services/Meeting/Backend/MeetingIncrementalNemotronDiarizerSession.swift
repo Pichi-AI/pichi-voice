@@ -91,3 +91,60 @@ nonisolated struct MeetingIncrementalDiarizationClock {
         return min(accepted, frameCount * 160)
     }
 }
+
+/// Streaming recognition without speaker labels keeps the same pipeline and needs a participant
+/// that only keeps the clocks: every sample is scored at once and no voice is ever reported. It
+/// opens no model, keeps no audio and never produces an identity.
+actor MeetingSpeakerFreeDiarizerSession: MeetingIncrementalNemotronDiarizerSession {
+    private var accepted = 0
+    private var retainedFrom = 0
+    private var finished = false
+    private var closed = false
+
+    func diarize(samples _: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { [] }
+
+    func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        try self.requireOpen()
+        guard !samples.isEmpty, samples.count <= 320_000, samples.count <= Int.max - self.accepted else {
+            throw MeetingIncrementalDiarizationError.invalidInput
+        }
+        guard sourceStartSample == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        self.accepted += samples.count
+        return self.update()
+    }
+
+    func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        try self.requireOpen()
+        guard totalSamples == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        self.finished = true
+        return self.update()
+    }
+
+    func discardActivity(beforeSample: Int) async throws {
+        guard !self.closed else { throw MeetingIncrementalDiarizationError.closed }
+        guard beforeSample >= self.retainedFrom, beforeSample <= self.accepted else {
+            throw MeetingIncrementalDiarizationError.invalidWatermark
+        }
+        self.retainedFrom = beforeSample
+    }
+
+    func cleanupStreaming() async { self.closed = true }
+
+    private func requireOpen() throws {
+        try Task.checkCancellation()
+        guard !self.closed else { throw MeetingIncrementalDiarizationError.closed }
+        guard !self.finished else { throw MeetingIncrementalDiarizationError.alreadyFinished }
+    }
+
+    private func update() -> MeetingIncrementalDiarizationUpdate {
+        .init(activity: [], acceptedThroughSample: self.accepted, processedThroughSample: self.accepted,
+              retainedFromSample: self.retainedFrom, isFinal: self.finished)
+    }
+}
+
+nonisolated struct MeetingSpeakerFreeDiarizerFactory: MeetingNemotronDiarizerFactory {
+    func makeDiarizer(epoch _: MeetingAnalysisEpochID) async throws -> any MeetingNemotronDiarizerSession {
+        try Task.checkCancellation()
+        return MeetingSpeakerFreeDiarizerSession()
+    }
+}

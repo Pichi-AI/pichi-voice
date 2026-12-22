@@ -382,7 +382,7 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
         self.audioStorageMode = audioStorageMode
         self.maskSavedVoices = audioStorageMode == .retainedFiles && maskSavedVoices ? true : nil
         self.speakerLabelsEnabled = speakerLabelsEnabled
-        self.speakerProcessingMode = speakerLabelsEnabled && speakerProcessingMode == .streaming ? .streaming : nil
+        self.speakerProcessingMode = speakerProcessingMode == .streaming ? .streaming : nil
         self.piiRedactionEnabled = piiRedactionEnabled
         self.transcriptionBackendID = transcriptionBackendID
         self.requiresEncryptedPersistence = requiresEncryptedPersistence ? true : nil
@@ -421,7 +421,7 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     }
 
     var effectiveSpeakerProcessingMode: MeetingSpeakerProcessingMode {
-        self.speakerLabelsEnabled == false ? .afterRecording : self.speakerProcessingMode ?? .afterRecording
+        self.speakerProcessingMode ?? .afterRecording
     }
 
     var applicationAudioSource: MeetingApplicationAudioSource? {
@@ -1591,7 +1591,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     }
 
     var effectiveSpeakerProcessingMode: MeetingSpeakerProcessingMode {
-        self.speakerLabelsEnabled == false ? .afterRecording : self.speakerProcessingMode ?? .afterRecording
+        self.speakerProcessingMode ?? .afterRecording
     }
 
     /// Unlocalized resource key, or the imported app name for narrow legacy sessions.

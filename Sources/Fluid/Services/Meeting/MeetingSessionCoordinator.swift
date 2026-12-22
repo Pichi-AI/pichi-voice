@@ -778,6 +778,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             configuration.languageCode = PichiMeetingProviderFactory.meetingLanguageCode(
                 saved: configuration.languageCode, modelID: meetingModelID)
         }
+        configuration = PichiMeetingProviderFactory.applyingTranscriptOnlyStreamingSupport(
+            to: configuration, selectedModelID: meetingModelID, isAppleSilicon: CPUArchitecture.isAppleSilicon)
         let requestedBackendID = configuration.transcriptionBackendID.map(MeetingBackendID.init(rawValue:))
             ?? PichiMeetingProviderFactory.selectedBackendID(languageCode: configuration.languageCode,
                 selectedModelID: meetingModelID, savedBackendID: savedBackendID)

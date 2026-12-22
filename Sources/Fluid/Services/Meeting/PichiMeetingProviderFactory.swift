@@ -249,7 +249,9 @@ enum PichiMeetingProviderFactory {
         } else if configuration.effectiveSpeakerProcessingMode == .streaming {
             throw MeetingBackendError.unsupportedSpeakerProcessingMode(backend: .productionDefault, mode: .streaming)
         }
-        if configuration.effectiveSpeakerProcessingMode == .streaming { _ = try self.modelLocator(for: configuration) }
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
+            _ = try self.modelLocator(for: configuration)
+        }
         let options = try MeetingProviderOptions.resolve(configuration)
         guard isAppleSilicon || !options.model.requiresAppleSilicon else {
             throw MeetingProviderOptionsError.unsupportedArchitecture
@@ -260,11 +262,37 @@ enum PichiMeetingProviderFactory {
         }
     }
 
+    /// Speaker separation is an optional participant of streaming recognition. A recording without
+    /// speaker labels streams exactly where its model already streams, and keeps recognition after
+    /// Stop everywhere else instead of refusing to record. The streaming runtime needs Apple silicon.
+    nonisolated static func applyingTranscriptOnlyStreamingSupport(
+        to configuration: MeetingCaptureConfiguration, selectedModelID: String, isAppleSilicon: Bool
+    ) -> MeetingCaptureConfiguration {
+        guard configuration.speakerLabelsEnabled == false,
+              configuration.effectiveSpeakerProcessingMode == .streaming else { return configuration }
+        let descriptor: MeetingBackendDescriptor?
+        if let requested = configuration.transcriptionBackendID {
+            descriptor = self.registrations.values.first { $0.descriptor.id.rawValue == requested }?.descriptor
+        } else {
+            descriptor = self.registrations[selectedModelID]?.descriptor
+        }
+        let admission = MeetingFinalProcessingConfiguration(languageCode: configuration.languageCode,
+            speakerLabelsEnabled: false, speakerProcessingMode: .streaming)
+        if isAppleSilicon, let descriptor,
+           (try? descriptor.validatePCMInput(configuration: admission, mode: configuration.mode)) != nil {
+            return configuration
+        }
+        var fallback = configuration
+        fallback.speakerProcessingMode = nil
+        return fallback
+    }
+
     /// Concrete model selection remains below the generic attempt and capture owners.
     /// Unknown streaming identities are refused instead of choosing the offline graph.
+    /// Without speaker labels no speaker model is ever located or opened.
     static func modelLocator(for configuration: MeetingFinalProcessingConfiguration) throws -> MeetingNemotronModelLocator {
         let matched = MeetingNemotronModelProfile.matching(implementationFingerprint: configuration.diarizationFingerprint)
-        if configuration.effectiveSpeakerProcessingMode == .streaming {
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
             guard let registration = self.registrations[configuration.asrModel],
                   let expected = registration.speakerProcessingProfiles[.streaming], matched == expected,
                   expected.acceptsStreamingImplementationFingerprint(configuration.diarizationFingerprint) else {
@@ -322,7 +350,8 @@ enum PichiMeetingProviderFactory {
 
     /// The registered model for a saved recording that its own backend can never process: the
     /// recording's language is one it does not know, or it cannot run the recording's speaker mode
-    /// (a dictation-only model was selected). Nil keeps the recording's backend.
+    /// (a dictation-only model was selected). Recognition after Stop without speaker labels asks for
+    /// no mode, as in recording admission. Nil keeps the recording's backend.
     static func replacementModelID(
         for descriptor: MeetingBackendDescriptor,
         languageCode: String,
@@ -332,14 +361,18 @@ enum PichiMeetingProviderFactory {
         isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         isAppleSilicon: Bool = CPUArchitecture.isAppleSilicon
     ) -> String? {
+        let asksForMode = speakerLabelsEnabled || speakerMode == .streaming
+        func canProcess(_ candidate: MeetingBackendDescriptor) -> Bool {
+            candidate.supportedLanguageCodes.contains(languageCode)
+                && (!asksForMode || candidate.supportedSpeakerProcessingModes.contains(speakerMode))
+        }
         guard descriptor.id == .productionDefault || self.registrations.values.contains(where: { $0.descriptor.id == descriptor.id }),
-              !descriptor.supportedLanguageCodes.contains(languageCode)
-              || (speakerLabelsEnabled && !descriptor.supportedSpeakerProcessingModes.contains(speakerMode))
+              !canProcess(descriptor)
         else { return nil }
         let others = self.registrations.sorted { $0.value.onboardingPriority < $1.value.onboardingPriority }.map(\.key)
         let installed = others.filter { isInstalled($0) == true }
         return (preferredModelIDs + installed + others).first { modelID in
-            self.registrations[modelID]?.descriptor.supportedLanguageCodes.contains(languageCode) == true
+            self.registrations[modelID].map { canProcess($0.descriptor) } == true
                 && (isAppleSilicon || SettingsStore.SpeechModel(rawValue: modelID)?.requiresAppleSilicon != true)
         }
     }

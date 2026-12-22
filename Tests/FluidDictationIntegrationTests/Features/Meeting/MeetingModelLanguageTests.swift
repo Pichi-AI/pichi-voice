@@ -110,7 +110,7 @@ final class MeetingModelLanguageTests: XCTestCase {
         XCTAssertNil(try self.replacement(.gigaam, language: "ru", mode: .streaming))
         XCTAssertNil(try self.replacement(.parakeetTDT, language: "de"))
         XCTAssertNil(try self.replacement(nil, language: "en"))
-        XCTAssertNil(try self.replacement(nil, language: "en", mode: .streaming, labels: false))
+        XCTAssertNil(try self.replacement(nil, language: "en", labels: false))
     }
 
     func testRedoInAnotherLanguageMovesToAModelThatKnowsIt() throws {
@@ -124,8 +124,10 @@ final class MeetingModelLanguageTests: XCTestCase {
     }
 
     func testRecordingWhoseModelHasNoSpeakerModeMovesToARegisteredOne() throws {
-        XCTAssertEqual(try self.replacement(nil, language: "en", mode: .streaming, preferred: [.fluidParakeetPro]),
-                       Model.fluidParakeetPro.rawValue)
+        for labels in [true, false] {
+            XCTAssertEqual(try self.replacement(nil, language: "en", mode: .streaming, labels: labels, preferred: [.fluidParakeetPro]),
+                           Model.fluidParakeetPro.rawValue, "Streaming needs a model that can, with or without speaker labels")
+        }
         XCTAssertNil(Factory.replacementModelID(
             for: MeetingBackendDescriptor(id: MeetingBackendID(rawValue: "fixture"), version: "1", execution: .local,
                 supportedLanguageCodes: ["en"], supportedTrackKinds: [.microphone], supportedFinalPrecisions: [.word],
@@ -136,8 +138,8 @@ final class MeetingModelLanguageTests: XCTestCase {
 
     // MARK: - Starting a recording
 
-    private func start(model: Model, language: String,
-                       speakerMode: MeetingSpeakerProcessingMode) async throws -> (MeetingSession, SettingsStore) {
+    private func start(model: Model, language: String, speakerMode: MeetingSpeakerProcessingMode,
+                       labels: Bool = true) async throws -> (MeetingSession, SettingsStore) {
         let (settings, _) = try self.makeSettings(model)
         let directory = self.makeTempDirectory()
         self.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -150,6 +152,7 @@ final class MeetingModelLanguageTests: XCTestCase {
         var configuration = self.makeConfiguration(language: language)
         configuration.audioStorageMode = .retainedFiles
         configuration.speakerProcessingMode = speakerMode
+        configuration.speakerLabelsEnabled = labels
         return (try await coordinator.startRecording(configuration: configuration), settings)
     }
 
@@ -159,6 +162,15 @@ final class MeetingModelLanguageTests: XCTestCase {
         XCTAssertEqual(session.recordingBackendID, MeetingBackendID.fluidParakeetPro.rawValue)
         XCTAssertEqual(session.languageCode, "en")
         XCTAssertEqual(settings.selectedSpeechModel, .whisperBase, "Dictation keeps its model")
+    }
+
+    /// Whether a recording without speaker labels streams depends on the model it records with. The
+    /// dictation-only choice cannot stream and must not send it back to recognition after Stop.
+    func testRecordingWithoutLabelsStreamsOnTheMeetingModel() async throws {
+        let (session, _) = try await self.start(model: .whisperBase, language: "en", speakerMode: .streaming, labels: false)
+        XCTAssertEqual(session.recordingASRModel, Model.fluidParakeetPro.rawValue)
+        XCTAssertEqual(session.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertEqual(session.speakerLabelsEnabled, false)
     }
 
     func testRecordingNeverStartsInALanguageItsModelDoesNotKnow() async throws {

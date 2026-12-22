@@ -156,6 +156,28 @@ final class MobileSetupTransactionTests: XCTestCase {
         XCTAssertFalse(canonical.voiceMatchingReady)
     }
 
+    func testSetupWithoutSpeakerLabelsChecksNoSpeakerModelAndPreparesItWhenLabelsReturn() async throws {
+        var labels = false
+        nonisolated(unsafe) var speakerChecks = 0
+        var speechChecks = 0
+        let store = MeetingDiarizationModelStore(supportsOwnerVoiceVerification: false,
+            validate: { speakerChecks += 1; throw URLError(.notConnectedToInternet) },
+            install: { _ in throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: { speechChecks += 1 }, speakerStore: { _ in store },
+            speakerLabelsEnabled: { labels })
+        let checksBefore = speakerChecks
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(resources.phase, .ready)
+        XCTAssertEqual(speakerChecks, checksBefore, "Speech is ready without looking for a speaker model")
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speechChecks, 1)
+        labels = true
+        do { try await resources.prepare(modelID: "synthetic"); XCTFail("Labels need the speaker model again") }
+        catch { }
+        XCTAssertEqual(speechChecks, 2)
+        XCTAssertGreaterThan(speakerChecks, checksBefore)
+    }
+
     func testBackgroundAndEnrollmentJoinTheCanonicalVoiceInstallation() async throws {
         let voice = SetupVoiceResourceProbe()
         let started = expectation(description: "Canonical voice installation has started")

@@ -156,19 +156,26 @@ struct MeetingRecordingCanvas: View {
         }
     }
 
+    @ViewBuilder
     private var recordingFooter: some View {
-        Text(
-            self.isStopping
-                ? AppLocalization.text("Saving your recording before transcription begins.")
-                : AppLocalization.text(
-                    self.session.effectiveSpeakerProcessingMode == .streaming
-                        ? "Speaker labels appear after enough speech has been collected."
-                        : "Speaker labels are added after recording."
-                )
-        )
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.secondaryText)
-        .fixedSize(horizontal: false, vertical: true)
+        if let text = Self.recordingFooterText(isStopping: self.isStopping,
+                                              speakerLabelsEnabled: self.session.speakerLabelsEnabled != false,
+                                              processingMode: self.session.effectiveSpeakerProcessingMode) {
+            Text(AppLocalization.text(text))
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// A recording without speaker labels promises none, whether or not it is recognized while recording.
+    nonisolated static func recordingFooterText(
+        isStopping: Bool, speakerLabelsEnabled: Bool, processingMode: MeetingSpeakerProcessingMode
+    ) -> String? {
+        if isStopping { return "Saving your recording before transcription begins." }
+        guard speakerLabelsEnabled else { return nil }
+        return processingMode == .streaming ? "Speaker labels appear after enough speech has been collected."
+            : "Speaker labels are added after recording."
     }
 
     private var stopButton: some View {
