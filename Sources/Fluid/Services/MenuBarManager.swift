@@ -449,35 +449,29 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     private func announceMeetingActivity(_ presentation: MeetingMenuPresentation) {
-        let announcement: String?
+        guard let announcement = Self.meetingAnnouncement(for: presentation) else { return }
+        AccessibilityNotification.Announcement(AppLocalization.text(announcement)).post()
+    }
+
+    private static func meetingAnnouncement(for presentation: MeetingMenuPresentation) -> String? {
         switch presentation.activity {
-        case .inactive:
-            announcement = nil
-        case .preparing:
-            announcement = "Starting meeting recording"
-        case .recording:
-            announcement = "Meeting recording started"
-        case .stopping:
-            announcement = "Stopping meeting recording"
-        case .processing:
-            announcement = "Meeting transcription started"
-        case .interrupted:
-            announcement = presentation.attentionStatus ?? "Meeting recording interrupted"
-        case .failed:
-            announcement = presentation.attentionStatus ?? "Meeting setup failed"
-        case .completed:
-            announcement = "Meeting transcription complete"
+        case .inactive: nil
+        case .preparing: "Starting meeting recording…"
+        case .recording: "Meeting recording started"
+        case .stopping: "Stopping Meeting Recording…"
+        case .processing: "Transcribing meeting…"
+        case .interrupted: presentation.attentionStatus ?? "Meeting recording was interrupted"
+        case .failed: presentation.attentionStatus ?? "Meeting setup failed"
+        case .completed: "Meeting transcription complete"
         }
-        guard let announcement else { return }
-        AccessibilityNotification.Announcement(announcement).post()
     }
 
     private static func interruptionStatus(for session: MeetingSession?) -> String {
-        guard let session else { return "Meeting setup interrupted" }
+        guard let session else { return "Meeting setup was interrupted" }
         if session.endedAt != nil, !session.processingAttempts.isEmpty {
-            return "Meeting transcription interrupted"
+            return "Meeting transcription was interrupted"
         }
-        return "Meeting recording interrupted"
+        return "Meeting recording was interrupted"
     }
 
     private static func failureStatus(
@@ -1661,6 +1655,11 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     func configureMeetingShortcutForTesting(state: MeetingCoordinatorState, session: MeetingSession? = nil, onStop: @escaping () -> Void) {
         self.applyMeetingPresentation(state: state, activeSession: session, latestCompletedSession: nil)
         self.stopMeetingRecordingHandler = onStop
+    }
+
+    /// The catalog key VoiceOver reads for the meeting's current state.
+    var meetingAnnouncementForTesting: String? {
+        Self.meetingAnnouncement(for: self.meetingMenuPresentation)
     }
 
     var menuBarIconForTesting: (image: NSImage?, label: String?) {

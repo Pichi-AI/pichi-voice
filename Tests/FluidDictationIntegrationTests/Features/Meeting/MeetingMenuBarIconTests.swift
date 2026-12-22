@@ -50,4 +50,25 @@ final class MeetingMenuBarIconTests: XCTestCase {
         }
         manager.configureMeetingShortcutForTesting(state: .idle) {}
     }
+
+    /// The menu line and what VoiceOver reads stayed English in the Russian interface.
+    func testEveryMeetingStateIsNamedInRussian() throws {
+        let manager = MenuBarManager()
+        let id = UUID()
+        let failure = MeetingSessionFailure(
+            id: UUID(), occurredAt: Date(), domain: .processing, code: "synthetic", message: "Synthetic", recoverable: true)
+        let states: [MeetingCoordinatorState] = [
+            .preparing(id), .recording(id), .stopping(id), .processing(id, .transcribing), .interrupted(id), .completed(id), .failed(id, failure),
+        ]
+        for state in states {
+            manager.configureMeetingShortcutForTesting(state: state) {}
+            let key = try XCTUnwrap(manager.meetingAnnouncementForTesting, "\(state)")
+            XCTAssertNotEqual(AppLocalization.text(key, language: .russian, bundle: .main), key, "\(state) has no Russian text")
+        }
+        manager.configureMeetingShortcutForTesting(state: .interrupted(id)) {}
+        let setup = try XCTUnwrap(manager.meetingAnnouncementForTesting)
+        XCTAssertEqual(AppLocalization.text(setup, language: .russian, bundle: .main), "Подготовка встречи прервана")
+        manager.configureMeetingShortcutForTesting(state: .idle) {}
+        XCTAssertNil(manager.meetingAnnouncementForTesting)
+    }
 }

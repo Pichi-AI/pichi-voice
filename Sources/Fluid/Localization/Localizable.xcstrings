@@ -31564,6 +31564,57 @@
         }
       }
     },
+    "Meeting recording started": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting recording started"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись встречи началась"
+          }
+        }
+      }
+    },
+    "Meeting setup was interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting setup was interrupted"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка встречи прервана"
+          }
+        }
+      }
+    },
+    "Meeting transcription complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting transcription complete"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка встречи готова"
+          }
+        }
+      }
+    },
     "Meeting recording was interrupted": {
       "extractionState": "manual",
       "localizations": {
