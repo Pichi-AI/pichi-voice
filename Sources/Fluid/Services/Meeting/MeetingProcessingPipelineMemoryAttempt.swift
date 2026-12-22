@@ -242,10 +242,11 @@ extension MeetingProcessingPipeline {
             return nil
         }
         let speakerMode = settings.meetingSpeakerProcessingMode(for: .inRoom)
-        let nativePairEnabled = PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: modelID) == true
-            && settings.meetingSpeakerLabelsEnabled && speakerMode == .streaming && idleResourcePreparation != nil
+        // Speech is kept ready with or without speaker labels; the runtime decides which models that needs.
+        let nativeIdleEnabled = PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: modelID) == true
+            && speakerMode == .streaming && idleResourcePreparation != nil
         MeetingTimelineTrace.shared?.record("idle_preparation_selection", fields: ["hasOwner": "true",
-            "nativePairEnabled": String(nativePairEnabled), "streaming": String(speakerMode == .streaming),
+            "nativeIdleEnabled": String(nativeIdleEnabled), "streaming": String(speakerMode == .streaming),
             "speakerLabels": String(settings.meetingSpeakerLabelsEnabled), "hasIdleFactory": String(idleResourcePreparation != nil)])
         let supported = PichiMeetingProviderFactory.registeredLanguageCodes(for: modelID) ?? []
         let language = settings.meetingRecordingDefaults.languageCode.flatMap { supported.contains($0) ? $0 : nil }
@@ -263,7 +264,7 @@ extension MeetingProcessingPipeline {
             let releaseFirst = try await prepareFirst()
             do {
                 try Task.checkCancellation()
-                if !nativePairEnabled {
+                if !nativeIdleEnabled {
                     return releaseFirst.map { MeetingIdlePrefixResource(configurationIdentity: identity, release: $0) }
                 }
                 guard let resource = try await backend.prepareIdleResources(configuration: configuration) else {

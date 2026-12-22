@@ -62,7 +62,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
         self.diarizationFingerprint = diarizationFingerprint
         self.pipelineVersion = pipelineVersion
         self.speakerLabelsEnabled = speakerLabelsEnabled
-        self.speakerProcessingMode = speakerLabelsEnabled && speakerProcessingMode == .streaming ? .streaming : nil
+        self.speakerProcessingMode = speakerProcessingMode == .streaming ? .streaming : nil
         self.speakerAttributionPolicy = speakerAttributionPolicy
         self.recordingTimePolicy = recordingTimePolicy
     }
@@ -115,7 +115,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
     }
 
     var effectiveSpeakerProcessingMode: MeetingSpeakerProcessingMode {
-        self.speakerLabelsEnabled ? self.speakerProcessingMode ?? .afterRecording : .afterRecording
+        self.speakerProcessingMode ?? .afterRecording
     }
 
     /// Identity of this inert configuration snapshot only. It does not by itself prove the runtime

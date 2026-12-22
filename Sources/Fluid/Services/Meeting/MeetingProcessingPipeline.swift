@@ -1641,16 +1641,23 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         let backendID: MeetingBackendID
         // A restored streaming recording keeps its original model even when preferences
         // for new captures changed. Live PCM finalization has no retained inference pin.
+        // Without speaker labels a later attempt follows the current selection, as it does for a
+        // recording recognized after Stop (another language may need another model), unless that
+        // selection cannot serve a streaming recording.
+        let selectedBackendID = retainedPin == nil ? self.backendIDProvider(session.languageCode) : nil
+        let keepsStreamingModel = session.effectiveSpeakerProcessingMode == .streaming
+            && (session.speakerLabelsEnabled != false || selectedBackendID.flatMap {
+                self.backendRegistry.descriptor(for: $0)?.supportedSpeakerProcessingModes.contains(.streaming)
+            } != true)
         let usesRecordingPin = self.usesRecordingBackendPin && (
-            session.effectiveSpeakerProcessingMode == .streaming
-                || (session.processingAttempts.count <= 1
-                    && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
+            keepsStreamingModel || (session.processingAttempts.count <= 1
+                && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
         if let retainedPin {
             backendID = retainedPin.backendID
         } else if usesRecordingPin, let recordingBackendID = session.recordingBackendID {
             backendID = MeetingBackendID(rawValue: recordingBackendID)
         } else {
-            backendID = self.backendIDProvider(session.languageCode)
+            backendID = selectedBackendID ?? self.backendIDProvider(session.languageCode)
         }
         if let descriptor = self.backendRegistry.descriptor(for: backendID),
            !descriptor.supportedLanguageCodes.contains(session.languageCode) {

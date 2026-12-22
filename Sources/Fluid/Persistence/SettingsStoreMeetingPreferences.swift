@@ -521,11 +521,10 @@ extension SettingsStore {
     /// that explicit requirement as well as the selected sources and backend override.
     func applyingMeetingRecordingPreferences(to configuration: MeetingCaptureConfiguration) -> MeetingCaptureConfiguration {
         var configured = configuration
-        let speakerLabelsEnabled = self.meetingSpeakerLabelsEnabled
         configured.audioStorageMode = self.meetingSaveAudio ? .retainedFiles : .memoryOnly
-        configured.speakerLabelsEnabled = speakerLabelsEnabled
-        configured.speakerProcessingMode = speakerLabelsEnabled
-            && self.meetingSpeakerProcessingMode(for: configuration.mode) == .streaming ? .streaming : nil
+        configured.speakerLabelsEnabled = self.meetingSpeakerLabelsEnabled
+        configured.speakerProcessingMode = self.meetingSpeakerProcessingMode(for: configuration.mode) == .streaming
+            ? .streaming : nil
         configured.piiRedactionEnabled = self.meetingPIIRedactionEnabled
         return configured
     }

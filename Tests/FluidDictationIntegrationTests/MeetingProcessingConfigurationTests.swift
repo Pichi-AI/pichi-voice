@@ -62,12 +62,34 @@ final class MeetingProcessingConfigurationTests: XCTestCase {
                        "Speaker scheduling is independent of ASR model identity")
     }
 
-    func testDisabledSpeakerLabelsDoNotEnableStreamingOrChangeASRIdentity() {
+    func testDisabledSpeakerLabelsKeepStreamingWithItsOwnIdentity() throws {
         let normal = MeetingFinalProcessingConfiguration(speakerLabelsEnabled: false)
         let requested = MeetingFinalProcessingConfiguration(speakerLabelsEnabled: false, speakerProcessingMode: .streaming)
-        XCTAssertEqual(requested, normal)
-        XCTAssertEqual(requested.identityFingerprint, normal.identityFingerprint)
-        XCTAssertEqual(requested.effectiveSpeakerProcessingMode, .afterRecording)
+        XCTAssertEqual(requested.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertNotEqual(requested.identityFingerprint, normal.identityFingerprint)
+        XCTAssertNotEqual(requested.identityFingerprint,
+                          MeetingFinalProcessingConfiguration(speakerProcessingMode: .streaming).identityFingerprint)
+        XCTAssertEqual(try JSONDecoder().decode(MeetingFinalProcessingConfiguration.self,
+            from: JSONEncoder().encode(requested)), requested)
+        XCTAssertEqual(normal.effectiveSpeakerProcessingMode, .afterRecording,
+                       "A stored labels-off attempt keeps recognition after Stop")
+        XCTAssertFalse(normal.identityFingerprint.contains("speakerProcessing"))
+    }
+
+    func testRecordingWithoutSpeakerLabelsSnapshotsStreamingFromPreferences() throws {
+        let suite = "TranscriptOnlyPreferences.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.meetingSpeakerLabelsEnabled = false
+        let configured = settings.applyingMeetingRecordingPreferences(to: MeetingCaptureConfiguration(mode: .inRoom,
+            title: "Synthetic", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture")))
+        XCTAssertEqual(configured.speakerLabelsEnabled, false)
+        XCTAssertEqual(configured.effectiveSpeakerProcessingMode, .streaming)
+        let session = MeetingSession(configuration: configured,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        XCTAssertEqual(session.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertEqual(session.speakerLabelsEnabled, false)
     }
 
     func testCaptureAndSessionSnapshotSpeakerModeAndMigrateMissingField() throws {

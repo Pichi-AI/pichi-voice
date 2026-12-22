@@ -107,7 +107,7 @@ final class AppServices: ObservableObject {
         let resolveMicrophone = microphoneResolver ?? { try await IOSMeetingCaptureEngine.defaultMicrophone(preferredUID: $0) }
         self.asr = asr; self.meetingStore = store; self.transcriptPrivacy = privacy
         self.recordingActivity = recordingActivity
-        self.requiredResources = MobileRequiredResources()
+        self.requiredResources = MobileRequiredResources(speakerLabelsEnabled: { settings.meetingSpeakerLabelsEnabled })
         self.privacyActivation = MobilePrivacyActivation(settings: settings, canPrepare: {
             asr.activeExclusiveActivity == nil && !asr.hasActiveModelPreparation
                 && !residency.isExclusive
@@ -151,10 +151,12 @@ final class AppServices: ObservableObject {
                       settings.meetingTranscriptionBackendID == savedBackendID,
                       profile.map({ PrivateProfileStorage.isReadable($0) && PrivateProfileStorage.acceptsNewWork }) != false
                 else { throw CancellationError() }
-                let configuration = MeetingCaptureConfiguration(mode: mode, title: title, languageCode: language,
-                    microphone: microphone, timestampDefaultTitle: true, audioStorageMode: storageMode, maskSavedVoices: maskSavedVoices,
-                    speakerLabelsEnabled: speakerLabelsEnabled, speakerProcessingMode: speakerProcessingMode,
-                    piiRedactionEnabled: piiRedactionEnabled)
+                let configuration = PichiMeetingProviderFactory.applyingTranscriptOnlyStreamingSupport(to:
+                    MeetingCaptureConfiguration(mode: mode, title: title, languageCode: language,
+                        microphone: microphone, timestampDefaultTitle: true, audioStorageMode: storageMode, maskSavedVoices: maskSavedVoices,
+                        speakerLabelsEnabled: speakerLabelsEnabled, speakerProcessingMode: speakerProcessingMode,
+                        piiRedactionEnabled: piiRedactionEnabled), selectedModelID: modelID,
+                    isAppleSilicon: CPUArchitecture.isAppleSilicon)
                 // Deployment admission uses the frozen privacy request. The processing owner
                 // prepares its pinned text redactor before recognizing or publishing speech.
                 if storageMode == .memoryOnly || configuration.effectiveSpeakerProcessingMode == .streaming {

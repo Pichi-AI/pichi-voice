@@ -709,6 +709,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         let selectedSpeechModel = self.settings.selectedSpeechModel
         let selectedModelID = selectedSpeechModel.rawValue
         let savedBackendID = self.settings.meetingTranscriptionBackendID
+        configuration = PichiMeetingProviderFactory.applyingTranscriptOnlyStreamingSupport(
+            to: configuration, selectedModelID: selectedModelID, isAppleSilicon: CPUArchitecture.isAppleSilicon)
         let requestedBackendID = configuration.transcriptionBackendID.map(MeetingBackendID.init(rawValue:))
             ?? PichiMeetingProviderFactory.selectedBackendID(languageCode: configuration.languageCode,
                 selectedModelID: selectedModelID, savedBackendID: savedBackendID)

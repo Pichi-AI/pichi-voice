@@ -241,7 +241,9 @@ enum PichiMeetingProviderFactory {
         } else if configuration.effectiveSpeakerProcessingMode == .streaming {
             throw MeetingBackendError.unsupportedSpeakerProcessingMode(backend: .productionDefault, mode: .streaming)
         }
-        if configuration.effectiveSpeakerProcessingMode == .streaming { _ = try self.modelLocator(for: configuration) }
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
+            _ = try self.modelLocator(for: configuration)
+        }
         let options = try MeetingProviderOptions.resolve(configuration)
         guard isAppleSilicon || !options.model.requiresAppleSilicon else {
             throw MeetingProviderOptionsError.unsupportedArchitecture
@@ -252,11 +254,37 @@ enum PichiMeetingProviderFactory {
         }
     }
 
+    /// Speaker separation is an optional participant of streaming recognition. A recording without
+    /// speaker labels streams exactly where its model already streams, and keeps recognition after
+    /// Stop everywhere else instead of refusing to record. The streaming runtime needs Apple silicon.
+    nonisolated static func applyingTranscriptOnlyStreamingSupport(
+        to configuration: MeetingCaptureConfiguration, selectedModelID: String, isAppleSilicon: Bool
+    ) -> MeetingCaptureConfiguration {
+        guard configuration.speakerLabelsEnabled == false,
+              configuration.effectiveSpeakerProcessingMode == .streaming else { return configuration }
+        let descriptor: MeetingBackendDescriptor?
+        if let requested = configuration.transcriptionBackendID {
+            descriptor = self.registrations.values.first { $0.descriptor.id.rawValue == requested }?.descriptor
+        } else {
+            descriptor = self.registrations[selectedModelID]?.descriptor
+        }
+        let admission = MeetingFinalProcessingConfiguration(languageCode: configuration.languageCode,
+            speakerLabelsEnabled: false, speakerProcessingMode: .streaming)
+        if isAppleSilicon, let descriptor,
+           (try? descriptor.validatePCMInput(configuration: admission, mode: configuration.mode)) != nil {
+            return configuration
+        }
+        var fallback = configuration
+        fallback.speakerProcessingMode = nil
+        return fallback
+    }
+
     /// Concrete model selection remains below the generic attempt and capture owners.
     /// Unknown streaming identities are refused instead of choosing the offline graph.
+    /// Without speaker labels no speaker model is ever located or opened.
     static func modelLocator(for configuration: MeetingFinalProcessingConfiguration) throws -> MeetingNemotronModelLocator {
         let matched = MeetingNemotronModelProfile.matching(implementationFingerprint: configuration.diarizationFingerprint)
-        if configuration.effectiveSpeakerProcessingMode == .streaming {
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
             guard let registration = self.registrations[configuration.asrModel],
                   let expected = registration.speakerProcessingProfiles[.streaming], matched == expected,
                   expected.acceptsStreamingImplementationFingerprint(configuration.diarizationFingerprint) else {

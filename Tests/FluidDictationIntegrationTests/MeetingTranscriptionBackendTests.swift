@@ -1589,8 +1589,14 @@ final class MeetingPCMBackendAdmissionTests: XCTestCase {
         let missingMicrophone = self.descriptor(tracks: [.applicationAudio], inputs: [.boundedMultiTrackPCM],
             speakerModes: [.streaming])
         XCTAssertThrowsError(try missingMicrophone.validatePCMInput(configuration: streaming, mode: .onlineCall))
-        let disabled = MeetingFinalProcessingConfiguration(speakerLabelsEnabled: false, speakerProcessingMode: .streaming)
-        XCTAssertNoThrow(try ordinary.validateSpeakerProcessingMode(configuration: disabled, mode: .inRoom))
+        let unlabelled = MeetingFinalProcessingConfiguration(languageCode: "en", speakerLabelsEnabled: false,
+                                                             speakerProcessingMode: .streaming)
+        XCTAssertThrowsError(try ordinary.validateSpeakerProcessingMode(configuration: unlabelled, mode: .inRoom),
+                             "Streaming needs the capability with or without speaker labels")
+        XCTAssertNoThrow(try registered.validateSpeakerProcessingMode(configuration: unlabelled, mode: .inRoom))
+        XCTAssertNoThrow(try ordinary.validateSpeakerProcessingMode(
+            configuration: MeetingFinalProcessingConfiguration(speakerLabelsEnabled: false), mode: .onlineCall),
+            "Recognition after Stop without labels needs no speaker capability")
     }
 
     func testRegisteredStreamingConfigurationPinsProfileWithoutChangingASRModel() throws {

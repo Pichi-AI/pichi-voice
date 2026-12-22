@@ -10,6 +10,11 @@ nonisolated struct MeetingSpeakerAttributionPolicy: Codable, Equatable, Sendable
     static let standard = Self(enableProvisionalSpeakerIdentities: true, enableStableSpeakerOpening: true,
                                enableCompleteReadingAssignment: true, enableIncomingGapReading: true,
                                enableTokenEmissionContext: true)
+    /// Recognition without speaker labels assigns nobody: no identity of any kind is minted
+    /// and no publication waits for attribution context.
+    static let withoutSpeakers = Self(enableNeighborResolution: false, enableSameSpeakerPauseResolution: false,
+                                      enableBriefInterruption: false, enableMainSpeakerContinuation: false,
+                                      enableVoicedSpeakerAdmission: false)
 
     let schemaVersion: Int
     /// Arithmetic slack only. It never expands intervals or creates positive overlap.
