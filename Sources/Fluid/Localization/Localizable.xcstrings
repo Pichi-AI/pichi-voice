@@ -57384,19 +57384,19 @@
         }
       }
     },
-    "Try a different title, app, or speaker.": {
+    "Try different words, or a title, app, or speaker.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Try a different title, app, or speaker."
+            "value": "Try different words, or a title, app, or speaker."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Попробуйте другое название, приложение или имя участника."
+            "value": "Попробуйте другие слова, название, приложение или имя участника."
           }
         }
       }

@@ -2197,16 +2197,19 @@ private struct MeetingHistoryInspector: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var transcriptSearch = MeetingListSearch.Found()
 
     private var filteredSessions: [MeetingSession] {
-        let query = self.privateState.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = self.sessions.filter { !$0.isLocalContentConcealed }
-        guard !query.isEmpty else { return visible }
-        return visible.filter { session in
-            session.displayTitle.localizedCaseInsensitiveContains(query) ||
-                session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true ||
-                session.readableSpeakers.contains(where: { $0.displayName.localizedCaseInsensitiveContains(query) })
+        self.sessions.filter {
+            !$0.isLocalContentConcealed
+                && MeetingListSearch.includes($0, query: self.privateState.searchText, found: self.transcriptSearch)
         }
+    }
+
+    /// Words said are still being looked up, so an empty list is not yet "no match".
+    private var isSearchingTranscripts: Bool {
+        let query = MeetingListSearch.normalized(self.privateState.searchText)
+        return !query.isEmpty && query != self.transcriptSearch.query
     }
 
     /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
@@ -2269,6 +2272,7 @@ private struct MeetingHistoryInspector: View {
             .fluidDropdownSurface()
             .padding(.horizontal, self.theme.metrics.spacing.lg)
             .padding(.bottom, self.theme.metrics.spacing.md)
+            .meetingTranscriptSearch(self.privateState.searchText, in: self.sessions, found: self.$transcriptSearch)
 
             Divider()
 
@@ -2288,13 +2292,16 @@ private struct MeetingHistoryInspector: View {
             } else if self.isLoading, self.sessions.isEmpty {
                 ProgressView("Loading meetings…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if self.filteredSessions.isEmpty, self.isSearchingTranscripts {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if self.filteredSessions.isEmpty {
                 ContentUnavailableView(
                     self.privateState.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
                     systemImage: self.privateState.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
                     description: Text(self.privateState.searchText.isEmpty
                         ? AppLocalization.text("Completed meetings will appear here.")
-                        : AppLocalization.text("Try a different title, app, or speaker."))
+                        : AppLocalization.text("Try different words, or a title, app, or speaker."))
                 )
             } else {
                 // Rows draw their own selection/hover fill (never the saturated system blue),

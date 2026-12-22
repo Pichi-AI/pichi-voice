@@ -64,6 +64,7 @@ struct MobileMeetingRoot: View {
         get { privatePresentation.search }
         nonmutating set { privatePresentation.search = newValue }
     }
+    @State private var transcriptSearch = MeetingListSearch.Found()
     @State private var isDomainBusy = false
     private var isBusy: Bool { isDomainBusy || privatePresentation.publications.busyCount > 0 }
     private var error: String? {
@@ -628,10 +629,11 @@ struct MobileMeetingRoot: View {
         let matches = sessions.filter { session in
             // An encrypted meeting stays listed without its content, which search cannot match.
             if session.isLocalContentConcealed { return search.isEmpty && canAccessOwner(session) }
-            return search.isEmpty || session.displayTitle.localizedCaseInsensitiveContains(search)
-                || session.readableSpeakers.contains { $0.displayName.localizedCaseInsensitiveContains(search) }
-                || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(search) == true
+            return MeetingListSearch.includes(session, query: search, found: transcriptSearch)
         }
+        // Words said are still being looked up, so an empty list is not yet "no match".
+        let searching = !MeetingListSearch.normalized(search).isEmpty
+            && MeetingListSearch.normalized(search) != transcriptSearch.query
         return List(matches) { session in
             Button { historyPath = [session.id] } label: {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
@@ -686,7 +688,7 @@ struct MobileMeetingRoot: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("history.loading")
-            } else if matches.isEmpty, historySnapshot.errorMessage == nil {
+            } else if matches.isEmpty, !searching, historySnapshot.errorMessage == nil {
                 if search.isEmpty {
                     // The first meeting's hint is the empty list itself.
                     ContentUnavailableView(AppLocalization.text("Make your first recording"), systemImage: "waveform",
@@ -694,12 +696,13 @@ struct MobileMeetingRoot: View {
                         .accessibilityIdentifier("meetings.empty")
                 } else {
                     ContentUnavailableView(AppLocalization.text("No matching recordings"), systemImage: "magnifyingglass",
-                        description: Text(AppLocalization.text("Try a different title, app, or speaker.")))
+                        description: Text(AppLocalization.text("Try different words, or a title, app, or speaker.")))
                 }
             }
         }
         // A query stays editable after its last meeting is deleted, so it never hides the next one.
         .modifier(MeetingSearch(isAvailable: !sessions.isEmpty || !search.isEmpty, text: $privatePresentation.search))
+        .meetingTranscriptSearch(search, in: sessions, found: $transcriptSearch)
         .refreshable { await refreshHistory() }.accessibilityIdentifier("history.list")
         .mobileReadableColumn()
         .modifier(MobileMeetingStartPlacement(control: startBar))

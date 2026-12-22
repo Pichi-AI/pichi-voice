@@ -124,6 +124,7 @@ Sources/Fluid/Services/Meeting/MeetingMicrophoneEvidence.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
 Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingLocationService.swift
+Sources/Fluid/Services/Meeting/MeetingListSearch.swift
 Sources/Fluid/Services/Meeting/MeetingModels.swift
 Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
 Sources/Fluid/Services/Meeting/MeetingPCMTranscriptBatch.swift
