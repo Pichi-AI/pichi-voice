@@ -961,7 +961,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         processing.failure = CocoaError(.fileReadCorruptFile)
         processing.failingIDs = [failing.id]
         let coordinator = self.makeCoordinator(store: store, processing: processing)
-        coordinator.setsAsideContinuedFailures = true
+        coordinator.setsAsideFailures = true
         let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
         try await self.waitForProcessing(coordinator)
         XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
@@ -979,6 +979,47 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(failed?.state, .failed)
         XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it since it was asked for again")
         XCTAssertNil(failed?.retention.audioDeletedAt)
+        XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
+    /// The meeting stopped last fails while an earlier one waits. On iPhone and iPad no page has to be left
+    /// first: the earlier one goes on, and the failed one keeps its audio and Retry.
+    func testAFailureOfTheStoppedMeetingLetsTheQueueGoOn() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        processing.failure = CocoaError(.fileReadCorruptFile)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        coordinator.setsAsideFailures = true
+        let first = try await self.storeRetryable(in: store, title: "First")
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        let second = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        _ = try await retry.value
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        try await self.writeFinalizedChunkFiles(of: second, in: store)
+        processing.failingIDs = [second.id]
+        processing.openGate()
+        do {
+            _ = try await coordinator.stopAndTranscribe()
+            XCTFail("Stop reports the failure of its own meeting")
+        } catch {}
+        try await self.waitUntil("The waiting meeting must not wait for an answer to the failure") {
+            (try? await store.load(id: first.id))?.state == .completed
+        }
+        try await self.waitUntil("Nothing may be left waiting") { coordinator.isQuiescent && coordinator.waitingProcessing.isEmpty }
+        await coordinator.sweepExpiredAudio()
+        let failed = try await store.load(id: second.id)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertNil(failed?.recoveryResolvedAt)
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
 

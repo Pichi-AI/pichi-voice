@@ -179,6 +179,49 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(kept?.hasRetryableAudio, true)
     }
 
+    /// The meeting stopped last fails while an earlier one waits. No page here has to be left first, and in a
+    /// kiosk there is none: the earlier meeting goes on, and the failed one keeps its audio and Retry.
+    func testAFailureOfTheStoppedMeetingLetsTheWaitingOneGoOn() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        fixture.settings.meetingAudioRetentionPolicy = .afterTranscription
+        func start() async throws -> MeetingSessionID {
+            try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+                required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+            return try XCTUnwrap(fixture.coordinator.activeSession).id
+        }
+        let first = try await start()
+        fixture.processing.hold = true
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture)
+        let second = try await start()
+        _ = try await stop.value
+
+        let secondStop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture)
+        fixture.processing.failsAfterHold = true
+        fixture.processing.release()
+        let outcome = await secondStop.result
+        XCTAssertThrowsError(try outcome.get(), "Stop reports the failure of its own meeting")
+        fixture.processing.failsAfterHold = false
+        try await waitForProcessing(fixture)
+        fixture.processing.finish()
+
+        var saved: MeetingSession?
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while saved?.state != .completed || !fixture.coordinator.isQuiescent, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = try await fixture.store.load(id: first)
+        }
+        XCTAssertEqual(saved?.state, .completed, "The waiting meeting must not wait for an answer to the failure")
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.isEmpty)
+        await fixture.coordinator.sweepExpiredAudio()
+        let failed = try await fixture.store.load(id: second)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertNil(failed?.recoveryResolvedAt)
+        XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
     /// The kiosk user is sent to the administrator only when something is wrong, not when the next
     /// recording puts the previous transcription aside.
     func testStatusOfAPutAsideTranscriptionIsNotAnError() {
