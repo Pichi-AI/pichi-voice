@@ -61,6 +61,7 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
     /// evaluated its actions is shown, nothing else changes it, and the panel's own timed wake
     /// offers the Retry, which the store then admits.
     func testShownPanelOffersRetryWhenItsGateOpens() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let flow = try await CloudRetryFlow.start(name: "DesktopCloudRetryPanel")
         addTeardownBlock { @MainActor in
             await flow.stop()
@@ -85,7 +86,7 @@ final class PichiCloudRetryFlowXCTests: XCTestCase {
         clock.offset = opensAt.timeIntervalSince(opensOnPanel)
         XCTAssertLessThanOrEqual(clock.offset, 0)
         NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
-        try await flow.wait { panels.panelHeight > panels.referenceHeight }
+        try await flow.wait { panels.showsAction && panels.panelHeight > panels.referenceHeight }
         XCTAssertGreaterThanOrEqual(Date(), opensOnPanel, "The action appears only once the gate opens on the panel's clock")
         XCTAssertGreaterThanOrEqual(Date(), opensAt, "The action appears only once the gate opens")
         XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the panel")
@@ -153,6 +154,7 @@ final class CloudRetryWallClock {
 private final class CloudRetryPanelWindow {
     private final class Heights { var panel: CGFloat = 0, reference: CGFloat = 0 }
     private let window: NSWindow
+    private let host: NSView
     private let heights = Heights()
     private static let size = NSSize(width: 360, height: 300)
 
@@ -169,6 +171,7 @@ private final class CloudRetryPanelWindow {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
         .appTheme(.light)
         let host = FirstMouseHostingView(rootView: view)
+        self.host = host
         self.window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: Self.size),
                                styleMask: [.titled], backing: .buffered, defer: false)
         self.window.isReleasedWhenClosed = false
@@ -179,6 +182,8 @@ private final class CloudRetryPanelWindow {
 
     var panelHeight: CGFloat { self.heights.panel }
     var referenceHeight: CGFloat { self.heights.reference }
+    /// The action itself: a status that is still loading shows progress and makes its panel taller too.
+    var showsAction: Bool { AccessibilityTree.element("cloud.recording.action", under: self.host) != nil }
 
     func pressAction() async throws {
         // Window coordinates grow upwards from the bottom edge; the panel hangs from the top.

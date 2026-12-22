@@ -309,12 +309,14 @@ struct SettingsView: View {
                                 .labelsHidden()
                                 .frame(width: 130)
                             }
+                            .settingsSearchTarget(.interfaceLanguage)
                             Text("Standard macOS menu titles update after restarting the app.")
                                 .font(self.theme.typography.caption)
                                 .foregroundStyle(self.settingsSecondaryText)
                             Divider().opacity(0.2)
 
                             BrandSettingsSection()
+                                .settingsSearchTarget(.appearance)
                             Divider().opacity(0.2)
 
                             // Accent Color
@@ -1181,13 +1183,14 @@ struct SettingsView: View {
                                 .pickerStyle(.menu)
                                 .frame(width: 170, alignment: .trailing)
                             }
+                            .settingsSearchTarget(.meetingOverlay)
 
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Live Preview")
                                         .font(self.theme.typography.bodyStrong)
                                         .foregroundStyle(self.settingsTitleText)
-                                    Text("Show transcription text in the overlay while you speak")
+                                    Text(self.livePreviewNote ?? AppLocalization.text("Show transcription text in the overlay while you speak"))
                                         .font(self.theme.typography.bodySmall)
                                         .foregroundStyle(self.settingsSecondaryText)
                                 }
@@ -1200,6 +1203,7 @@ struct SettingsView: View {
                                     .onChange(of: self.enableStreamingPreview) { _, newValue in
                                         SettingsStore.shared.enableStreamingPreview = newValue
                                     }
+                                    .disabled(self.livePreviewNote != nil)
                             }
                             .settingsSearchTarget(.livePreview)
 
@@ -1318,7 +1322,7 @@ struct SettingsView: View {
                                         Text("Transcription Preview Length")
                                             .font(self.theme.typography.bodyStrong)
                                             .foregroundStyle(self.settingsTitleText)
-                                        Text("How many recent characters appear in the notch/pill preview")
+                                        Text(self.previewLengthNote ?? AppLocalization.text("How many recent characters appear in the notch/pill preview"))
                                             .font(self.theme.typography.bodySmall)
                                             .foregroundStyle(self.settingsSecondaryText)
                                     }
@@ -1347,6 +1351,7 @@ struct SettingsView: View {
                                         step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
                                     )
                                     .controlSize(.regular)
+                                    .disabled(self.previewLengthNote != nil)
 
                                     Text(AppLocalization.text("scale.more", defaultValue: "More"))
                                         .font(.fluidSystem(.caption))
@@ -1357,17 +1362,6 @@ struct SettingsView: View {
                                 }
                             }
                             .settingsSearchTarget(.transcriptionPreviewLength)
-
-                            Divider().padding(.vertical, 4)
-
-                            if self.asr.isRunning {
-                                Text("Settings are disabled during active recording")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                    .italic()
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.top, 4)
-                            }
                         }
                     }
                 }
@@ -1449,6 +1443,7 @@ struct SettingsView: View {
                         Divider().padding(.vertical, 4)
 
                         self.overlayClosingAnimationSetting
+                            .settingsSearchTarget(.overlayClosingAnimation)
 
                         Divider().padding(.vertical, 4)
 
@@ -1466,7 +1461,7 @@ struct SettingsView: View {
 
                         self.settingsToggleRow(
                             title: "Enable Local API",
-                            description: "Let other apps on this Mac transcribe audio, read transcription history and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
+                            description: "Let other apps on this Mac transcribe audio, process text with AI, read transcription history and meetings, including one in progress, and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
                             footnote: AppBrand.text("Changes take effect after you restart FluidVoice."),
                             isOn: Binding(
                                 get: { SettingsStore.shared.localAPIEnabled },
@@ -1827,6 +1822,18 @@ struct SettingsView: View {
     }
 
     // MARK: - Helper Views
+
+    private var livePreviewNote: String? {
+        OverlayPreviewSettingNote.livePreview(position: self.settings.overlayPosition, size: self.settings.overlaySize)
+    }
+
+    private var previewLengthNote: String? {
+        OverlayPreviewSettingNote.previewLength(
+            position: self.settings.overlayPosition,
+            size: self.settings.overlaySize,
+            livePreviewEnabled: self.enableStreamingPreview
+        )
+    }
 
     private func settingsToggleRow(
         title: String,

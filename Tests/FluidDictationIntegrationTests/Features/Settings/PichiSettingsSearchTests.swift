@@ -1,0 +1,75 @@
+@testable import FluidVoice_Debug
+import XCTest
+
+/// Pichi: every row on the Settings pages can be found by its own name, in English and Russian, and a
+/// row that is not on the page is not offered.
+@MainActor
+final class PichiSettingsSearchTests: XCTestCase {
+    private func withLanguage(_ language: PichiInterfaceLanguage, _ body: () throws -> Void) rethrows {
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
+        try body()
+    }
+
+    private func availability(accessibility: Bool = true) -> SettingsSearchAvailability {
+        SettingsSearchAvailability(
+            microphoneAuthorized: true,
+            accessibilityEnabled: accessibility,
+            savesTranscriptionHistory: true,
+            savesAudioWithTranscriptionHistory: true,
+            overlayAtBottom: true,
+            dictationScreenContextAvailable: true
+        )
+    }
+
+    private func first(_ query: String) -> SettingsSearchTarget? {
+        SettingsSearchIndex.results(for: query, availability: self.availability()).first?.target
+    }
+
+    func testRowsPichiAddedAreFoundByTheirNames() {
+        self.withLanguage(.english) {
+            XCTAssertEqual(self.first("interface language"), .interfaceLanguage)
+            XCTAssertEqual(self.first("appearance"), .appearance)
+            XCTAssertEqual(self.first("brand package"), .appearance)
+            XCTAssertEqual(self.first("meeting overlay"), .meetingOverlay)
+            XCTAssertEqual(self.first("animate overlay closing"), .overlayClosingAnimation)
+        }
+        self.withLanguage(.russian) {
+            XCTAssertEqual(self.first("язык интерфейса"), .interfaceLanguage)
+            XCTAssertEqual(self.first("оформление"), .appearance)
+            XCTAssertEqual(self.first("индикатор встречи"), .meetingOverlay)
+            XCTAssertEqual(self.first("анимация закрытия индикатора"), .overlayClosingAnimation)
+        }
+    }
+
+    /// The search opens the page of the result, so the page must be the one that shows the row.
+    func testRowsPichiAddedOpenThePageThatShowsThem() {
+        XCTAssertEqual(SettingsSearchTarget.interfaceLanguage.section, .general)
+        XCTAssertEqual(SettingsSearchTarget.appearance.section, .general)
+        XCTAssertEqual(SettingsSearchTarget.meetingOverlay.section, .overlay)
+        XCTAssertEqual(SettingsSearchTarget.overlayClosingAnimation.section, .experimental)
+    }
+
+    /// These rows appear on the Dictation page only with Accessibility access.
+    func testRowsHiddenWithoutAccessibilityAreNotOffered() {
+        for (query, target) in [
+            ("Hold Space to Mute", SettingsSearchTarget.holdSpaceToMute),
+            ("Transcription Sounds", .transcriptionSounds),
+        ] {
+            XCTAssertEqual(self.first(query), target)
+            let hidden = SettingsSearchIndex.results(for: query, availability: self.availability(accessibility: false))
+            XCTAssertFalse(hidden.contains { $0.target == target }, query)
+        }
+    }
+
+    func testRussianSynonymsFindRowsNamedDifferently() {
+        self.withLanguage(.russian) {
+            XCTAssertEqual(self.first("порт"), .localAPI)
+            XCTAssertEqual(self.first("палитра"), .accentColor)
+            XCTAssertEqual(self.first("окно курсор"), .dictationScreenContext)
+        }
+    }
+}

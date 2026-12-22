@@ -37,9 +37,45 @@ nonisolated enum MeetingSpeakerPalette {
     /// so an imported palette cannot check one appearance and draw another.
     @MainActor static func labelColor(forSpeakerIndex index: Int?, theme: AppTheme, colorScheme: ColorScheme) -> Color {
         guard let index else { return theme.palette.secondaryText }
-        let scheme = theme.palette.nativeColorScheme(fallback: colorScheme)
-        return theme.palette.readableText(self.tint(forSpeakerIndex: index, isDark: scheme == .dark),
-            minimumContrast: 4.5)
+        let slot = ((index % self.tints.count) + self.tints.count) % self.tints.count
+        let key = LabelKey(slot: slot, colorScheme: colorScheme,
+            surfaces: theme.palette.backgrounds, fallbackInk: theme.palette.primaryText)
+        if let known = self.labelColors[key] { return known }
+        let color = self.resolveLabelColor(slot: slot, palette: theme.palette, colorScheme: colorScheme)
+        // Only a few palettes are ever shown; dropping them all keeps a stream of imported brands bounded.
+        if self.labelColors.count >= 96 { self.labelColors.removeAll() }
+        self.labelColors[key] = color
+        return color
+    }
+
+    /// Everything the contrast check reads. A new theme, brand or light/dark choice is a new key.
+    private struct LabelKey: Hashable {
+        let slot: Int
+        let colorScheme: ColorScheme
+        let surfaces: [Color]
+        let fallbackInk: Color
+    }
+
+    /// One check converts dozens of platform colors, and every paragraph asks for its speaker's ink.
+    @MainActor private static var labelColors: [LabelKey: Color] = [:]
+    @MainActor private(set) static var labelColorResolutions = 0
+
+    /// The remembered answer must not depend on the appearance that happened to be current
+    /// at the first request, so system surfaces are read under the requested one.
+    @MainActor private static func resolveLabelColor(slot: Int, palette: AppTheme.Palette,
+                                                     colorScheme: ColorScheme) -> Color {
+        self.labelColorResolutions += 1
+        let isDark = palette.nativeColorScheme(fallback: colorScheme) == .dark
+        var color = palette.primaryText
+        let resolve = {
+            color = palette.readableText(self.tint(forSpeakerIndex: slot, isDark: isDark), minimumContrast: 4.5)
+        }
+        #if canImport(AppKit)
+        NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance(resolve)
+        #else
+        UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light).performAsCurrent(resolve)
+        #endif
+        return color
     }
 
     /// Use the complete persisted session.speakers admission order. Local, unnamed

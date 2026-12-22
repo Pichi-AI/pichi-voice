@@ -50,6 +50,22 @@ final class PichiProviderModelVerificationStoreTests: XCTestCase {
                       "Clearing memory leaves the stored checks for the profile")
     }
 
+    /// A signed-in profile keeps its own settings, so guest preferences must not decide its model checks.
+    func testLocalModelChecksReadTheSettingsOfTheActiveProfile() {
+        let settings = SettingsStore(defaults: self.defaults, initializeDesktop: false)
+        let feature = PrivateAIProviderFeature.shared
+        self.defaults.set("synthetic-backend", forKey: SettingsStore.privateAIBackendPreferenceDefaultsKey)
+        self.defaults.set("synthetic-model", forKey: feature.selectedModelDefaultsKey)
+        self.defaults.set("/synthetic/path", forKey: feature.localModelPathDefaultsKey)
+
+        let input = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
+        XCTAssertEqual(input.backendPreference, "synthetic-backend")
+        XCTAssertEqual(input.configuredModelSelection, "synthetic-model")
+        XCTAssertEqual(input.configuredLocalModelPath, "/synthetic/path")
+        XCTAssertNil(input.selectedModelID)
+        XCTAssertEqual(DashboardRecommendationsController.Selection(settings: settings).cleanupID, "synthetic-model")
+    }
+
     func testStoreKeepsTheNewestBoundedHashesOnly() throws {
         let store = ProviderModelVerificationStore(defaults: self.defaults)
         for index in 0..<(ProviderModelVerificationStore.maximumEntries + 44) {

@@ -357,7 +357,7 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
                     for: session, maximumBytes: MeetingSummaryOnDevice.maximumTranscriptBytes
                 )
                 guard kind != .custom || !instructions.isEmpty else {
-                    throw LLMError.invalidRequest("Write a custom prompt before generating.")
+                    throw LLMError.invalidRequest(AppLocalization.text("Write a custom prompt before generating."))
                 }
                 try Task.checkCancellation()
                 let text = try await MeetingSummaryActivityCoordinator.withSummaryModelResidency {

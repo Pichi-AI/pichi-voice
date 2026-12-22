@@ -282,17 +282,20 @@ assert plain_processor.count('benchmarkID: benchmarkID') == 1
 plain_processor = plain_processor.replace('benchmarkID: benchmarkID', 'benchmarkID: benchmarkID, client: self.llmClient')
 manual = declaration(normal, '    private func callOpenAIChat()').replace('private ', '', 1)
 reprocess_start = normal.index('    private func reprocessDictationText(')
-reprocess_start = normal.index('        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: .primary', reprocess_start)
+reprocess_start = normal.index('        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: ', reprocess_start)
 reprocess_end = normal.index('        finalText = ASRService.applyDictationLiteralFormatting(', reprocess_start)
 reprocess = normal[reprocess_start:reprocess_end]
-marker = 'dictationSlot: .primary\n                )'
+# A repeat keeps the key and prompt of its dictation; older negative sources always use the main key.
+marker = next(value for value in ('dictationSlot: request.dictationSlot\n                )', 'dictationSlot: .primary\n                )') if value in reprocess)
 assert reprocess.count(marker) == 1
-reprocess = reprocess.replace(marker, 'dictationSlot: .primary, client: self.llmClient\n                )')
+reprocess = reprocess.replace(marker, marker.replace('\n', ', client: self.llmClient\n', 1))
 # The source body returns Void; this harness returns the retained text for
 # assertions. Preserve every validity guard and adapt only its return value.
 reprocess = reprocess.replace('guard isOutputValid() else { return }', 'guard isOutputValid() else { return finalText }')
 reprocess_wrapper = '''
-    func finishReprocess(_ normalizedTranscribedText: String) async -> String {
+    func finishReprocess(_ normalizedTranscribedText: String, slot: SettingsStore.DictationShortcutSlot = .primary,
+                         systemPrompt: String? = nil) async -> String {
+        let request = (dictationSlot: slot, systemPrompt: systemPrompt)
         let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
         let appInfo = self.getCurrentAppInfo()
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: normalizedTranscribedText)
@@ -317,6 +320,7 @@ wrapper = '''
         let appInfo = snapshot?.appInfo ?? self.getCurrentAppInfo()
         let sendsExistingDraft = false
         let expectedOverlayLifecycleID: UInt64 = 1
+        let stopOverlay = (didRequestHide: false, isSynthetic: true)
         let pipelineID = "synthetic-normal-dictation"
         let promptOverride: String? = nil
         func preserveConcealedCapture() -> Bool { !self.privateOutputOperations.isCurrent }
@@ -328,9 +332,14 @@ wrapper = '''
         var aiFallbackNotificationError: String?
         var aiProcessingDurationMilliseconds: Int?
 '''
-policies = declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
+# Escape ends the model request itself; older negative sources have no such step.
+cancellable = '    private func performCancellableOutputAI<'
+escape = declaration(normal, cancellable).replace('private ', '', 1) if cancellable in normal else ''
+cancelled = 'nonisolated struct DictationAICancelledByPerson: Error {}'
+policies = (cancelled + '\n' if cancelled in normal else '') + declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
 (out / 'AdmissionNormalProcessor.swift').write_text('import Foundation\n' + policies + '\n@MainActor extension NormalDictationAdmissionOwner {\n'
-    + processor + '\n' + plain_processor + '\n' + manual + '\n' + wrapper + post_asr + '\n        return finalText\n    }\n'
+    + processor + '\n' + plain_processor + '\n' + manual + '\n' + escape + '\n' + wrapper + post_asr
+    + '\n        self.finishedModel = postProcessingModel\n        self.finishedFailure = aiFallbackReason ?? aiFallbackNotificationError\n        return finalText\n    }\n'
     + reprocess_wrapper + reprocess + '\n        return finalText\n    }\n}\n')
 context_source = Path('Sources/Fluid/Services/DictationContextCapture.swift').read_text()
 context = declaration(context_source, 'nonisolated struct DictationTypingContext:')

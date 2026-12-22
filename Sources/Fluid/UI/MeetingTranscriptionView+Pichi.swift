@@ -13,13 +13,20 @@ extension MeetingTranscriptionView {
     }
 }
 
+/// What the coordinator works on by itself, read in one change so the page answers it in one order.
+struct MeetingPageWork: Equatable {
+    let resumed: MeetingWaitingProcessing.Resumed?
+    let busySessionID: MeetingSessionID?
+}
+
 /// Pichi: where the page stands towards the meeting the coordinator is working on. After Stop the page
 /// shows that meeting, and the person may leave it for the list, another meeting or a new recording
 /// while it is transcribed. A page they left never comes back by itself.
 struct MeetingPageFocus {
     let state: MeetingCoordinatorState
-    /// The meeting whose page the person left while it was stopping or processing.
-    var leftSessionID: MeetingSessionID?
+    /// The meetings whose pages the person left while they were stopping or processing, and those that
+    /// continued by themselves. One that finished stays here while the next one starts behind the same page.
+    var leftSessionIDs: Set<MeetingSessionID> = []
     /// Its transcription made room for a recording that is about to start.
     var isWaiting: (MeetingSessionID) -> Bool = { _ in false }
 
@@ -31,15 +38,19 @@ struct MeetingPageFocus {
         }
     }
 
-    /// The coordinator's meeting works or finished in the background of this page.
-    var isLeft: Bool {
-        let id: MeetingSessionID? = switch self.state {
+    /// The meeting the coordinator is finishing or has just finished, whatever its outcome.
+    var finishingSessionID: MeetingSessionID? {
+        switch self.state {
         case let .stopping(id), let .processing(id, _), let .completed(id), let .interrupted(id): id
         case let .failed(id, _): id
         case .idle, .preparing, .recording, .recordingDegraded: nil
         }
-        guard let id else { return false }
-        return id == self.leftSessionID || self.isWaiting(id)
+    }
+
+    /// The coordinator's meeting works or finished in the background of this page.
+    var isLeft: Bool {
+        guard let id = self.finishingSessionID else { return false }
+        return self.leftSessionIDs.contains(id) || self.isWaiting(id)
     }
 
     /// Live capture always owns the page; its controls must stay within reach.

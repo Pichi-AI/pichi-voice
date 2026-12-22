@@ -99,6 +99,7 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         owner.showingCopyConfirmation = true
         owner.isDropTargeted = true
         owner.dropErrorMessage = "Synthetic error"
+        owner.exportError = "Synthetic error"
         owner.searchQuery = "Synthetic query"
         owner.pendingDeleteEntry = .init()
         owner.showingClearConfirmation = true
@@ -141,7 +142,7 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         while !uiCancelled { await Task.yield() }
         check(!transitionFinished, "Cleanup waits for the existing transcription owner")
         check(owner.filteredEntries.isEmpty && owner.rowMetadata.isEmpty, "Rows and metadata cleared before join")
-        check(owner.exportDocument == nil && !owner.showingExportDialog, "Export payload cleared before join")
+        check(owner.exportDocument == nil && !owner.showingExportDialog && owner.exportError == nil, "Export payload cleared before join")
         await gate.release()
         try await transition.value
         check(transitionFinished && !transcriptionWasCancelled, "Shared transcription is joined without cancellation")

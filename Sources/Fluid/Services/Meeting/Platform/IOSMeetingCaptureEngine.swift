@@ -85,8 +85,10 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)? = nil
     ) async throws -> MeetingCaptureStartResult {
-        guard !self.terminating else { throw CancellationError() }
         guard self.startTask == nil else { throw MeetingCaptureError.captureAlreadyActive }
+        // As on macOS: the coordinator also shuts capture down after a failed start or stop, not only
+        // at quit. That refusal belongs to the start it interrupted, never to the next recording.
+        self.terminating = false
         let operation = Task {
             try await self.performStart(session: session, configuration: configuration,
                 sessionDirectory: sessionDirectory, eventHandler: eventHandler, liveAudioHandler: liveAudioHandler)
@@ -389,6 +391,9 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         case barrier(CheckedContinuation<Void, Never>)
     }
 
+    /// The writer calls the same silence between two packets an unexpected gap.
+    private static let countedHoleSeconds = 0.5
+
     private let input: any IOSMeetingAudioInput
     private let controlQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.control", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let pcmQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.pcm", qos: .userInitiated, autoreleaseFrequency: .workItem)
@@ -574,6 +579,20 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         if case .exhausted = step { self.fail(error, kind: kind); return }
         guard step == .started else { return }
         DebugLogger.shared.warning("capture_packet_lost sessionTrack=\(self.trackID) interruption=\(kind.rawValue) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
+        self.reportSkippedInput()
+    }
+
+    /// On the PCM queue. The system can stop sending sound for a moment without any notification.
+    /// A clock that moved back or a new format leaves no hole.
+    private func reportHole(before start: CMTime) {
+        guard let end = self.deliveredEnd else { return }
+        let seconds = CMTimeGetSeconds(CMTimeSubtract(start, end))
+        guard seconds > 0.02 else { return }
+        DebugLogger.shared.warning("capture_timeline_hole sessionTrack=\(self.trackID) seconds=\(String(format: "%.3f", seconds))", source: "IOSMeetingCaptureEngine")
+        if seconds >= Self.countedHoleSeconds { self.reportSkippedInput() }
+    }
+
+    private func reportSkippedInput() {
         self.writer?.recordSkippedInput()
         self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.trackID,
             detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
@@ -701,7 +720,9 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                     do { converted = try self.convert(input) }
                     catch MeetingCapturePCMError.timelineDiscontinuity where self.resumesAfterInterruption {
                         // This packet is sound; the audio before it is missing.
+                        let start = CMTimeAdd(input.pts, self.epochShift ?? .zero)
                         self.startEpoch()
+                        self.reportHole(before: start)
                         converted = try self.convert(input)
                     }
                     guard let converted else { return }

@@ -1801,6 +1801,7 @@ extension AIEnhancementSettingsView {
                             )
                             .id(self.viewModel.promptEditorSessionID)
                             .frame(minHeight: 180)
+                            .background(DictationTextTarget())
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(self.theme.palette.contentBackground)

@@ -12,8 +12,16 @@ extension SettingsStore {
     /// Asks macOS off the main thread, where the answer can take 25 ms or more.
     func refreshLaunchAtStartupStatusInBackground(logMismatch: Bool = false) async {
         #if os(macOS)
-        let state = await Task.detached(priority: .userInitiated) { Self.currentLaunchAtStartupSystemState() }.value
-        guard !Task.isCancelled else { return }
+        let changes = self.launchAtStartupChanges
+        let state = await Task.detached(priority: .userInitiated) {
+            let state = Self.currentLaunchAtStartupSystemState()
+            #if DEBUG
+            Self.launchAtStartupAnswerGateForTesting.withLock { $0 }?()
+            #endif
+            return state
+        }.value
+        // The switch may have been used while macOS was answering.
+        guard !Task.isCancelled, self.launchAtStartupChanges == changes else { return }
         self.applyLaunchAtStartupSystemState(state, clearError: true, logMismatch: logMismatch)
         #endif
     }
@@ -68,6 +76,7 @@ extension SettingsStore {
 
     func setLaunchAtStartup(_ enabled: Bool) {
         #if os(macOS)
+        self.launchAtStartupChanges += 1
         let service = SMAppService.mainApp
         let statusBeforeChange = Self.currentLaunchAtStartupSystemState()
 
@@ -119,6 +128,8 @@ extension SettingsStore {
     #if DEBUG
     /// One entry per question to macOS: whether the main thread waited for the answer.
     nonisolated static let launchAtStartupReadsForTesting = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    /// Holds an answer read in the background until the test lets it arrive.
+    nonisolated static let launchAtStartupAnswerGateForTesting = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     #endif
 
     private nonisolated static func currentLaunchAtStartupSystemState() -> LaunchAtStartupSystemState {

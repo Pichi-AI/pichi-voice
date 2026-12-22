@@ -16,10 +16,15 @@ import sys
 source = Path('Sources/Fluid/ContentView.swift').read_text()
 start = source.index('    private func processRewriteWithVoiceInstruction(')
 end = source.index('    private func setActiveRecordingMode(', start)
-Path(sys.argv[1]).write_text('import Foundation\n@MainActor extension VoiceEditOwner {\n' + source[start:end].replace('private func', 'func', 1) + '}\n')
+rewrite = Path('Sources/Fluid/Services/RewriteModeService.swift').read_text()
+request = rewrite.index('    func processRewriteRequest(')
+request_end = rewrite.index('\n    }\n', rewrite.index('    private func processRewriteRequestBound(', request)) + len('\n    }\n')
+Path(sys.argv[1]).write_text('import Foundation\n@MainActor extension VoiceEditOwner {\n' + source[start:end].replace('private func', 'func', 1) + '}\n'
+    + '@MainActor extension RewriteRequestOwner {\n' + rewrite[request:request_end] + '}\n')
 PY
-python3 Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/ProfileTypes.swift" --synthetic-brand
+python3 Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/ProfileTypes.swift" --synthetic-brand --operation-owner
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift \
+    Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
     "$task_test_dir/VoiceEdit.swift" Tests/VoiceEditCancellationTests.swift -o "$task_test_dir/edit-tests"
 "$task_test_dir/edit-tests"

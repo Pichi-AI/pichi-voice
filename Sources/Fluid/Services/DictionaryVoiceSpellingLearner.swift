@@ -33,8 +33,10 @@ final class DictionaryVoiceSpellingLearner {
         save: @escaping @MainActor ([SettingsStore.CustomDictionaryEntry]) -> Void = {
             SettingsStore.shared.customDictionaryEntries = $0
             // The text layer caches compiled rules; without this the learned spelling would not apply yet.
-            // No vocabulary notification: that would restart the speech engine for a text-only change.
             ASRService.invalidateDictionaryCache()
+            // An open dictionary page would otherwise save its old list over the learned spelling.
+            // This notice is for text-only changes and does not restart the speech engine.
+            DictionaryEntriesChangeNotice.post()
         }
     ) {
         self.window = window

@@ -523,6 +523,7 @@ final class ASRService: ObservableObject {
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
+                self.announceCaptureFailureAfterStop()
             }
         }
     }
@@ -1073,12 +1074,33 @@ final class ASRService: ObservableObject {
     @Published var errorMessage: String = ""
     @Published var showError: Bool = false
     let audioCaptureFailurePresented = PassthroughSubject<Void, Never>()
+    private var announcesCaptureFailureAfterStop = false
 
     func presentAudioCaptureFailure(title: String, message: String) {
         self.errorTitle = title
         self.errorMessage = message
         self.showError = true
+        // The menu bar opens the main window only for a recording that has ended. An owner's Stop
+        // ends it a little later, so the announcement waits for that moment.
+        guard self.isRunning == false else {
+            self.announcesCaptureFailureAfterStop = true
+            return
+        }
         self.audioCaptureFailurePresented.send()
+    }
+
+    /// A busy microphone or model is not a failure: the key may be pressed by accident during a call,
+    /// so the main window must not come forward and take the keyboard.
+    func presentDictationRefusal(_ message: String) {
+        self.errorTitle = "Dictation Unavailable"
+        self.errorMessage = message
+        self.showError = true
+    }
+
+    private func announceCaptureFailureAfterStop() {
+        guard self.announcesCaptureFailureAfterStop else { return }
+        self.announcesCaptureFailureAfterStop = false
+        if self.showError { self.audioCaptureFailurePresented.send() }
     }
 
     #if DEBUG
@@ -2319,7 +2341,7 @@ final class ASRService: ObservableObject {
             let report = await self.directAudioLifecycleController.stop(
                 retainPrepared: retainDirectPreparedCapture,
                 reason: reason,
-                recoveringRoute: self.isRecoveringAudioRoute
+                recoveringRoute: self.isRecoveringAudioRoute || self.lostMicrophoneSessionID == self.benchmarkSessionID
             )
             DebugLogger.shared.debug(
                 "CLOSE_DETAIL audioCallerResumed uptime=\(ProcessInfo.processInfo.systemUptime) awaitMs=\((ProcessInfo.processInfo.systemUptime - captureAwaitStartedAt) * 1000)",
@@ -2428,6 +2450,9 @@ final class ASRService: ObservableObject {
     private let audioEngineStandbyNanoseconds: UInt64 = 8_000_000_000
     private var isEngineTapInstalled = false
     private var isRecoveringAudioRoute = false
+    /// The recording whose microphone could not be recovered. Its Stop runs after recovery has returned,
+    /// so it keeps the recovery deadline: Core Audio may never answer for a microphone that is gone.
+    private var lostMicrophoneSessionID: Int?
 
     private var audioLevelSubject = PassthroughSubject<CGFloat, Never>()
     var audioLevelPublisher: AnyPublisher<CGFloat, Never> {
@@ -2942,10 +2967,20 @@ final class ASRService: ObservableObject {
     /// Pichi: a load nobody asked for must not refuse a profile change, for example when the server
     /// rejects the account right after launch. The next window of the app starts it again.
     func cancelLaunchModelLoadAndWait() async {
-        guard let load = self.launchModelLoad, self.activeActivityLease == nil else { return }
+        guard self.activeActivityLease == nil else { return }
+        await self.endLaunchModelLoad()
+    }
+
+    /// Returns the model whose load was cut short, so the caller can keep it owed.
+    @discardableResult
+    private func endLaunchModelLoad() async -> MeetingResidentModel? {
+        guard let load = self.launchModelLoad else { return nil }
         load.cancel()
         await load.value
         if self.launchModelLoad == load { self.launchModelLoad = nil }
+        guard !self.isAsrReady else { return nil }
+        let id = SettingsStore.shared.selectedSpeechModel.id
+        return MeetingResidentModel(id: id, configuration: id)
     }
 
     /// Check if models exist on disk without loading them (synchronous).
@@ -3324,9 +3359,12 @@ final class ASRService: ObservableObject {
                 self.releaseDictationActivityIfNeeded(captureLease)
                 throw error
             }
+        } catch is CancellationError {
+            DebugLogger.shared.info("START() cancelled before capture", source: "ASRService")
+            return .failed
         } catch {
             let message = error.localizedDescription
-            self.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
+            self.presentDictationRefusal(message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }
@@ -4734,6 +4772,10 @@ final class ASRService: ObservableObject {
         let task = Task { @MainActor in
             // A restore the previous capture left unfinished stays owed to this capture.
             self.meetingCaptureResidentModel = await self.cancelDictationModelRestoreAndWait()
+            // Pichi: nor may the load at launch refuse a recording. It starts again after the meeting.
+            if let model = await self.endLaunchModelLoad(), self.meetingCaptureResidentModel == nil {
+                self.meetingCaptureResidentModel = model
+            }
             if let resident = try await participant.snapshot() { self.meetingCaptureResidentModel = resident }
             try Task.checkCancellation()
             try await participant.suspend()
@@ -6161,6 +6203,7 @@ final class ASRService: ObservableObject {
             // The recording's owner finishes it through the ordinary Stop, so the words already
             // said reach History and the next recording is admitted. That Stop awaits this
             // recovery task, so it runs after this one returns.
+            self.lostMicrophoneSessionID = failedSessionID
             Task { await PrivateProfileService.shared.requestCaptureStop(id: captureID) }
         } else if self.isRunning {
             // This task keeps recovery ownership until its defer runs. User Stop
@@ -8628,7 +8671,7 @@ private extension ASRService {
     }
 
     static var streamingRecoveryMessage: String {
-        "Speech recognition took too long to finish. This recording could not be transcribed. " +
+        AppLocalization.text("Speech recognition took too long to finish. This recording could not be transcribed.") + " " +
             AppBrand.text("Wait for the model to recover, or restart FluidVoice before recording again.")
     }
 
