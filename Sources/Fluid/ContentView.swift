@@ -3755,14 +3755,10 @@ struct ContentView: View {
         // the text through its field editor, which also fires change notifications.
         // So does an in-app editor that opted in with `DictationTextTarget`.
         if isFluidFrontmost, shouldDeliverOutputs, !sendsExistingDraft,
-           let focusTarget = self.recordingFocusTarget,
-           focusTarget.pid == ProcessInfo.processInfo.processIdentifier,
-           TypingService.isExactFocusTargetActive(focusTarget),
-           let window = NSApp.keyWindow,
-           let editor = window.firstResponder as? NSTextView,
-           SidebarSearchField.owns(editor, in: window) || DictationTextTarget.accepts(editor)
+           let failure = DictationTextTarget.deliver(finalText, recordingFocus: self.recordingFocusTarget)
         {
-            editor.insertText(finalText, replacementRange: editor.selectedRange())
+            didFailTextDelivery = true
+            self.showStoppedDictationDeliveryFailure(failure, transcript: finalText, snapshot: stopSnapshot)
         }
 
         if shouldTypeExternally {
