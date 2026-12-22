@@ -4238,6 +4238,8 @@ final class SettingsStore: ObservableObject {
         }
         if let spokenSendWait = payload.spokenSendWait {
             self.spokenSendWait = spokenSendWait
+        } else if payload.spokenSendImmediatelyEnabled == false {
+            self.spokenSendWait = .long
         }
         self.preferredInputDeviceUID = payload.preferredInputDeviceUID
         self.suppressedMicrophoneUIDs = Set(payload.suppressedMicrophoneUIDs ?? [])
@@ -6838,7 +6840,8 @@ extension SettingsStore {
             guard let raw = self.defaults.string(forKey: Keys.spokenSendWait),
                   let wait = SpokenSendWait(rawValue: raw)
             else {
-                return .normal
+                // "Send Immediately" switched off before the update: keep the longest time to stop the sending.
+                return self.defaults.object(forKey: Keys.spokenSendImmediatelyEnabled) as? Bool == false ? .long : .normal
             }
             return wait
         }

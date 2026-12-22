@@ -16,6 +16,8 @@ extension SettingsStore.Keys {
     static let editModeScreenContextRevision = "EditModeScreenContextRevision"
     static let dictionaryCorrectionArchiveEnabled = "DictionaryCorrectionArchiveEnabled"
     static let commandModeImageSharing = "CommandModeImageSharing"
+    /// Pichi Voice 0.5.3 and earlier. Read only: `spokenSendWait` replaced it.
+    static let spokenSendImmediatelyEnabled = "SpokenSendImmediatelyEnabled"
 }
 
 extension SettingsStore.UpdateKeys {
