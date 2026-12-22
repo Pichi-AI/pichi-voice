@@ -54,12 +54,12 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     private var consent: PichiPublicationConsentStore?
     private var installed = false
     private var closing = false
-    private var closedGeneration: UUID?
+    private var closedProfile: PrivateProfileSnapshot?
     private var userPaused = true
     private var shutDown = false
     private var locals: [UUID: Task<Void, Never>] = [:]
     private var cleanupLocals = Set<UUID>()
-    private struct OwnedCommand { let cancel: @Sendable () -> Void; let joined: Task<Void, Never> }
+    private struct OwnedCommand { let cancel: @Sendable () -> Void; let joined: Task<Void, Never>; let preparesCapture: Bool }
     private var commands: [UUID: OwnedCommand] = [:]
     private var requests: [UUID: Task<PichiPublicationHTTPResponse, Error>] = [:]
     private var delivering = Set<MeetingSessionID>()
@@ -104,7 +104,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     /// Cold guest startup has no account transition callback. Restore only existing
     /// ciphertext before recovery/history; this cannot create a key for an empty store.
     func restoreEncryptedLocalStorage() async throws {
-        try await command {
+        try await command(preparesCapture: true) {
             let profile = PrivateProfileStorage.current
             try self.checkLocalEncryptionScope(profile)
             let existing = try await self.meetings.hasEncryptedPersistenceData(in: profile)
@@ -114,10 +114,28 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         }
     }
 
+    /// The launch and every committed profile call this before private content opens. A missing key
+    /// closes admission. A profile change only cancels the work of the profile it leaves, so the
+    /// profile that is visible afterwards gets its own attempt.
+    func openEncryptedLocalStorage() async -> Bool {
+        for _ in 0..<5 {
+            let profile = PrivateProfileStorage.current
+            do { try await self.restoreEncryptedLocalStorage(); return true }
+            catch {
+                guard !Task.isCancelled, !self.shutDown, error is CancellationError || self.profiles.isTransitioning
+                    || PrivateProfileStorage.current != profile else { break }
+                while self.profiles.isTransitioning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+        }
+        // A cancelled caller was replaced by the one of a newer profile, whose admission is not its to close.
+        if !Task.isCancelled { PrivateProfileStorage.closeAdmission() }
+        return false
+    }
+
     /// Local ciphertext does not grant network consent. Automatic protected delivery
     /// retains its stronger existing privacy requirements, independently of this choice.
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
-        try await command {
+        try await command(preparesCapture: true) {
             let visible = PrivateProfileStorage.current
             try self.checkLocalEncryptionScope(visible)
             let localEncryption = self.localEncryptionRequested(visible)
@@ -180,7 +198,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         // Restoration may invoke the existing profile lifecycle. It must never be
         // enclosed by a publication task that the lifecycle would then try to join.
         if account.isAwaitingLegacyServerValidation || account.isAwaitingProtectedData {
-            await joinOwnedWork()
+            // A recording being prepared needs no server. If the profile does change, its lifecycle ends that too.
+            await joinOwnedWork(sparingCapturePreparation: true)
             await account.restoreAfterConnectivity()
         }
         await localOperation {
@@ -199,12 +218,17 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         if active { await notifyServerAvailabilityChanged() }
     }
 
+    /// A session refused at launch leaves its profile for the guest within one generation.
+    private func isOpenedAfterClosing(_ profile: PrivateProfileSnapshot) -> Bool {
+        profile.id != self.closedProfile?.id || profile.generation != self.closedProfile?.generation
+    }
+
     private func checkLocalEncryptionScope(_ profile: PrivateProfileSnapshot) throws {
         try Task.checkCancellation()
         guard !shutDown, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.acceptsNewWork else { throw AccountError.staleOperation }
         if closing {
-            guard profile.generation != closedGeneration else { throw AccountError.staleOperation }
+            guard isOpenedAfterClosing(profile) else { throw AccountError.staleOperation }
             closing = false
         }
     }
@@ -838,7 +862,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     /// A required encrypted capture must fail before recording if reservation or key
     /// validation fails. Unlike the ordinary observer callback this error is not swallowed.
     func prepareRequiredCapture(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async throws {
-        try await command {
+        try await command(preparesCapture: true) {
             guard admission.requiresEncryptedPersistence else { throw PichiPublicationOutboxFailure.invalidScope }
             try await self.ensureLocalRecordingCipher(profile: admission.profile)
             // Guest ciphertext stays guest-owned. Signing in later cannot adopt or publish it.
@@ -888,7 +912,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     }
 
     func prepareForPrivateProfileTransition() async throws {
-        self.closing = true; self.closedGeneration = PrivateProfileStorage.current.generation
+        self.closing = true; self.closedProfile = PrivateProfileStorage.current
         self.userPaused = true
         self.snapshot = .init(availability: .profileUnavailable, cloudSyncEnabled: false, items: [:])
         self.itemOrder.removeAll()
@@ -924,7 +948,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         guard !profile.isGuest, profile.context == context, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
               expected.map({ $0 == profile }) != false else { throw AccountError.staleOperation }
         if self.closing {
-            guard profile.generation != self.closedGeneration else { throw AccountError.staleOperation }
+            guard self.isOpenedAfterClosing(profile) else { throw AccountError.staleOperation }
             self.closing = false
         }
         guard context.organizationID != nil, context.workspaceID != nil else { throw AccountError.workspaceUnavailable }
@@ -981,11 +1005,11 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         }
     }
 
-    private func command<T: Sendable>(_ operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
+    private func command<T: Sendable>(preparesCapture: Bool = false, _ operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
         guard !self.shutDown, self.commands.count < 32 else { throw AccountError.busy }
         let id = UUID(), task = Task { @MainActor in try await operation() }
         let joined = Task { @MainActor in _ = await task.result }
-        self.commands[id] = .init(cancel: { task.cancel() }, joined: joined)
+        self.commands[id] = .init(cancel: { task.cancel() }, joined: joined, preparesCapture: preparesCapture)
         defer { self.commands.removeValue(forKey: id) }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
@@ -1230,20 +1254,23 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         self.storageDrain = (id, task)
     }
 
-    private func joinOwnedWork(excludingToggle: UUID? = nil) async {
+    private func joinOwnedWork(excludingToggle: UUID? = nil, sparingCapturePreparation: Bool = false) async {
+        var joinedCommands: [OwnedCommand] {
+            self.commands.values.filter { !(sparingCapturePreparation && $0.preparesCapture) }
+        }
         let toggle = self.policyCommand?.id == excludingToggle ? nil : self.policyCommand
         toggle?.task.cancel()
         self.workerDelay?.cancel()
         self.worker?.task.cancel()
         for (id, task) in self.locals where !self.cleanupLocals.contains(id) { task.cancel() }
         for task in self.requests.values { task.cancel() }
-        for command in self.commands.values { command.cancel() }
+        for command in joinedCommands { command.cancel() }
         if let worker { await worker.task.value }
         if let toggle { _ = await toggle.task.result }
         if let storageDrain { await storageDrain.task.value }
-        while !self.locals.isEmpty || !self.requests.isEmpty || !self.commands.isEmpty {
+        while !self.locals.isEmpty || !self.requests.isEmpty || !joinedCommands.isEmpty {
             let locals = Array(self.locals.values), requests = Array(self.requests.values)
-            let commands = Array(self.commands.values)
+            let commands = joinedCommands
             for task in locals { await task.value }
             for task in requests { _ = await task.result }
             for command in commands { await command.joined.value }

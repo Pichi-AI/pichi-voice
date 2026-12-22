@@ -315,11 +315,9 @@ final class AppServices: ObservableObject {
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
                 if current.isReadable { PrivateProfileStorage.select(current) }
-                do { try await cloudPublication?.restoreEncryptedLocalStorage() }
-                catch {
-                    // Keep private UI/recovery closed instead of silently skipping
-                    // encrypted guest manifests while their key is unavailable.
-                    PrivateProfileStorage.closeAdmission()
+                // Keep private UI/recovery closed instead of silently skipping
+                // encrypted guest manifests while their key is unavailable.
+                guard await cloudPublication?.openEncryptedLocalStorage() ?? true else {
                     DebugLogger.shared.warning("Local recording encryption key unavailable", source: "MobileAppServices")
                     return
                 }
@@ -338,11 +336,8 @@ final class AppServices: ObservableObject {
         let profile = PrivateProfileStorage.current
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
-        do { try await cloudPublication?.restoreEncryptedLocalStorage() }
-        catch {
-            PrivateProfileStorage.closeAdmission()
-            return
-        }
+        guard await cloudPublication?.openEncryptedLocalStorage() ?? true,
+              PrivateProfileStorage.isReadable(profile) else { return }
         await meetingSessionCoordinator.ensureRestored()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
