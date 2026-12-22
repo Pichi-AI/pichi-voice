@@ -46,7 +46,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.")
                     self.bullet("A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.")
                     if AnalyticsLogConfig.fromBundle().isConfigured {
-                        self.bullet("Technical log lines when a meeting recording, its processing or summary fails, and after a crash: the step, error codes, app version and build, the app profile ID and a short meeting ID. No error text.")
+                        self.bullet("Technical log entries when a meeting recording, its processing or summary fails, and after a crash: the step, error codes, app version and build, the app profile ID and a short meeting ID. No error text.")
                     }
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
@@ -62,7 +62,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Model download source, outcome, and download duration.")
                     self.bullet("Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.")
                     if AnalyticsLogConfig.fromBundle().isConfigured {
-                        self.bullet("Technical log lines about meetings: call detection and recording suggestions, including calls you do not record, capture, microphone and processing states, durations, the app profile ID and a short meeting ID.")
+                        self.bullet("Technical log entries about meetings: call detection and recording suggestions, including calls you do not record, capture, microphone and processing states, durations, the app profile ID and a short meeting ID.")
                     }
                     self.bullet("Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.")
 
@@ -84,7 +84,7 @@ struct AnalyticsPrivacyView: View {
 
                     self.sectionTitle("Control")
                     self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports, meeting failure log lines and beta timing summaries remain enabled.")
+                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports, meeting failure log entries and beta timing summaries remain enabled.")
                     }
                 }
                 .padding(.vertical, 6)
