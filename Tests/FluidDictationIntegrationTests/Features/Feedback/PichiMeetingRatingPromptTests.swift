@@ -148,6 +148,8 @@ final class PichiMeetingRatingPromptTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(panel.level, .floating)
         XCTAssertFalse(panel.hidesOnDeactivate)
+        XCTAssertEqual(panel.frame.width, PichiMeetingRatingPromptController.width, accuracy: 1)
+        XCTAssertEqual(panel.frame.height, try XCTUnwrap(panel.contentView).fittingSize.height, accuracy: 1)
     }
 
     func testStaysClosedForALateTranscriptABusyScreenOrTheOpenRow() async throws {
@@ -270,24 +272,6 @@ final class PichiMeetingRatingPromptTests: XCTestCase {
         XCTAssertEqual(conditions.opened, 1)
     }
 
-    func testOpenRecordingKeepsAnUnsentCommentForTheRow() async throws {
-        let conditions = Conditions()
-        let defaults = try self.isolatedDefaults()
-        let controller = self.controller(conditions, defaults: defaults)
-        let session = self.meeting()
-        self.finish(session, in: controller)
-        await self.waitForPresentation(controller, true)
-        controller.model?.choose(.bad)
-        controller.model?.comment = "Words are missing"
-        controller.openRecording()
-        await self.mainQueueTurn()
-
-        let row = PichiMeetingRatingModels.model(for: session) { self.model($0, defaults: defaults, conditions: conditions) }
-        XCTAssertEqual(row.rating, .bad)
-        XCTAssertEqual(row.comment, "Words are missing")
-        XCTAssertTrue(conditions.sent.isEmpty)
-    }
-
     func testRatingInTheWindowAlsoAnswersTheRowAndThenCloses() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let conditions = Conditions()
@@ -308,6 +292,7 @@ final class PichiMeetingRatingPromptTests: XCTestCase {
         try self.press("pichi-meeting-rating-bad", in: content)
         XCTAssertEqual(row.rating, .bad)
         await self.mainQueueTurn()
+        XCTAssertNil(AccessibilityTree.element("pichi-meeting-rating-open", under: content), "A chosen rating leaves only the comment and Send")
         XCTAssertGreaterThan(try XCTUnwrap(controller.panel?.frame.height), height, "The comment needs room")
         XCTAssertEqual(try XCTUnwrap(controller.panel?.frame.maxY), top, accuracy: 1)
 

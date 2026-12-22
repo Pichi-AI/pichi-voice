@@ -51,7 +51,7 @@ struct PichiMeetingRatingTrigger {
 final class PichiMeetingRatingPromptController: ObservableObject {
     static let shared = PichiMeetingRatingPromptController()
     static let maximumProcessingTime: TimeInterval = 600
-    static let width: CGFloat = 460
+    static let width: CGFloat = 380
 
     /// Brings the main window forward with its meetings page.
     var onOpenMeetings: (() -> Void)?
@@ -70,8 +70,6 @@ final class PichiMeetingRatingPromptController: ObservableObject {
     private var sessionID: MeetingSessionID?
     private var visibleRows: Set<MeetingSessionID> = []
     private var isHovered = false
-    /// Keeps an unsent rating and comment alive until the meeting's row shows them.
-    private var draft: PichiMeetingRatingModel?
     private var presentTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
     private var modelSubscription: AnyCancellable?
@@ -94,10 +92,7 @@ final class PichiMeetingRatingPromptController: ObservableObject {
         self.now = now
         self.profileSubscription = NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.hide()
-                    self?.draft = nil
-                }
+                MainActor.assumeIsolated { self?.hide() }
             }
     }
 
@@ -130,7 +125,6 @@ final class PichiMeetingRatingPromptController: ObservableObject {
         let model = self.makeModel(session)
         guard model.phase == .asking else { return }
         self.hide()
-        self.draft = nil
         self.sessionID = session.id
         self.model = model
         let content = AnyView(
@@ -145,6 +139,7 @@ final class PichiMeetingRatingPromptController: ObservableObject {
             content: content,
             allowsKeyboardFocus: true
         )
+        panel.hasShadow = true
         self.panel = panel
         if let visible = (OverlayScreenResolver.screenForCurrentPointer() ?? NSScreen.main)?.visibleFrame {
             panel.setFrameTopLeftPoint(NSPoint(x: visible.midX - Self.width / 2, y: visible.maxY - 12))
@@ -176,7 +171,6 @@ final class PichiMeetingRatingPromptController: ObservableObject {
 
     func openRecording() {
         guard let id = self.sessionID else { return }
-        self.draft = self.model
         self.hide()
         self.onOpenMeetings?()
         NotificationCenter.default.post(name: .pichiMeetingRatingOpensRecording, object: id)
@@ -189,7 +183,6 @@ final class PichiMeetingRatingPromptController: ObservableObject {
 
     func rowAppeared(_ id: MeetingSessionID) {
         self.visibleRows.insert(id)
-        self.draft = nil
         if self.sessionID == id, self.isRowInUse(id) { self.hide() }
     }
 
@@ -235,6 +228,7 @@ final class PichiMeetingRatingPromptController: ObservableObject {
         let height = content.fittingSize.height
         let frame = panel.frame
         panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: Self.width, height: height), display: true)
+        panel.invalidateShadow()
     }
 
     private static func systemScreenIsBusy() async -> Bool {
@@ -256,22 +250,24 @@ private struct PichiMeetingRatingPromptContent: View {
             if self.model.phase == .thanked {
                 PichiMeetingRatingThanks()
             } else {
-                HStack(spacing: self.theme.metrics.spacing.md) {
-                    Text(AppLocalization.text("Your transcript is ready."))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    Spacer(minLength: 0)
-                    Button(AppLocalization.text("Open recording")) { self.controller.openRecording() }
-                        .fluidGlassAction(quiet: true)
-                        .accessibilityIdentifier("pichi-meeting-rating-open")
+                PichiMeetingRatingQuestion(model: self.model, layout: .stacked, onNotNow: { self.controller.hide() })
+                if self.model.rating == nil {
+                    Button { self.controller.openRecording() } label: {
+                        Text(AppLocalization.text("Open recording"))
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("pichi-meeting-rating-open")
                 }
-                PichiMeetingRatingQuestion(model: self.model, onNotNow: { self.controller.hide() })
             }
         }
         .padding(self.theme.metrics.spacing.lg)
         .frame(width: PichiMeetingRatingPromptController.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(self.theme.palette.contentBackground, in: shape)
+        .background(self.theme.palette.cardBackground, in: shape)
         .overlay(shape.strokeBorder(self.theme.palette.separator, lineWidth: 1))
         .onHover { self.controller.setHovered($0) }
     }

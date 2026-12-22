@@ -59,9 +59,14 @@ struct PichiMeetingRatingThanks: View {
 }
 
 struct PichiMeetingRatingQuestion: View {
+    /// The floating window is narrow, so its rating buttons go under the question.
+    enum Layout { case inline, stacked }
+
     @ObservedObject var model: PichiMeetingRatingModel
+    var layout = Layout.inline
     let onNotNow: () -> Void
     @Environment(\.theme) private var theme
+    @FocusState private var isCommentFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
@@ -71,94 +76,115 @@ struct PichiMeetingRatingQuestion: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                self.ratingButton(.good, title: AppLocalization.text("meetingRating.good", defaultValue: "Good"), symbol: "hand.thumbsup")
-                self.ratingButton(.bad, title: AppLocalization.text("meetingRating.bad", defaultValue: "Bad"), symbol: "hand.thumbsdown")
+                if self.layout == .inline { self.ratingButtons }
+                self.closeButton
             }
-            if let rating = self.model.rating { self.commentField(for: rating) }
-            self.actions
+            if self.layout == .stacked { self.ratingButtons }
+            if let rating = self.model.rating {
+                self.commentField(for: rating)
+                self.footer
+            }
         }
         .disabled(self.model.sending)
     }
 
+    private var ratingButtons: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            self.ratingButton(.good, title: AppLocalization.text("meetingRating.good", defaultValue: "Good"), symbol: "hand.thumbsup")
+            self.ratingButton(.bad, title: AppLocalization.text("meetingRating.bad", defaultValue: "Bad"), symbol: "hand.thumbsdown")
+        }
+    }
+
     private func ratingButton(_ rating: PichiMeetingRating, title: String, symbol: String) -> some View {
         let selected = self.model.rating == rating
+        let stacked = self.layout == .stacked
         return Button { self.model.choose(rating) } label: {
-            Image(systemName: selected ? "\(symbol).fill" : symbol)
+            Label(title, systemImage: selected ? "\(symbol).fill" : symbol)
         }
-        .fluidGlassAction(quiet: !selected)
-        .help(title)
+        .buttonStyle(FluidOutlinedButtonStyle(
+            height: stacked ? 40 : 34,
+            fillsWidth: stacked,
+            foreground: selected ? self.theme.palette.accent : nil,
+            borderColor: selected ? self.theme.palette.accent : nil
+        ))
         .accessibilityLabel(title)
         .accessibilityIdentifier(rating == .good ? "pichi-meeting-rating-good" : "pichi-meeting-rating-bad")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var closeButton: some View {
+        Button { self.onNotNow() } label: {
+            Image(systemName: "xmark")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(AppLocalization.text("Not now"))
+        .accessibilityLabel(AppLocalization.text("Not now"))
+        .accessibilityIdentifier("pichi-meeting-rating-dismiss")
+    }
+
     private func commentField(for rating: PichiMeetingRating) -> some View {
         let label = rating == .good ? AppLocalization.text("What did you like, or what could be better?") : AppLocalization.text("What went wrong?")
-        let hint = rating == .good
-            ? AppLocalization.text("Leave out passwords and private information.")
-            : AppLocalization.text("For example: words are missing, speakers are mixed up, there is no sound. Leave out private information.")
         let field = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-        return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Text(label)
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text(AppLocalization.text("optional"))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-            }
-            TextEditor(text: self.$model.comment)
-                .font(self.theme.typography.body)
-                .scrollContentBackground(.hidden)
-                .padding(self.theme.metrics.spacing.sm)
-                .frame(height: 72)
-                .background(self.theme.palette.contentBackground, in: field)
-                .overlay(field.strokeBorder(self.theme.palette.separator, lineWidth: 1))
-                .accessibilityLabel(label)
-                .accessibilityIdentifier("pichi-meeting-rating-comment")
-            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                Text(hint)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if self.model.answer?.isValid == false {
-                    Text(verbatim: "\(self.model.answer?.trimmedComment.utf16.count ?? 0) / \(FeedbackSubmission.messageLimit)")
-                        .monospacedDigit()
-                        .foregroundStyle(self.theme.palette.warning)
-                        .accessibilityIdentifier("pichi-meeting-rating-limit")
+        return TextEditor(text: self.$model.comment)
+            .font(self.theme.typography.body)
+            .scrollContentBackground(.hidden)
+            .focused(self.$isCommentFocused)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("pichi-meeting-rating-comment")
+            .overlay(alignment: .topLeading) {
+                if self.model.comment.isEmpty {
+                    Text(verbatim: "\(label) (\(AppLocalization.text("optional")))")
+                        .font(self.theme.typography.body)
+                        .foregroundStyle(self.theme.palette.tertiaryText)
+                        // Lines the text up with the insertion point of the editor.
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            .font(self.theme.typography.caption)
+            .padding(self.theme.metrics.spacing.sm)
+            .frame(height: 64)
+            .background(self.theme.palette.contentBackground, in: field)
+            .overlay(field.strokeBorder(self.theme.palette.separator, lineWidth: 1))
+            .onAppear { self.isCommentFocused = true }
+    }
+
+    private var footer: some View {
+        HStack(spacing: self.theme.metrics.spacing.lg) {
+            self.status
+                .font(self.theme.typography.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(self.model.error == nil ? AppLocalization.text("Send") : AppLocalization.text("Try again")) {
+                Task { await self.model.submit() }
+            }
+            .fluidGlassAction(prominent: true)
+            .disabled(!self.model.canSend)
+            .accessibilityIdentifier("pichi-meeting-rating-send")
         }
     }
 
-    private var actions: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.lg) {
-            if let error = self.model.error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(self.model.sending
-                    ? AppLocalization.text("Sending…")
-                    : AppLocalization.text("Sends your rating, comment and the call service anonymously. The recording and transcript are not sent."))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            Button(AppLocalization.text("Not now")) { self.onNotNow() }
-                .fluidGlassAction(quiet: true)
-                .accessibilityIdentifier("pichi-meeting-rating-dismiss")
-            if self.model.rating != nil {
-                Button(self.model.error == nil ? AppLocalization.text("Send") : AppLocalization.text("Try again")) {
-                    Task { await self.model.submit() }
-                }
-                .fluidGlassAction(prominent: true)
-                .disabled(!self.model.canSend)
-                .accessibilityIdentifier("pichi-meeting-rating-send")
-            }
+    @ViewBuilder
+    private var status: some View {
+        if let answer = self.model.answer, !answer.isValid {
+            Text(verbatim: "\(answer.trimmedComment.utf16.count) / \(FeedbackSubmission.messageLimit)")
+                .monospacedDigit()
+                .foregroundStyle(self.theme.palette.warning)
+                .accessibilityIdentifier("pichi-meeting-rating-limit")
+        } else if let error = self.model.error {
+            Label(error, systemImage: "exclamationmark.circle")
+                .foregroundStyle(self.theme.palette.warning)
+        } else if self.model.sending {
+            Text(AppLocalization.text("Sending…"))
+                .foregroundStyle(self.theme.palette.tertiaryText)
+        } else {
+            Text(AppLocalization.text("Anonymous, without the recording or transcript. Leave out private information."))
+                .foregroundStyle(self.theme.palette.tertiaryText)
+                .help(AppLocalization.text("Sends your rating, comment and the call service anonymously. The recording and transcript are not sent."))
         }
     }
 }

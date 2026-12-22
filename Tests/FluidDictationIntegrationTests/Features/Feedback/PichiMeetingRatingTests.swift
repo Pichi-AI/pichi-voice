@@ -363,6 +363,23 @@ final class PichiMeetingRatingTests: XCTestCase {
         XCTAssertTrue(probe.sent.isEmpty)
     }
 
+    func testTheLimitIsShownAlsoAfterAFailedSend() async throws {
+        let probe = Probe()
+        probe.failure = FeedbackClient.Failure.connection
+        let session = self.meeting()
+        let model = self.model(session, defaults: try self.isolatedDefaults(), probe: probe)
+        let (window, host) = self.host(session, model: model)
+        defer { window.close() }
+        model.choose(.bad)
+        await model.submit()
+        XCTAssertNotNil(model.error)
+
+        model.comment = String(repeating: "a", count: FeedbackSubmission.messageLimit + 1)
+        self.settle(host)
+        XCTAssertFalse(model.canSend)
+        XCTAssertNotNil(AccessibilityTree.element("pichi-meeting-rating-limit", under: host))
+    }
+
     func testCancelledSendStaysOpenWithoutAnError() async throws {
         let probe = Probe()
         probe.failure = CancellationError()

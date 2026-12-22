@@ -74179,6 +74179,23 @@
         }
       }
     },
+    "Anonymous, without the recording or transcript. Leave out private information.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anonymous, without the recording or transcript. Leave out private information."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Анонимно, без записи и расшифровки. Не указывайте личные данные."
+          }
+        }
+      }
+    },
     "Open recording": {
       "extractionState": "manual",
       "localizations": {
@@ -74209,23 +74226,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Что пошло не так?"
-          }
-        }
-      }
-    },
-    "For example: words are missing, speakers are mixed up, there is no sound. Leave out private information.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For example: words are missing, speakers are mixed up, there is no sound. Leave out private information."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Например: пропущены слова, перепутаны спикеры, не записался звук. Не указывайте личные данные."
           }
         }
       }
