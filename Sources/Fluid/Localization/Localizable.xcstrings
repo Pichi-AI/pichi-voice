@@ -48358,23 +48358,6 @@
         }
       }
     },
-    "Settings are disabled during active recording": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings are disabled during active recording"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Во время записи настройки недоступны"
-          }
-        }
-      }
-    },
     "Settings...": {
       "extractionState": "manual",
       "localizations": {

@@ -1362,17 +1362,6 @@ struct SettingsView: View {
                                 }
                             }
                             .settingsSearchTarget(.transcriptionPreviewLength)
-
-                            Divider().padding(.vertical, 4)
-
-                            if self.asr.isRunning {
-                                Text("Settings are disabled during active recording")
-                                    .font(.fluidSystem(.caption))
-                                    .foregroundStyle(self.settingsSecondaryText)
-                                    .italic()
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.top, 4)
-                            }
                         }
                     }
                 }
