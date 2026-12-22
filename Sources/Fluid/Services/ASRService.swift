@@ -1291,7 +1291,7 @@ final class ASRService: ObservableObject {
         downloadTask?.cancel()
         _ = await preparationTask?.result
         _ = await downloadTask?.result
-        _ = await self.cancelDictationModelRestoreAndWait()
+        await self.cancelDictationModelRestoreAndWait()
         await self.providerResetDrain?.task.value
         self.streamingWorkState.invalidateProvider()
         // The scope body is independently owned because a future backend may suspend
@@ -4740,7 +4740,9 @@ final class ASRService: ObservableObject {
     }
 
     /// Returns the snapshot of a restore that was still running, so the caller can keep it owed.
-    private func cancelDictationModelRestoreAndWait() async -> MeetingResidentModel? {
+    /// Sign-out calls it too: optional background readiness must not refuse a profile transition.
+    @discardableResult
+    func cancelDictationModelRestoreAndWait() async -> MeetingResidentModel? {
         guard let restore = self.dictationModelRestore else { return nil }
         restore.task.cancel()
         await restore.task.value

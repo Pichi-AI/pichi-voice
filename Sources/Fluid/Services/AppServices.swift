@@ -149,10 +149,12 @@ final class AppServices: ObservableObject {
         if self._meetingSessionCoordinator?.isRecording == true {
             _ = try? await self._meetingSessionCoordinator?.stopAndTranscribe()
         } else { await privateProfiles.requestCaptureStop() }
+        await self._asr?.cancelDictationModelRestoreAndWait()
         await accountSession.logout()
     }
 
     func retryPrivateProfileCleanupAndLogout() async {
+        await self._asr?.cancelDictationModelRestoreAndWait()
         if !privateProfiles.hasRetainedCaptureStopHandler,
            _meetingSessionCoordinator?.isQuiescent != false,
            _asr?.canBeginPrivateProfileTransition != false,
