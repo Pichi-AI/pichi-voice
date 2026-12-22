@@ -29,33 +29,54 @@ The probe owns two kinds of domains:
   PICHI_SYNTHETIC_PREFERENCES_MANIFEST. Every listed name must match one of the
   synthetic patterns below, or the manifest is not trusted at all.
 
+`defaults` is used sparingly. Under load cfprefsd keeps a descriptor open for some
+of the calls and of the domains it serves. On 2026-12-22 one pass of 5,259 calls
+used up all 512, and it then refused the settings of every program on the Mac until
+it was restarted. So only domains that have a file are flushed, at most FLUSH_LIMIT
+in one pass. A larger pass waits until cfprefsd has written by itself, after which
+the unlink alone is enough.
+
+XCTest classes leave the same empty files, under names of their own. For them
+--empty-since runs no probe and removes the empty files written since a moment;
+scripts/dev/macos.sh regression calls it after its tests.
+
 Usage:
 
     python3 -S Tests/Support/synthetic_preferences.py \\
         --namespace synthetic-private-settings- -- "$task_test_dir/tests"
+    python3 -S Tests/Support/synthetic_preferences.py --empty-since "$run/tests-start"
 
-The helper exits with the probe's status, or with 1 when the probe passed but a
-domain it owns could not be removed.
+Around a probe the helper exits with the probe's status, or with 1 when the probe
+passed but a domain it owns could not be removed.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import plistlib
 import pwd
 import re
 import signal
 import stat
 import subprocess
 import sys
+import time
 import uuid
 
 NAMESPACE_VARIABLE = "PICHI_SYNTHETIC_PREFERENCES_NAMESPACE"
 MANIFEST_VARIABLE = "PICHI_SYNTHETIC_PREFERENCES_MANIFEST"
 DEFAULTS_COMMAND = ("defaults",)
 DEFAULTS_TIMEOUT_SECONDS = 30
+# The most domains one pass flushes through `defaults`, two calls for each.
+FLUSH_LIMIT = 20
+# cfprefsd holds an emptied domain back for 5 to 10 seconds. On 2026-12-22, at a load average
+# above 130, files unlinked 1 and 4 seconds after their process ended came back; files unlinked
+# after 8, 12 and 16 seconds did not (12 domains each).
+SETTLE_SECONDS = 15
 
 UUID_PATTERN = r"[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
 HASH_PATTERN = r"[0-9a-f]{64}"
@@ -82,7 +103,17 @@ OWNED_PATTERNS = (
 )
 OWNED = re.compile("|".join("(?:" + pattern + ")" for pattern in OWNED_PATTERNS))
 
+# A name made for one use holds a UUID or a SHA-256.
+UUID = re.compile(UUID_PATTERN, re.IGNORECASE)
+HASH = re.compile(HASH_PATTERN)
+# Never touched by --empty-since: other vendors' domains, the app under any identity but that of
+# the regression tests, and the profiles of unbundled builds, which the probes above remove.
+NOT_FROM_XCTEST = re.compile(r"(?:com|org|net|io)\.|ai\.pichi\.voice\.(?!regression\.)|local\.voice\.unbundled\.")
+# Inherited tests in DictationE2ETests.swift never clear these suites, so their files hold values.
+NEVER_CLEARED = re.compile(r"AutomaticDictionarySuggestionPolicyTests\." + UUID_PATTERN)
+
 PLIST_SUFFIX = ".plist"
+EMPTY_PLIST = plistlib.dumps({}, fmt=plistlib.FMT_BINARY)  # byte for byte what cfprefsd writes
 
 
 class CleanupError(Exception):
@@ -163,18 +194,26 @@ def single_file(path: Path):
     return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 
 
-def remove_domains(names, folder: Path, defaults_command=DEFAULTS_COMMAND):
-    """Empty, unlink and verify each domain. Returns (removed, refused, left) name lists."""
-    names = list(dict.fromkeys(names))
-    removed, refused = [], []
-    for name in names:
-        path = folder / (name + PLIST_SUFFIX)
+def remove_domains(names, folder: Path, defaults_command=DEFAULTS_COMMAND, settled=False):
+    """Empty, unlink and verify each domain that has a file. Returns (removed, refused, left) name lists.
+
+    `settled` says that every file is older than SETTLE_SECONDS, so cfprefsd holds nothing back for it."""
+    present, removed, refused = [], [], []
+    for name in dict.fromkeys(names):
+        state = single_file(folder / (name + PLIST_SUFFIX))
         # A link would make `defaults` or the unlink reach a file outside this domain.
-        if not is_owned_name(name) or single_file(path) is False:
+        if not is_owned_name(name) or state is False:
             refused.append(name)
-            continue
-        # Makes cfprefsd write the emptied domain now instead of after the unlink.
-        run_defaults(defaults_command, "delete", name)
+        elif state:
+            present.append(name)
+    flush = not settled and len(present) <= FLUSH_LIMIT
+    if not settled and not flush:
+        time.sleep(SETTLE_SECONDS)
+    for name in present:
+        path = folder / (name + PLIST_SUFFIX)
+        if flush:
+            # Makes cfprefsd write the emptied domain now instead of after the unlink.
+            run_defaults(defaults_command, "delete", name)
         state = single_file(path)
         if state is False:
             refused.append(name)
@@ -187,15 +226,78 @@ def remove_domains(names, folder: Path, defaults_command=DEFAULTS_COMMAND):
             else:
                 removed.append(name)
     left = []
-    for name in names:
+    for name in present:
         if name in refused:
             continue
         # A write cfprefsd still held for this domain would land now. Without that
         # read nothing shows the domain is gone, so it counts as left.
-        flushed = run_defaults(defaults_command, "read", name)
-        if not flushed or os.path.lexists(folder / (name + PLIST_SUFFIX)):
+        checked = not flush or run_defaults(defaults_command, "read", name)
+        if not checked or os.path.lexists(folder / (name + PLIST_SUFFIX)):
             left.append(name)
     return [name for name in removed if name not in left], refused, left
+
+
+def is_empty(path: Path) -> bool:
+    """Whether the file is the empty plist. A file of any other size is not opened."""
+    try:
+        return path.lstat().st_size == len(EMPTY_PLIST) and path.read_bytes() == EMPTY_PLIST
+    except OSError:
+        return False
+
+
+def one_use_names(folder: Path, since: int) -> list[str]:
+    """Domains with a name made for one use whose file was written at `since` (nanoseconds) or later."""
+    names = []
+    for entry in os.listdir(folder):
+        name = entry[: -len(PLIST_SUFFIX)]
+        if (not entry.endswith(PLIST_SUFFIX) or NOT_FROM_XCTEST.match(name)
+                or not (UUID.search(name) or HASH.search(name))):
+            continue
+        try:
+            info = (folder / entry).lstat()
+        except FileNotFoundError:
+            continue  # another cleanup was faster
+        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime_ns >= since:
+            names.append(name)
+    return sorted(names)
+
+
+def shape(name: str) -> str:
+    return HASH.sub("<H64>", UUID.sub("<UUID>", name))
+
+
+def remove_empty_since(marker: Path, folder: Path) -> str:
+    """Removes the empty files tests left since the marker was written. Returns a line for the log.
+
+    The names do not tell which process made a file, but an empty one needs no owner: every process reads it
+    as it reads a missing file, and cfprefsd writes it anew when a running process stores a value. Files that
+    hold values stay and are reported by shape, except those of the tests in NEVER_CLEARED."""
+    since = marker.stat().st_mtime_ns
+
+    def may_go(name):
+        return NEVER_CLEARED.fullmatch(name) or is_empty(folder / (name + PLIST_SUFFIX))
+
+    names = one_use_names(folder, since)
+    deadline = time.monotonic() + SETTLE_SECONDS
+    # A suite cleared at the end of the last test still has its values on disk for a few seconds.
+    while not all(map(may_go, names)) and time.monotonic() < deadline:
+        time.sleep(1)
+        names = one_use_names(folder, since)
+    removed, kept = 0, []
+    for name in names:
+        path = folder / (name + PLIST_SUFFIX)
+        try:
+            # Asked again right before the removal: a test that still runs may have stored values meanwhile.
+            if may_go(name):
+                path.unlink()
+                removed += 1
+            elif path.exists():
+                kept.append(name)
+        except FileNotFoundError:
+            pass  # another cleanup was faster
+    shapes = ", ".join(f"{count} {key}" for key, count in Counter(map(shape, kept)).most_common(5))
+    return (f"Preference files written during the tests: removed {removed}, "
+            f"kept {len(kept)} that hold values" + (f" ({shapes})." if kept else "."))
 
 
 def describe_left(folder: Path, name: str) -> str:
@@ -297,9 +399,19 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path,
                         help="JSON array where the probe lists other domains before it writes them")
     parser.add_argument("--timeout", type=float, help="stop the probe after this many seconds")
+    parser.add_argument("--empty-since", type=Path, metavar="FILE",
+                        help="run no probe; remove the empty files tests left since FILE was written")
+    parser.add_argument("--folder", type=Path, help="with --empty-since: another preferences folder")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="the probe command, after --")
     arguments = parser.parse_args(argv)
     command = arguments.command[1:] if arguments.command[:1] == ["--"] else arguments.command
+    if arguments.empty_since is not None:
+        if command or arguments.namespace or arguments.manifest:
+            parser.error("--empty-since runs no probe")
+        print(remove_empty_since(arguments.empty_since, arguments.folder or preferences_folder()))
+        return 0
+    if arguments.folder is not None:
+        parser.error("--folder goes with --empty-since")
     if not command:
         parser.error("give the probe command after --")
     if arguments.namespace is None and arguments.manifest is None:

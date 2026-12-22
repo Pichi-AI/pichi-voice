@@ -9,7 +9,13 @@ come from the directory entry.
 
 It only lists unless --delete is given. --delete refuses while a regression run
 holds the lock and skips files changed within --min-age-hours, because a probe
-that is running now may own them; standalone probes do not take that lock.
+that is running now may own them; standalone probes do not take that lock. It never
+calls `defaults`: cfprefsd holds nothing back for files this old, and thousands of
+calls would exhaust it.
+
+Private profiles of unbundled builds stay unless --include-unbundled is given. Any
+local build of the app code outside an app bundle uses that namespace, not only the
+probes, so such a file can hold a developer's own settings.
 """
 
 from __future__ import annotations
@@ -20,12 +26,11 @@ import datetime
 import importlib.util
 import os
 from pathlib import Path
-import re
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-EMPTY_PLIST_SIZE = 42  # bytes of an empty binary plist, as cfprefsd writes it
+UNBUNDLED = "local.voice.unbundled."
 
 
 def load_helper():
@@ -37,17 +42,11 @@ def load_helper():
 
 
 helper = load_helper()
-UUID = re.compile(helper.UUID_PATTERN)
-HASH = re.compile(helper.HASH_PATTERN)
 
 
 def default_lock() -> Path:
     return Path(os.environ.get("PICHI_REGRESSION_LOCK")
                 or Path.home() / "Library" / "Caches" / "pichi-voice-regression.lock")
-
-
-def shape(name: str) -> str:
-    return HASH.sub("<H64>", UUID.sub("<UUID>", name))
 
 
 def inventory(folder: Path):
@@ -70,23 +69,26 @@ def day(timestamp: float) -> str:
     return datetime.datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d")
 
 
-def report(folder: Path, owned, others: int, now: float, min_age_hours: float) -> list[str]:
+def report(folder: Path, owned, others: int, now: float, min_age_hours: float, unbundled: bool) -> list[str]:
     """Prints the inventory and returns the names old enough to remove."""
     groups = defaultdict(list)
     for name, size, mtime in owned:
-        groups[shape(name)].append((size, mtime))
+        groups[helper.shape(name)].append((size, mtime))
     print(f"Synthetic preference files in {folder}:")
     for key in sorted(groups, key=lambda item: (-len(groups[item]), item)):
         rows = groups[key]
-        empty = sum(1 for size, _ in rows if size == EMPTY_PLIST_SIZE)
+        empty = sum(1 for size, _ in rows if size == len(helper.EMPTY_PLIST))
         print(f"  {len(rows):6d}  ({empty} empty)  {day(min(m for _, m in rows))} to "
               f"{day(max(m for _, m in rows))}  {key}")
-    limit = now - min_age_hours * 3600
+    limit = now - max(min_age_hours * 3600, helper.SETTLE_SECONDS)
     eligible = [name for name, _, mtime in owned if mtime < limit]
     print(f"Total: {len(owned)} files, {len(eligible)} older than {min_age_hours:g} h.")
+    chosen = eligible if unbundled else [name for name in eligible if not name.startswith(UNBUNDLED)]
+    if len(chosen) < len(eligible):
+        print(f"Kept: {len(eligible) - len(chosen)} profiles of unbundled builds, see --include-unbundled.")
     if others:
         print(f"Kept: {others} other names contain 'synthetic' but match no probe pattern.")
-    return eligible
+    return chosen
 
 
 def lock_holder(lock: Path):
@@ -106,11 +108,13 @@ def lock_holder(lock: Path):
     return pid
 
 
-def main(argv=None, folder=None, defaults_command=helper.DEFAULTS_COMMAND, now=None) -> int:
+def main(argv=None, folder=None, now=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--delete", action="store_true", help="remove the listed files that are old enough")
     parser.add_argument("--min-age-hours", type=float, default=1.0,
                         help="only remove files unchanged for this long (default 1)")
+    parser.add_argument("--include-unbundled", action="store_true",
+                        help="also remove the private profiles of unbundled builds")
     parser.add_argument("--lock", type=Path, default=None, help="regression lock to respect")
     arguments = parser.parse_args(argv)
     if arguments.min_age_hours < 0:
@@ -118,7 +122,7 @@ def main(argv=None, folder=None, defaults_command=helper.DEFAULTS_COMMAND, now=N
     folder = helper.preferences_folder() if folder is None else Path(folder)
     now = time.time() if now is None else now
     owned, others = inventory(folder)
-    eligible = report(folder, owned, others, now, arguments.min_age_hours)
+    eligible = report(folder, owned, others, now, arguments.min_age_hours, arguments.include_unbundled)
     if not arguments.delete:
         if eligible:
             print("Nothing was removed. Run again with --delete to remove them.")
@@ -127,7 +131,7 @@ def main(argv=None, folder=None, defaults_command=helper.DEFAULTS_COMMAND, now=N
     if holder is not None:
         print(f"A regression run holds the lock (process {holder}); nothing was removed.", file=sys.stderr)
         return 2
-    removed, refused, left = helper.remove_domains(eligible, folder, defaults_command)
+    removed, refused, left = helper.remove_domains(eligible, folder, settled=True)
     for name in refused:
         print(f"Refused to remove {name}: not a single regular file", file=sys.stderr)
     for name in left:

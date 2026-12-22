@@ -147,7 +147,7 @@ class RegressionResultTests(unittest.TestCase):
 class RegressionCommandTests(unittest.TestCase):
     """Exercise shell failure propagation using fake tools, never Xcode or app/audio."""
 
-    def run_command(self, build_status=0, test_status=0, report_status=0, homes=None, prepare=None, extra=None):
+    def run_command(self, build_status=0, test_status=0, report_status=0, homes=None, prepare=None, extra=None, sweeper=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name) / "worktree"
@@ -156,6 +156,8 @@ class RegressionCommandTests(unittest.TestCase):
         # The homes root must be its own physical path (/var is a link to /private/var on macOS).
         self.homes = Path(homes) if homes else Path(os.path.realpath(temporary.name)) / "homes"
         self.lock = Path(temporary.name) / "regression.lock"
+        self.preferences = Path(temporary.name) / "Preferences"
+        self.preferences.mkdir()
         self.root = root
         if prepare:
             prepare(self.homes)
@@ -163,6 +165,9 @@ class RegressionCommandTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ("macos.sh", "macos-regression.py", "assert-worktree.sh"):
             shutil.copyfile(ROOT / "scripts/dev" / name, scripts / name)
+        (root / "Tests/Support").mkdir(parents=True)
+        (root / "Tests/Support/synthetic_preferences.py").write_text(
+            sweeper or (ROOT / "Tests/Support/synthetic_preferences.py").read_text())
         tools = root / "fake-tools"
         tools.mkdir()
         mocks = {
@@ -196,6 +201,8 @@ else:
     (root / "home-during-tests.txt").write_text("\\n".join([
         str(home), str((home / "Library/Application Support").is_dir()), str((home / "Library/Caches").is_dir()),
         owner.read_text().strip() if owner.exists() else "no owner"]))
+    for name in os.environ.get("SYNTHETIC_SUITES", "").split():
+        (pathlib.Path(os.environ["PICHI_REGRESSION_PREFERENCES"]) / f"{name}.plist").write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
     sys.exit(int(os.environ["SYNTHETIC_TEST_STATUS"]))
 ''',
             "xcrun": '''#!/usr/bin/env python3
@@ -212,7 +219,8 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
                            SYNTHETIC_BUILD_STATUS=str(build_status), SYNTHETIC_TEST_STATUS=str(test_status),
                            SYNTHETIC_REPORT_STATUS=str(report_status),
                            PICHI_GIGAAM_APP_TEST_AUDIO="/synthetic fixture.wav", PICHI_REGRESSION_HOMES=str(self.homes),
-                           PICHI_REGRESSION_LOCK=str(self.lock), **(extra or {}))
+                           PICHI_REGRESSION_LOCK=str(self.lock), PICHI_REGRESSION_PREFERENCES=str(self.preferences))
+        environment.update(extra or {})
         environment.pop("PICHI_INTERFACE_LANGUAGE", None)
         result = subprocess.run(["bash", "scripts/dev/macos.sh", "regression", "-only-testing:SyntheticTests"],
                                 cwd=root, env=environment, capture_output=True, text=True)
@@ -300,6 +308,28 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.during_tests()[0], "none")
         self.assertFalse(self.homes.exists())
+
+    def test_the_empty_preference_files_of_the_tests_go_and_the_result_stays(self):
+        suite, other = "MeetingLocationTests.3BCF135F-B7AC-4FA2-9FF0-516F5D04DC95", "com.example.app"
+        for test_status in (0, 65):
+            result, run, _ = self.run_command(test_status=test_status, extra={"SYNTHETIC_SUITES": f"{suite} {other}"})
+            self.assertEqual(result.returncode, test_status, result.stderr)
+            self.assertEqual([path.name for path in self.preferences.iterdir()], [f"{other}.plist"])
+            self.assertIn("Preference files written during the tests: removed 1, kept 0", (run / "run.txt").read_text())
+            self.assertIn("3 total", (run / "summary.txt").read_text())
+
+    def test_the_next_run_starts_only_after_the_preference_files_are_gone(self):
+        sweeper = "import os\nprint('lock held:', os.path.isdir(os.environ['PICHI_REGRESSION_LOCK']))\n"
+        _, run, _ = self.run_command(sweeper=sweeper)
+        self.assertIn("lock held: True", (run / "run.txt").read_text())
+        self.assertFalse(self.lock.exists())
+
+    def test_a_failing_preference_cleanup_is_noted_and_never_changes_the_result(self):
+        for test_status in (0, 65):
+            result, run, _ = self.run_command(test_status=test_status, extra={"PICHI_REGRESSION_PREFERENCES": "/nonexistent"})
+            self.assertEqual(result.returncode, test_status, result.stderr)
+            self.assertIn("FileNotFoundError", (run / "run.txt").read_text())
+            self.assertIn("3 total", (run / "summary.txt").read_text())
 
     def test_homes_of_runs_whose_owner_is_gone_are_removed_and_nothing_else(self):
         ended = subprocess.Popen(["true"])
