@@ -12,19 +12,40 @@ final class MeetingSessionPersistenceQueue {
     private var order: [MeetingSessionID] = []
     private var completions: [MeetingSessionID: [(Result<Void, Error>) -> Void]] = [:]
     private var task: Task<Void, Never>?
+    private let liveTextPause: @Sendable () async -> Void
+    private var liveTextPauseTask: Task<Void, Never>?
+    private var heldLiveText: MeetingSession?
 
     init(
         store: any MeetingSessionStoring,
+        liveTextPause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(5)) },
         failureLogger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.warning($0, source: "MeetingSessionPersistence") },
         failureReporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in }
     ) {
         self.store = store
+        self.liveTextPause = liveTextPause
         self.failureLogger = failureLogger
         self.failureReporter = failureReporter
     }
 
     func enqueue(_ session: MeetingSession) {
         self.enqueue(session, completion: nil)
+    }
+
+    /// A save rewrites the whole meeting, so words recognized during a recording share one write
+    /// per pause. Every other update, title edit and flush writes the newest words at once.
+    func enqueueLiveText(_ session: MeetingSession) {
+        guard self.liveTextPauseTask == nil else {
+            self.heldLiveText = session
+            return
+        }
+        self.enqueue(session)
+        self.liveTextPauseTask = Task { [weak self, liveTextPause] in
+            await liveTextPause()
+            guard !Task.isCancelled, let self else { return }
+            self.liveTextPauseTask = nil
+            if let held = self.heldLiveText { self.enqueueLiveText(held) }
+        }
     }
 
     /// Title edits await the same serialized writer as capture updates, without holding capture.
@@ -35,6 +56,8 @@ final class MeetingSessionPersistenceQueue {
     }
 
     private func enqueue(_ session: MeetingSession, completion: ((Result<Void, Error>) -> Void)?) {
+        // The coordinator derives every update from its latest session, held words included.
+        if self.heldLiveText?.id == session.id { self.heldLiveText = nil }
         if let completion { self.completions[session.id, default: []].append(completion) }
         if self.pending[session.id] == nil {
             self.order.append(session.id)
@@ -69,6 +92,9 @@ final class MeetingSessionPersistenceQueue {
     /// Includes updates enqueued during a save and any replacement worker started before this
     /// waiter resumes. Callers can then persist terminal state without an older queued overwrite.
     func flush() async {
+        self.liveTextPauseTask?.cancel()
+        self.liveTextPauseTask = nil
+        if let held = self.heldLiveText { self.enqueue(held) }
         while let task = self.task {
             await task.value
         }

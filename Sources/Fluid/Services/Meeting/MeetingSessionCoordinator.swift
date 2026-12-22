@@ -3147,9 +3147,14 @@ final class MeetingSessionCoordinator: ObservableObject {
             // index, no queued whole-session write and no rebuilt reading history.
             let storesNothing = self.retainedPCMStoresNothing(batch)
             if !storesNothing {
+                let claimedComplete = self.activeSession?.transcriptIsComplete
                 let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
                 // A newer queued snapshot already contains all admitted words and revisions.
-                if session.state != .preparing { self.enqueuePersistence(session) }
+                // Words alone share writes; a changed completeness claim is stored at once.
+                if session.state != .preparing {
+                    if session.transcriptIsComplete == claimedComplete { self.persistence.enqueueLiveText(session) }
+                    else { self.enqueuePersistence(session) }
+                }
             }
             guard self.canShowRetainedPCM(generation: generation) else { return }
             // The shown history already holds every stored word when nothing was stored
