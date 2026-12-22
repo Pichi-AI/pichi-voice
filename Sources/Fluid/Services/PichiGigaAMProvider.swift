@@ -539,6 +539,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private var dictionarySnapshot: GigaAMDictionaryAcoustics.Snapshot?
     private var dictionaryReferenceCache: (key: String, words: [GigaAMDictionaryAcoustics.Word])?
     private var encoderReferenceCache: (key: String, preparation: GigaAMEncoderDictionary.Preparation)?
+    private var referenceWarmup: (key: String, task: Task<GigaAMEncoderDictionary.Preparation?, Never>)?
     private var dictionaryUsesEncoderFeatures = false
 
     var pronunciationProfileModelKey: String? {
@@ -595,6 +596,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.admitNeuralPreview()
         self.previewReuseSession = nil
         self.executionAttemptPending = true
+        self.warmReferences()
     }
 
     func endAdmittedTranscription(leaseID: UUID) async {
@@ -605,6 +607,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.usesFixedPreviewCadence = false
         let reuseSession = self.previewReuseSession
         let runtime = self.runtime
+        let warmup = self.cancelReferenceWarmup()
         reuseSession?.invalidate()
         self.previewReuseSession = nil
         self.dictionarySnapshot?.pronunciation?.close(leaseID: leaseID)
@@ -614,6 +617,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.admittedSource = nil
         self.executionAttemptPending = false
         await adaptive?.close()
+        _ = await warmup?.value
         if let reuseSession { await runtime?.discardWindowReuse(for: reuseSession.id) }
     }
 
@@ -651,13 +655,20 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.encoderReferenceCache = nil
     }
 
-    func usePreparedRuntimeForTesting(_ runtime: any PichiGigaAMInferenceRuntime, fingerprint: String) async {
-        precondition(self.runtime == nil && self.admittedSource == nil)
+    func usePreparedRuntimeForTesting(_ runtime: any PichiGigaAMInferenceRuntime, fingerprint: String) {
+        precondition(self.runtime == nil)
         self.runtime = runtime
-        self.loadedModelFingerprint = fingerprint
-        self.isReady = await runtime.isReady
+        self.acceptLoadedModel(fingerprint: fingerprint)
     }
     #endif
+
+    /// The model can become ready while a dictation is already being recorded.
+    private func acceptLoadedModel(fingerprint: String) {
+        self.loadedModelFingerprint = fingerprint
+        self.isReady = true
+        self.admitNeuralPreview()
+        self.warmReferences()
+    }
 
     func prepare(progressHandler: ((ModelPreparationProgress) -> Void)? = nil) async throws {
         try Task.checkCancellation()
@@ -706,9 +717,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                 self.neuralDecoder = { try await runtime.recognizePreview($0, longContext: $1) }
                 DebugLogger.shared.info("GigaAM integrated Core ML preview configured", source: "GigaAM")
             }
-            self.loadedModelFingerprint = fingerprint
-            self.isReady = true
-            self.admitNeuralPreview()
+            self.acceptLoadedModel(fingerprint: fingerprint)
             await self.refreshExecutionStatus(from: runtime)
             guard self.lifecycleGeneration == generation, self.runtime === runtime else { throw CancellationError() }
         }
@@ -952,18 +961,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         let generation = self.lifecycleGeneration
         guard let fingerprint = self.loadedModelFingerprint else { throw CancellationError() }
         guard let leaseID = self.admittedSource?.leaseID else { throw CancellationError() }
+        let admission = Admission(leaseID: leaseID, generation: generation, fingerprint: fingerprint)
         func validateAdmission(_ snapshot: GigaAMDictionaryAcoustics.Snapshot? = nil) throws {
-            guard self.admittedSource?.leaseID == leaseID, self.lifecycleGeneration == generation,
-                  self.loadedModelFingerprint == fingerprint, self.isReady,
-                  snapshot?.pronunciation?.isOpen != false, snapshot?.negatives?.isOpen != false else {
-                throw CancellationError()
-            }
-            if let profile = snapshot?.pronunciation?.profile {
-                guard PrivateProfileStorage.isReadable(profile) else { throw CancellationError() }
-            }
-            if let profile = snapshot?.negatives?.profile {
-                guard PrivateProfileStorage.isReadable(profile) else { throw CancellationError() }
-            }
+            try self.validate(admission, snapshot)
         }
         let usesEncoder = self.dictionaryUsesEncoderFeatures
         let reuseSession = self.previewReuseSession?.id == self.admittedSource?.leaseID
@@ -983,29 +983,22 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         var text = result.text
         if usesEncoder, let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
             let preparationStartedAt = ProcessInfo.processInfo.systemUptime
-            let cacheKey = GigaAMDictionaryAcoustics.referenceCacheKey(snapshot, stableNegativeEvidence: true) +
-                GigaAMEncoderDictionaryStorage.admittedReferenceKey(snapshot.pronunciation)
+            let cacheKey = Self.encoderReferenceKey(snapshot)
             let preparation: GigaAMEncoderDictionary.Preparation
-            if let cached = self.encoderReferenceCache, cached.key == cacheKey {
-                preparation = cached.preparation
-                referenceCacheHit = true
-            }
-            else {
-                #if DEBUG
-                if let beforeReferencePreparationForTesting { await beforeReferencePreparationForTesting() }
-                #endif
-                guard let runtime = self.runtime else { throw CancellationError() }
-                preparation = try await GigaAMEncoderDictionaryStorage.preparedWords(snapshot) { @MainActor samples in
-                    try validateAdmission(snapshot)
-                    guard self.runtime === runtime else { throw CancellationError() }
-                    let transcript = try await runtime.transcribe(samples, captureEncoderFeatures: true, reusingWindowsFor: nil)
-                    try validateAdmission(snapshot)
-                    return Self.learningFrames(transcript.encoderWindows)
-                }
+            var warmed: GigaAMEncoderDictionary.Preparation?
+            if let warmup = self.referenceWarmup, warmup.key == cacheKey {
+                warmed = await withTaskCancellationHandler { await warmup.task.value } onCancel: { warmup.task.cancel() }
                 try Task.checkCancellation()
                 try validateAdmission(snapshot)
-                self.encoderReferenceCache = GigaAMEncoderDictionaryStorage.canCache(preparation)
-                    ? (cacheKey, preparation) : nil
+                self.referenceWarmup = nil
+            }
+            if let cached = self.encoderReferenceCache, cached.key == cacheKey {
+                preparation = cached.preparation
+                referenceCacheHit = warmed == nil
+            } else if let warmed {
+                preparation = warmed
+            } else {
+                preparation = try await self.prepareEncoderReferences(snapshot, key: cacheKey, admission: admission)
             }
             preparationMilliseconds = elapsed(preparationStartedAt)
             preparedTerms = preparation.words.count
@@ -1055,6 +1048,75 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         succeeded = true
         return ASRTranscriptionResult(text: text, confidence: result.confidence,
             endOfUtteranceProbability: result.endOfUtteranceProbability, dictionaryLearningAlignment: alignment)
+    }
+
+    // MARK: - Dictionary references
+
+    /// Everything a dictation was admitted with. Work that outlives any of it must not publish.
+    nonisolated private struct Admission: Sendable {
+        let leaseID: UUID, generation: Int, fingerprint: String
+    }
+
+    /// The references of the admitted dictation are prepared while the person speaks, so its text does not
+    /// wait for them. Pronunciations recorded with the older model are recomputed after every launch, which
+    /// used to add over three seconds to the first wait.
+    private func warmReferences() {
+        guard self.isReady, self.dictionaryUsesEncoderFeatures, let fingerprint = self.loadedModelFingerprint,
+              let leaseID = self.admittedSource?.leaseID, let snapshot = self.dictionarySnapshot, snapshot.enabled,
+              snapshot.modelKey == GigaAMEncoderDictionaryStorage.modelKey(fingerprint: fingerprint),
+              snapshot.pronunciation?.profiles.isEmpty == false else { return }
+        let key = Self.encoderReferenceKey(snapshot)
+        guard self.encoderReferenceCache?.key != key else { return }
+        let admission = Admission(leaseID: leaseID, generation: self.lifecycleGeneration, fingerprint: fingerprint)
+        self.referenceWarmup = (key, Task(priority: .utility) { [weak self] in
+            // The final transcription repeats a preparation that failed and reports its error.
+            try? await self?.prepareEncoderReferences(snapshot, key: key, admission: admission)
+        })
+    }
+
+    private func cancelReferenceWarmup() -> Task<GigaAMEncoderDictionary.Preparation?, Never>? {
+        defer { self.referenceWarmup = nil }
+        self.referenceWarmup?.task.cancel()
+        return self.referenceWarmup?.task
+    }
+
+    private func validate(_ admission: Admission, _ snapshot: GigaAMDictionaryAcoustics.Snapshot? = nil) throws {
+        guard self.admittedSource?.leaseID == admission.leaseID, self.lifecycleGeneration == admission.generation,
+              self.loadedModelFingerprint == admission.fingerprint, self.isReady,
+              snapshot?.pronunciation?.isOpen != false, snapshot?.negatives?.isOpen != false else {
+            throw CancellationError()
+        }
+        if let profile = snapshot?.pronunciation?.profile {
+            guard PrivateProfileStorage.isReadable(profile) else { throw CancellationError() }
+        }
+        if let profile = snapshot?.negatives?.profile {
+            guard PrivateProfileStorage.isReadable(profile) else { throw CancellationError() }
+        }
+    }
+
+    private static func encoderReferenceKey(_ snapshot: GigaAMDictionaryAcoustics.Snapshot) -> String {
+        GigaAMDictionaryAcoustics.referenceCacheKey(snapshot, stableNegativeEvidence: true) +
+            GigaAMEncoderDictionaryStorage.admittedReferenceKey(snapshot.pronunciation)
+    }
+
+    private func prepareEncoderReferences(_ snapshot: GigaAMDictionaryAcoustics.Snapshot, key: String,
+                                          admission: Admission) async throws -> GigaAMEncoderDictionary.Preparation {
+        #if DEBUG
+        if let beforeReferencePreparationForTesting { await beforeReferencePreparationForTesting() }
+        #endif
+        guard let runtime = self.runtime else { throw CancellationError() }
+        let preparation = try await GigaAMEncoderDictionaryStorage.preparedWords(snapshot) { @MainActor samples in
+            try self.validate(admission, snapshot)
+            guard self.runtime === runtime else { throw CancellationError() }
+            let transcript = try await runtime.transcribe(samples, captureEncoderFeatures: true, reusingWindowsFor: nil)
+            try self.validate(admission, snapshot)
+            return Self.learningFrames(transcript.encoderWindows)
+        }
+        try Task.checkCancellation()
+        try self.validate(admission, snapshot)
+        self.encoderReferenceCache = GigaAMEncoderDictionaryStorage.canCache(preparation)
+            ? (key, preparation) : nil
+        return preparation
     }
 
     nonisolated private static func learningFrames(_ windows: [GigaAMEncoderWindow]) -> [DictionaryLearningFeatureFrames] {
@@ -1224,6 +1286,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.previewSampleCount = 0
         self.usesFixedPreviewCadence = false
         let preparationTask = self.preparationTask
+        let warmup = self.cancelReferenceWarmup()
         let runtime = self.runtime
         self.preparationTask = nil
         self.runtime = nil
@@ -1232,6 +1295,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         preparationTask?.cancel()
         if let task = preparationTask { _ = try? await task.value }
         await adaptive?.close()
+        _ = await warmup?.value
         await runtime?.unload()
     }
 
