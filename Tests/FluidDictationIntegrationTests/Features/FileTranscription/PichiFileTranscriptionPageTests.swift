@@ -311,6 +311,15 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         XCTAssertEqual(self.entry(lecture.id)?.displayTitle, lecture.fileName, "The other transcript keeps its name")
         XCTAssertNil(window.attachedSheet)
 
+        // The field shows the title again the next time. It used to open empty.
+        try self.contextMenu(at: NSPoint(x: 200, y: row.midY), in: window, host: host).performActionForItem(at: 0)
+        let nextAlert = try await self.waitForSheet(on: window, host: host)
+        let secondAlert = try XCTUnwrap(nextAlert, "Rename asks again")
+        XCTAssertEqual(try XCTUnwrap(self.editableFields(in: secondAlert).first).stringValue, newTitle)
+        try XCTUnwrap(self.all(NSButton.self, in: try XCTUnwrap(secondAlert.contentView)).first { $0.keyEquivalent == "\u{1b}" },
+                      "The alert can be cancelled: \(self.buttonDump(secondAlert))").performClick(nil)
+        _ = try await self.waitForSheet(on: window, host: host, present: false)
+
         // The clear button beside the narrowed field lists every transcript again.
         let narrowed = self.frame(of: search, in: host)
         for x in stride(from: narrowed.maxX + 2, through: narrowed.maxX + 40, by: 3) where self.visibleMenus(in: host).count != total {

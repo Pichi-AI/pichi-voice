@@ -865,7 +865,9 @@ struct MeetingResultCanvas: View {
             Text("This name applies only to this transcript turn.")
         }
         .alert("Rename Meeting", isPresented: self.$isRenamingSession) {
+            // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.
             TextField("Meeting title", text: self.$pendingRenameSessionText)
+                .id(self.isRenamingSession)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { self.onRenameSession(self.pendingRenameSessionText) }
         } message: {

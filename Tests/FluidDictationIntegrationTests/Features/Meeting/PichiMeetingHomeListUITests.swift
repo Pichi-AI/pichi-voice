@@ -161,26 +161,31 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         _ = await self.listHeight(host)
 
         // The row's own menu (not the title's single Rename item) is reachable beside the row's action.
-        var rowMenu: NSMenu?
+        // The second time the field used to open empty.
         let width = host.view.bounds.width
-        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) {
-            if let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3 { rowMenu = menu; break }
-        }
-        let menu = try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())")
-        XCTAssertTrue(menu.items[0].isEnabled)
-        menu.performActionForItem(at: 0)
+        var renamed: [MeetingSessionID] = []
+        for title in ["Renamed review", "Renamed again"] {
+            var rowMenu: NSMenu?
+            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) {
+                if let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3 { rowMenu = menu; break }
+            }
+            let menu = try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())")
+            XCTAssertTrue(menu.items[0].isEnabled)
+            menu.performActionForItem(at: 0)
 
-        let sheet = await host.presentedSheet()
-        let alert = try XCTUnwrap(sheet, "Rename opens an alert on the list's window")
-        let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first { $0.isEditable })
-        let renamed = try XCTUnwrap([planning, failed].first { $0.displayTitle == field.stringValue },
-                                    "The draft starts as the meeting's title, not \(field.stringValue)")
-        try host.type("Renamed review", into: field)
-        let rename = try XCTUnwrap(PichiMeetingUIHost.actionButton(in: alert), PichiMeetingUIHost.describeButtons(in: alert))
-        rename.performClick(nil)
-        await host.settle(timeout: 1) { !recorder.renamed.isEmpty }
-        XCTAssertEqual(recorder.renamed.map(\.0), [renamed.id], "Only the meeting whose menu was used is renamed")
-        XCTAssertEqual(recorder.renamed.map(\.1), ["Renamed review"])
+            let sheet = await host.presentedSheet()
+            let alert = try XCTUnwrap(sheet, "Rename opens an alert on the list's window")
+            let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first { $0.isEditable })
+            let session = try XCTUnwrap([planning, failed].first { $0.displayTitle == field.stringValue },
+                                        "The draft starts as the meeting's title, not \(field.stringValue)")
+            renamed.append(session.id)
+            try host.type(title, into: field)
+            let rename = try XCTUnwrap(PichiMeetingUIHost.actionButton(in: alert), PichiMeetingUIHost.describeButtons(in: alert))
+            rename.performClick(nil)
+            await host.settle(timeout: 2) { recorder.renamed.count == renamed.count && host.window.attachedSheet == nil }
+        }
+        XCTAssertEqual(recorder.renamed.map(\.0), renamed, "Only the meeting whose menu was used is renamed")
+        XCTAssertEqual(recorder.renamed.map(\.1), ["Renamed review", "Renamed again"])
     }
 
     func testRowOffersSavedAudioBeforeANewRecording() async throws {
@@ -221,13 +226,15 @@ final class PichiMeetingHomeListUITests: XCTestCase {
             let host = self.host([session])
             defer { host.close() }
             _ = await self.listHeight(host)
-            var reveal: NSMenuItem?
-            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) where reveal == nil {
-                let menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y))
-                reveal = menu?.items.first { titles.contains($0.title) }
+            var rowMenu: NSMenu?
+            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) where rowMenu == nil {
+                if let menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y)), menu.items.count > 3 { rowMenu = menu }
             }
-            let item = try XCTUnwrap(reveal, "The row's menu names its audio\n\(host.dump())")
-            XCTAssertEqual(item.isEnabled, isOffered)
+            let items = host.populate(try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())"))
+            // Rename, a divider, the audio. The titles can stay empty until the menu is on screen.
+            XCTAssertTrue(items[1].isSeparatorItem, "\(items.map(\.title))")
+            XCTAssertTrue(items[2].title.isEmpty || titles.contains(items[2].title), "\(items.map(\.title))")
+            XCTAssertEqual(items[2].isEnabled, isOffered)
         }
     }
 

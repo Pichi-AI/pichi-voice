@@ -58,7 +58,7 @@ final class GigaAMPrivateLatencyReplayXCTests: XCTestCase {
         var activeLease: UUID?
         do {
             try await runtime.load(descriptor: descriptor, directory: URL(fileURLWithPath: modelPath))
-            await provider.usePreparedRuntimeForTesting(runtime, fingerprint: descriptor.fingerprint)
+            provider.usePreparedRuntimeForTesting(runtime, fingerprint: descriptor.fingerprint)
             for (index, clip) in clips.enumerated() {
                 let path = root.appendingPathComponent(clip.clip)
                 let digest = SHA256.hash(data: try Data(contentsOf: path)).map { String(format: "%02x", $0) }.joined()
