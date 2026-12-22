@@ -92,7 +92,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         fixture.processing.hold = true
         let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
         defer { fixture.processing.finish() }
-        try await waitForProcessing(fixture.processing)
+        try await waitForProcessing(fixture)
         XCTAssertFalse(fixture.coordinator.isQuiescent)
         XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
         XCTAssertTrue(fixture.coordinator.canStartNewRecording)
@@ -149,17 +149,17 @@ final class MobileKioskRecordingTests: XCTestCase {
         let first = try XCTUnwrap(fixture.coordinator.activeSession)
         fixture.processing.hold = true
         let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
-        try await waitForProcessing(fixture.processing)
+        try await waitForProcessing(fixture)
         try await start()
         _ = try await stop.value
         XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
 
         let secondStop = Task { try await fixture.coordinator.stopAndTranscribe() }
-        try await waitForProcessing(fixture.processing)
+        try await waitForProcessing(fixture)
         fixture.processing.release()
         _ = try await secondStop.value
         fixture.processing.failsAfterHold = true
-        try await waitForProcessing(fixture.processing)
+        try await waitForProcessing(fixture)
         fixture.processing.finish()
         var saved: MeetingSession?
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
