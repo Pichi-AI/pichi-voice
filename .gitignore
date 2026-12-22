@@ -271,6 +271,7 @@ builds/
 !/docs/development/upstream.md
 !/docs/development/upstream-sync-1.6.13.md
 !/docs/development/upstream-sync-39b49777b.md
+!/docs/development/upstream-sync-882cbcae6.md
 !/docs/development/least-change-refactoring.md
 !/docs/development/pichi-sso-delivery-plan.md
 !/docs/development/pichi-account-sync-contract-v1.md

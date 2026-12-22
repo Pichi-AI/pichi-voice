@@ -1,0 +1,317 @@
+# FluidVoice sync to 882cbcae6 (step 2)
+
+## 1. Status
+
+The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history on top of the common 0.7.0 branch: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). The one newer parent commit, `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), is step 3.
+
+The branch is local and is not part of the 0.7.0 release. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
+
+This step changes how the app looks: flat cards and buttons, a new Settings window, one "Speech & AI" page instead of three, meeting settings inside Settings. The owner should see it before a release.
+
+## 2. Immutable inputs
+
+| Input | Revision |
+| --- | --- |
+| Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
+| Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08` |
+| Common ancestor with the parent | `39b49777b` |
+| Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
+| Fetched `upstream/main` at the time | `d0fe3cc5a` |
+| Branch | `codex/upstream-sync-step-2-rest-20261222`, local |
+
+Parent commits:
+
+| Commit | Content |
+| --- | --- |
+| `abbf49907` | v1.6.14, one squashed commit: the new look, "Speech & AI", Settings in its own window, cleanup styles, Cohere v2, generated meeting titles |
+| `0cf5bcd83` (#1525), `e4a60b6d8` (#1518), `c5470d03b` (#1520) | A test without a screen, two small layout fixes |
+| `8d40e6b00` (#1524) | The Local API accepts OpenAI-style uploads |
+| `eafc8902e` (#456) | Nemotron retries once with a fresh compiled model cache |
+| `2484fab93` (#1537) | Whisper and Qwen models stay when memory runs low |
+| `54b13d2f8` (#1538) | The right audio source in meetings |
+| `9a209cd15` (#1545), `bfd81e217` (#1581) | Fast mode for the Cohere models, word order of Parakeet |
+| `012c3f1a2` (#1550), `e2299cc9c`, `7d8a6bbba` (#1555) | Less time between Stop and the pasted text, one coordinator for GPU work |
+| `555dc708d` (#1548) | Meeting detection stops polling while nothing happens |
+| `bc78dd888` | FluidAudio pinned to `36b301ce3` |
+| `493c30b4c` (#1466) | Insert Last in the overlay menu stops the recording |
+| `5ed4b2c94` (#1639) | Two analytics reports, and off means off |
+| `79785d2ea` (#1638) | Settings open faster, page layouts are consistent |
+| `882cbcae6` (#1643) | Switches and sliders readable in dark mode |
+
+Commits on the branch, first parent order:
+
+| Commit | Content |
+| --- | --- |
+| `e923782a8`, `3297351c6` | Wording of three texts of step 1 |
+| `e6a8051e6` | Merge of `abbf49907` |
+| `a1872e849` | Merge of the common branch at `e7533dce4` |
+| `bcfecfb0f` | Merge of `882cbcae6` |
+| `7f0316f91`, `dc4eae7a0` | Compile fixes, the common branch at `59a057d72` |
+| `7460412fb` to `73b338118` | Tests of the two analytics reports, the drawn switches and the owned stop context; probes follow the moved code; five new parent probes registered |
+| `d3fd908af` | Removes the parent's app name, identifier and version that the merge had silently repeated in the project file. Heads before it do not run in Xcode |
+| `b82afb090`, `26deccc28`, `5c1c46dbd`, `2c186eb01` | The shared controls compile on the phone, contrast checks of the shared look, two merges of the common branch |
+| `6d5c62476`, `fa0b0e2d9`, `d5a2fadeb` | Chosen items stay visible, Settings follow the interface language, documents |
+| `74256b68e`, `1c87e3cbe`, `84ed2bd27`, `76606161e` | Tests fitted to the new pages, earlier wording kept, new tests |
+| `33caf351d` | Merge of the common branch at `453e1d9b7` |
+| `3052f80c4`, `18a62410d`, `69874ee06` | A wider translation check, a test of Cancel in the meeting settings, the parent's fonts left out |
+| `1db2fca83`, `8947ec660`, `961416477` | Shortcut keys in Russian, the common branch at `c7227b2f3`, one more translated message |
+| `d655fc798` | Views no screen shows any more are the parent's again |
+| `c7181158b`, `832ae5189` | The common branch at `c5c4aab08`; a meeting name being typed survives the arrival of the generated one |
+| `eaff73c4a` to `2ac196842` | The eight findings of the review, one commit each or two together (section 9) |
+| `6f7bb5169` | Two messages call Command Mode by its current Russian name |
+| `ae9e4d2d5`, `16543268a` | The launch offer of Fast mode is the parent's again; a test of the folder import in the model picker |
+
+## 3. Owner decisions
+
+| Topic | Decision |
+| --- | --- |
+| Direction | Stay as close to the parent as possible and make the app faster (2026-12-22). Where the parent now does what Pichi code did, the parent's code stays and Pichi's goes (section 6) |
+| Recording when the meeting app quits | Unchanged from step 1: Pichi records until the user stops |
+| Installation events in analytics | Unchanged: they do not depend on the analytics switches |
+| Order | Quality before the date: the step goes into the release after 0.7.0 |
+
+Two narrowed guards in parent tests wait for the owner's approval (section 11).
+
+## 4. Conflicts
+
+| Merge | Conflicted files | Hunks |
+| --- | --- | --- |
+| `e6a8051e6` (`abbf49907`) | 89 | 456 |
+| `bcfecfb0f` (`882cbcae6`) | 45 | 127 |
+| Later heads of the common branch | 1 (`MeetingHomeList.swift`) | |
+
+### `abbf49907`
+
+Most of the 456 hunks are one change. The parent replaced fonts, colours and glass by roles everywhere: `.font(theme.typography.x)` became `.fluidText(.role)`, `theme.palette.*` became `theme.look.*`, `.fluidGlassAction()` became `.fluidAction()`, `Divider()` became `FluidHairline()`. Pichi had changed the same lines for translation, brand, contrast and private profiles. They were settled by one rule: **the parent's structure and look, Pichi's words and behaviour.** Text goes through the String Catalog, brand names through the brand package, a hidden private profile still hides or disables the page.
+
+The rule alone settles these files (hunks): `CustomDictionaryView` 36, `TranscriptionHistoryView` 24, `AISettingsView+AdvancedSettings` 20, `DashboardView` 17, `DictionaryWordWizard` 17, `RewriteModeView` 17, `AISettingsView+AIConfiguration` 15, `FeedbackView` 15, `StatsView` 12, `StatsHighlightsView` 11, `StatsActivityView` 10, `StatsShareCard` 8, `AddProviderSheet` 7, `FluidIntelligenceLiveSection` 7, `NativeButtonStyles` 6, `MeetingAssignSpeakersSheet` 5, `OverlayAppearanceEditor` 5, `StatsTodayHero` 5, `AnalyticsPrivacyView` 4, `DictionaryAudioInspectionView` 4, `FileTranscriptionView` 4, `FluidIntelligenceDemoView` 4, `HistoryTextComparisonView` 3, `MeetingSummaryView` 3, `OnboardingAIEnhancementStepView` 3, `StatsHeatmapView` 3, and with one or two hunks `FluidGlassControls`, `FluidManagementSheet`, `FluidDropdown`, `FluidEditControls`, `FluidOutlinedButtonStyle`, `DictationScreenContextSettings`, `DictionaryHomeList`, `MeetingAgentIntegrations`, `MeetingSummaryComingSoon`, `OnboardingPolishPracticeView`, `OnboardingShortcutKeycap`, `OnboardingTryoutStepView`, `DictionaryMatcherExperimentSettings`, `HistoryInlineAudioView`, `MeetingModelSettingsSection`, `SearchableModelPicker`, `CommandModeView`, `AutomaticDictionaryCorrectionOverlay`, `CommandSessionSidebar` and `DictationMutedIndicator`.
+
+Files with a decision of their own:
+
+| Path | Hunks | Why both sides changed it, and what stays |
+| --- | --- | --- |
+| `UI/SettingsView.swift` | 24 | The parent rebuilt Settings as a separate window with its own rows and groups. Its structure stays; Pichi's helper rows, text colours and microphone row are gone. Backup confirmation, documentation buttons and translations stay |
+| `UI/MeetingTranscriptionView.swift` | 21 | The parent moved the meeting settings from a sheet into Settings and names meetings itself. Drafts, errors and dialogs stay in Pichi's private projection, so a profile change clears them; every action still checks the profile |
+| `ContentView.swift` | 14 | The parent's sidebar, toolbar, pop-up menus and Settings window. Pichi's window closes while the private profile is hidden and hands the interface language and tint to pages drawn in a nested host |
+| `UI/MeetingRecordingSettings.swift` | 11 | One embedded page instead of a sheet with a section rail. Pichi's location, own voice, call microphone and system audio settings are groups of that page; the language is checked against the model again after Cancel |
+| `UI/MeetingHomeList.swift` | 10 | The parent's list header with its search field, and short rows. Pichi keeps per-meeting availability, transcript search, the saved location line and the row's full menu over the title |
+| `UI/ChangelogView.swift` | 7 | The parent's look around Pichi's parsed notes with checked links |
+| `Theme/AppTheme.swift` | 4 | The parent's `AppTheme.Look`, filled from the active brand package in `Branding/BrandLook.swift` |
+| `Theme/FluidTypography.swift` | 1 | Pichi keeps Apple's fonts (section 5) |
+| `Services/GlobalHotkeyManager.swift` | 4 | The parent's start, retry and health check of the shortcut listener. Pichi's own start-up task and its generations are gone |
+| `Services/AppServices.swift` | 1 | The parent's one shared shortcut listener next to Pichi's private profiles |
+| `Services/Meeting/MeetingSessionCoordinator.swift` | 4 | The parent's title generation and `changeSavedTitle`. Pichi's rename of a meeting in progress, owner check, save order and location observer stay |
+| `Services/Meeting/MeetingAutoDetector.swift` | 2 | Both new fields stay: the parent's browser evidence and Pichi's call module |
+| `Services/Meeting/MeetingSummaryProvider.swift` | 3 | The parent's page name "Speech & AI" in Pichi's translated texts; Pichi's verified model configuration stays |
+| `UI/MeetingDetectionPrompt.swift` | 5 | The parent's card, which now also draws the example in Settings, with Pichi's translated texts and brand mark |
+| `UI/MeetingCalendarConnection.swift`, `UI/MeetingCalendarSettings.swift` | 2 | The parent's calendar sheet and one shared connection |
+| `UI/MeetingSessionCanvases.swift` | 4 | The parent's canvases inside Pichi's concealment check |
+| `UI/AISettingsView+SpeechRecognition.swift`, `UI/WelcomeView.swift` | 4 | The parent's `SpeechModelPicker` and the shared recommendation. Folder import, details and ratings of Pichi's models moved into the picker |
+| `UI/ReleaseHighlights*.swift`, `UI/ReleaseFeaturePreview.swift` | 8 | Pichi's cards from its own bilingual notes stay |
+| `UI/AppNavigationState.swift`, `UI/SettingsSearch.swift`, `UI/AppSearchResultsView.swift` | 8 | The parent's page and row names, translated |
+| `Persistence/SettingsStore.swift` | 3 | The parent's Cohere v2 cases next to GigaAM |
+| `Persistence/BackupService.swift` | 3 | The parent's cleanup modes in the backup, Pichi's removal of credentials and profile-bound stores |
+| `Persistence/SettingsStore+CommandMode.swift`, `Networking/ParakeetArchiveDownloader.swift`, `Persistence/VoiceEngineLanguageCatalog.swift` | 3 | The parent's wording, translated; the parent's Cohere languages |
+| `Services/ASRService.swift` | 1 | A model switch drops the parent's cached engines and GigaAM's. Pichi still waits until their memory is released |
+| `Services/DictationStopSnapshot.swift`, `Services/PrivateAIProvider.swift` | 2 | The parent's cleanup modes and language list, resolved through Pichi's route |
+| Tests: `MeetingRecoveryTests` 3, `SettingsNavigationStateTests` 2, `SpeakerTurnMergingTests` 1, `ReleaseHighlightsPolicyTests` 1, `run_meeting_backup_refresh_tests.py` 3, `run_meeting_picker_tests.py` 1, `run_page_presentation_tests.sh` 1 | 12 | Both sides' tests; section 7 |
+| `Info.plist`, `.github/workflows/pr-archive.yml` | 2 | Pichi's version keys; the workflow runs only in the parent's repository |
+
+### `882cbcae6`
+
+| Path | Hunks | Why both sides changed it, and what stays |
+| --- | --- | --- |
+| `Analytics/AnalyticsService.swift`, `AnalyticsDatabase.swift`, `AnalyticsIdentityStore.swift`, `AnalyticsEvent.swift`, `AnalyticsSystemConfiguration.swift`, `Persistence/SettingsStore.swift`, `UI/AnalyticsPrivacyView.swift` | 36 | The parent's two reports, each with its own ID, database, network session and durable deletion. Pichi's own consent gate, marker file, dialog and weekly hold are gone. Reports stay per private profile; the trusted configuration, the upload allowlist and Pichi's meeting, error, crash and installation events stay. See `analytics.md` |
+| `ContentView.swift` | 11 | The parent's order at Stop: the field is captured, the window and context are read in parallel with recognition, History and statistics are written after the paste. Pichi's private output owner writes the row to the profile that made the recording, also when that profile was hidden meanwhile |
+| `Services/TypingService.swift` | 5 | The parent takes the state before the paste while the text is being prepared, and only when paste alerts are on. Pichi keeps the check of the exact field captured at Stop and the profile check before every write |
+| `Services/PasteDeliveryCoordinator.swift` | 2 | The parent's `beforeCommandPost` next to Pichi's `targetIsReady`; Pichi's clean-up of the temporary clipboard text |
+| `Services/ASRService.swift` | 6 | The parent's preview protocol and intervals replace Pichi's `IncrementalDictationPreviewProviding`; GigaAM keeps its own interval |
+| `Services/WhisperProvider.swift` | 7 | The parent's memory guard. Pichi's fixed meeting configuration, file fingerprint and cancellable native load stay |
+| `Services/PrivateAIIntegrationService.swift` | 3 | The parent's GPU coordinator around Pichi's selected provider and its token limits |
+| `Services/CohereV2Provider.swift`, `Services/SpeechModelInstallationSnapshot.swift`, `UI/Models/SpeechModelPicker.swift`, `UI/AISettings/VoiceEngineSettingsViewModel.swift` | 7 | The parent's Fast mode, next to Pichi's folder import and model details |
+| `Services/DictationAIPostProcessingGate.swift`, `Services/DictationStopSnapshot.swift` | 2 | The parent's `privateAIAvailable` replaces Pichi's own branch |
+| `Services/FluidAudioProvider.swift` | 1 | The parent's preview protocol; the phone keeps its processor choice |
+| `UI/SettingsView.swift` | 8 | The parent's `SettingsPersistentScrollView`, switches and sliders. Pichi's analytics confirmation is replaced by the parent's |
+| `Persistence/SettingsStore+LaunchAtStartup.swift` | 2 | The asynchronous reading that 0.7.0 already had |
+| `Services/Meeting/MeetingSessionCoordinator.swift`, `Services/MenuBarManager.swift`, `UI/MeetingHomeList.swift`, `UI/MeetingSessionCanvases.swift` | 6 | The parent's `captureSourceName`, translated. A recording in one room says so |
+| `UI/MeetingCalendarConnection.swift` | 1 | The parent's card with the next meeting instead of Pichi's list of three |
+| `UI/ReleaseHighlightsPresenter.swift`, `ReleaseHighlightsView.swift`, `ReleaseHighlightsContent.swift`, `ReleaseFeaturePreview.swift` | 11 | Pichi's notes, and the parent's one-time Fast mode offer. The parent's phone beta links are not taken |
+| `UI/OverlayAppearanceEditor.swift`, `UI/Models/ModelsScreen.swift`, `CleanupModelPicker.swift`, `ModelPickerComponents.swift`, `UI/WelcomeView.swift`, `UI/DictionaryAudioInspectionView.swift`, `UI/HistoryInlineAudioView.swift` | 10 | The parent's layout and sliders with Pichi's translations |
+| Tests: `AnalyticsDatabaseTests` 2, `MeetingRecoveryTests` 1, `OverlayCaptionPresentationTests` 1, `VoiceModelDeletionTests` 1, `ReleaseHighlightsPolicyTests` 1 | 6 | Section 7 |
+| `README.md`, `Info.plist` | 3 | Pichi's |
+
+Five places had no conflict and still needed work:
+
+- The union merge of `project.pbxproj` repeated the parent's app name, identifier and version in Pichi's build settings, and Xcode then looked for another app. `scripts/dev/check-xcode-build-settings.py` finds it; run it after every merge.
+- The page inside the new Settings window is drawn in a nested host, which inherits neither the interface language nor the tint. Both are handed on now.
+- In the light theme the fill of chosen buttons and of the selected sidebar row was not visible with Pichi's palettes, or its text was dark on the accent. The roles are now mixed from the palette.
+- The parent's phone sources share files with the Mac, so the drawn switch and slider compile on the phone, which keeps its system switch.
+- The parent passes the words of its shared rows, groups, banners, chips, menus and list headers as plain strings, which SwiftUI does not translate. The controls translate them, and `check-localization.py` now reports a missing one.
+
+## 5. Parent changes and Pichi behaviour
+
+### Accepted, and they change Pichi behaviour
+
+| Parent change | Effect in Pichi |
+| --- | --- |
+| New look (1.6.14, #1638, #1643) | Flat cards, buttons, switches and sliders. Disabled buttons are drawn at 40 percent opacity and search placeholders use the system's faint colour, both below Pichi's former 3:1 rule for such labels |
+| Settings window | Settings are a window of their own. Pichi closes it while a private profile is hidden or switching |
+| "Speech & AI" | One page replaces Voice Engine, AI Settings and Cleanup Styles; models are chosen from a list with details beside it |
+| Meeting settings | A page inside Settings instead of a sheet. Location changes apply at once, the rest with Save |
+| Meetings page | Rows no longer show length and number of speakers. Only the next calendar meeting is shown instead of up to three |
+| Meeting titles | On macOS 26 Apple's on-device model names a meeting from its transcript, also earlier meetings at launch. The text never leaves the Mac. The app skips languages the model does not write, so Russian meetings keep Pichi's automatic names |
+| Cleanup styles | New page with tone levels and email writing. They depend on the parent's own models; Pichi's S1 Mini does not declare them, so Pichi shows the basic choices. The built-in style for Messages, WhatsApp, Telegram and Discord drops the final full stop |
+| Stop to paste (#1550, #1555, `e2299cc9c`) | The overlay leaves at once, recognition and the reading of the window run side by side, History is written right after the paste instead of before it. With paste alerts off, the paste is no longer checked and leaves no diagnostics |
+| #1548 | Meeting detection no longer lists every app and audio process every two seconds while no meeting app runs |
+| #1466 | Insert Last from the overlay menu during a dictation discards that recording and inserts the last text. From the shortcut it does nothing while recording. A recording that belongs to another feature is left alone |
+| Shortcut listener | After five failed attempts it stops trying and Settings offer "Try again". It checks itself every 30 seconds |
+| #1639 | Turning a report off deletes its ID and unsent data. Section 11 lists the consequences for the owner |
+| #1545, #1581 | Cohere v2 and its Fast mode on Mac, offered in the model picker. The parent's one-time offer at launch is for people who used Cohere v2 before its 1.6.15. In Pichi both arrive in one release, so the parent's condition is left as it is and never applies |
+| #456, #1537 | Nemotron rebuilds a damaged compiled cache once; Whisper and Qwen stay loaded when memory is low |
+| Model switch | The cached engines are dropped. Their memory is still released and joined first |
+
+### Not taken, or only partly taken
+
+| Parent change | Reason |
+| --- | --- |
+| Schibsted Grotesk, four font files and `ATSApplicationFontsPath` | No Russian letters. Listed in `upstream.md` |
+| Recommendation of Fluid Parakeet and Cohere for every language | Cohere v2 has no Russian. The shared policy first asks which packaged model covers the chosen language, so GigaAM stays recommended for Russian |
+| "Already focused" for any text field of the same app | Pichi restores exactly the field captured at Stop |
+| Release notes in code, phone beta links | Pichi's notes are bilingual files of the release |
+| The parent's names for its speech models under the app's name | The provider filter says "FluidVoice / NVIDIA": provider names are attribution, not Pichi's brand |
+| "Meeting" as the name of an in-room recording | Pichi gives it the name "In-room meeting" in the interface language. The parent's own default stays untranslated, as its tests expect |
+
+## 6. The parent's code instead of Pichi's
+
+Pichi code that gave way because the parent now covers it:
+
+| Area | Replaced |
+| --- | --- |
+| Look | Pichi's glass button styles (`FluidGlassProminentActionStyle`, `FluidGlassSecondaryActionStyle`, `FluidDisabledActionStyle`, `FluidQuietActionStyle`, `FluidGlassMenuActionStyle`, `FluidRecordInvitationStyle`), its edits of the premium, accent, inline, compact and icon styles, paired toolbar actions, own search fields, native switches on the Mac, own card and hover looks in statistics, history, feedback, changelog, dictionary and the text comparison |
+| Settings | Own helper rows, shortcut boxes and scroll view; the meeting settings sheet with its rail and footer; own screen-context rows |
+| Models | The Voice Engine page, own provider rows and error box, own list of blocked model actions, own onboarding recommendation |
+| Dictation | `IncrementalDictationPreviewProviding`, the unconditional state before a paste, `completeDictationStopSnapshot`, saving History before the paste, the guard of Insert Last, own start and recovery of the shortcut listener |
+| Meetings | The list of upcoming meetings, own duration and relative date helpers, the separate path that changed a saved title |
+| Analytics | `DetailedAnalyticsConsentGate` with its marker file, `AnalyticsConfirmationView`, the weekly hold of daily activity, a restore that could switch analytics on |
+| Tests | The window double `AssumedVisibleWindow`, own contrast checks of glass |
+
+Kept on purpose:
+
+- Private profiles on every new page, window, report and write.
+- Interface language and brand package, also in nested hosts, menus and shared controls.
+- `MeetingAutomaticNaming` for meetings that Apple's model cannot name.
+- Pichi's bilingual release notes with checked links, the feedback form, inline playback in History and the selectable transcript with corrections.
+- Meeting type, system audio, own voice, location and call microphone settings.
+- Provider marks with their real owners, GigaAM and folder import in the model picker.
+- The trusted analytics configuration, the upload allowlist and the installation, error, crash and meeting events.
+- The check of the exact field before a paste.
+- From the review (section 9): cleanup styles belong to the private profile, the one shortcut listener follows it, the app-wide accessibility limit is put back after each short one, and every recording ends its preview stream.
+
+## 7. Tests
+
+### Parent tests adapted
+
+| Test file | Change |
+| --- | --- |
+| `ModelPickerTests.swift`, `PrivateAIProviderPromptFormatTests.swift` | Two tests of the parent's Fluid Intelligence models also skip when the registered provider is Pichi's S1 Mini. The checks are unchanged. **Waits for the owner's approval**; the row is in `upstream.md` |
+| `AnalyticsDatabaseTests.swift` | Pichi's trusted test configuration, `summary_date` and the deletion of both reports |
+| `SettingsNavigationStateTests.swift` | The brand's name of the meetings page; the screen-context row is hidden where the provider cannot use it |
+| `ReleaseHighlightsPolicyTests.swift` | Pichi's release notes policy instead of the parent's highlights in code |
+| `PrivateAIDictationTokenBudgetTests.swift` | One parameter of Pichi's provider initializer |
+| `MeetingRecoveryTests.swift`, `SpeakerTurnMergingTests.swift` | Position and indentation only |
+| `OverlayCaptionPresentationTests.swift` | The parent's test again; Pichi's additions moved to a file of its own |
+
+### New Pichi tests
+
+| Area | Files |
+| --- | --- |
+| Analytics choices per profile, hidden profile, restored backup | `Features/Analytics/AnalyticsProfileChoicesTests.swift` |
+| Every models, settings, history, statistics, feedback and dictionary page in Russian shows no English; the words of shared controls, mode names and shortcut keys | `Features/Localization/PichiRussianPagesTests.swift`, `PichiSharedControlsCopyTests.swift` |
+| Generated meeting titles: owner, a title typed meanwhile, also during another transcription, cancellation, default names in both languages | `Features/Meeting/PichiMeetingGeneratedTitleTests.swift` |
+| Model advice for Russian and other languages, Cohere, makers' names in the provider filter; hardware, source and folder import in the model picker | `Features/Models/PichiModelRecommendationTests.swift`, `SpeechModelPickerPichiTests.swift` |
+| Russian abbreviations and the final full stop in the casual style | `Features/Dictation/PichiRussianDictationStyleTests.swift` |
+| The waiting shimmer | `Features/Dictation/WaitingShimmerVisibilityTests.swift` |
+| Cleanup styles of each private profile, the shortcut listener after a change of profile | `Features/Settings/CleanupModesProfileTests.swift`, `Features/Dictation/HotkeyProfileSwitchTests.swift` |
+| The end of a preview stream without a final pass, the heading of a failed connection in Command Mode | `Features/Dictation/PreviewStreamEndTests.swift`, `Features/CommandMode/CommandFailureHeadingTests.swift` |
+| The call microphone switch, Cancel in the meeting settings | `Features/Meeting/MeetingCallMicrophoneSwitchTests.swift`, `MeetingModelLanguageTests.swift` |
+
+### Interface tests of other branches need the same changes
+
+- An action menu is drawn by SwiftUI and has no `NSPopUpButton`. Find it by name with `centers(ofControlsLabelled:)` and open it with `chooseFromMenu(at:)` of `PichiMeetingUIHarness.swift`. The click needs its mouse release, otherwise the next menu does not open.
+- `AccessibilityTree` in `PichiHostedAccessibility.swift` finds drawn controls by name, reads their state and place.
+- Spoken Send is on the Shortcuts page, "Delete all" of file transcripts in the list header, and "Connect" of the calendar opens a sheet with the providers.
+- The light theme has fixed surface colours.
+
+## 8. Checks run
+
+Each result belongs to its revision. Builds and tests on the shared Mac go through one queue, so the full runs came late; until then the types and the setup of the probes were checked without a build.
+
+| Revision | Check | Result |
+| --- | --- | --- |
+| `245309378` | Every standalone probe | 122 passed, `update_prompt` is opt-in. The failed ones had lost a text they look for, a source of their list or enough contrast; all pass since |
+| `2c186eb01` | Whole macOS XCTest, run directly | Failed: 24 of 5355, 86 skipped. One needs the gate, which runs the tests with real models apart. The other 23 are fitted since: in the product where a text or a control was wrong, in the test where the look changed |
+| `961416477` | L0 | Passed in 300 s |
+| `6f7bb5169` | The 22 probes whose sources the fixes of the review touch, and `e2e_paste` | Passed |
+| `6f7bb5169` | Setup of all 121 probes with a stand-in compiler: the texts they cut out, the files they list | Passed |
+| `6f7bb5169` | Type check of the iPhone and iPad app, its module and its tests | Passed |
+| `16543268a` | Type check of the macOS module and all 359 test files | Passed |
+| `16543268a` | Project settings, mobile project, localization (5036 keys, 20 plural entries) | Passed |
+| `16543268a` and later | L0; L1 XCTest, iOS and probes | Waiting for the shared Mac when this line was written |
+
+## 9. Independent review
+
+One independent reader, who had not worked on the merge, read it at `c7181158b` without running anything. Read in full: Stop and the release of the models, typing and paste, the speech providers, analytics, backup, generated titles, meeting detection, the meetings list and the popup window. Settings and the meeting settings were compared line by line with the parent. Of `MeetingTranscriptionView`, `SettingsStore`, the rest of `ContentView` and `MeetingSessionCoordinator` only the changed parts were read. The phone app was not part of it. A script then compared every line the parent added to services and storage with the branch and found no lost parent fix.
+
+Eight findings, all fixed on the branch, each with a test except the last:
+
+| # | Finding | Came from | Fix |
+| --- | --- | --- | --- |
+| 1 | Cleanup styles were kept in the app's common settings, so all private profiles shared them, and a backup restored in one replaced everyone's | The merge: a new parent file | They are kept and offered their default apps and websites per profile (`SettingsStore+CleanupModes.swift`, `CleanupModesProfileTests`) |
+| 2 | After a change of the private profile with another app in front, the shortcut still called the closed window, which refuses to record | The merge: the parent has one listener for all windows and no profiles | The listener lets go of the old window (`GlobalHotkeyManager+Pichi.swift`, `HotkeyProfileSwitchTests`) |
+| 3 | The same listener kept the previous profile's shortcuts and its hold or toggle mode | The merge | It takes over the settings of the profile that opened (same files) |
+| 4 | A limit of 50 to 250 ms for one question about the focused field stayed for the whole process and replaced the 2 seconds set at launch. A slow app then failed the exact-field check and got no text | Five places are the parent's, one is Pichi's own and older | The limit of the process is put back after each question; the typing probe checks it and reads every source file for a new place |
+| 5 | A name typed while a meeting is transcribed again could be replaced by the generated one | The merge: Pichi's rename path ignored the parent's `replacing` | The path checks it (`PichiMeetingGeneratedTitleTests`) |
+| 6 | "Skip silent recordings" left the preview stream of Cohere v2 or Nemotron open, and the next dictation could lose its first second | The parent | Every recording ends its stream before its model is released (`PreviewStreamEndTests`, `dictation_capture_admission`) |
+| 7 | In Russian a failed connection in Command Mode had the general heading instead of its own, because the parent looks for its English text | The merge | The opening is recognised in every interface language (`CommandFailureHeadingTests`) |
+| 8 | "Cancel" in the question about going back to an earlier version was not translated | The merge | Translated |
+
+Findings 4 and 6 are worth reporting to the parent.
+
+## 10. Not verified
+
+- The app on screen: every changed page in light and dark, both languages, with the Pichi, Sber and Alfa brands. The `ui_contrast` probe drew the shared controls and pages and measured their contrast; nobody has looked at the running app.
+- A signed build, a real iPhone or iPad, and an update of an installed copy.
+- Real services and models: Cohere v2 and Fast mode, the time from Stop to the pasted text in other apps, Apple's on-device meeting titles, the calendar sheet with a real account.
+- What Apple's model writes for Russian. The code asks the system for the supported languages and skips the others.
+- The consent cards of Command Mode, left over from step 1.
+
+## 11. Open owner decisions
+
+| Question | Recommendation |
+| --- | --- |
+| Two parent tests of the Fluid Intelligence models skip for Pichi's own provider (section 7) | Approve; the checks are unchanged |
+| The new look | See it in a test build before the release |
+| Analytics (#1639): a person who had turned detailed analytics off will also stop sending the daily activity, error and crash reports, because one switch became two and both take the old answer | Accept, off then means off. The charts of active profiles move from `daily_summary` to `active_user`, whose random ID is a new one (`analytics.md` describes the counting across the update) |
+| The casual style drops the final full stop in Telegram, WhatsApp, Messages and Discord when on-device cleanup is on | Accept as the parent's default, or set the built-in "Personal" style to a neutral tone for Pichi |
+| Should the default meeting summary read the meeting notes? Today only templates and the person's own prompt do | Separate product change |
+
+## 12. Follow-ups
+
+- Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
+- Generated meeting titles on iPhone and iPad are not switched on.
+- Tell the parent about findings 4 and 6 of the review.
+- The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
+- Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».
+
+## 13. Divergence from the parent
+
+Swift files that exist in the parent, compared with the parent revision of the time:
+
+| | Parent files | Files that differ | Lines Pichi adds | Parent lines missing |
+| --- | --- | --- | --- | --- |
+| Sources, common branch at `c5c4aab08` against `39b49777b` | 452 | 313 | 38 886 | 12 523 |
+| Sources, this branch against `882cbcae6` | 484 | 330 | 38 357 | 12 159 |
+| Tests, common branch at `c5c4aab08` against `39b49777b` | 192 | 100 | 30 213 | 1 324 |
+| Tests, this branch against `882cbcae6` | 201 | 101 | 29 920 | 1 335 |
+
+The parent changed 259 files in this step (24 thousand lines added, 10 thousand removed) and Pichi's own lines in parent files still became fewer. Of the parent's 33 new Swift source files 14 are identical in Pichi. The others differ by translation, brand or private profiles. The largest differences are in `MeetingRecordingSettings.swift` (Pichi's own groups), `ModelsScreen.swift`, `FluidModelLogo.swift` (typed provider marks), `CleanupModesCard.swift` and `SpeechModelPicker.swift`.
