@@ -9,7 +9,7 @@ import SwiftUI
 /// `.system` keeps Apple's native font. `.named("AvenirNext-Regular")` uses an installed
 /// PostScript font name. `.newYork` uses Apple’s native serif at every size and weight.
 /// Invalid names fall back to the original system design.
-/// Pichi keeps the native font: the parent's bundled Schibsted Grotesk has no Russian letters.
+/// Pichi keeps the native font and leaves out the parent's Schibsted Grotesk files, which have no Russian letters.
 enum FluidTypography {
     enum Role { case body, title }
     enum Family {
