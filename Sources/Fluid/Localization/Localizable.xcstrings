@@ -77938,6 +77938,23 @@
           }
         }
       }
+    },
+    "Transcript Export Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcript Export Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось экспортировать расшифровку"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
