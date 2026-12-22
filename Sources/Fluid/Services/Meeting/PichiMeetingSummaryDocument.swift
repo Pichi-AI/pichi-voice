@@ -200,7 +200,7 @@ nonisolated enum PichiMeetingSummaryInput {
 
     static func fingerprint(_ session: MeetingSession) -> String {
         // Language, names, corrections, gaps and meeting times invalidate the artifact. The
-        // title does not: the model never reads it, and renaming changes none of the words.
+        // title does not: the model reads it as a heading, but renaming changes none of the words.
         self.digest(session, title: nil)
     }
 
