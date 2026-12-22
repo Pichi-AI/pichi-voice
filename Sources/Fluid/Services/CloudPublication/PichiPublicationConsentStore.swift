@@ -20,8 +20,8 @@ actor PichiPublicationConsentStore {
     private nonisolated struct Record: Codable, Equatable {
         let schemaVersion: Int
         let scope: Scope
-        let automaticPublicationEnabled: Bool
-        let deliveryPaused: Bool?
+        var automaticPublicationEnabled: Bool
+        var deliveryPaused: Bool?
         var deleteLocalAfterAcceptance: Bool? = nil
     }
 
@@ -44,92 +44,63 @@ actor PichiPublicationConsentStore {
     func automaticPublicationEnabled(for context: AccountContext) throws -> Bool {
         try Task.checkCancellation()
         guard self.configuration != nil, context.organizationID != nil, context.workspaceID != nil else { return false }
-        let scope = try self.scope(for: context)
-        guard let directoryFD = try self.openDirectory() else { return false }
-        defer { Darwin.close(directoryFD) }
-        return try self.read(scope: scope, directoryFD: directoryFD)?.automaticPublicationEnabled ?? false
+        return try self.record(for: context)?.automaticPublicationEnabled ?? false
     }
 
     /// Changes future-capture consent only. This operation never enumerates history or
     /// changes the policy/owner of an already admitted recording or queued source.
     func setAutomaticPublicationEnabled(_ enabled: Bool, for context: AccountContext) throws {
-        try Task.checkCancellation()
-        let scope = try self.scope(for: context)
-        guard let directoryFD = try self.openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
-        defer { Darwin.close(directoryFD) }
-        // Preserve evidence of corruption or a foreign copied record instead of overwriting it.
-        let previous = try self.read(scope: scope, directoryFD: directoryFD)
-        let record = Record(schemaVersion: 1, scope: scope, automaticPublicationEnabled: enabled,
-            deliveryPaused: previous?.deliveryPaused ?? false,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
-        let bytes = try self.encode(record)
-        guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
-        try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
-        guard try self.read(scope: scope, directoryFD: directoryFD) == record else {
-            throw PichiPublicationConsentFailure.unavailable
-        }
+        try self.update(context) { $0.automaticPublicationEnabled = enabled }
     }
 
     func deliveryPaused(for context: AccountContext) throws -> Bool {
         try Task.checkCancellation()
         guard self.configuration != nil, context.organizationID != nil, context.workspaceID != nil else { return false }
-        let scope = try self.scope(for: context)
-        guard let directoryFD = try self.openDirectory() else { return false }
-        defer { Darwin.close(directoryFD) }
-        return try self.read(scope: scope, directoryFD: directoryFD)?.deliveryPaused ?? false
+        return try self.record(for: context)?.deliveryPaused ?? false
     }
 
     func setDeliveryPaused(_ paused: Bool, for context: AccountContext) throws {
-        try Task.checkCancellation()
-        let scope = try self.scope(for: context)
-        guard let directoryFD = try self.openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
-        defer { Darwin.close(directoryFD) }
-        let previous = try self.read(scope: scope, directoryFD: directoryFD)
-        let record = Record(schemaVersion: 1, scope: scope,
-            automaticPublicationEnabled: previous?.automaticPublicationEnabled ?? false, deliveryPaused: paused,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
-        let bytes = try self.encode(record)
-        guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
-        try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
-        guard try self.read(scope: scope, directoryFD: directoryFD) == record else { throw PichiPublicationConsentFailure.unavailable }
+        try self.update(context) { $0.deliveryPaused = paused }
     }
 
     /// The public Cloud sync toggle changes both delivery admission and future-capture
     /// consent in one atomic scoped preference record.
     func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext) throws {
-        try Task.checkCancellation()
-        let scope = try self.scope(for: context)
-        guard let directoryFD = try self.openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
-        defer { Darwin.close(directoryFD) }
-        let previous = try self.read(scope: scope, directoryFD: directoryFD)
-        let record = Record(schemaVersion: 1, scope: scope, automaticPublicationEnabled: enabled, deliveryPaused: !enabled,
-            deleteLocalAfterAcceptance: previous?.deleteLocalAfterAcceptance)
-        let bytes = try self.encode(record)
-        guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
-        try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
-        guard try self.read(scope: scope, directoryFD: directoryFD) == record else { throw PichiPublicationConsentFailure.unavailable }
+        try self.update(context) { $0.automaticPublicationEnabled = enabled; $0.deliveryPaused = !enabled }
     }
 
     func deleteLocalAfterAcceptance(for context: AccountContext) throws -> Bool {
-        let scope = try self.scope(for: context)
-        guard let fd = try openDirectory() else { return false }
-        defer { Darwin.close(fd) }
-        return try read(scope: scope, directoryFD: fd)?.deleteLocalAfterAcceptance ?? false
+        try self.record(for: context)?.deleteLocalAfterAcceptance ?? false
     }
 
     /// Current cleanup preference. Existing managed receipts are reconciled by the facade;
     /// this setting never grants upload consent or admits historical local recordings.
     func setDeleteLocalAfterAcceptance(_ enabled: Bool, for context: AccountContext) throws {
+        try self.update(context) { $0.deleteLocalAfterAcceptance = enabled }
+    }
+
+    private func record(for context: AccountContext) throws -> Record? {
         let scope = try self.scope(for: context)
-        guard let fd = try openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
-        defer { Darwin.close(fd) }
-        let previous = try read(scope: scope, directoryFD: fd)
-        let record = Record(schemaVersion: 1, scope: scope,
-            automaticPublicationEnabled: previous?.automaticPublicationEnabled ?? false,
-            deliveryPaused: previous?.deliveryPaused ?? false,
-            deleteLocalAfterAcceptance: enabled)
-        try write(encode(record), name: name(for: scope), directoryFD: fd)
-        guard try read(scope: scope, directoryFD: fd) == record else { throw PichiPublicationConsentFailure.unavailable }
+        guard let directoryFD = try self.openDirectory() else { return nil }
+        defer { Darwin.close(directoryFD) }
+        return try self.read(scope: scope, directoryFD: directoryFD)
+    }
+
+    /// An absent record starts with everything off. Reading first preserves evidence of
+    /// corruption or a foreign copied record instead of overwriting it.
+    private func update(_ context: AccountContext, _ change: (inout Record) -> Void) throws {
+        try Task.checkCancellation()
+        let scope = try self.scope(for: context)
+        guard let directoryFD = try self.openDirectory() else { throw PichiPublicationConsentFailure.unavailable }
+        defer { Darwin.close(directoryFD) }
+        var record = try self.read(scope: scope, directoryFD: directoryFD)
+            ?? Record(schemaVersion: 1, scope: scope, automaticPublicationEnabled: false, deliveryPaused: false)
+        if record.deliveryPaused == nil { record.deliveryPaused = false }
+        change(&record)
+        let bytes = try self.encode(record)
+        guard bytes.count <= Self.maximumRecordBytes else { throw PichiPublicationConsentFailure.invalidScope }
+        try self.write(bytes, name: self.name(for: scope), directoryFD: directoryFD)
+        guard try self.read(scope: scope, directoryFD: directoryFD) == record else { throw PichiPublicationConsentFailure.unavailable }
     }
 
     private func scope(for context: AccountContext) throws -> Scope {

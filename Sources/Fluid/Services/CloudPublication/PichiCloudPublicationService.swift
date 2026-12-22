@@ -572,7 +572,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             try self.check(profile, context: request.context)
             let updated = try await store.updateReceipt(id: record.sessionID, receipt: receipt)
             try self.check(profile, context: request.context)
-            self.project(record.sessionID, Self.status(updated), profile: profile, automatic: updated.automaticAccountContext == true)
+            self.project(updated, profile: profile)
             return value
         } catch {
             // Cancellation/concealment leaves the accepted receipt intact. A current
@@ -590,7 +590,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             do { updated = try await store.pauseReceipt(id: record.sessionID, reason: reason, retryAfter: remote?.retryAfter) }
             catch { self.storageFailed(profile: profile, because: error); throw error }
             try self.check(profile, context: request.context)
-            self.project(record.sessionID, Self.status(updated), profile: profile, automatic: updated.automaticAccountContext == true)
+            self.project(updated, profile: profile)
             throw error
         }
     }
@@ -710,7 +710,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             var updated = try await store.updateReceipt(id: record.sessionID, receipt: current)
             if current.billingState?.needsReview == true { updated = try await store.pauseReceipt(id: record.sessionID, reason: .accountReview) }
             try self.check(profile, context: context)
-            self.project(record.sessionID, Self.status(updated), profile: profile, automatic: updated.automaticAccountContext == true)
+            self.project(updated, profile: profile)
             if updated.state == .acceptedCleanupPending {
                 await self.cleanupAccepted(updated, profile: profile, context: context, store: store)
             }
@@ -724,7 +724,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 ?? (error is AccountError ? .authenticationRequired : .receiptReview)
             let updated = try await store.pauseReceipt(id: record.sessionID, reason: reason, retryAfter: remote?.retryAfter)
             try self.check(profile, context: context)
-            self.project(record.sessionID, Self.status(updated), profile: profile, automatic: updated.automaticAccountContext == true)
+            self.project(updated, profile: profile)
             throw error
         }
     }
@@ -752,7 +752,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 try check(profile, context: context)
                 guard source == expectedDigest else {
                     let reviewed = try await store.pauseReceipt(id: record.sessionID, reason: .sourceConflict)
-                    project(record.sessionID, Self.status(reviewed), profile: profile, automatic: reviewed.automaticAccountContext == true)
+                    project(reviewed, profile: profile)
                     return
                 }
             }
@@ -765,19 +765,13 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             try check(profile, context: context)
             let compacted = try await store.completeLocalRemoval(id: record.sessionID, currentPolicyAllowsRemoval: true)
             try check(profile, context: context)
-            project(record.sessionID, Self.status(compacted), profile: profile, automatic: compacted.automaticAccountContext == true)
+            project(compacted, profile: profile)
         } catch is CancellationError { return }
-        catch let failure as PichiPublicationOutboxFailure where failure == .receiptConflict {
-            guard (try? check(profile, context: context)) != nil else { return }
-            if let reviewed = try? await store.pauseReceipt(id: record.sessionID, reason: .sourceConflict) {
-                project(record.sessionID, Self.status(reviewed), profile: profile, automatic: reviewed.automaticAccountContext == true)
-            }
-        }
         catch is ProtectedDataAccessError { waitForProtectedData() }
-        catch is PichiPublicationWithholdingReason {
+        catch where error is PichiPublicationWithholdingReason || (error as? PichiPublicationOutboxFailure) == .receiptConflict {
             guard (try? check(profile, context: context)) != nil else { return }
             if let reviewed = try? await store.pauseReceipt(id: record.sessionID, reason: .sourceConflict) {
-                project(record.sessionID, Self.status(reviewed), profile: profile, automatic: reviewed.automaticAccountContext == true)
+                project(reviewed, profile: profile)
             }
         } catch {
             // Busy/finalizing coordinator guards stay intact. Only cleanup is retried;
@@ -797,7 +791,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 let enabled = stored && self.offLatch?.profileID != profile.id && !self.account.isLegacySession
                 let record = try await store.capture(id: id, automaticConsent: enabled)
                 try self.check(profile, context: context)
-                self.project(id, Self.status(record), profile: profile, automatic: record.automaticAccountContext == true)
+                self.project(record, profile: profile)
             } catch {
                 // Missing durable admission always means local-only on later callbacks.
                 // Recording remains authorized and no exception escapes to N2 persistence.
@@ -830,7 +824,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 mobileDraft: enabled && self.account.isLegacySession && self.savesDraftsOnly, requiresEncryptedPersistence: true,
                 deleteLocalAfterAcceptance: enabled && deleteLocal)
             try self.check(profile, context: context)
-            self.project(id, Self.status(record), profile: profile, automatic: record.automaticAccountContext == true)
+            self.project(record, profile: profile)
         }
     }
 
@@ -937,12 +931,12 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             try self.check(admission.profile, context: context)
             let updated = try await store.installSource(id: id, source: source)
             try self.check(admission.profile, context: context)
-            self.project(id, Self.status(updated), profile: admission.profile, automatic: updated.automaticAccountContext == true)
+            self.project(updated, profile: admission.profile)
         } catch let reason as PichiPublicationWithholdingReason {
             guard (try? self.check(admission.profile, context: context)) != nil else { return }
             do {
                 let record = try await store.withhold(id: id, reason: reason)
-                self.project(id, Self.status(record), profile: admission.profile, automatic: record.automaticAccountContext == true)
+                self.project(record, profile: admission.profile)
             } catch { self.storageFailed(profile: admission.profile, because: error) }
         } catch {
             if let failure = error as? PichiPublicationOutboxFailure, failure != .capacityExceeded {
@@ -1109,7 +1103,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             var accepted = try await store.accept(id: id, receipt: receipt, queueLocalRemoval: removeLocally)
             if receipt.billingState?.needsReview == true { accepted = try await store.pauseReceipt(id: id, reason: .accountReview) }
             try self.check(profile, context: context)
-            self.project(id, Self.status(accepted), profile: profile, automatic: accepted.automaticAccountContext == true)
+            self.project(accepted, profile: profile)
             if accepted.state == .acceptedCleanupPending {
                 await self.cleanupAccepted(accepted, profile: profile, context: context, store: store)
             }
@@ -1156,7 +1150,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                     } else if (error as? PichiPublicationNetworkFailure) == .unavailable {
                         updated = try await store.scheduleRetry(id: id, decision: retry(nil), now: Date())
                     } else { updated = try await store.pause(id: id, reason: .receiptReview) }
-                    self.project(id, Self.status(updated), profile: profile, automatic: updated.automaticAccountContext == true)
+                    self.project(updated, profile: profile)
                 } catch {
                     self.storageFailed(profile: profile, because: error)
                     if self.scope == profile, !self.closing, PrivateProfileStorage.isReadable(profile) {
@@ -1213,6 +1207,10 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             for command in commands { await command.joined.value }
             await Task.yield()
         }
+    }
+
+    private func project(_ record: PichiPublicationOutboxRecord, profile: PrivateProfileSnapshot) {
+        project(record.sessionID, Self.status(record), profile: profile, automatic: record.automaticAccountContext == true)
     }
 
     private func project(_ id: MeetingSessionID, _ status: PichiCloudPublicationStatus, profile: PrivateProfileSnapshot, automatic: Bool? = nil) {
