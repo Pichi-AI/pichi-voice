@@ -112,6 +112,11 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: true), "Waiting")
         XCTAssertEqual(MobileMeetingStatus.listed(waiting, isWaiting: false), "Interrupted")
         XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: false), "Transcription was interrupted")
+        var selfStopped = waiting
+        selfStopped.processingAttempts = []
+        selfStopped.events.append(MeetingSessionEvent(id: UUID(), occurredAt: Date(), kind: .captureStoppedUnexpectedly))
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(selfStopped, isWaiting: false), "Recording stopped")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(selfStopped, isWaiting: true), "Waiting")
         XCTAssertFalse(fixture.coordinator.canCorrectTranscript(first.id), "Its transcript will be replaced")
         XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
 

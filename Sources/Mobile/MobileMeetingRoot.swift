@@ -626,11 +626,11 @@ struct MobileMeetingRoot: View {
                     Text(AppLocalization.text(MobileMeetingStatus.recoveryTitle(session, isWaiting: isWaiting)))
                         .font(theme.typography.sectionTitle)
                         .accessibilityIdentifier("meeting.recovery.title")
-                    if session.stoppedRecordingByItself {
+                    if isWaiting {
+                        Text(AppLocalization.text("Your recording is waiting to be processed.")).foregroundStyle(theme.palette.secondaryText)
+                    } else if session.stoppedRecordingByItself {
                         Text(AppLocalization.text("The recording ended before Stop was pressed. What was captured until then is kept."))
                             .foregroundStyle(theme.palette.warning)
-                    } else if isWaiting {
-                        Text(AppLocalization.text("Your recording is waiting to be processed.")).foregroundStyle(theme.palette.secondaryText)
                     } else if let failure = session.failures.last {
                         Text(AppLocalization.text(failure.message)).foregroundStyle(theme.palette.warning)
                     }
@@ -1644,8 +1644,8 @@ enum MobileMeetingStatus {
     }
 
     static func recoveryTitle(_ session: MeetingSession, isWaiting: Bool) -> String {
-        if session.stoppedRecordingByItself { return "Recording stopped" }
         if isWaiting { return "Waiting" }
+        if session.stoppedRecordingByItself { return "Recording stopped" }
         return session.state == .interrupted ? "Transcription was interrupted" : "Transcription failed"
     }
 }
