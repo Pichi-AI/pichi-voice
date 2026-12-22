@@ -3865,6 +3865,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             let previousHealth = session.audioTracks[index].health
             let previousState = session.state
             var health = health
+            // On iPhone the file writer and the microphone both report this track, and only the writer counts losses.
+            health.droppedSampleCount = max(health.droppedSampleCount, previousHealth.droppedSampleCount)
             let kind = session.audioTracks[index].kind
             let microphoneMayBeActive: Bool
             #if os(macOS)
