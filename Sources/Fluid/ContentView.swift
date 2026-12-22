@@ -5247,8 +5247,8 @@ struct ContentView: View {
     private func presentExclusiveActivityBlockIfNeeded() -> Bool {
         guard let activity = self.asr.activeExclusiveActivity else { return false }
         let message = ASRActivityError.activityInProgress(activity).localizedDescription
-        self.asr.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
-        AccessibilityNotification.Announcement("Dictation unavailable. \(message)").post()
+        self.asr.presentDictationRefusal(message)
+        AccessibilityNotification.Announcement("\(AppLocalization.text("Dictation Unavailable")). \(message)").post()
         DebugLogger.shared.info(
             "ContentView: dictation start blocked by \(activity.rawValue)",
             source: "ContentView"

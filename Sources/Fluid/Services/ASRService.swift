@@ -1089,6 +1089,14 @@ final class ASRService: ObservableObject {
         self.audioCaptureFailurePresented.send()
     }
 
+    /// A busy microphone or model is not a failure: the key may be pressed by accident during a call,
+    /// so the main window must not come forward and take the keyboard.
+    func presentDictationRefusal(_ message: String) {
+        self.errorTitle = "Dictation Unavailable"
+        self.errorMessage = message
+        self.showError = true
+    }
+
     private func announceCaptureFailureAfterStop() {
         guard self.announcesCaptureFailureAfterStop else { return }
         self.announcesCaptureFailureAfterStop = false
@@ -3351,9 +3359,12 @@ final class ASRService: ObservableObject {
                 self.releaseDictationActivityIfNeeded(captureLease)
                 throw error
             }
+        } catch is CancellationError {
+            DebugLogger.shared.info("START() cancelled before capture", source: "ASRService")
+            return .failed
         } catch {
             let message = error.localizedDescription
-            self.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
+            self.presentDictationRefusal(message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }
