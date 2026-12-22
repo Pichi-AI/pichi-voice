@@ -340,6 +340,15 @@ final class AppLocalizationTests: XCTestCase {
         XCTAssertNotNil(privacyCopy.range(of: AppLocalization.text("support team", language: .russian, bundle: .main)))
     }
 
+    /// The settings page, its rows and the search name the recording indicator with one word.
+    func testOverlayPageAndItsRowsUseOneRussianName() {
+        func russian(_ key: String) -> String { AppLocalization.text(key, language: .russian, bundle: .main).lowercased() }
+        XCTAssertEqual(russian("Overlay Position"), russian("Overlay position"))
+        for row in ["Overlay Position", "Overlay size", "Dictation Overlay Size", "Meeting Overlay", "Animate overlay closing"] {
+            XCTAssertTrue(russian(row).contains(russian("Overlay")), "\(row): \(russian(row))")
+        }
+    }
+
     func testCompiledSettingsAlertsPreserveBrandPathAndDateArgumentsAndUseNativePlurals() {
         let profile = BrandProfile(
             appName: "Settings 100%", meetingName: "My meetings", assistantName: "My AI",

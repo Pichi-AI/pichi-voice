@@ -3891,7 +3891,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ошибки ИИ-обработки"
+            "value": "Ошибки обработки ИИ"
           }
         }
       }
@@ -4282,7 +4282,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для ИИ-обработки нужен API-ключ"
+            "value": "Для обработки ИИ нужен API-ключ"
           }
         }
       }
@@ -11746,13 +11746,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose an OpenAI-compatible provider in AI Enhancement settings, such as Ollama, LM Studio or OpenRouter."
+            "value": "Choose an OpenAI-compatible provider in AI Settings, such as Ollama, LM Studio or OpenRouter."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выберите провайдера с API, совместимым с OpenAI, в настройках улучшения текста ИИ: например, Ollama, LM Studio или OpenRouter."
+            "value": "Выберите в разделе «Настройки ИИ» провайдера с API, совместимым с OpenAI: например, Ollama, LM Studio или OpenRouter."
           }
         }
       }
@@ -38622,7 +38622,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Панель диктовки"
+            "value": "Индикатор"
           }
         }
       }
@@ -38639,7 +38639,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расположение индикатора"
+            "value": "Положение индикатора"
           }
         }
       }
