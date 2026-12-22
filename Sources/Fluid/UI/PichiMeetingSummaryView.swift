@@ -92,8 +92,8 @@ struct PichiMeetingSummaryView: View {
                         .font(self.theme.typography.bodySmall)
                 }
             }
-            if self.controller.generating {
-                Text("Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open.")
+            if self.controller.generating, let config = self.requestConfiguration {
+                Text(verbatim: config.generationNotice(language: self.interfaceLanguage))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -224,10 +224,12 @@ struct PichiMeetingSummaryView: View {
                 ForEach(PichiMeetingSummarySettings.TimeBudget.allCases) { budget in Text(budget.title).tag(budget) }
             }
             .pickerStyle(.menu)
-            Text("Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            if let config = self.requestConfiguration {
+                Text(verbatim: config.timeBudgetNotice(language: self.interfaceLanguage))
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Picker("Summary language", selection: self.$preferences.language) {
                 Text("Русский").tag("ru")
                 Text("English").tag("en")

@@ -21392,6 +21392,23 @@
         }
       }
     },
+    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Дополнительное время не гарантирует лучшее качество."
+          }
+        }
+      }
+    },
     "Extended: up to 60 minutes": {
       "extractionState": "manual",
       "localizations": {
@@ -40152,6 +40169,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
+          }
+        }
+      }
+    },
+    "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка при этом работает. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
           }
         }
       }
