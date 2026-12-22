@@ -32,15 +32,16 @@ final class MeetingMicrophoneHostClockLeadTests: XCTestCase {
         XCTAssertEqual(microphone.lossReports, 0, "A mute is not a loss")
     }
 
-    /// Correcting later stamps by the largest lead seen so far would make them all look older after one wrong stamp,
-    /// and audio recorded while muted would then pass for speech from before the mute.
-    func testOneWrongStampDoesNotMoveLaterAudioAcrossAMute() throws {
+    /// Correcting later stamps by the largest lead seen so far would make them all look older after wrong stamps,
+    /// and audio recorded while muted would then pass for speech from before the mute. The source clock retires the
+    /// last wrong packet, so two are needed for one to reach the gate. The gate then refuses audio up to its end.
+    func testWrongStampsDoNotMoveLaterAudioAcrossAMute() throws {
         let microphone = try MeetingSimulatedMicrophone(driftPPM: 0)
         try microphone.record(seconds: 2)
         microphone.stampError = 0.5
-        try microphone.record(packets: 1)
+        try microphone.record(packets: 2)
         microphone.stampError = 0
-        try microphone.record(seconds: 0.5)
+        try microphone.record(seconds: 0.7)
         try self.assertMuteIsRespected(by: microphone)
     }
 
