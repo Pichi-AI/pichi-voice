@@ -132,9 +132,10 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
 
     static func limitationNotice(for gaps: [SpeakerTranscriptGap]) -> String? {
         guard !gaps.isEmpty else { return nil }
-        let noun = gaps.count == 1 ? "section" : "sections"
         let duration = gaps.reduce(0) { $0 + $1.durationSeconds }
-        return "Speaker labels were kept, but \(gaps.count) short audio \(noun) totaling \(String(format: "%.1f", duration)) seconds produced no text."
+        return gaps.count == 1
+            ? AppLocalization.format("Speaker labels were kept, but 1 short audio section totaling %.1f seconds produced no text.", duration)
+            : AppLocalization.format("Speaker labels were kept, but %lld short audio sections totaling %.1f seconds produced no text.", gaps.count, duration)
     }
 
     static func assembleTurns(_ turns: [SpeakerRecognizedTurn]) -> SpeakerLabeledTranscript? {
@@ -475,7 +476,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                     "Speaker labeling unavailable for this file; falling back to standard transcription",
                     source: "FileTranscriptionService"
                 )
-                labelingNotice = "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
+                labelingNotice = AppLocalization.text("Speaker labeling was unavailable for this file. The transcript was completed without speaker labels.")
                 self.fallbackNotice = labelingNotice
                 self.progress = 0.3
             }
@@ -735,7 +736,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             }
 
             recognizedTurns.append(SpeakerRecognizedTurn(
-                speaker: turn.speakerLabel,
+                speaker: SpeakerLabeledTranscriptionPolicy.speakerName(turn.speakerLabel),
                 startSeconds: turn.startSeconds,
                 endSeconds: turn.endSeconds,
                 transcription: transcribed

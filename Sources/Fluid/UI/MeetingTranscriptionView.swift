@@ -2373,7 +2373,8 @@ struct MeetingTranscriptionCanvas: View {
                         onRevealAudio: self.onRevealAudio,
                         onRecordAgain: self.onRecordAgain,
                         onClose: self.onCloseSelection,
-                        notes: self.notes
+                        notes: self.notes,
+                        onRename: session.flatMap(self.renameAction(for:))
                     )
                 }
             }
@@ -2382,7 +2383,7 @@ struct MeetingTranscriptionCanvas: View {
 }
 
 extension MeetingTranscriptionCanvas {
-    /// Stopping and processing keep the title editable; the coordinator carries the edit.
+    /// Stopping, processing and a failure keep the title editable; the coordinator carries the edit.
     func renameAction(for session: MeetingSession) -> ((String) -> Void)? {
         guard self.canRenameSession?(session.id) == true else { return nil }
         return { self.onRenameSession(session, $0) }

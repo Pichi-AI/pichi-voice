@@ -170,7 +170,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     #endif
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty {
         willSet { self.isPublishingLiveText = true }
-        didSet { self.isPublishingLiveText = false }
+        didSet {
+            self.isPublishingLiveText = false
+            // Every caption route ends here, so the end-of-meeting question hears speech on all of them.
+            if self.liveTranscript.hasNewWords(since: oldValue) { self.lastLiveSpeechAt = Date() }
+        }
     }
     @Published private(set) var pendingSpeech: MeetingPendingSpeechSnapshot = .empty {
         willSet { self.isPublishingLiveText = true }
@@ -1371,6 +1375,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
             self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
+            // A streaming recording listens from its first sample, so a quiet start is not "captions have not
+            // started". The older caption route reports its own loading and readiness.
+            if Self.usesPCMProcessing(configuration), self.liveTranscript.availability == MeetingLiveTranscriptSnapshot.empty.availability {
+                self.liveTranscript.availability = .available
+                self.liveTranscript.revision += 1
+            }
             do {
                 if self.retainedPCMDelivery != nil { try await self.persistence.save(session) }
                 else { try await self.store.save(session) }
@@ -3154,7 +3164,6 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func publishLiveTranscript(_ snapshot: MeetingLiveTranscriptSnapshot, generation: UUID, redactor: (any TranscriptTextRedacting)?) {
         guard let redactor else {
-            if snapshot.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
             self.liveTranscript = snapshot
             self.reconcilePendingSpeech()
             return
@@ -3166,7 +3175,6 @@ final class MeetingSessionCoordinator: ObservableObject {
             }, publish: { [weak self] safe, generation in
                 guard let self, self.liveTranscriptionCoordinator != nil,
                       self.liveTranscript.accepts(safe, generation: generation, activeGeneration: self.captureGeneration) else { return }
-                if safe.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
                 self.liveTranscript = safe
                 self.reconcilePendingSpeech()
                 if let trace = MeetingTimelineTrace.shared {
@@ -3994,6 +4002,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 }
                 self.liveTranscript.availability = .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later."))
                 self.liveTranscript.partials.removeAll()
+                self.liveTranscript.revision += 1
                 session.transcriptIsComplete = false
                 if delivery == nil { self.memoryCheckpointGeneration = nil }
             }

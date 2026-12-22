@@ -243,7 +243,7 @@ struct MeetingHomeList: View {
             session: session,
             isQuiescent: self.isQuiescent,
             canRename: self.isRenameEnabled(session.id),
-            isActionEnabled: session.state == .failed ? self.canStartRecording : self.canRetry ?? self.isQuiescent,
+            isActionEnabled: session.offersTranscriptionRetry ? self.canRetry ?? self.isQuiescent : self.canStartRecording,
             activityText: self.activityText?(session.id),
             onSelect: { self.actions.openMeeting(session.id) },
             onRetry: { self.actions.retry(session.id) },
@@ -274,7 +274,7 @@ struct MeetingHomeList: View {
         }
         .disabled(!self.isRenameEnabled(session.id))
         Divider()
-        if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
+        if session.offersTranscriptionRetry {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
                 self.actions.retry(session.id)
             }
@@ -374,6 +374,7 @@ private struct MeetingHomeRow: View {
                     .foregroundStyle(self.actionColor)
                     .disabled(!self.isActionEnabled)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
+                    .accessibilityIdentifier("meeting.history.action.\(self.session.id)")
                     .padding(.leading, 18 + self.theme.metrics.spacing.md * 2)
                     .padding(.bottom, self.theme.metrics.spacing.sm)
             }
@@ -426,11 +427,7 @@ private struct MeetingHomeRow: View {
     }
 
     private func performAction() {
-        switch self.session.state {
-        case .interrupted: self.onRetry()
-        case .failed: self.onRecordAgain()
-        default: break
-        }
+        if self.session.offersTranscriptionRetry { self.onRetry() } else { self.onRecordAgain() }
     }
 
     private var text: MeetingHomeRowText {
@@ -464,20 +461,13 @@ private struct MeetingHomeRow: View {
 
     private var actionLabel: String? {
         guard self.activityText == nil else { return nil }
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
+        if self.session.offersTranscriptionRetry { return AppLocalization.text("Retry") }
+        return self.session.state == .failed ? AppLocalization.text("Record again") : nil
     }
 
     /// The row shows a short "Retry"; spoken output keeps the full sentence.
     private var actionAccessibilityLabel: String? {
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry transcription") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
+        self.session.offersTranscriptionRetry ? AppLocalization.text("Retry transcription") : nil
     }
 
     private var actionColor: Color {
@@ -490,7 +480,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var statusText: String {

@@ -209,7 +209,14 @@ struct MeetingSummaryView: View {
         }
         guard let route else { return AppLocalization.text("Choose a configured provider and model to continue.") }
         let host = URL(string: route.baseURL)?.host ?? route.providerName
-        return AppLocalization.format("Transcript sent to %@ (%@) · Audio stays on your Mac", route.providerName, host)
+        return Self.destination(provider: route.providerName, host: host, notes: self.session?.notes)
+    }
+
+    /// A template reads the notes too, so the line names everything the provider receives.
+    static func destination(provider: String, host: String, notes: String?) -> String {
+        AppLocalization.format(MeetingSummaryInput.notesSection(notes).isEmpty
+            ? "Transcript sent to %@ (%@) · Audio stays on your Mac"
+            : "Transcript and notes sent to %@ (%@) · Audio stays on your Mac", provider, host)
     }
 
     /// Every model a summary can use: the one on this Mac first, then each verified provider's.
@@ -571,8 +578,10 @@ struct DictationTextTarget: NSViewRepresentable {
     /// True when `editor` lies on a marker. SwiftUI hosts a background view and the editor it
     /// backs under a shared ancestor a few levels up, with the same frame.
     static func accepts(_ editor: NSTextView) -> Bool {
-        guard editor.isEditable, !editor.isFieldEditor else { return false }
-        let editorView: NSView = editor.enclosingScrollView ?? editor
+        // Pichi: a single text field types through the window's shared field editor, so look at the field itself.
+        let field = editor.isFieldEditor ? editor.delegate as? NSTextField : nil
+        guard editor.isEditable, !editor.isFieldEditor || field != nil else { return false }
+        let editorView: NSView = field ?? editor.enclosingScrollView ?? editor
         var ancestor = editorView.superview
         for _ in 0..<6 {
             guard let current = ancestor else { return false }

@@ -25,7 +25,7 @@ final class PichiBackupImportWarningTests: XCTestCase {
         func alert(_ count: Int?) -> NSAlert {
             SettingsView.backupImportConfirmation(exportedAt: date, fileTranscriptCount: count)
         }
-        let replaced = "Текущие настройки, профили запросов и история статистики будут заменены."
+        let replaced = "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены."
         let cleared = "В этой резервной копии нет расшифровок файлов. При импорте сохранённые расшифровки файлов будут удалены."
         let restored = "Расшифровки файлов из этой резервной копии заменят сохранённые расшифровки файлов."
 

@@ -209,7 +209,7 @@ struct MeetingRecordingCanvas: View {
     private var sourceSummary: String {
         let microphoneName = self.session.selectedMicrophone.displayName
         guard self.session.mode.capturesComputerAudio else { return microphoneName }
-        let applicationName = self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        let applicationName = self.session.captureSourceName
         return "\(applicationName) · \(microphoneName)"
     }
 
@@ -276,14 +276,7 @@ private struct MeetingLiveTranscriptCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var availabilityIndicator: String? {
-        switch self.snapshot.availability {
-        case .available:
-            return nil
-        case let .unavailable(reason), let .degraded(reason):
-            return MeetingUILocalization.captionAvailability(reason)
-        }
-    }
+    private var availabilityIndicator: String? { self.snapshot.availabilityNotice }
 
     private var scrollingBubbleList: some View {
         MeetingLiveTranscriptScrollList(snapshot: self.snapshot, pending: self.pendingSpeech, documentStyle: true)
@@ -442,6 +435,7 @@ private struct MeetingNotesPane: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             MeetingMarkdownEditor(text: self.$notes.text, documentID: self.notes.sessionID)
                 .frame(minHeight: self.minHeight, idealHeight: self.minHeight, maxHeight: self.fillsHeight ? .infinity : self.minHeight)
+                .background(DictationTextTarget())
             if let saveError = self.notes.saveError {
                 Label(saveError, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
@@ -715,7 +709,7 @@ struct MeetingResultCanvas: View {
                                     .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
                             if let errorMessage = self.playback.errorMessage {
-                                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                                     .font(self.theme.typography.caption)
                                     .foregroundStyle(self.theme.palette.warning)
                             }
@@ -1223,7 +1217,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var emptyTranscriptDescription: String {
@@ -1294,6 +1288,7 @@ struct MeetingFailureCanvas: View {
     let onRecordAgain: (MeetingSession) -> Void
     let onClose: (() -> Void)?
     let notes: MeetingNotesModel
+    var onRename: ((String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
 
@@ -1347,6 +1342,13 @@ struct MeetingFailureCanvas: View {
                 }
             }
             MeetingDocumentTitle(title: self.session?.displayTitle ?? AppLocalization.text("Recording setup"))
+                .editableTitle(
+                    self.session?.displayTitle ?? "",
+                    id: String(describing: self.session?.id),
+                    enabled: self.onRename != nil,
+                    editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                    onRename: { self.onRename?($0) }
+                )
             Divider()
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 Text(AppLocalization.text(self.message))
@@ -1715,7 +1717,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     if self.isUnknownSpeaker {
                         Menu {
                             ForEach(self.reassignTargets) { target in
-                                Button(target.displayName) {
+                                Button(MeetingTranscriptExporter.speakerDisplayName(target, language: AppLocalization.language)) {
                                     self.playback.stop()
                                     self.onReassign(target.id)
                                 }
@@ -1972,7 +1974,7 @@ struct MeetingTranscriptTextEditor: View {
     }
 }
 
-private struct MeetingRetranscriptionLanguageSheet: View {
+struct MeetingRetranscriptionLanguageSheet: View {
     let languages: [VoiceEngineLanguage]
     let currentLanguageCode: String
     @Binding var selection: String
@@ -1990,6 +1992,10 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("Your edits and speaker names are not kept.")
+                .font(self.theme.typography.bodyStrong)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.redo.losses")
             Menu {
                 Picker("Language", selection: self.$selection) {
                     ForEach(self.languages) { language in

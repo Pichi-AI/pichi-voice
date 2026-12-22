@@ -118,6 +118,30 @@ final class MeetingMeterTicksTests: XCTestCase {
         XCTAssertNotEqual(try pill(), quiet)
     }
 
+    /// The page already said why no words come; the floating window kept saying "Listening…".
+    func testTheFloatingCaptionsSayWhyTranscriptionWaits() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let coordinator = try await self.startRecording()
+        let host = NSHostingView(rootView: MeetingFloatingCaptionsContent(coordinator: coordinator).frame(width: 400, height: 480))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        let notice = "meeting.captions.availability"
+        XCTAssertNil(coordinator.liveTranscript.availabilityNotice)
+        XCTAssertNil(AccessibilityTree.element(notice, under: host), "Working captions carry no warning")
+
+        self.capture.emit(.interrupted(kind: .liveTranscriptionDeferred, trackID: nil, detail: "Synthetic"))
+        await self.drain()
+        XCTAssertNotNil(coordinator.liveTranscript.availabilityNotice)
+        for _ in 0..<40 where AccessibilityTree.element(notice, under: host) == nil {
+            try await Task.sleep(for: .milliseconds(25))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertNotNil(AccessibilityTree.element(notice, under: host))
+    }
+
     /// The menu used to count the recording time only because every tick rebuilt it.
     func testTheOpenMenuCountsTheRecordingTime() async throws {
         let meetingsEnabled = SettingsStore.shared.fluidMeetEnabled

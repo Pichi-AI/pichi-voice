@@ -215,6 +215,7 @@ struct MeetingSessionFailure: Equatable { let message: String }
 struct MeetingSession {
     struct Application { let displayName: String }
     var capturedApplication: Application?
+    var captureSourceName: String { capturedApplication?.displayName ?? "Synthetic source" }
     var startedAt: Date?
     var requiresEncryptedPersistence: Bool? = nil
     var profileOwnership: MeetingProfileOwnership? = nil
