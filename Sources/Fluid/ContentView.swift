@@ -4026,22 +4026,6 @@ struct ContentView: View {
         return true
     }
 
-    /// Runs one model request of a stopped dictation so that Escape can end it without waiting for the answer.
-    private func performCancellableOutputAI<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
-        var cancelledByPerson = false
-        let request = Task { try await self.privateOutputOperations.perform(operation) }
-        self.cancelOutputAI = {
-            cancelledByPerson = true
-            request.cancel()
-        }
-        defer { self.cancelOutputAI = nil }
-        do {
-            return try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
-        } catch {
-            throw cancelledByPerson ? DictationAICancelledByPerson() : error
-        }
-    }
-
     private func makeAIProcessingFeedback(
         lifecycleID: UInt64, overlayIsHidden: Bool = false
     ) -> (statusTask: Task<Void, Never>, streamPreview: DictationAIStreamPreviewBuffer) {
@@ -4069,6 +4053,22 @@ struct ContentView: View {
             NotchOverlayManager.shared.updateTranscriptionText(text)
         }
         return (statusTask, streamPreview)
+    }
+
+    /// Runs one model request of a stopped dictation so that Escape can end it without waiting for the answer.
+    private func performCancellableOutputAI<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        var cancelledByPerson = false
+        let request = Task { try await self.privateOutputOperations.perform(operation) }
+        self.cancelOutputAI = {
+            cancelledByPerson = true
+            request.cancel()
+        }
+        defer { self.cancelOutputAI = nil }
+        do {
+            return try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
+        } catch {
+            throw cancelledByPerson ? DictationAICancelledByPerson() : error
+        }
     }
 
     private func prepareOverlayForASRStop(
