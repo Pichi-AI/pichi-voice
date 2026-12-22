@@ -66,6 +66,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Services/CommandModeService.swift \
+    Sources/Fluid/Services/CommandModeSecretReads.swift \
     "$task_test_dir/ChatHistoryStore.swift" \
     "$task_test_dir/AppleIntelligenceCore.swift" \
     Sources/Fluid/Persistence/PersistedHistory.swift \

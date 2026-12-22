@@ -146,6 +146,334 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.descriptor.id])
     }
 
+    func testDownloadReplacesIncompleteFolderInPlaceAndRemovesOnlyStaleOwnStages() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let outside = fixture.directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let target = fixture.directory.appendingPathComponent(fixture.descriptor.id, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try Data("incomplete".utf8).write(to: target.appendingPathComponent("leftover.bin"))
+        let leftovers = try StagedLeftovers(in: fixture.directory, stagePrefix: ".download-", backupPrefix: ".backup-", outside: outside)
+        let installed = try await fixture.store().ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.appendingPathComponent("leftover.bin").path),
+                       "The incomplete folder is replaced, not merged")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)),
+                       Set([fixture.descriptor.id] + leftovers.kept), "No stage or backup of this install, and no stale stage, remains")
+        leftovers.assertOutsideUntouched()
+    }
+
+    func testImportedModelLeftUnderAnEarlierBuildsBackupNameIsRestoredWithoutDownload() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        // An earlier build died between moving the installed import aside and moving its stage in.
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let installed = try await fixture.store().ensureInstalled()
+        XCTAssertEqual(installed.descriptor, fixture.importedDescriptor)
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path), [fixture.importedDescriptor.id])
+    }
+
+    @MainActor
+    func testLegacyBackupIsHashedOffTheMainActorWhenPreparationStartsThere() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) -> Bool = { descriptor, folder in
+            checks.record(Thread.isMainThread)
+            return (try? descriptor.verify(in: folder)) != nil
+        }
+        let store = PichiGigaAMModelStore(
+            directory: fixture.directory,
+            downloadDescriptor: fixture.descriptor,
+            importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences,
+            environment: [:],
+            isCompleteBackup: isCompleteBackup
+        )
+        let installed = try await store.ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        XCTAssertEqual(checks.values, [false], "The provider prepares from the main actor; the full digest must run elsewhere")
+    }
+
+    func testAmbiguousLegacyBackupsAreHashedOnceAcrossLaunchesAndRestoredOnceOneIsRemoved() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let first = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let second = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        let store = fixture.backupStore(checks)
+        for _ in 0..<2 {
+            do { _ = try await store.ensureInstalled(); XCTFail("Two complete copies are ambiguous") }
+            catch GigaAMError.missingModels {}
+        }
+        XCTAssertEqual(checks.values.count, 2, "Each copy is hashed by the first preparation only")
+
+        let relaunched = MainThreadChecks()
+        do { _ = try await fixture.backupStore(relaunched).ensureInstalled(); XCTFail("Still ambiguous after a relaunch") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(relaunched.values.count, 0, "The failed restore is remembered across launches")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path),
+                      "An ambiguous copy is never deleted")
+
+        try FileManager.default.removeItem(at: second)
+        let installed = try await fixture.backupStore(relaunched).ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(relaunched.values.count, 1, "Removing a copy makes the remaining one restorable")
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A restore forgets the earlier failure")
+    }
+
+    func testInstalledModelKeepsRememberedFailedRestoreAndIncompleteFolderErasesIt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for _ in 0..<2 {
+            try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        }
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Two complete copies are ambiguous") }
+        catch GigaAMError.missingModels {}
+        let remembered = fixture.failedBackupRestores
+        XCTAssertEqual(remembered.count, 1)
+        XCTAssertEqual(checks.values.count, 2)
+
+        // A complete model installed later is used as it is and leaves the remembered failure alone.
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        try fixture.writeImported(to: target)
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        XCTAssertEqual(fixture.failedBackupRestores, remembered, "An installed model does not touch the remembered failure")
+
+        // Removed again, with the copies unchanged: the failure still applies and nothing is hashed.
+        try FileManager.default.removeItem(at: target)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Still ambiguous") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "The unchanged copies are not hashed again")
+
+        // An incomplete folder at the model path erases the record; once it is gone the copies are weighed again.
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("An empty folder is not a model") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "An incomplete folder at the model path erases the record")
+        try FileManager.default.removeItem(at: target)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Still ambiguous") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 4)
+    }
+
+    func testCorruptFullSizeLegacyBackupIsHashedAgainOnlyAfterItChanges() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let model = backup.appendingPathComponent(fixture.importedDescriptor.modelFile)
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: model)
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        let store = fixture.backupStore(checks)
+        for _ in 0..<3 {
+            do { _ = try await store.ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+            catch GigaAMError.missingModels {}
+        }
+        XCTAssertEqual(checks.values.count, 1)
+        XCTAssertEqual(try Data(contentsOf: model), Data(repeating: 120, count: fixture.modelBytes.count), "The copy is kept")
+
+        // Same size, new modification time: the repaired copy is hashed again and restored.
+        try fixture.modelBytes.write(to: model)
+        let installed = try await store.ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 2)
+    }
+
+    func testCancelledBackupHashIsNotRememberedAndVanishedBackupsAreForgotten() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let store = PichiGigaAMModelStore(
+            directory: fixture.directory, downloadDescriptor: fixture.descriptor, importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences, environment: [:],
+            isCompleteBackup: { _, _ in
+                started.signal()
+                _ = release.wait(timeout: .now() + 60) // Bounded: a failed test never parks the worker.
+                return false // A hash interrupted by cancellation reports an incomplete copy.
+            }
+        )
+        let preparation = Task { try await store.ensureInstalled() }
+        defer { release.signal() }
+        let didStart = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: started.wait(timeout: .now() + 60) == .success) }
+        }
+        XCTAssertTrue(didStart, "The preparation never reached the backup check")
+        preparation.cancel()
+        release.signal()
+        _ = try? await preparation.value
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A cancelled hash proves nothing about the copy")
+
+        let checks = MainThreadChecks()
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        XCTAssertEqual(checks.values.count, 1, "The next preparation hashes the copy again and restores it")
+        try FileManager.default.removeItem(at: installed.directory)
+
+        // A remembered failure whose backups are gone is dropped, without hashing anything.
+        try fixture.writeImported(to: backup)
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: backup.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores.count, 1)
+        try FileManager.default.removeItem(at: backup)
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("Nothing is left to restore") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:])
+        XCTAssertEqual(checks.values.count, 2)
+    }
+
+    func testRestoreThatWeighedNoCopyIsNotRemembered() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let real = fixture.directory.appendingPathComponent("Real", isDirectory: true)
+        let linked = fixture.directory.appendingPathComponent("Models", isDirectory: true)
+        try fixture.writeImported(to: real.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: real)
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks, directory: linked).ensureInstalled(); XCTFail("A linked root is never restored into") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 0, "The root is refused before any copy is hashed")
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A restore that weighed no copy proves nothing about it")
+
+        // The real folder moves into place: inodes and times of the copy stay the same.
+        try FileManager.default.removeItem(at: linked)
+        try FileManager.default.moveItem(at: real, to: linked)
+        let installed = try await fixture.backupStore(checks, directory: linked).ensureInstalled()
+        XCTAssertEqual(installed.directory.lastPathComponent, fixture.importedDescriptor.id)
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1, "The only copy of an imported model is restored")
+    }
+
+    func testSingleCompleteCopyThatDidNotMoveIsNotRemembered() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        // Another writer takes the target between the hash and the exclusive rename.
+        let blocked = PichiGigaAMModelStore(
+            directory: fixture.directory, downloadDescriptor: fixture.descriptor, importDescriptors: [fixture.importedDescriptor],
+            preferences: fixture.preferences, environment: [:],
+            isCompleteBackup: { _, _ in
+                try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                return true
+            }
+        )
+        do { _ = try await blocked.ensureInstalled(); XCTFail("The rename cannot replace an existing target") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A complete copy that did not move is not a failed restore")
+
+        try FileManager.default.removeItem(at: target)
+        let checks = MainThreadChecks()
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1, "The next preparation hashes the copy again and restores it")
+    }
+
+    func testRememberedFailedRestoreIsPerModelFingerprint() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let otherBytes = Data(repeating: 120, count: fixture.modelBytes.count)
+        try otherBytes.write(to: backup.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("The copy does not match this model") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 1)
+        XCTAssertEqual(fixture.failedBackupRestores.count, 1)
+
+        // The same ID and files, pinned to the bytes the copy holds: the unchanged copy is weighed again.
+        let revised = fixture.importedDescriptor(pinning: otherBytes)
+        XCTAssertNotEqual(revised.fingerprint, fixture.importedDescriptor.fingerprint)
+        let installed = try await fixture.backupStore(checks, importedDescriptor: revised).ensureInstalled()
+        XCTAssertEqual(installed.descriptor, revised)
+        try revised.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 2, "A failure remembered for one fingerprint does not skip another")
+    }
+
+    func testBackupThatCouldNotBeReadIsNotRememberedAsFailedRestore() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        let model = backup.appendingPathComponent(fixture.importedDescriptor.modelFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: model.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: model.path) }
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        // The production check: the copy has the right size, but its bytes cannot be read.
+        let store = PichiGigaAMModelStore(directory: fixture.directory, downloadDescriptor: fixture.descriptor,
+                                         importDescriptors: [fixture.importedDescriptor], preferences: fixture.preferences,
+                                         environment: [:])
+        do { _ = try await store.ensureInstalled(); XCTFail("A copy that cannot be read is not restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:], "A read error says nothing about the copy")
+        XCTAssertThrowsError(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: backup))
+
+        // A transient read error leaves the files as they were: the next preparation hashes and restores the copy.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: model.path)
+        let failing = PichiGigaAMModelStore(directory: fixture.directory, downloadDescriptor: fixture.descriptor,
+                                           importDescriptors: [fixture.importedDescriptor], preferences: fixture.preferences,
+                                           environment: [:], isCompleteBackup: { _, _ in throw POSIXError(.EIO) })
+        do { _ = try await failing.ensureInstalled(); XCTFail("A copy that cannot be read is not restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(fixture.failedBackupRestores, [:])
+        let checks = MainThreadChecks()
+        let installed = try await fixture.backupStore(checks).ensureInstalled()
+        try installed.descriptor.verify(in: installed.directory)
+        XCTAssertEqual(checks.values.count, 1)
+
+        // A copy that is not this model is a verdict, and so is a missing file.
+        let other = try fixture.writeImported(to: fixture.directory.appendingPathComponent("Other", isDirectory: true))
+        XCTAssertTrue(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: other.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        XCTAssertFalse(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+        try FileManager.default.removeItem(at: other.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        XCTAssertFalse(try PichiGigaAMModelStore.backupHolds(fixture.importedDescriptor, in: other))
+    }
+
+    func testFailedRestoreRememberedUnderEarlierRulesIsWeighedAgain() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let backup = try fixture.writeImported(to: fixture.directory.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true))
+        try Data(repeating: 120, count: fixture.modelBytes.count).write(to: backup.appendingPathComponent(fixture.importedDescriptor.modelFile))
+        fixture.preferences.set(fixture.importedDescriptor.id, forKey: "pichiGigaAMImportedModelID")
+        let checks = MainThreadChecks()
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        let key = try XCTUnwrap(fixture.failedBackupRestores.keys.first)
+        XCTAssertEqual(checks.values.count, 1)
+
+        // The same copy, remembered as the first build that kept failed restores wrote it: fingerprint and file state only.
+        let target = fixture.directory.appendingPathComponent(fixture.importedDescriptor.id, isDirectory: true)
+        let state = try XCTUnwrap(PichiStagedModelDirectory.legacyBackupState(
+            in: fixture.directory, prefix: ".backup-", to: target, files: fixture.importedDescriptor.artifacts.map(\.path)))
+        fixture.preferences.set([key: "\(fixture.importedDescriptor.fingerprint)\n\(state)"], forKey: "pichiGigaAMFailedBackupRestores")
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "A failure remembered under other restore rules is not trusted")
+
+        do { _ = try await fixture.backupStore(checks).ensureInstalled(); XCTFail("A corrupt copy is never restored") }
+        catch GigaAMError.missingModels {}
+        XCTAssertEqual(checks.values.count, 2, "The failure is remembered again under the current rules")
+    }
+
     func testCorruptDownloadNeverPublishesModelFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -382,11 +710,43 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             }
         }
 
+        /// The imported model's ID and files, pinned to other model bytes: another fingerprint.
+        func importedDescriptor(pinning modelBytes: Data) -> GigaAMModelDescriptor {
+            GigaAMModelDescriptor(
+                id: self.importedDescriptor.id, modelFile: self.importedDescriptor.modelFile, modelSHA256: Self.hash(modelBytes),
+                vocabularyFile: self.importedDescriptor.vocabularyFile, vocabularySHA256: Self.hash(self.vocabularyBytes),
+                endOfUtteranceThreshold: 0.48
+            )
+        }
+
+        /// A store that records every full backup check, as a new launch with these preferences would.
+        func backupStore(_ checks: MainThreadChecks, directory: URL? = nil,
+                         importedDescriptor: GigaAMModelDescriptor? = nil) -> PichiGigaAMModelStore {
+            PichiGigaAMModelStore(directory: directory ?? self.directory, downloadDescriptor: self.descriptor,
+                                 importDescriptors: [importedDescriptor ?? self.importedDescriptor], preferences: self.preferences,
+                                 environment: [:],
+                                 isCompleteBackup: { descriptor, folder in
+                                     checks.record(Thread.isMainThread)
+                                     return (try? descriptor.verify(in: folder)) != nil
+                                 })
+        }
+
+        var failedBackupRestores: [String: String] {
+            self.preferences.dictionary(forKey: "pichiGigaAMFailedBackupRestores") as? [String: String] ?? [:]
+        }
+
         func remove() {
             try? FileManager.default.removeItem(at: self.directory)
             self.preferences.removePersistentDomain(forName: self.preferencesSuite)
         }
         private static func hash(_ bytes: Data) -> String { SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    private final class MainThreadChecks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [Bool] = []
+        func record(_ isMainThread: Bool) { self.lock.withLock { self.recorded.append(isMainThread) } }
+        var values: [Bool] { self.lock.withLock { self.recorded } }
     }
 
     private actor DownloadGate {

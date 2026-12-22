@@ -44,6 +44,11 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.")
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
+                    self.sectionTitle("Only when you press Send")
+                    self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
+                    self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
+                    self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
+
                     self.sectionTitle("When detailed analytics is enabled")
                     self.bullet("Daily totals for Dictation, Command Mode, Edit Mode, file transcription, and live meeting recordings started.")
                     self.bullet("Onboarding steps viewed and completed, including skips.")
@@ -56,7 +61,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Any transcription text or audio.")
                     self.bullet("Selected text, rewrite prompts, or AI responses.")
                     self.bullet("Terminal commands or outputs from Command Mode.")
-                    self.bullet("Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.")
+                    self.bullet("Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us.")
                     self.bullet("Meeting titles, participant names or meeting links.")
                     self.bullet("Hardware serial numbers, other unique device identifiers, target-app identity, or individual transcription and insertion timings/events.")
                     self.bullet("No session replay, automatic UI capture, person profiles or geographic enrichment are enabled.")

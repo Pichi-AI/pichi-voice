@@ -1,6 +1,179 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "How likely are you to recommend FluidVoice?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How likely are you to recommend FluidVoice?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Насколько вероятно, что вы порекомендуете FluidVoice?"
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "Your answer helps us decide what to improve.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answer helps us decide what to improve."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш ответ поможет нам понять, что улучшить."
+          }
+        }
+      }
+    },
+    "Not likely": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not likely"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маловероятно"
+          }
+        }
+      }
+    },
+    "Very likely": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Very likely"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очень вероятно"
+          }
+        }
+      }
+    },
+    "What is the main reason?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is the main reason?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В чём главная причина?"
+          }
+        }
+      }
+    },
+    "FluidVoice stopped working unexpectedly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice stopped working unexpectedly"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Работа FluidVoice неожиданно прервалась"
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "A short note helps us find the cause. It’s optional.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A short note helps us find the cause. It’s optional."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пара слов поможет нам найти причину. Отвечать необязательно."
+          }
+        }
+      }
+    },
+    "What were you doing when FluidVoice stopped working?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What were you doing when FluidVoice stopped working?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что вы делали, когда работа FluidVoice прервалась?"
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "Sent anonymously, only when you press Send.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent anonymously, only when you press Send."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправляется анонимно и только по кнопке «Отправить»."
+          }
+        }
+      }
+    },
+    "Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить"
+          }
+        }
+      }
+    },
     "Let’s go over the plan for the week.": {
       "extractionState": "manual",
       "localizations": {
@@ -1051,23 +1224,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ использует собственный локальный промпт."
-          }
-        }
-      }
-    },
-    "%@ with speaker identification and sensitive data redaction can be stopped by the system in the background on this iPad. For recording without saving audio, select %@ in Voice Engine settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ with speaker identification and sensitive data redaction can be stopped by the system in the background on this iPad. For recording without saving audio, select %@ in Voice Engine settings."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сочетание %@ с определением участников и удалением чувствительных данных может быть остановлено системой в фоне на этом iPad. Для записи без сохранения аудио выберите %@ в настройках распознавания речи."
           }
         }
       }
@@ -16908,6 +17064,108 @@
         }
       }
     },
+    "Show or hide details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or hide details"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать или скрыть подробности"
+          }
+        }
+      }
+    },
+    "More options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More options"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Другие варианты"
+          }
+        }
+      }
+    },
+    "Dismiss %@ recommendation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss %@ recommendation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть рекомендацию: %@"
+          }
+        }
+      }
+    },
+    "Hide this recommendation. The model remains available in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide this recommendation. The model remains available in Settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть эту рекомендацию. Модель останется доступной в настройках."
+          }
+        }
+      }
+    },
+    "%@ progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: ход выполнения"
+          }
+        }
+      }
+    },
+    "Model could not be activated. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model could not be activated. %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось включить модель. %@"
+          }
+        }
+      }
+    },
     "Delete Meeting…": {
       "extractionState": "manual",
       "localizations": {
@@ -19274,6 +19532,23 @@
         }
       }
     },
+    "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. От настройки подробной аналитики это не зависит."
+          }
+        }
+      }
+    },
     "Each prompt can have its own provider, model, and optional shortcut.": {
       "extractionState": "manual",
       "localizations": {
@@ -21295,13 +21570,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export or import settings, prompt profiles, history, and stats. API keys excluded."
+            "value": "Export or import settings, prompt profiles, dictionary, history, and stats. API keys excluded."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Экспорт и импорт настроек, профилей промптов, истории и статистики. API-ключи не включаются."
+            "value": "Экспорт и импорт настроек, профилей промптов, словаря, истории и статистики. API-ключи не включаются."
           }
         }
       }
@@ -21405,6 +21680,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. Распознавание речи приостановлено до завершения или отмены обработки."
+          }
+        }
+      }
+    },
+    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Дополнительное время не гарантирует лучшее качество."
           }
         }
       }
@@ -22234,7 +22526,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завершите или отмените сводку перед возвратом к настройке встречи"
+            "value": "Завершите или отмените подготовку итогов перед возвратом к настройке встречи"
           }
         },
         "en": {
@@ -22256,7 +22548,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завершите или отмените сводку перед началом новой встречи"
+            "value": "Завершите или отмените подготовку итогов перед началом новой встречи"
           }
         }
       }
@@ -31051,6 +31343,23 @@
         }
       }
     },
+    "The meeting is no longer being recorded. Click to see what was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting is no longer being recorded. Click to see what was saved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Встреча больше не записывается. Нажмите, чтобы посмотреть, что сохранилось."
+          }
+        }
+      }
+    },
     "Meeting setup and language redo": {
       "localizations": {
         "ru": {
@@ -36785,6 +37094,23 @@
         }
       }
     },
+    "Only when you press Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only when you press Send"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только когда вы нажимаете «Отправить»"
+          }
+        }
+      }
+    },
     "Only your microphone will be recorded.": {
       "localizations": {
         "ru": {
@@ -40169,6 +40495,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
+          }
+        }
+      }
+    },
+    "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка при этом работает. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
           }
         }
       }
@@ -51063,7 +51406,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для сводок используется провайдер из настроек ИИ. Добавьте и проверьте его, чтобы создать сводку этой встречи."
+            "value": "Для итогов используется провайдер из настроек ИИ. Добавьте и проверьте его, чтобы подготовить итоги этой встречи."
           }
         }
       }
@@ -53474,6 +53817,23 @@
         }
       }
     },
+    "The old skill at %@ could not be removed, so agents still see it. Make sure its folder can be changed, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The old skill at %@ could not be removed, so agents still see it. Make sure its folder can be changed, then try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось убрать старый навык по адресу %@, и агенты всё ещё видят его. Проверьте, что его папку можно изменять, и повторите попытку."
+          }
+        }
+      }
+    },
     "The original audio could not be used. Record three new pronunciation examples.": {
       "localizations": {
         "en": {
@@ -55839,13 +56199,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed."
+            "value": "This replaces your current settings, prompt profiles, dictionary, dictation history, and stats.\n\nExported: %@\nAPI keys are not included and will not be changed."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текущие настройки, профили запросов и история статистики будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
+            "value": "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
           }
         }
       }
@@ -61041,19 +61401,19 @@
         }
       }
     },
-    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type.": {
+    "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type."
+            "value": "Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст."
+            "value": "Заголовки окон, названия приложений, кроме поддерживаемых ВКС, имена и пути файлов, содержимое буфера обмена или введённый вами текст, кроме сообщений, которые вы сами нам отправляете."
           }
         }
       }
@@ -61808,6 +62168,40 @@
         }
       }
     },
+    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Сведения о приложении только если вы их добавили."
+          }
+        }
+      }
+    },
+    "Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши ответы на два коротких вопроса: готовы ли вы рекомендовать приложение и что вы делали перед сбоем."
+          }
+        }
+      }
+    },
     "Your biggest day": {
       "extractionState": "manual",
       "localizations": {
@@ -62408,13 +62802,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your settings, prompt profiles, and stats were restored successfully."
+            "value": "Your settings, prompt profiles, dictionary, dictation history, and stats were restored successfully."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Настройки, профили запросов и статистика успешно восстановлены."
+            "value": "Настройки, профили промптов, словарь, история диктовок и статистика успешно восстановлены."
           }
         }
       }

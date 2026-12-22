@@ -355,11 +355,6 @@ struct MeetingRecordingPillContent: View {
     @Environment(\.locale) private var locale
     @State private var isStopping = false
 
-    private var microphoneLevel: Float {
-        guard !self.mutePresentation.blocksMicrophone else { return 0 }
-        return self.coordinator.trackHealth[.microphone]?.level ?? 0
-    }
-
     private var mutePresentation: MeetingMicrophoneMutePresentation {
         .init(state: self.coordinator.activeSession?.mode.capturesComputerAudio == true ? self.coordinator.microphoneMuteState : .notApplicable)
     }
@@ -413,8 +408,11 @@ struct MeetingRecordingPillContent: View {
                 self.microphoneIndicator
                     .disabled(self.isStopping || self.coordinator.isMicrophoneControlPending)
             } else {
-                MeetingRecordingLevelBars(level: self.microphoneLevel, animated: !self.reduceMotion)
-                    .frame(width: 20, height: 11)
+                MeetingTrackLevel(kind: .microphone) { level in
+                    MeetingRecordingLevelBars(level: self.mutePresentation.blocksMicrophone ? 0 : level, animated: !self.reduceMotion)
+                        .frame(width: 20, height: 11)
+                }
+                .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
             }
 
             self.stopButton

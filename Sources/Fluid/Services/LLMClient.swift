@@ -393,7 +393,7 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 if attempt < config.maxRetries {
                     // Exponential backoff
                     let delayNs = UInt64(config.retryDelayMs * 1_000_000 * attempt)
-                    try? await Task.sleep(nanoseconds: delayNs)
+                    try await Task.sleep(nanoseconds: delayNs)
                     continue
                 }
             } catch let error as URLError {
@@ -901,6 +901,12 @@ final nonisolated class LLMClient: @unchecked Sendable {
                     call.arguments = item["arguments"] as? String ?? call.arguments
                 }
                 toolCallsByIndex[index] = call
+            case "error", "response.failed":
+                // As in a chat stream, a failure after HTTP 200 is not a shorter answer. A failed response also
+                // repeats the instructions and the text so far, so only its error may reach the message and the log.
+                let failure = type == "error" ? event : (event["response"] as? [String: Any])?["error"] as? [String: Any] ?? [:]
+                let body = (try? JSONSerialization.data(withJSONObject: failure)) ?? Data()
+                throw LLMError.httpError(502, self.safeHTTPErrorBody(Data(body.prefix(Self.maximumHTTPErrorBytes)), request: request))
             default:
                 continue
             }
@@ -978,6 +984,11 @@ final nonisolated class LLMClient: @unchecked Sendable {
                 for call in calls { config.onToolCallStart?(call.name) }
                 nativeToolCalls += calls
             } else {
+                // An error frame after HTTP 200 (rate limit, overload) is a failure, not an empty reply.
+                if let failure = json["error"], !(failure is NSNull) {
+                    let code = ((failure as? [String: Any])?["code"] as? Int).flatMap { (400...599).contains($0) ? $0 : nil } ?? 502
+                    throw LLMError.httpError(code, self.safeHTTPErrorBody(Data(jsonData.prefix(Self.maximumHTTPErrorBytes)), request: request))
+                }
                 guard let choices = json["choices"] as? [[String: Any]],
                       let value = choices.first?["delta"] as? [String: Any] else { continue }
                 delta = value

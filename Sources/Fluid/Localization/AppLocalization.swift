@@ -209,5 +209,61 @@ nonisolated enum AppLocalization {
         // Updating native system menus takes effect on the next app launch.
         let primary = self.language.rawValue
         UserDefaults.standard.set(primary == "en" ? ["en"] : [primary, "en"], forKey: "AppleLanguages")
+        #if os(macOS)
+        PichiInterfaceBundle.install()
+        #endif
+    }
+
+    #if os(macOS)
+    /// A translated text and the installed language folder it comes from, which keeps its table in memory.
+    fileprivate static func translation(_ key: String, table: String?, localization: String?) -> (text: String, bundle: Bundle)? {
+        guard table == nil || table == "" || table == "Localizable",
+              let localization, let bundle = self.mainResources[localization]?.bundle else { return nil }
+        let text = bundle.localizedString(forKey: key, value: self.missingTranslation, table: nil)
+        return text == self.missingTranslation ? nil : (text, bundle)
+    }
+    #endif
+}
+
+#if os(macOS)
+/// SwiftUI names the interface language in every lookup of a literal text, because the interface locale
+/// is not the locale of the process. The system keeps no table for a named language: it reads the whole
+/// catalog again, about 9 ms of processor time for each text. The bundle of that language gives the same
+/// answer from memory. Texts without a translation, other languages and tables, and a system without
+/// these methods keep the usual path.
+nonisolated final class PichiInterfaceBundle: Bundle, @unchecked Sendable {
+    static let stringLookup = NSSelectorFromString("localizedStringForKey:value:table:localization:")
+    static let attributedLookup = NSSelectorFromString("localizedAttributedStringForKey:value:table:localization:")
+    private typealias Lookup = @convention(c) (Bundle, Selector, NSString, NSString?, NSString?, NSString?) -> NSObject
+
+    /// The class has no storage of its own, so the shared main bundle can take it over in place.
+    static func install() {
+        guard object_getClass(Bundle.main) === Bundle.self,
+              Bundle.instancesRespond(to: self.stringLookup), Bundle.instancesRespond(to: self.attributedLookup) else { return }
+        object_setClass(Bundle.main, Self.self)
+    }
+
+    /// What the system answers without this class. Tests compare both answers.
+    static func systemAnswer(_ lookup: Selector, key: NSString, value: NSString?, table: NSString?, localization: NSString?) -> NSObject {
+        unsafeBitCast(class_getMethodImplementation(Bundle.self, lookup), to: Lookup.self)(.main, lookup, key, value, table, localization)
+    }
+
+    @objc(localizedStringForKey:value:table:localization:)
+    func interfaceString(_ key: NSString, value: NSString?, table: NSString?, localization: NSString?) -> NSObject {
+        AppLocalization.translation(key as String, table: table as String?, localization: localization as String?).map { $0.text as NSString }
+            ?? Self.systemAnswer(Self.stringLookup, key: key, value: value, table: table, localization: localization)
+    }
+
+    @objc(localizedAttributedStringForKey:value:table:localization:)
+    func interfaceAttributedString(_ key: NSString, value: NSString?, table: NSString?, localization: NSString?) -> NSObject {
+        guard let localization,
+              let bundle = AppLocalization.translation(key as String, table: table as String?, localization: localization as String)?.bundle else {
+            return Self.systemAnswer(Self.attributedLookup, key: key, value: value, table: table, localization: localization)
+        }
+        let answer = NSMutableAttributedString(attributedString: bundle.__localizedAttributedString(forKey: key as String, value: nil, table: nil))
+        // A language folder does not know its own name and marks its text with the development language.
+        answer.addAttribute(.languageIdentifier, value: localization, range: NSRange(location: 0, length: answer.length))
+        return answer
     }
 }
+#endif

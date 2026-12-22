@@ -46,6 +46,18 @@
         _ = active.prepareOverlayForASRStop(shouldHideOverlayOnStop: true, lifecycleID: 7)
         check(active.hides == 1, "Current-owner hidden Stop keeps its existing hide request")
 
+        // A recording that ended without the person's Stop hides the overlay at once. Nothing hides it
+        // a second time, so a slow model must not bring it back.
+        let processingBeforeHidden = active.menuBarManager.processing
+        NotchOverlayManager.shared.events.removeAll()
+        let hidden = active.makeAIProcessingFeedback(lifecycleID: 7, overlayIsHidden: true)
+        await hidden.statusTask.value
+        hidden.streamPreview.nextEligibleUIUpdate = 0
+        hidden.streamPreview.append("late preview")
+        try await drain(hidden.streamPreview)
+        check(active.menuBarManager.processing == processingBeforeHidden && NotchOverlayManager.shared.events.isEmpty,
+              "A slow model does not reopen the overlay that the stop has already hidden")
+
         // Do not yield between enqueueing A's preview and replacing the readable profile.
         // Owner retirement has no admitted operations, and its synchronous portion must not
         // let the queued preview drain. The explicit pending check proves this test ordering.
@@ -274,6 +286,15 @@
             check(service.starts == 1 && service.meetingSessionCoordinator.configurationOwners == ["B"],
                   "Fresh B discovery still reaches the existing coordinator with B's captured settings")
         }
+        // A first recording from the menu uses the meeting window's language, not a fixed English.
+        for saved in [nil, "en"] as [String?] {
+            SettingsStore.shared.meetingRecordingDefaults.languageCode = saved
+            let service = AppServices()
+            try await service.startMeetingRecordingFromMenuBar()
+            check(service.meetingSessionCoordinator.configurationLanguages == [saved ?? SettingsStore.shared.selectedModelDefaultLanguage],
+                  "The menu start freezes the saved language, else the selected model's default")
+        }
+        SettingsStore.shared.meetingRecordingDefaults.languageCode = nil
         PrivateProfileStorage.conceal(generation: UUID())
         let reads = MeetingCaptureSourceCatalog.microphoneReads
         do { try await AppServices().startMeetingRecordingFromMenuBar(); check(false, "Hidden sources cannot begin discovery") }

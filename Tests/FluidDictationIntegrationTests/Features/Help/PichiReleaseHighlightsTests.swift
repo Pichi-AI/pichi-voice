@@ -131,6 +131,18 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testMeetingReleaseCardsKeepTheirPlacesInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.6.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.6.0", tag: "v0.6.0"))
+        for language in ["en", "ru"] {
+            let cards = release.features(for: Locale(identifier: language))
+            XCTAssertEqual(cards.map(\.preview), [.meetingList, .transcriptPages, .browserCalls])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, nil, .meetings], "The page controls are on every long transcript, so that card opens nothing")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -146,7 +158,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     func testFeatureIllustrationsRenderInBothLanguages() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
-        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection] {
+        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -158,10 +170,11 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     }
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.5.3", withExtension: "md"))
-        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
-                                                             displayVersion: "0.5.3", tag: "v0.5.3"))
-        for eligible in [false, true] {
+        PichiHostedAccessibility.turnOn(for: self)
+        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true)] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                                 displayVersion: version, tag: "v\(version)"))
             var destinations: [ReleaseHighlightsContent.Destination?] = []
             let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
                 .appTheme(.light)
@@ -175,13 +188,21 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.layoutSubtreeIfNeeded()
-            for label in ["Open meetings", "Open meeting settings"] {
-                let button = try XCTUnwrap(HighlightsAccessibility.element(labelled: label, under: host), label)
-                XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, label)
-                if eligible { HighlightsAccessibility.press(button) }
+            // The switch on the 0.6.0 call card is on the Meetings page, so two of its buttons open that page.
+            let places: [(label: String, opens: [ReleaseHighlightsContent.Destination?])] = version == "0.5.3"
+                ? [("Open meetings", [.meetings]), ("Open meeting settings", [.meetingSettings])]
+                : [("Open meetings", [.meetings, .meetings]), ("Open meeting settings", [])]
+            for (label, opens) in places {
+                destinations = []
+                let buttons = HighlightsAccessibility.elements(labelled: label, under: host)
+                XCTAssertEqual(buttons.count, opens.count, "\(version) \(label)")
+                for button in buttons {
+                    XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, "\(version) \(label)")
+                    if eligible { HighlightsAccessibility.press(button) }
+                }
+                XCTAssertEqual(destinations, eligible ? opens : [], "\(version) \(label)")
             }
-            XCTAssertNil(HighlightsAccessibility.element(labelled: "Open this release on GitHub", under: host))
-            XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [])
+            XCTAssertTrue(HighlightsAccessibility.elements(labelled: "Open this release on GitHub", under: host).isEmpty)
         }
     }
 
@@ -266,14 +287,23 @@ final class PichiReleaseHighlightsTests: XCTestCase {
 @MainActor
 private enum HighlightsAccessibility {
     static func element(labelled label: String, under root: NSObject) -> NSObject? {
+        self.elements(labelled: label, under: root).first
+    }
+
+    /// Controls with this label. What a control contains is part of it, not another control.
+    static func elements(labelled label: String, under root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
         var pending: [NSObject] = [root]
         var visited = 0
         while let node = pending.popLast(), visited < 10_000 {
             visited += 1
-            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label { return node }
-            pending.append(contentsOf: self.children(of: node))
+            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label {
+                found.append(node)
+            } else {
+                pending.append(contentsOf: self.children(of: node))
+            }
         }
-        return nil
+        return found
     }
 
     static func isEnabled(_ element: NSObject) -> Bool? {

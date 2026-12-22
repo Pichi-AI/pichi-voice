@@ -308,106 +308,6 @@ final class MeetingCorrectionUndoRegistration: ObservableObject {
     }
 }
 
-/// Owns only this view's transient payloads and readers, never the capture/coordinator lifetime.
-@MainActor
-private final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransitionParticipant {
-    struct Stamp {
-        let profile: PrivateProfileSnapshot
-        let revision: UUID
-        let epoch: UUID
-    }
-
-    @Published var setupDraft = MeetingTranscriptionSetupDraft(settings: .shared)
-    @Published var setupDraftBeforeEditing = MeetingTranscriptionSetupDraft(settings: .shared)
-    @Published var pendingBackupSetupRefresh = false
-    @Published var pendingSourceChoiceRefresh = false
-    @Published var draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-    @Published var isShowingMeetingSettings = false
-    @Published var actionErrorMessage: String?
-    @Published var selectedHistorySessionID: MeetingSessionID?
-    @Published var resumedSummarySession: MeetingSession?
-    @Published var pendingDeleteSession: MeetingSession?
-    @Published var pendingDeleteAudioSession: MeetingSession?
-    @Published var renameSessionID: MeetingSessionID?
-    @Published var renameSource: MeetingSession?
-    @Published var renameDraft = ""
-    @Published var searchText = ""
-    private var epoch = UUID()
-    private var tasks: [UUID: Task<Void, Never>] = [:]
-    private var panel: NSSavePanel?
-
-    init() { PrivateProfileService.shared.register(self) }
-
-    func capture() -> Stamp? {
-        let service = PrivateProfileService.shared
-        let profile = PrivateProfileStorage.current
-        guard service.isPrivateDataVisible, !service.isTransitioning,
-              PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return nil }
-        return Stamp(profile: profile, revision: service.projectionRevision, epoch: epoch)
-    }
-
-    func accepts(_ stamp: Stamp?) -> Bool {
-        guard let stamp, !Task.isCancelled else { return false }
-        let service = PrivateProfileService.shared
-        return stamp.epoch == epoch && stamp.revision == service.projectionRevision &&
-            service.isPrivateDataVisible && !service.isTransitioning &&
-            PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(stamp.profile) &&
-            PrivateProfileStorage.current == stamp.profile
-    }
-
-    func run(_ operation: @escaping @MainActor (Stamp) async -> Void) {
-        guard let stamp = capture() else { return }
-        let id = UUID()
-        tasks[id] = Task { @MainActor in
-            defer { self.tasks.removeValue(forKey: id) }
-            guard self.accepts(stamp) else { return }
-            await operation(stamp)
-        }
-    }
-
-    func result<Value: Sendable>(_ operation: @escaping @MainActor (Stamp) async -> Value?) async -> Value? {
-        guard let stamp = capture() else { return nil }
-        let id = UUID()
-        let task = Task { @MainActor in
-            guard self.accepts(stamp) else { return Optional<Value>.none }
-            return await operation(stamp)
-        }
-        // The wrapper propagates cancellation and joins the typed child before source replacement.
-        tasks[id] = Task {
-            await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() }
-        }
-        defer { tasks.removeValue(forKey: id) }
-        let value = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        return accepts(stamp) ? value : nil
-    }
-
-    func retainPanel(_ panel: NSSavePanel) { self.panel = panel }
-    func releasePanel() { panel = nil }
-
-    func clearPayloads() {
-        selectedHistorySessionID = nil; resumedSummarySession = nil
-        pendingDeleteSession = nil; pendingDeleteAudioSession = nil
-        renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
-        isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
-        draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-        // Clear private titles and unsaved settings without writing into any profile's defaults.
-        setupDraft = MeetingTranscriptionSetupDraft(settings: .shared)
-        setupDraft.title = MeetingTranscriptionSetupDraft.defaultTitle(mode: setupDraft.mode, applicationDisplayName: nil)
-        setupDraft.titleWasEdited = false
-        setupDraftBeforeEditing = setupDraft
-    }
-
-    func prepareForPrivateProfileTransition() async throws {
-        epoch = UUID()
-        panel?.cancel(nil); panel = nil
-        clearPayloads()
-        let owned = Array(tasks.values)
-        for task in owned { task.cancel() }
-        for task in owned { await task.value }
-        clearPayloads()
-    }
-}
-
 struct MeetingTranscriptionView: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
     @ObservedObject var asrService: ASRService
@@ -459,6 +359,7 @@ struct MeetingTranscriptionView: View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
         self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
+        .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
         .sheet(isPresented: self.$privateState.isShowingMeetingSettings) {
             self.recordingSettingsSheet(projection: projection)
         }
@@ -536,6 +437,13 @@ struct MeetingTranscriptionView: View {
             },
             canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
+            canRenameSession: {
+                self.privateState.accepts(projection) && !self.isHeldBySummary && self.coordinator.canRenameSession($0)
+            },
+            canEditSession: {
+                self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
+                    && self.coordinator.canMutateSession($0)
+            },
             onRepairSetup: self.repairRecordingSetup,
             onEditSetup: self.openMeetingSettings,
             isRetrying: self.isRetrying,
@@ -564,6 +472,9 @@ struct MeetingTranscriptionView: View {
             errorMessage: self.historySnapshot.errorMessage,
             isLoading: !self.historySnapshot.hasLoaded,
             isQuiescent: self.coordinator.isQuiescent,
+            canRenameSession: { self.coordinator.canRenameSession($0) },
+            canMutateSession: { self.coordinator.canMutateSession($0) },
+            canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             onRefresh: { self.privateState.run { _ in await self.loadMeetingHistory() } },
             onRetry: { id in
                 if self.privateState.accepts(projection) {
@@ -704,6 +615,12 @@ struct MeetingTranscriptionView: View {
                 self.privateState.run { _ in await self.loadMeetingHistory() }
             }
         }
+        .onChange(of: self.coordinator.latestCompletedSession?.updatedAt) { _, _ in
+            // A title saved after processing released the meeting can land after the reload above.
+            guard let session = self.coordinator.latestCompletedSession,
+                  self.historySnapshot.sessions.contains(where: { $0.id == session.id }) else { return }
+            self.historySnapshot.applyCommitted(session)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshMeetingPresentationOnActivation()
         }
@@ -791,7 +708,7 @@ struct MeetingTranscriptionView: View {
         guard self.profileService.isPrivateDataVisible else { return .setup(isStarting: false, recentSession: nil) }
         // A live summary owns a frozen session even when history has not loaded yet.
         // Reopening Meet must expose its progress and cancellation despite the lock.
-        if let active = self.appServices.activeMeetingSummarySession { return .result(active) }
+        if let active = self.appServices.activeMeetingSummarySession, self.isHeldBySummary { return .result(active) }
         if let selectedHistorySession, self.canBrowseMeetingHistory {
             return .history(selectedHistorySession)
         }
@@ -845,6 +762,10 @@ struct MeetingTranscriptionView: View {
         default:
             return nil
         }
+    }
+
+    private var isHeldBySummary: Bool {
+        Self.isHeldBySummary(isSummaryRunning: self.summaryActivity.selectionLock != nil, state: self.coordinator.state)
     }
 
     private var canBrowseMeetingHistory: Bool {
@@ -1205,7 +1126,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.isQuiescent, self.summaryActivity.selectionLock == nil else { return }
+        guard self.coordinator.canMutateSession(source.id), self.summaryActivity.selectionLock == nil else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -1269,6 +1190,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
+        guard !self.isHeldBySummary else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -1772,22 +1694,6 @@ struct MeetingTranscriptionView: View {
     }
 }
 
-/// Capacity is captured once for readiness; its presentation follows the interface locale.
-nonisolated enum MeetingStorageStatus: Equatable, Sendable {
-    case checking, unavailable
-    case available(bytes: Int64)
-
-    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
-        switch self {
-        case .checking: return AppLocalization.text("Checking…", language: language, bundle: bundle)
-        case .unavailable: return AppLocalization.text("Storage availability unavailable", language: language, bundle: bundle)
-        case let .available(bytes):
-            let size = bytes.formatted(.byteCount(style: .file).locale(language.locale))
-            return AppLocalization.format("%@ available", language: language, bundle: bundle, arguments: [size])
-        }
-    }
-}
-
 enum MeetingTranscriptExportFormat {
     case text
     case markdown
@@ -1927,6 +1833,8 @@ struct MeetingTranscriptionCanvas: View {
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
     let canUndoCorrection: (MeetingSessionID) -> Bool
     let isQuiescent: Bool
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canEditSession: ((MeetingSessionID) -> Bool)? = nil
     let onRepairSetup: () -> Void
     var onEditSetup: (() -> Void)? = nil
     let isRetrying: Bool
@@ -2019,10 +1927,11 @@ struct MeetingTranscriptionCanvas: View {
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
                         isStopping: true,
-                        onStop: self.onStop
+                        onStop: self.onStop,
+                        onRename: self.renameAction(for: session)
                     )
                 case let .processing(session, stage):
-                    MeetingProcessingCanvas(session: session, stage: stage)
+                    MeetingProcessingCanvas(session: session, stage: stage, onRename: self.renameAction(for: session))
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         DesktopCloudRecordingStatusView(sessionID: session.id,
@@ -2048,6 +1957,8 @@ struct MeetingTranscriptionCanvas: View {
                             session: session,
                             isQuiescent: self.isQuiescent,
                             canUndo: self.canUndoCorrection(session.id),
+                            canRename: self.canRenameSession?(session.id),
+                            canEdit: self.canEditSession?(session.id),
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -2086,6 +1997,14 @@ struct MeetingTranscriptionCanvas: View {
                 }
             }
         }
+    }
+}
+
+extension MeetingTranscriptionCanvas {
+    /// Stopping and processing keep the title editable; the coordinator carries the edit.
+    func renameAction(for session: MeetingSession) -> ((String) -> Void)? {
+        guard self.canRenameSession?(session.id) == true else { return nil }
+        return { self.onRenameSession(session, $0) }
     }
 }
 
@@ -2183,6 +2102,9 @@ private struct MeetingHistoryInspector: View {
     let errorMessage: String?
     let isLoading: Bool
     let isQuiescent: Bool
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canMutateSession: ((MeetingSessionID) -> Bool)? = nil
+    var canDeleteAudio: ((MeetingSession) -> Bool)? = nil
     let onRefresh: () -> Void
     let onRetry: (MeetingSessionID) -> Void
     let onRevealAudio: (MeetingSession) -> Void
@@ -2309,6 +2231,7 @@ private struct MeetingHistoryInspector: View {
                                             session: session,
                                             isSelected: self.selectedSessionID == session.id,
                                             isQuiescent: self.isQuiescent,
+                                            canRename: self.isRenameEnabled(session.id),
                                             onSelect: { self.selectedSessionID = session.id },
                                             onRetry: { self.onRetry(session.id) },
                                             onRename: { self.onRename(session, $0) },
@@ -2365,7 +2288,8 @@ private struct MeetingHistoryInspector: View {
             TextField("Meeting title", text: self.$privateState.renameDraft)
             Button("Cancel", role: .cancel) { self.privateState.renameSessionID = nil; self.privateState.renameSource = nil }
             Button("Rename") {
-                if self.privateState.accepts(projection), self.isQuiescent, let id = self.privateState.renameSessionID,
+                if self.privateState.accepts(projection), let id = self.privateState.renameSessionID,
+                   self.isRenameEnabled(id),
                    let source = self.privateState.renameSource, source.id == id,
                    self.sessions.contains(where: { $0.id == id })
                 {
@@ -2373,8 +2297,17 @@ private struct MeetingHistoryInspector: View {
                 }
                 self.privateState.renameSessionID = nil; self.privateState.renameSource = nil
             }
-            .disabled(!self.isQuiescent || self.privateState.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!(self.privateState.renameSessionID.map(self.isRenameEnabled) ?? false)
+                || self.privateState.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+    }
+
+    private func isRenameEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canRenameSession?(sessionID) ?? self.isQuiescent
+    }
+
+    private func isMutationEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canMutateSession?(sessionID) ?? self.isQuiescent
     }
 
     private func sessionID(
@@ -2397,7 +2330,7 @@ private struct MeetingHistoryInspector: View {
             self.privateState.renameSessionID = session.id
             self.privateState.renameSource = session
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isRenameEnabled(session.id))
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
@@ -2428,7 +2361,7 @@ private struct MeetingHistoryInspector: View {
             Button("Delete Audio (Keep Transcript)…", systemImage: "waveform.slash") {
                 self.onDeleteAudioRequest(session)
             }
-            .disabled(!self.isQuiescent)
+            .disabled(!(self.canDeleteAudio?(session) ?? self.isQuiescent))
         }
         if let onOpenIntegrations {
             Divider()
@@ -2438,7 +2371,7 @@ private struct MeetingHistoryInspector: View {
         Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
             self.onDeleteRequest(session)
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isMutationEnabled(session.id))
     }
 }
 
@@ -2462,6 +2395,7 @@ private struct MeetingHistoryRow: View {
     let session: MeetingSession
     let isSelected: Bool
     let isQuiescent: Bool
+    var canRename: Bool? = nil
     let onSelect: () -> Void
     let onRetry: () -> Void
     let onRename: (String) -> Void
@@ -2506,7 +2440,7 @@ private struct MeetingHistoryRow: View {
             .accessibilityLabel([self.session.displayTitle, self.statusText, self.sourceName,
                 self.session.savedLocationLabel(language: AppLocalization.language)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(self.isSelected ? .isSelected : [])
-            .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.isQuiescent, onRename: self.onRename)
+            .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.canRename ?? self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
                     .buttonStyle(.borderless)

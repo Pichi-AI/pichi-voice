@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SQLite3
 import XCTest
 
 final class InstallationAnalyticsTests: XCTestCase {
@@ -108,6 +109,30 @@ final class InstallationAnalyticsTests: XCTestCase {
         try reopened.completeUpload(ids: [event.id], status: 200, at: muchLater, keepRejected: true)
         try reopened.recordInstallation(firstLaunchIsGuest: true, confirmedGuestMode: true, at: muchLater)
         XCTAssertFalse(try reopened.hasPendingOutboxItems())
+    }
+
+    func testUndeliverableQueuedRowDoesNotBlockTheInstallationEventAndIsRemoved() async throws {
+        let root = try self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("installation.sqlite3")
+        _ = try AnalyticsDatabase(url: url, distinctID: "", appVersion: "0.4.1")
+        // A row from another build whose event this build no longer approves.
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &connection), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(connection, """
+            INSERT INTO outbox (event_id, event_name, payload, created_at)
+            VALUES ('legacy-event', 'retired_daily_summary',
+                    CAST('{"event":"retired_daily_summary","properties":{}}' AS BLOB), 1)
+            """, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(connection)
+
+        let transport = CapturedInstallationBatches()
+        let service = self.installation(url, version: "0.4.2", transport: transport)
+        await service.record(firstLaunchIsGuest: true, confirmedGuestMode: nil, sequence: 1)
+
+        let events = try await self.events(from: transport)
+        XCTAssertEqual(events.map(\.name), [.installationFirstLaunch])
+        XCTAssertFalse(try AnalyticsDatabase(url: url, distinctID: "", appVersion: "0.4.2").hasPendingOutboxItems())
     }
 
     @MainActor

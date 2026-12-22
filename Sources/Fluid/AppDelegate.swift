@@ -122,6 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         AnalyticsService.shared.recordInstallationLaunch()
         AnalyticsService.shared.bootstrap()
+        PichiSurveyCoordinator.shared.start()
         AnalyticsCrashReportSubscriber.shared.start()
 
         // Check for updates automatically if enabled (initial check on launch)
@@ -301,6 +302,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.aiProcessingFallback {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.history)
+                self.bringMainWindowToFront()
+            }
+        } else if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.meetingRecordingInterrupted {
+            DispatchQueue.main.async {
+                AppNavigationRouter.shared.request(.meetingTranscription)
                 self.bringMainWindowToFront()
             }
         }

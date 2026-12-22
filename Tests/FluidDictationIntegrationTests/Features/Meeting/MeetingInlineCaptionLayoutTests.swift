@@ -136,6 +136,46 @@ final class MeetingInlineCaptionLayoutTests: XCTestCase {
         try verifyWaves(in: native, pending: fixture.pending)
     }
 
+    func testMeasuredWidthsAreRememberedAndStayBounded() {
+        var measurements = MeetingCaptionMeasurements()
+        var measured: [CGFloat] = []
+        func bounds(_ width: CGFloat) -> CGRect {
+            measurements.bounds(width: width) {
+                measured.append(width)
+                return CGRect(x: 0, y: 0, width: width, height: 10)
+            }
+        }
+        for width: CGFloat in [360, 200, 360, 200, 360] { XCTAssertEqual(bounds(width).width, width) }
+        XCTAssertEqual(measured, [360, 200], "A repeated proposal needs no new layout")
+        for width in 1...100 { XCTAssertEqual(bounds(CGFloat(width)).width, CGFloat(width)) }
+        measured = []
+        XCTAssertEqual(bounds(360).width, 360)
+        XCTAssertEqual(measured, [360], "Resizing a window cannot collect widths without end")
+    }
+
+    func testCaptionHeightFollowsNewWordsAndWaveSizesAtTheSameWidth() throws {
+        let short = "Ёжик идёт."
+        let long = String(repeating: "Ёжик и ёлка. Review the English document. ", count: 12)
+        let fixture = CaptionHost(text: short, scheme: .light)
+        defer { fixture.close() }
+        let native = try nativeText(in: fixture)
+        var heights: [CGFloat] = [native.frame.height]
+        for (text, widths) in [(long, CaptionHost.waveWidths), (short, CaptionHost.waveWidths), (short, [4, 4, 4, 4])] {
+            // A new host has measured nothing yet, so its size is the reference.
+            let fresh = CaptionHost(text: text, scheme: .light, widths: widths)
+            defer { fresh.close() }
+            fixture.controller.rootView = fresh.controller.rootView
+            fixture.settle()
+            XCTAssertTrue(try nativeText(in: fixture) === native, "The same caption view receives the new words")
+            XCTAssertEqual(native.frame.height, try nativeText(in: fresh).frame.height, accuracy: 0.5)
+            try verifyWaves(in: native, pending: fresh.pending)
+            heights.append(native.frame.height)
+        }
+        XCTAssertGreaterThan(heights[1], heights[0])
+        XCTAssertEqual(heights[2], heights[0], accuracy: 0.5)
+        XCTAssertGreaterThan(heights[3], heights[2], "Wider waves wrap although the words are the same")
+    }
+
     private func nativeText(in fixture: CaptionHost) throws -> NSTextView {
         fixture.settle()
         return try XCTUnwrap(descendants(in: fixture.controller.view).compactMap { $0 as? NSTextView }.first {
@@ -213,11 +253,13 @@ final class MeetingInlineCaptionLayoutTests: XCTestCase {
         let controller: NSHostingController<AnyView>
         let pending: MeetingPendingSpeechSnapshot
 
-        init(text: String, scheme: ColorScheme) {
+        static let waveWidths: [Double] = [0.65, 1, 1.35, 0.8]
+
+        init(text: String, scheme: ColorScheme, widths: [Double] = CaptionHost.waveWidths) {
             let theme = AppTheme.adaptive(accent: .purple, colorScheme: scheme)
             let row = MeetingLiveBubbleComposer.Row(id: UUID(), speaker: .you, text: text,
                                                     isPartial: false, showsLabel: false)
-            let pending = MeetingPendingSpeechSnapshot(tokens: [0.65, 1, 1.35, 0.8].enumerated().map { index, width in
+            let pending = MeetingPendingSpeechSnapshot(tokens: widths.enumerated().map { index, width in
                 .init(id: UInt64(index + 1), source: .you, start: Double(index), end: Double(index + 1),
                       widthHint: width, level: 0.7)
             }, isCapturing: false, revision: 1)

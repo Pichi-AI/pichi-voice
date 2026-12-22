@@ -224,12 +224,12 @@ final class FluidServeSettingsModel: ObservableObject {
     ) async {
         self.adoptedStateFoundOnDisk = true
         let home = self.home
-        let failure: String? = await Self.offThePool {
+        let failure: (any Error)? = await Self.offThePool {
             do {
                 try work(home)
                 return nil
             } catch {
-                return error.localizedDescription
+                return error
             }
         }
         var onDisk = await self.refresh()
@@ -242,9 +242,14 @@ final class FluidServeSettingsModel: ObservableObject {
             if self.issueAgent == agent || self.issueAgent == nil { self.issue = nil }
             if self.issueAgent == agent { self.issueAgent = nil }
         } else {
+            // The new skill is in place and only our copy under the old name stays: the agent was added, so it may read.
+            if case .legacySkillRemains? = failure as? FluidServeSkillInstaller.InstallError, expected == .installed, !self.isSharing() {
+                self.applySharing(for: onDisk)
+                await self.refresh()
+            }
             self.notices[agent] = nil
             self.issueAgent = agent
-            self.issue = failure ?? AppLocalization.format("%@: the skill file is not in the expected place. Nothing was confirmed.", agent.displayName)
+            self.issue = failure?.localizedDescription ?? AppLocalization.format("%@: the skill file is not in the expected place. Nothing was confirmed.", agent.displayName)
         }
     }
 }

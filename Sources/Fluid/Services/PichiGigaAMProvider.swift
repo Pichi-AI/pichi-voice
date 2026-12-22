@@ -87,6 +87,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     private let defaultCPUReason: GigaAMExecutionStatus.FallbackReason?
     private let importDescriptors: [GigaAMModelDescriptor]
     private let download: Download
+    private let isCompleteBackup: @Sendable (GigaAMModelDescriptor, URL) throws -> Bool
 
     /// A cheap catalog scan cannot distinguish an old file from an explicitly selected import.
     /// Freeze the chosen descriptor, directory and write ownership before an async operation.
@@ -109,6 +110,9 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
          resourcePolicy: GigaAMResourcePolicy = .current,
          download: @escaping Download = { source, maximumBytes, progress in
              try await PichiGigaAMModelStore.downloadArtifact(source, maximumBytes: maximumBytes, progress: progress)
+         },
+         isCompleteBackup: @escaping @Sendable (GigaAMModelDescriptor, URL) throws -> Bool = {
+             try PichiGigaAMModelStore.backupHolds($0, in: $1)
          }) {
         self.overriddenDirectory = directory
         self.preferences = preferences
@@ -117,6 +121,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         self.defaultCPUReason = downloadDescriptor == nil ? resourcePolicy.defaultCPUReason : nil
         self.importDescriptors = importDescriptors
         self.download = download
+        self.isCompleteBackup = isCompleteBackup
     }
 
     // The installation's storage namespace, shared with every other model directory.
@@ -243,6 +248,13 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         let destinationRoot = selection.root
         let descriptor = selection.descriptor
         if let installed = Self.locate(descriptor, in: destinationRoot) { return (descriptor, installed) }
+        // The restore hashes whole backups: keep it off the caller's actor, as import does.
+        let isCompleteBackup = self.isCompleteBackup
+        let restore = Task.detached(priority: .userInitiated) {
+            self.restoreLegacyBackupUnlessFailedBefore(descriptor, in: destinationRoot, isComplete: isCompleteBackup)
+        }
+        let restored = await withTaskCancellationHandler { await restore.value } onCancel: { restore.cancel() }
+        if let restored { return (descriptor, restored) }
         guard selection.allowsDownload else { throw GigaAMError.missingModels(destinationRoot) }
         let relay = ModelPreparationProgressRelay(progressHandler)
         let task = Task.detached(priority: .userInitiated) {
@@ -256,8 +268,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             let manager = FileManager.default
             try manager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
             try Self.validateOwnedDirectory(destinationRoot)
-            let stage = destinationRoot.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
-            try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+            PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
+            let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
             relay.report(.preparingDownload)
             let totalBytes = descriptor.artifacts.compactMap(\.byteCount).reduce(0, +)
@@ -312,23 +324,83 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         }
     }
 
+    /// An imported model cannot be downloaded again. An update by a build before atomic
+    /// publication could leave the only copy under `.backup-<UUID>`: put a verified one back.
+    private static func restoreLegacyBackup(_ descriptor: GigaAMModelDescriptor, in root: URL,
+                                            isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
+        let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
+        guard (try? Self.validateOwnedDirectory(root)) != nil, (try? Self.validateOwnedDirectory(target)) != nil,
+              PichiStagedModelDirectory.restoreLegacyBackup(in: root, prefix: ".backup-", to: target,
+                                                            isComplete: { isComplete(descriptor, $0) })
+        else { return nil }
+        return Self.locate(descriptor, in: root)
+    }
+
+    /// Whether a backup holds exactly `descriptor`'s files. False when a file is missing or
+    /// its size or digest differs; any other error (a read error, cancellation) is thrown,
+    /// because it says nothing about the copy.
+    static func backupHolds(_ descriptor: GigaAMModelDescriptor, in folder: URL) throws -> Bool {
+        do {
+            try descriptor.verify(in: folder)
+            return true
+        } catch GigaAMError.checksumMismatch, GigaAMError.incompatibleModel, CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return false
+        }
+    }
+
+    /// Two complete backups, or one corrupt backup of full size, stay where they are, and
+    /// hashing them again would read every copy in full on each preparation. Remember, across
+    /// launches, the backups a finished restore could not use; any change to them clears it,
+    /// and nothing is deleted. A cancelled hash, a copy that could not be read, a single
+    /// complete copy that did not move, or a restore that weighed no copy (a refused root,
+    /// for example) is not remembered.
+    private func restoreLegacyBackupUnlessFailedBefore(_ descriptor: GigaAMModelDescriptor, in root: URL,
+                                                       isComplete: (GigaAMModelDescriptor, URL) throws -> Bool) -> URL? {
+        let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
+        let key = target.standardizedFileURL.path
+        var failed = self.preferences.dictionary(forKey: Self.failedBackupRestoreKey) as? [String: String] ?? [:]
+        let files = descriptor.artifacts.map(\.path)
+        guard let state = PichiStagedModelDirectory.legacyBackupState(in: root, prefix: ".backup-", to: target, files: files) else {
+            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            return nil
+        }
+        let memory = "\(Self.failedBackupRestoreRules)\n\(descriptor.fingerprint)\n\(state)"
+        if failed[key] == memory { return nil }
+        var checkedCount = 0, completeCount = 0, unreadable = false
+        let restored = Self.restoreLegacyBackup(descriptor, in: root) { descriptor, folder in
+            checkedCount += 1
+            guard let complete = try? isComplete(descriptor, folder) else {
+                unreadable = true
+                return false
+            }
+            if complete { completeCount += 1 }
+            return complete
+        }
+        guard restored == nil, !Task.isCancelled, !unreadable, checkedCount > 0, completeCount != 1 else {
+            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            return restored
+        }
+        failed[key] = memory
+        self.preferences.set(failed, forKey: Self.failedBackupRestoreKey)
+        return nil
+    }
+
+    private static let failedBackupRestoreKey = "pichiGigaAMFailedBackupRestores"
+    /// Stored with each remembered failure. Change it whenever the restore or the backup check
+    /// changes what a copy is weighed by: a failure remembered under other rules is weighed again.
+    /// The first rules, which also remembered read errors, stored no revision.
+    private static let failedBackupRestoreRules = "restore-rules-2"
+
+    /// Own stage folders. Backups of earlier builds are restored or kept, never swept.
+    private static let stagePrefixes = [".download-", ".import-"]
+
     /// Shared publication for downloads and local imports. The verified complete folder
-    /// replaces only its catalog ID after cancellation checks and rolls back on failure.
+    /// replaces only its catalog ID after cancellation checks, in one atomic rename.
     private static func publish(_ stage: URL, descriptor: GigaAMModelDescriptor, destinationRoot: URL) throws -> URL {
         try Self.validateOwnedDirectory(destinationRoot)
-        let manager = FileManager.default
         let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
         try Self.validateOwnedDirectory(target)
-        let backup = destinationRoot.appendingPathComponent(".backup-\(UUID().uuidString)", isDirectory: true)
-        let replacing = manager.fileExists(atPath: target.path)
-        if replacing { try manager.moveItem(at: target, to: backup) }
-        do {
-            try manager.moveItem(at: stage, to: target)
-        } catch {
-            if replacing { try? manager.moveItem(at: backup, to: target) }
-            throw error
-        }
-        if replacing { try? manager.removeItem(at: backup) }
+        try PichiStagedModelDirectory.publish(stage, to: target)
         return target
     }
 
@@ -350,8 +422,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
             try Self.validateOwnedDirectory(target)
             if target.standardizedFileURL.path != source.standardizedFileURL.path {
-                let stage = destinationRoot.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
-                try manager.createDirectory(at: stage, withIntermediateDirectories: false)
+                PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
+                let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".import-")
                 defer { try? manager.removeItem(at: stage) }
                 for name in descriptor.artifacts.map(\.path) {
                     try Task.checkCancellation()

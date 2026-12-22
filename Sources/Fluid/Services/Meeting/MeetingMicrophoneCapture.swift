@@ -80,21 +80,6 @@ nonisolated struct MeetingMicrophonePTSClock {
         return self.stampValid(hostTime: hostTime, frameCount: frameCount)
     }
 
-    /// Privacy capture may reject a proposed stamp before any PCM is published. In that case
-    /// retire its entire clock update before re-anchoring, so the monotonic clamp retains only
-    /// the preceding accepted end rather than repeatedly inheriting an unpublished future end.
-    /// Ordinary capture keeps using `stamp` and its sample-count timeline unchanged.
-    mutating func stampVerifiedAcquisition(hostTime: UInt64?, frameCount: Int) -> Outcome? {
-        let preceding = self
-        let outcome = self.stamp(hostTime: hostTime, frameCount: frameCount)
-        guard MeetingMicrophonePrivacyTiming.acceptsEmission(outcome, acquisitionHostTime: hostTime) else {
-            self = preceding
-            self.requestTimelineReset()
-            return nil
-        }
-        return outcome
-    }
-
     private mutating func stampInvalid(frameCount: Int) -> Outcome {
         guard self.anchorHostSeconds != nil else { // no anchor: epoch-0 PTS would poison origins
             return .droppedPostCap
@@ -170,30 +155,6 @@ nonisolated struct MeetingMicrophonePTSClock {
         self.isDroppingInvalidRun = false
         self.synthesizedRunFrames = 0
         self.lastDivergenceSeconds = 0
-    }
-}
-
-/// Privacy admission needs acquisition evidence, independently of the writer's intentionally
-/// sample-count-based timeline. A host-clock gap must never turn fresh private PCM into old PCM.
-nonisolated enum MeetingMicrophonePrivacyTiming {
-    static let maximumDivergenceSeconds = MeetingMicrophonePrivacyGate.maximumAcquisitionDivergenceSeconds
-
-    static func acceptsTap(hostTime: UInt64?, windowHostTime: UInt64?, accumulatedFrameCount: Int) -> Bool {
-        guard let hostTime, accumulatedFrameCount >= 0 else { return false }
-        guard accumulatedFrameCount > 0 else { return windowHostTime == nil }
-        guard let windowHostTime else { return false }
-        let actualDelta = CMTimeSubtract(CMClockMakeHostTimeFromSystemUnits(hostTime),
-            CMClockMakeHostTimeFromSystemUnits(windowHostTime)).seconds
-        let expectedDelta = Double(accumulatedFrameCount) / Double(MeetingMicrophonePTSClock.timescale)
-        return actualDelta.isFinite && abs(actualDelta - expectedDelta) <= Self.maximumDivergenceSeconds
-    }
-
-    static func acceptsEmission(_ outcome: MeetingMicrophonePTSClock.Outcome, acquisitionHostTime: UInt64?) -> Bool {
-        guard let acquisitionHostTime, case let .emitted(pts, synthesized, _, _) = outcome,
-              !synthesized, pts.isNumeric else { return false }
-        let actual = CMClockMakeHostTimeFromSystemUnits(acquisitionHostTime)
-        let divergence = CMTimeSubtract(pts, actual).seconds
-        return divergence.isFinite && abs(divergence) <= Self.maximumDivergenceSeconds
     }
 }
 
@@ -629,24 +590,13 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
     private var masterSamples: [Float] = []
     private var masterMapping = MeetingAudioClockMapping(frameCount: 0, spans: [])
     private var masterGeneration: UInt64 = 0
-    // The existing tap emits owned 100 ms PCM blocks. This handoff only retains them on the
-    // render callback; the privacy gate's deep copy runs on this bounded non-real-time queue.
+    // Recording-clock handoff: the render callback copies each raw packet once and takes one of
+    // eight slots; calibration, resampling and privacy submission run on this serial queue.
     private let privacyQueue = DispatchQueue(label: "com.fluidvoice.meeting.microphone.privacy", qos: .userInteractive)
     private let privacySlots = DispatchSemaphore(value: 8)
     private let privacyHandoffGroup = DispatchGroup()
     private let privacyStateLock = NSLock()
     private var privacyDeliveryStopped = false
-
-    private final class PrivacySample: @unchecked Sendable {
-        let buffer: CMSampleBuffer
-        let synthesized: Bool
-        let resynced: Bool
-        let acquisitionHostTime: UInt64
-        init(_ buffer: CMSampleBuffer, synthesized: Bool, resynced: Bool, acquisitionHostTime: UInt64) {
-            self.buffer = buffer; self.synthesized = synthesized; self.resynced = resynced
-            self.acquisitionHostTime = acquisitionHostTime
-        }
-    }
 
     private var clock = MeetingMicrophonePTSClock()
     private var converter: AVAudioConverter?
@@ -685,23 +635,11 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             self.enqueueMasterClockSample(buffer, time: time)
             return
         }
+        // Privacy admission compares mute boundaries on the measured recording clock. Without
+        // it the sample-count tap below has no acquisition proof, so gated capture fails closed.
+        guard self.privacyGate == nil else { self.failMasterClock(); return }
         self.consumePendingResetIfNeeded()
         self.checkSequenceContinuity(time: time, frameCount: Int(buffer.frameLength))
-
-        if self.privacyGate != nil {
-            let hostTime = time.isHostTimeValid ? time.hostTime : nil
-            if !MeetingMicrophonePrivacyTiming.acceptsTap(hostTime: hostTime,
-                windowHostTime: self.windowHostTime, accumulatedFrameCount: self.accumulated.count) {
-                self.accumulated.removeAll(keepingCapacity: true)
-                self.windowHostTime = nil
-                self.windowHostTimeValid = false
-                self.clock.requestTimelineReset()
-                // Converter history belongs to the retired acquisition interval as well.
-                self.converter = nil
-                self.converterSourceFormat = nil
-                guard hostTime != nil else { return }
-            }
-        }
 
         let converted = self.convertToMono(buffer)
         guard let mono = converted, !mono.isEmpty else {
@@ -722,16 +660,12 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
 
     private func flush() {
         let frameCount = self.accumulated.count
-        let acquisitionHostTime = self.windowHostTimeValid ? self.windowHostTime : nil
-        let outcome: MeetingMicrophonePTSClock.Outcome? = self.privacyGate == nil
-            ? self.clock.stamp(hostTime: acquisitionHostTime, frameCount: frameCount)
-            : self.clock.stampVerifiedAcquisition(hostTime: acquisitionHostTime, frameCount: frameCount)
+        let outcome = self.clock.stamp(hostTime: self.windowHostTimeValid ? self.windowHostTime : nil, frameCount: frameCount)
         let samples = self.accumulated
         self.accumulated.removeAll(keepingCapacity: true)
         self.windowHostTime = nil
         self.windowHostTimeValid = false
 
-        guard let outcome else { return }
         guard case let .emitted(pts, synthesized, anchorCorrected, resynced) = outcome else {
             self.statsBox.mutate { $0.droppedPostCapCount += 1 }
             return
@@ -767,40 +701,8 @@ final nonisolated class MeetingMicrophoneTapState: @unchecked Sendable {
             stats.firstValidHostSeconds = clock.firstValidHostSeconds
             stats.lastValidHostSeconds = clock.lastValidHostSeconds
         }
-        if let privacyGate = self.privacyGate {
-            guard let acquisitionHostTime else { return }
-            self.enqueuePrivacySample(sampleBuffer, synthesized: synthesized, resynced: resynced,
-                                      acquisitionHostTime: acquisitionHostTime, gate: privacyGate)
-        } else {
-            self.onSampleMetadata(sampleBuffer, synthesized, resynced)
-            self.onSample(sampleBuffer)
-        }
-    }
-
-    private func enqueuePrivacySample(_ sampleBuffer: CMSampleBuffer, synthesized: Bool, resynced: Bool,
-        acquisitionHostTime: UInt64, gate: MeetingMicrophonePrivacyGate) {
-        // A malformed or unexpectedly large block must not defeat the eight-slot handoff bound.
-        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer),
-              CMBlockBufferGetDataLength(block) <= 131_072 else { return }
-        self.privacyStateLock.lock()
-        guard !self.privacyDeliveryStopped, self.privacySlots.wait(timeout: .now()) == .success else {
-            self.privacyStateLock.unlock(); return
-        }
-        self.privacyHandoffGroup.enter()
-        let sample = PrivacySample(sampleBuffer, synthesized: synthesized, resynced: resynced,
-                                   acquisitionHostTime: acquisitionHostTime)
-        self.privacyQueue.async { [self, sample] in
-            defer { self.privacySlots.signal(); self.privacyHandoffGroup.leave() }
-            guard self.privacyStateLock.withLock({ !self.privacyDeliveryStopped }) else { return }
-            let synthesized = sample.synthesized
-            let resynced = sample.resynced
-            gate.submit(sample.buffer, acquisitionHostTime: sample.acquisitionHostTime, deliveryQueue: self.privacyQueue) { [weak self] approved in
-                guard let self, self.privacyStateLock.withLock({ !self.privacyDeliveryStopped }) else { return }
-                self.onSampleMetadata(approved, synthesized, resynced)
-                self.onSample(approved)
-            }
-        }
-        self.privacyStateLock.unlock()
+        self.onSampleMetadata(sampleBuffer, synthesized, resynced)
+        self.onSample(sampleBuffer)
     }
 
     func closePrivacyDelivery() {

@@ -74,13 +74,22 @@ Delivery status is typed separately from analysis:
 enum PichiCloudPublicationStatus {
     case localOnly, waitingForSource, queued, sending
     case withheld(PichiPublicationWithholdingReason)
-    case retryScheduled(Date)
-    case paused(PichiPublicationPauseReason)
+    case retryScheduled(Date, retry: PichiPublicationExplicitRetryGate = .open)
+    case paused(PichiPublicationPauseReason, retry: PichiPublicationExplicitRetryGate = .open)
     case accepted(PichiPublicationReceipt)
     case acceptedNeedsReview(PichiPublicationReceipt, PichiPublicationPauseReason)
     case conflict
 }
 ```
+
+The `retry` gate of `retryScheduled` and `paused` is projected from
+`PichiPublicationOutboxStore.explicitRetryGate(_:)`, the same gate the store checks when it
+admits an explicit retry. `opensAt` is nil when no explicit retry is ever admitted (review, a
+lost source or the attempt ceiling). Both platforms take Send, Retry and Refresh from
+`PichiCloudPublicationActionPolicy.action(for:now:)`, so neither shows a Retry the store
+rejects, and evaluate it again at `PichiCloudPublicationActionPolicy.nextChange(for:after:)`,
+when a closed gate opens. They evaluate it at the wall clock the store uses, and again after
+a system clock change. Do not build another action table on a platform.
 
 `PichiPublicationReceipt` has schema version 1, opaque `importID`/`recordingID`, upload state
 `accepted` and analysis state `queued`, `running`, `succeeded`, `failed`, `needsParticipant`

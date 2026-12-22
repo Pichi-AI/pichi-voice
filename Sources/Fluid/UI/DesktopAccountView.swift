@@ -4,6 +4,7 @@ import SwiftUI
 struct DesktopAccountView: View {
     @ObservedObject var account: AccountSessionService
     @ObservedObject var publication: PichiCloudPublicationService
+    let signOut: () async -> Void
     @ObservedObject var profiles: PrivateProfileService = .shared
     var onActivityChanged: (Bool) -> Void = { _ in }
 
@@ -248,7 +249,7 @@ struct DesktopAccountView: View {
                 switch action {
                 case .signOut:
                     // Cleanup remains available while private projections are concealed.
-                    await self.account.logout()
+                    await self.signOut()
                 case .signIn:
                     guard self.profiles.projectionRevision == projectionRevision, self.profiles.isPrivateDataVisible else { return }
                     try self.profiles.requireTransitionAdmission()

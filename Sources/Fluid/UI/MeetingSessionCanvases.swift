@@ -45,7 +45,7 @@ struct MeetingRecordingCanvas: View {
                         .editableTitle(
                             self.session.title,
                             id: String(describing: self.session.id),
-                            enabled: !self.isStopping && self.onRename != nil,
+                            enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             singleClickEnabled: true,
                             submitUnchanged: true,
@@ -150,10 +150,10 @@ struct MeetingRecordingCanvas: View {
     @ViewBuilder
     private var sourceHealth: some View {
         if self.session.mode.capturesComputerAudio {
-            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", health: self.trackHealth[.applicationAudio] ?? .waiting)
+            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting)
         }
         MeetingTrackHealthRow(
-            title: AppLocalization.text("Microphone"), systemImage: "mic",
+            title: AppLocalization.text("Microphone"), systemImage: "mic", kind: .microphone,
             health: self.trackHealth[.microphone] ?? .waiting,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
@@ -248,6 +248,7 @@ private struct MeetingLiveTranscriptCard: View {
 struct MeetingProcessingCanvas: View {
     let session: MeetingSession
     let stage: MeetingProcessingStage
+    var onRename: ((String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
 
@@ -272,6 +273,14 @@ struct MeetingProcessingCanvas: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 if !self.session.isLocalContentConcealed {
                     MeetingDocumentTitle(title: self.session.displayTitle)
+                        .editableTitle(
+                            self.session.displayTitle,
+                            id: String(describing: self.session.id),
+                            enabled: self.onRename != nil,
+                            editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                            onRename: { self.onRename?($0) }
+                        )
+                        .accessibilityIdentifier("meeting-processing-title")
                     if let place = self.session.savedLocationLabel(language: AppLocalization.language) {
                         Text(verbatim: place)
                             .accessibilityLabel(place)
@@ -405,157 +414,6 @@ private struct MeetingDocumentActionLabel: View {
     }
 }
 
-/// A cached reading projection keeps the original correction/playback members while the
-/// desktop renders one row per readable turn. Its source stamp rejects a retired session/edit.
-nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
-    struct Row: Identifiable, Equatable, Sendable {
-        let paragraph: MeetingTranscriptExporter.DisplayParagraph
-        let presentation: MeetingSpeakerPresentation
-        var id: MeetingTranscriptSegmentID { self.paragraph.id }
-        var memberIDs: [MeetingTranscriptSegmentID] { self.paragraph.segments.map(\.id) }
-    }
-
-    struct Document: Equatable, Sendable {
-        struct Navigation {
-            let index: Int
-            let previous: Int?
-            let next: Int?
-            let isEditing: Bool
-
-            init(requested: Int, pageCount: Int, isEditing: Bool) {
-                self.index = max(0, min(requested, pageCount - 1))
-                self.isEditing = isEditing
-                // Replacing the page destroys its editor. Keep the draft mounted until Save or Cancel.
-                self.previous = !isEditing && self.index > 0 ? self.index - 1 : nil
-                self.next = !isEditing && self.index + 1 < pageCount ? self.index + 1 : nil
-            }
-
-            /// A draft is mounted only on the page that renders its turn. A refresh can move the
-            /// turn to another page or remove it; the pager must not stay locked for a hidden draft.
-            init(requested: Int, document: Document, editing segmentID: MeetingTranscriptSegmentID?) {
-                let index = max(0, min(requested, document.pages.count - 1))
-                let isEditing = segmentID.map { document.page(index, renders: $0) } ?? false
-                self.init(requested: requested, pageCount: document.pages.count, isEditing: isEditing)
-            }
-        }
-
-        struct Entry: Identifiable, Equatable, Sendable {
-            let rowIndex: Int
-            let id: MeetingTranscriptSegmentID
-            let text: String
-        }
-
-        // Bound both the number of controls installed in the native hierarchy and the
-        // text SwiftUI must lay out at once. One speaker can talk for an entire meeting.
-        static let maximumRowsPerPage = 24
-        static let maximumCharactersPerPage = 4096
-        let rows: [Row]
-        let pages: [[Entry]]
-        let participantIDs: Set<SessionSpeakerID>
-
-        init(_ rows: [Row]) {
-            self.rows = rows
-            self.participantIDs = Set(rows.compactMap { $0.presentation.participantID })
-            var pages: [[Entry]] = []
-            var page: [Entry] = []
-            var characterCount = 0
-            func finishPage() {
-                if !page.isEmpty { pages.append(page) }
-                page = []
-                characterCount = 0
-            }
-
-            for (index, row) in rows.enumerated() {
-                var remaining = row.paragraph.text[...]
-                // A continuation keeps the original turn for editing, speaker assignment
-                // and playback. Only its displayed text is sliced, on a Character boundary.
-                while let limit = remaining.index(remaining.startIndex, offsetBy: Self.maximumCharactersPerPage,
-                                                   limitedBy: remaining.endIndex), limit < remaining.endIndex {
-                    finishPage()
-                    let space = remaining[..<limit].lastIndex(where: \.isWhitespace)
-                    let end = space.map { remaining.index(after: $0) } ?? limit
-                    pages.append([Entry(rowIndex: index, id: row.id, text: String(remaining[..<end]))])
-                    remaining = remaining[end...]
-                }
-                let length = remaining.count
-                if page.count == Self.maximumRowsPerPage || characterCount + length > Self.maximumCharactersPerPage {
-                    finishPage()
-                }
-                page.append(Entry(rowIndex: index, id: row.id, text: String(remaining)))
-                characterCount += length
-            }
-            finishPage()
-            self.pages = pages
-        }
-
-        /// Whether the page at `index` shows a turn that contains `segmentID`.
-        func page(_ index: Int, renders segmentID: MeetingTranscriptSegmentID) -> Bool {
-            guard self.pages.indices.contains(index) else { return false }
-            return self.pages[index].contains { entry in
-                self.rows[entry.rowIndex].paragraph.segments.contains { $0.id == segmentID }
-            }
-        }
-    }
-
-    let source: MeetingTranscriptExporter.ReadingInput
-    let readableSpeakers: [MeetingSessionSpeaker]
-    private let readingDocument: Document
-    private let documentIncludingEchoes: Document
-
-    /// Row construction also walks the complete source. Keep it off the UI actor
-    /// with contextual grouping, and join cancellation before returning.
-    static func make(for session: MeetingSession) async throws -> Self {
-        try Task.checkCancellation()
-        let work = Task.detached(priority: .userInitiated) {
-            let paragraphs = try await MeetingTranscriptExporter.readingParagraphs(for: session)
-            try Task.checkCancellation()
-            let value = Self(session: session, paragraphs: paragraphs)
-            try Task.checkCancellation()
-            return value
-        }
-        return try await withTaskCancellationHandler {
-            let value = try await work.value
-            try Task.checkCancellation()
-            return value
-        } onCancel: { work.cancel() }
-    }
-
-    init(session: MeetingSession, paragraphs: [MeetingTranscriptExporter.DisplayParagraph]) {
-        self.source = MeetingTranscriptExporter.ReadingInput(session)
-        self.readableSpeakers = session.readableSpeakers
-        let names = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
-        func row(_ paragraph: MeetingTranscriptExporter.DisplayParagraph) -> Row {
-            Row(paragraph: paragraph, presentation: MeetingTranscriptExporter.speakerPresentation(
-                for: paragraph, in: session, speakerNames: names))
-        }
-        let readingRows = paragraphs.map(row)
-        self.readingDocument = Document(readingRows)
-        // Revealing probable echoes is an evidence view: individual original members keep
-        // chronology even when an echo fell inside a normal reading turn. Single-member
-        // playback stays valid without inventing grouped intervals around excluded echoes.
-        let owners = Dictionary(readingRows.flatMap { value in
-            value.memberIDs.map { ($0, value.presentation) }
-        }, uniquingKeysWith: { first, _ in first })
-        self.documentIncludingEchoes = Document(session.transcriptSegments.enumerated().sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.compactMap { _, member in
-            let paragraph = MeetingTranscriptExporter.DisplayParagraph(segments: [member])
-            if member.isEcho { return row(paragraph) }
-            guard let owner = owners[member.id] else { return nil }
-            return Row(paragraph: paragraph, presentation: owner)
-        })
-    }
-
-    func rows(matching source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> [Row] {
-        self.document(matching: source, includeEchoes: includeEchoes)?.rows ?? []
-    }
-
-    func document(matching source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> Document? {
-        guard self.source == source else { return nil }
-        return includeEchoes ? self.documentIncludingEchoes : self.readingDocument
-    }
-}
-
 private extension View {
     func loadMeetingTranscript(_ session: MeetingSession,
                                source: MeetingTranscriptExporter.ReadingInput,
@@ -573,30 +431,14 @@ private extension View {
     }
 }
 
-/// Multi-member reading rows still edit/name one original, revision-checked source member.
-/// This draft owns no mutation and can be dismissed without changing transcript evidence.
-nonisolated struct MeetingTranscriptMemberSelection: Identifiable {
-    enum Purpose { case editText, nameSpeaker }
-    let paragraph: MeetingTranscriptExporter.DisplayParagraph
-    let purpose: Purpose
-    var id: MeetingTranscriptSegmentID { self.paragraph.id }
-
-    func members(matching query: String) -> [MeetingTranscriptSegment] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? self.paragraph.segments : self.paragraph.segments.filter {
-            $0.text.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    func member(id: MeetingTranscriptSegmentID) -> MeetingTranscriptSegment? {
-        self.paragraph.segments.first { $0.id == id }
-    }
-}
-
 struct MeetingResultCanvas: View {
     let session: MeetingSession
     let isQuiescent: Bool
     let canUndo: Bool
+    /// Renaming has its own availability; it never waits for transcription or model handback.
+    var canRename: Bool? = nil
+    /// Transcript edits, speakers and undo wait only for work on this meeting.
+    var canEdit: Bool? = nil
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
@@ -653,7 +495,7 @@ struct MeetingResultCanvas: View {
 
     /// Naming is reached by clicking a speaker's name, so the sheet opens on the one clicked.
     private func presentAssignSpeakers(focusing speakerID: SessionSpeakerID?) {
-        guard self.isQuiescent, !self.session.readableSpeakers.isEmpty else { return }
+        guard self.isEditEnabled, !self.session.readableSpeakers.isEmpty else { return }
         self.assignSpeakersFocus = speakerID
         self.isShowingAssignSpeakers = true
     }
@@ -674,7 +516,7 @@ struct MeetingResultCanvas: View {
 
     private func beginMemberAction(_ purpose: MeetingTranscriptMemberSelection.Purpose,
                                    paragraph: MeetingTranscriptExporter.DisplayParagraph) {
-        guard self.isQuiescent else { return }
+        guard self.isEditEnabled else { return }
         self.playback.stop()
         if paragraph.segments.count == 1 {
             self.selectMember(paragraph.firstSegment, purpose: purpose)
@@ -685,7 +527,7 @@ struct MeetingResultCanvas: View {
 
     private func selectMember(_ member: MeetingTranscriptSegment,
                               purpose: MeetingTranscriptMemberSelection.Purpose) {
-        guard self.isQuiescent else { return }
+        guard self.isEditEnabled else { return }
         switch purpose {
         case .editText: self.pendingEditedSegment = member
         case .nameSpeaker:
@@ -715,7 +557,7 @@ struct MeetingResultCanvas: View {
                 }
 
                 if self.visibleDocumentSection == .summary {
-                    MeetingSummaryView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
                         .id(self.session.id)
                 } else {
                     if let warning = self.session.microphoneEchoWarning {
@@ -918,7 +760,7 @@ struct MeetingResultCanvas: View {
             if let action { self.selectMember(action.member, purpose: action.purpose) }
         }) { selection in
             MeetingTranscriptMemberPicker(selection: selection, onSelect: { id in
-                guard let member = selection.member(id: id), self.isQuiescent else { return }
+                guard let member = selection.member(id: id), self.isEditEnabled else { return }
                 self.selectedMemberAction = (member, selection.purpose)
                 self.pendingMemberSelection = nil
             }, onCancel: { self.selectedMemberAction = nil; self.pendingMemberSelection = nil })
@@ -944,7 +786,7 @@ struct MeetingResultCanvas: View {
             },
             onNameUnknown: { self.beginMemberAction(.nameSpeaker, paragraph: row.paragraph) },
             reassignTargets: self.session.activeSpeakers.filter { $0.id != row.presentation.participantID },
-            isQuiescent: self.isQuiescent,
+            isQuiescent: self.isEditEnabled,
             onReassign: { speakerID in self.onReassignSegments(row.memberIDs, speakerID) },
             canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
             isAudioExpanded: audioExpanded, playback: self.playback,
@@ -973,7 +815,7 @@ struct MeetingResultCanvas: View {
                     .editableTitle(
                         self.session.displayTitle,
                         id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)",
-                        enabled: self.isQuiescent,
+                        enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                         onRename: self.onRenameSession
                     )
@@ -1031,7 +873,7 @@ struct MeetingResultCanvas: View {
                     self.presentAssignSpeakers(focusing: nil)
                 }
                 .fluidGlassAction()
-                .disabled(!self.isQuiescent)
+                .disabled(!self.isEditEnabled)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -1043,14 +885,14 @@ struct MeetingResultCanvas: View {
                             tint: self.chipTint(for: speaker) ?? self.theme.palette.primaryText,
                             action: { self.presentAssignSpeakers(focusing: speaker.id) }
                         )
-                        .disabled(!self.isQuiescent)
+                        .disabled(!self.isEditEnabled)
                         .contextMenu {
                             if let onSetLocalUserSpeaker = self.onSetLocalUserSpeaker {
                                 Button(AppLocalization.text(speaker.isLocalUser ? "Remove You designation" : "Mark as You"),
                                        systemImage: speaker.isLocalUser ? "person.crop.circle.badge.minus" : "person.crop.circle.badge.checkmark") {
                                     onSetLocalUserSpeaker(speaker.isLocalUser ? nil : speaker.id)
                                 }
-                                .disabled(!self.isQuiescent)
+                                .disabled(!self.isEditEnabled)
                                 .help(AppLocalization.text("The You label applies only to this meeting."))
                             }
                         }
@@ -1088,7 +930,7 @@ struct MeetingResultCanvas: View {
             }
             .disabled(self.onRetranscribe == nil || !self.isQuiescent || !self.session.hasRetryableAudio || self.isRetranscribing)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.onUndo() } }
-                .disabled(!self.canUndo || !self.isQuiescent)
+                .disabled(!self.canUndo || !self.isEditEnabled)
             if self.hasEchoSegments {
                 Divider()
                 Toggle("Show probable echo", isOn: self.$showsProbableEchoes)
@@ -1117,11 +959,14 @@ struct MeetingResultCanvas: View {
             self.pendingRenameSessionText = self.session.displayTitle
             self.isRenamingSession = true
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isRenameEnabled)
     }
 
+    var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
+    var isEditEnabled: Bool { self.canEdit ?? self.isQuiescent }
+
     private var canRegisterUndo: Bool {
-        self.canUndo && self.isQuiescent && self.documentSection == .transcript
+        self.canUndo && self.isEditEnabled && self.documentSection == .transcript
             && self.pendingEditedSegment == nil
             && self.pendingNameUnknownSegmentID == nil && !self.isRenamingSession
             && !self.isShowingAssignSpeakers && !self.isChoosingRetranscriptionLanguage
@@ -1510,6 +1355,7 @@ private struct MeetingAudioTranscriptNotice: View {
 private struct MeetingTrackHealthRow: View {
     let title: String
     let systemImage: String
+    let kind: MeetingAudioTrackKind
     let health: MeetingTrackHealth
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
@@ -1564,10 +1410,12 @@ private struct MeetingTrackHealthRow: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize()
-                ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(self.health.level), 0), 1))
-                    .progressViewStyle(.linear)
-                    .frame(width: 44)
-                    .accessibilityLabel("\(self.title) level")
+                MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
+                    ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(level), 0), 1))
+                        .progressViewStyle(.linear)
+                        .frame(width: 44)
+                        .accessibilityLabel("\(self.title) level")
+                }
                 Image(systemName: self.statusIcon)
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.statusColor)
@@ -1582,40 +1430,6 @@ private struct MeetingTrackHealthRow: View {
             }
         }
         .help(self.helpText)
-    }
-}
-
-extension MeetingTrackHealth {
-    /// Fixed capture warnings are UI resources. Unstructured writer errors remain diagnostics.
-    /// Rendering never rewrites the English detail retained in the session manifest.
-    func localizedStatusText(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
-        switch self.status {
-        case .waiting: return AppLocalization.text("Waiting for audio", language: language, bundle: bundle)
-        case .healthy: return AppLocalization.text("Receiving audio", language: language, bundle: bundle)
-        case .stopped: return AppLocalization.text("Stopped", language: language, bundle: bundle)
-        case .degraded, .unavailable:
-            guard let detail = self.detail else {
-                return self.status == .degraded
-                    ? AppLocalization.text("Audio source degraded", language: language, bundle: bundle)
-                    : AppLocalization.text("Audio source unavailable", language: language, bundle: bundle)
-            }
-            switch detail {
-            case "No meeting audio is being captured while your microphone is active.":
-                return AppLocalization.text("No meeting audio is being captured while your microphone is active.", language: language, bundle: bundle)
-            case "Capture delivered an invalid audio sample.":
-                return AppLocalization.text("Capture delivered an invalid audio sample.", language: language, bundle: bundle)
-            case "Capture delivered audio without a valid presentation timestamp.":
-                return AppLocalization.text("Capture delivered audio without a valid presentation timestamp.", language: language, bundle: bundle)
-            case "Capture delivered audio from a retired producer epoch.":
-                return AppLocalization.text("Capture delivered audio from a retired producer epoch.", language: language, bundle: bundle)
-            case "Capture audio could not be normalized onto the meeting timeline.":
-                return AppLocalization.text("Capture audio could not be normalized onto the meeting timeline.", language: language, bundle: bundle)
-            case "Audio chunk timing was not monotonic.":
-                return AppLocalization.text("Audio chunk timing was not monotonic.", language: language, bundle: bundle)
-            default:
-                return detail
-            }
-        }
     }
 }
 

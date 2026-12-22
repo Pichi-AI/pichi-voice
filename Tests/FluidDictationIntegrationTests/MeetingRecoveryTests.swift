@@ -1725,13 +1725,15 @@ final class MeetingRecoveryTests: XCTestCase {
         capture.emit(.trackHealth(trackID: UUID(), health: .waiting))
         await self.drainCaptureEvents()
         XCTAssertEqual(coordinator.trackHealth[.microphone], health)
-        XCTAssertEqual(coordinator.currentSession?.audioTracks.first?.health, health)
+        // The session takes a plain tick every five seconds, because publishing it recomputes the window.
+        let taken = try XCTUnwrap(coordinator.currentSession?.audioTracks.first?.health)
+        XCTAssertEqual(try XCTUnwrap(taken.lastSampleAt).timeIntervalSince(session.startedAt), 5.1, accuracy: 0.11)
         await store.release()
         try await checkpoint.value
         let snapshots = await store.snapshots
         XCTAssertEqual(snapshots.count, 3, "Only settled start, meaningful detail and canonical checkpoint save; transient ticks cannot prolong flush")
-        XCTAssertEqual(snapshots.last?.audioTracks.first?.health, health,
-            "The canonical checkpoint takes the latest live health after the owned persistence flush")
+        XCTAssertEqual(snapshots.last?.audioTracks.first?.health, taken,
+            "The canonical checkpoint takes the session's latest health after the owned persistence flush")
         XCTAssertEqual(snapshots.last?.transcriptSegments.map(\.id), [word.id])
         track.health = health
         capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(10))
@@ -4284,16 +4286,14 @@ final class MeetingRecoveryTests: XCTestCase {
             .unavailable(reason: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
     }
 
-    /// A PCM configuration restriction is a measured limit of live PCM inference. It refuses the strict
-    /// no-file policy before any preparation, but a retained recording keeps capturing with deferred speech.
-    func testPCMConfigurationRestrictionRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
-        let restriction = MeetingPCMAdmissionRestriction(physicalDeviceModel: "fixture-tablet-v1", operatingSystemVersion: "99.4.2",
-            asrArtifactFingerprint: "fixture-asr-export@sha256:exact-identity", speakerLabelsEnabled: true,
-            piiRedactionEnabled: false, modelDisplayName: "Synthetic model", alternativeModelDisplayName: "Synthetic alternative")
+    /// A refused recording input that does not name an unsupported request is a recognition failure, not
+    /// a refusal contract. It refuses the strict no-file policy before any preparation, but a retained
+    /// recording keeps capturing with deferred speech.
+    func testNonExplicitRecordingInputErrorRefusesMemoryOnlyAndDefersRetainedRecording() async throws {
         let backend = MeetingBackendID.whisperTiny
-        let restricted = MeetingBackendError.unsupportedPCMConfiguration(backend: backend, restriction: restriction)
+        let refusal = MeetingBackendError.backendIdentityMismatch(requested: backend, produced: .legacyCompatibility)
         for storage in [MeetingAudioStorageMode.memoryOnly, .retainedFiles] {
-            let settingsName = "RestrictedPCM.\(UUID().uuidString)"
+            let settingsName = "RecordingInputRefusal.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: settingsName))
             defer { defaults.removePersistentDomain(forName: settingsName) }
             let settings = SettingsStore(defaults: defaults)
@@ -4306,16 +4306,16 @@ final class MeetingRecoveryTests: XCTestCase {
             let arbiter = StubArbiter()
             let coordinator = MeetingSessionCoordinator(
                 store: MeetingSessionStore(rootDirectory: dir), capture: capture,
-                processing: RestrictedPCMProcessingController(error: restricted), audioArbiter: arbiter, settings: settings,
+                processing: RecordingInputRefusingProcessingController(error: refusal), audioArbiter: arbiter, settings: settings,
                 validateRecordingModels: { }, prepareRecordingDependencies: { _ in })
             self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
-            var configuration = self.makeConfiguration(title: "Restricted PCM")
+            var configuration = self.makeConfiguration(title: "Refused recording input")
             configuration.audioStorageMode = storage
             configuration.transcriptionBackendID = backend.rawValue
             switch storage {
             case .memoryOnly:
-                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse the restricted configuration") }
-                catch { XCTAssertEqual(error as? MeetingBackendError, restricted) }
+                do { _ = try await coordinator.startRecording(configuration: configuration); XCTFail("Strict policy must refuse a recording whose input was refused") }
+                catch { XCTAssertEqual(error as? MeetingBackendError, refusal) }
                 XCTAssertEqual(capture.startCount, 0)
                 XCTAssertEqual(capture.preflightCount, 0)
                 XCTAssertEqual(arbiter.acquireCount, 0)
@@ -9936,21 +9936,33 @@ final class MeetingRecoveryTests: XCTestCase {
     // MARK: - Call module of a recording
 
     func testRecordingKeepsItsCallModuleFromStartAndLaterDetection() async throws {
+        // Speech is deferred at start, so this recording never downloads the selected model.
+        let suite = "CallModuleRecording.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(SettingsStore.SpeechModel.parakeetTDTv2.rawValue, forKey: SettingsStore.Keys.selectedSpeechModel)
+        defaults.set(MeetingBackendID.productionDefault.rawValue, forKey: SettingsStore.Keys.meetingTranscriptionBackendID)
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = MeetingSessionStore(rootDirectory: dir)
         let capture = StubCaptureController()
-        let microphone = self.makeMicrophoneTrack(chunks: [])
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         var application = self.makeMicrophoneTrack(chunks: [])
         application.kind = .applicationAudio
         capture.startResult = .init(tracks: [microphone, application], firstPresentationTime: nil)
         let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
-            processing: StubProcessingController(), audioArbiter: StubArbiter())
+            processing: StubProcessingController(), audioArbiter: StubArbiter(),
+            settings: SettingsStore(defaults: defaults, initializeDesktop: false),
+            validateRecordingModels: { throw NSError(domain: "MeetingProbe", code: 9) },
+            registeredModelsExistOnDisk: { _ in false })
         self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
         var configuration = self.makeConfiguration()
         configuration.mode = .onlineCall
         configuration.application = .init(bundleIdentifier: "us.zoom.xos", displayName: "Synthetic Zoom")
+        // After a deferred start only streaming mode transcribes the saved audio at Stop.
+        configuration.speakerProcessingMode = .streaming
         let session = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(coordinator.state, .recordingDegraded(session.id), "The recording must run without preparing a model")
         XCTAssertEqual(session.communicationModuleID, "zoom", "The selected native call app names the module at start")
 
         coordinator.noteCommunicationModule("google-meet", for: UUID())
@@ -11001,8 +11013,8 @@ private final class StubProcessingController: MeetingProcessingControlling {
 }
 
 @MainActor
-/// Refuses recording input with a fixed backend error, like a backend with a measured PCM restriction.
-private final class RestrictedPCMProcessingController: MeetingProcessingControlling {
+/// Refuses recording input with a fixed backend error, like a registration that no longer matches the request.
+private final class RecordingInputRefusingProcessingController: MeetingProcessingControlling {
     let error: Error
     init(error: Error) { self.error = error }
     func validateRecordingInput(configuration: MeetingCaptureConfiguration, backendID: MeetingBackendID) throws -> MeetingBackendDescriptor? {

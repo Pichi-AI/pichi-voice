@@ -435,8 +435,16 @@ import Foundation
     }
 
     func isCurrent(_ context: AccountContext) -> Bool {
-        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress
-            && !cleanupRequired && ownedOperation == nil && state == .signedIn && self.context == context
+        ownedOperation == nil && state == .signedIn && admitsLocalCapture(context)
+    }
+
+    /// Recording on the device needs the admitted owner's own profile and key, not the server. So an
+    /// in-place server check, which can wait for a slow network, and a session the server ended do not
+    /// refuse it, until the profile itself changes. Requests use `isCurrent`.
+    func admitsLocalCapture(_ context: AccountContext) -> Bool {
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress && !cleanupRequired
+            && (ownedOperation == nil || ownedOperation?.kind == .restoration)
+            && (state == .signedIn || state == .reauthenticationRequired) && self.context == context
     }
 
     private func failedAdmission(_ error: Error, generation captured: UUID) async {
@@ -537,7 +545,7 @@ extension AccountSessionService {
         if authenticationCommand?.id == commandID { authenticationCommand = nil }
     }
 
-    private func freshLegacySnapshot(for expected: AccountContext? = nil) async throws -> AccountSnapshot {
+    private func freshLegacySnapshot(for expected: AccountContext? = nil, publicationWorkspace: String? = nil) async throws -> AccountSnapshot {
         guard let legacyTransport else { throw AccountError.unconfigured }
         let captured = generation
         if let floor = legacyValidationRetryNotBefore, floor.generation == captured, floor.date > Date() {
@@ -549,7 +557,16 @@ extension AccountSessionService {
             if let cookie = try await legacyTransport.sessionCookie(), cookie.expiresAt.timeIntervalSinceNow <= 60 {
                 try await legacyTransport.refreshSession()
             }
-            let snapshot = try await legacyTransport.account()
+            let snapshot: AccountSnapshot
+            if let publicationWorkspace, let organization = expected?.organizationID {
+                // A protected request re-reads only its own workspace permission. Sign-in,
+                // restore, workspace selection and connectivity revalidation still load
+                // every permission.
+                let known = account?.organizations.first { $0.id == organization }?.workspaces.map(\.id) ?? []
+                snapshot = try await legacyTransport.account(validatingWorkspace: publicationWorkspace, editable: Set(known))
+            } else {
+                snapshot = try await legacyTransport.account()
+            }
             if let expected {
                 try check(expected.generation)
                 guard context == expected else { throw AccountError.staleOperation }
@@ -596,11 +613,16 @@ extension AccountSessionService {
         return max(now, date)
     }
 
-    private func persistLegacySession(snapshot: AccountSnapshot, context expected: AccountContext) async throws {
+    private func persistLegacySession(snapshot: AccountSnapshot, context expected: AccountContext,
+                                      unlessStored: Bool = false) async throws {
         guard let legacyCredentials else { return }
         try check(expected.generation)
         guard context == expected, state == .signedIn else { throw AccountError.staleOperation }
         guard let saved = try await legacySessionEnvelope(snapshot: snapshot, context: expected) else { throw AccountError.credentialsUnavailable }
+        // Rewriting a stored envelope would change only its verification time, and the
+        // write fails while the Keychain is locked. Pending or changed data is still saved.
+        if unlessStored, pendingLegacySession == nil, !isAwaitingProtectedData, restoration.isAllowed,
+           legacyStoredSession?.holdsSameSession(as: saved) == true { return }
         pendingLegacySession = saved
         try await legacyCredentials.save(saved)
         try check(expected.generation)
@@ -682,7 +704,9 @@ extension AccountSessionService {
                 } else { self.pendingLegacySession = nil; self.isAwaitingProtectedData = false }
             } catch {
                 if self.generation == captured {
-                    if error is CancellationError {
+                    if error is CancellationError || Task.isCancelled {
+                        // A cancelled request can report a network error instead. Quitting the
+                        // app is not a rejection and must not erase the saved session.
                         await legacyTransport.clearSession()
                         try? await self.lifecycle?.transition(from: self.context, to: nil, generation: captured)
                         if self.generation == captured {
@@ -788,15 +812,16 @@ extension AccountSessionService {
                 guard self.context == expected else { throw AccountError.staleOperation }
                 try self.validateLegacySelection(snapshot, saved: saved)
                 self.account = snapshot
-                try await self.persistLegacySession(snapshot: snapshot, context: expected)
+                try await self.persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
                 try self.check(captured)
                 self.isAwaitingLegacyServerValidation = false; self.presentationError = nil
             } catch is ProtectedDataAccessError {
                 await self.handleTemporaryLegacyFailure(generation: captured)
             } catch where error is LegacyAccountConnectivityFailure || (error as? AccountError) == .rateLimited {
                 // Still offline. Keep only the already admitted local profile.
-            } catch is CancellationError {
-                // Cancellation of one connectivity check does not erase local capture.
+            } catch where error is CancellationError || Task.isCancelled {
+                // Cancellation of one connectivity check does not erase local capture. A
+                // cancelled request can also report a network error instead.
             } catch {
                 if self.generation == captured {
                     await self.failedAdmission(error, generation: captured)
@@ -890,13 +915,18 @@ extension AccountSessionService {
             throw AccountError.invalidConfiguration
         }
         do {
-            let snapshot = try await self.freshLegacySnapshot(for: expected)
+            // While the session waits for server validation (offline restore, earlier
+            // connectivity failure) the request re-reads every permission, so ending
+            // that wait always rests on a full account read.
+            let fullRead = isAwaitingLegacyServerValidation
+            let snapshot = try await self.freshLegacySnapshot(for: expected, publicationWorkspace: fullRead ? nil : workspace)
             try snapshot.validateLegacy(origin: configuration.apiBaseURL)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             guard snapshot.stableIdentity == expected.identity, snapshot.activeOrganizationID == organization,
                   snapshot.contains(organizationID: organization, workspaceID: workspace) else { throw AccountError.permissionDenied }
-            account = snapshot; isAwaitingLegacyServerValidation = false
-            try await persistLegacySession(snapshot: snapshot, context: expected)
+            account = snapshot
+            if fullRead { isAwaitingLegacyServerValidation = false }
+            try await persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
             let response = try await legacyTransport.perform(request)
             // The caller may retain safe failure metadata from its already admitted

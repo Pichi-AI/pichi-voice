@@ -256,6 +256,10 @@ struct ContentView: View {
         var deliversText: Bool { self == .normal }
         var publishesEditorResult: Bool { self != .historyOnly }
 
+        /// A recording that ends without the person's Stop is only saved. The practice phrase has no
+        /// History to go to and still belongs on the practice page.
+        var whenEndedWithoutStop: Self { self == .onboardingSandbox ? self : .historyOnly }
+
         /// Final transcription needs visible feedback even when AI enhancement is off.
         func hidesOverlayOnStop(isCancelled: Bool) -> Bool {
             self == .historyOnly || isCancelled
@@ -528,8 +532,9 @@ struct ContentView: View {
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
+        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet, isDictating: self.asr.isRunningOrStarting))
 
-        return withToolbar
+        return withSurveys
             .environment(\.fluidToolbarTrailingInset, self.toolbarTrailingInset)
             .background(DictionaryTrainingWindowReader(reference: self.dictionaryTrainingWindow))
             .onReceive(self.dictionaryTrainingWindow.objectWillChange) { _ in self.handleDictionaryWordTrainingRequest() }
@@ -587,9 +592,7 @@ struct ContentView: View {
             .overlay(alignment: .center) {}
             .modifier(ReleaseHighlightsPresenter(
                 requested: self.$showsReleaseHighlights,
-                isEligible: !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
-                    !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
-                    !self.asr.showError && !self.showRestartPrompt,
+                isEligible: self.canShowAppSheet,
                 onExplore: { destination in
                     switch ReleaseHighlightsRoute(destination, meetingsEnabled: self.settings.fluidMeetEnabled) {
                     case let .app(item): self.navigateToApp(item)
@@ -1197,6 +1200,13 @@ struct ContentView: View {
             provider: selectedModel.provider.rawValue.lowercased(),
             model: selectedModel.rawValue
         )
+    }
+
+    /// Release highlights and survey prompts wait for a moment without onboarding, a recording, an error or another prompt.
+    private var canShowAppSheet: Bool {
+        !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
+            !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
+            !self.asr.showError && !self.showRestartPrompt
     }
 
     private func recordDictationUsage(
@@ -2390,7 +2400,7 @@ struct ContentView: View {
     // MARK: - File and Meeting Transcription
 
     private var fileTranscriptionView: some View {
-        FileTranscriptionView(
+        FileTranscriptionProfileHost(
             asrService: self.asr,
             transcriptionService: self.appServices.fileTranscriptionService,
             revealTarget: self.$appSearchRevealTarget
@@ -2623,7 +2633,7 @@ struct ContentView: View {
             transcriptionModel: self.currentTranscriptionModelInfo().model
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
-            await self.stopAndProcessTranscription(route: .historyOnly)
+            await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
         }
         guard installed else {
             Task { await output.finish() }
@@ -3452,6 +3462,8 @@ struct ContentView: View {
         let normalizedTranscribedText = textNormalizer.normalize(spokenSendParse.text, phase: .beforeCleanup)
         var sendsExistingDraft = spokenSendParse.shouldSend &&
             normalizedTranscribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // A finished dictation counts toward when the NPS question may be asked; setup practice does not.
+        if route != .onboardingSandbox { PichiSurveyCoordinator.shared.schedule.recordCompletedRecording() }
 
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
@@ -3472,7 +3484,9 @@ struct ContentView: View {
             postProcessingModel = postProcessingModelInfo.model
             let postProcessingInputChars = normalizedTranscribedText.count
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
-            let processingFeedback = self.makeAIProcessingFeedback(lifecycleID: expectedOverlayLifecycleID)
+            let processingFeedback = self.makeAIProcessingFeedback(
+                lifecycleID: expectedOverlayLifecycleID, overlayIsHidden: stopOverlay.didRequestHide
+            )
             let refiningStatusTask = processingFeedback.statusTask
             defer { refiningStatusTask.cancel() }
 
@@ -3915,7 +3929,7 @@ struct ContentView: View {
     }
 
     private func makeAIProcessingFeedback(
-        lifecycleID: UInt64
+        lifecycleID: UInt64, overlayIsHidden: Bool = false
     ) -> (statusTask: Task<Void, Never>, streamPreview: DictationAIStreamPreviewBuffer) {
         // Queued preview/status work keeps the source owner that admitted it.
         let privateOperations = self.privateOutputOperations
@@ -3924,7 +3938,7 @@ struct ContentView: View {
         let statusTask = scheduleDeferredMainActorOperation(
             afterNanoseconds: Self.aiProcessingStatusDelayNanoseconds
         ) {
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else {
                 self.appBench("processing_ui_skipped status=Refining reason=stale_lifecycle")
                 return
@@ -3936,7 +3950,7 @@ struct ContentView: View {
             self.appBench("processing_ui_requested status=Refining trigger=delayed_status")
         }
         let streamPreview = DictationAIStreamPreviewBuffer { text in
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else { return }
             NotchOverlayManager.shared.updateTranscriptionText(text)
         }
@@ -6782,7 +6796,6 @@ private struct TodayStatsToolbarButton: View {
             }
             .font(.fluidSystem(size: 12, weight: .medium))
             .foregroundStyle(Color.primary)
-            .traceToolbarAppearance()
         }
         .help(hasActivity ? "Today: \(summary.words) words · \(timeSaved) saved - view stats" : "View your stats")
         .accessibilityLabel("Today stats")

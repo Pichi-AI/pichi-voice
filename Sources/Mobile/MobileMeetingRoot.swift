@@ -27,12 +27,13 @@ struct MobileMeetingRoot: View {
     @StateObject private var accountInteraction: MobileAccountInteraction
     @StateObject private var cloudInteraction: MobileCloudInteraction
     let cloudPublication: PichiCloudPublicationService?
+    /// The process idle timer by default; tests observe the recording screen's hold through their own.
+    private let screenAwake: MobileScreenAwakeRegistry
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The private profile root keeps this tree disabled until the account and its storage are
     /// restored. History can only be read after that, so the first read follows this value.
@@ -101,7 +102,6 @@ struct MobileMeetingRoot: View {
         get { privatePresentation.share }
         nonmutating set { privatePresentation.share = newValue }
     }
-    @State private var recordingScreenAwakeToken: UUID?
     @StateObject private var playback = MeetingSegmentPlayback()
     // Projection is independent of microphone meters, pending audio, playback progress
     // and other frequent view invalidations. Keep one result for the visible transcript.
@@ -121,8 +121,10 @@ struct MobileMeetingRoot: View {
          required: MobileRequiredResources, privacyActivation: MobilePrivacyActivation,
          accountSession: AccountSessionService? = nil,
          cloudPublication: PichiCloudPublicationService? = nil,
+         screenAwake: MobileScreenAwakeRegistry = .shared,
          microphones: @escaping @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot) {
         self.coordinator = coordinator; self.asr = asr; self.store = store
+        self.screenAwake = screenAwake
         self.privacy = privacy; self.microphones = microphones
         self.required = required; self.privacyActivation = privacyActivation
         self.cloudPublication = cloudPublication
@@ -171,6 +173,8 @@ struct MobileMeetingRoot: View {
         ZStack {
             if let session = capturingSession {
                 recording(session)
+                    .mobileRecordingScreenAwake(coordinator: coordinator, showsTranscript: canPresent(session),
+                                                registry: screenAwake)
             } else if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     sidebar.navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
@@ -290,7 +294,6 @@ struct MobileMeetingRoot: View {
         .onChange(of: coordinator.retentionSweepRevision) { _, _ in Task { await refreshHistory() } }
         .onChange(of: coordinator.state) { previous, state in
             if coordinator.isRecording { playback.stop(); participantEdit = nil }
-            updateRecordingScreenAwake()
             // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.
             if let id = Self.captureSessionID(previous), Self.captureSessionID(state) == nil, state != .idle,
                privateProfile.isPrivateDataVisible {
@@ -306,8 +309,6 @@ struct MobileMeetingRoot: View {
             }
             Task { await refreshHistory() }
         }
-        .onAppear { updateRecordingScreenAwake() }
-        .onChange(of: scenePhase) { _, _ in updateRecordingScreenAwake() }
         .onChange(of: destination) { previous, selected in
             if previous == .settings, selected != .settings, settingsPath.last == .account {
                 accountInteraction.cancelOwnedSignInOnDisappear()
@@ -324,22 +325,9 @@ struct MobileMeetingRoot: View {
             // Retire pending work without dismissing a valid same-profile payload.
             privatePresentation.retirePendingWork()
             privatePresentation.recordAccountRoute = nil
-            updateRecordingScreenAwake(isVisible: false)
         }
         .onChange(of: settings.meetingAudioRetentionPolicy) { _, _ in
             Task { await coordinator.sweepExpiredAudio() }
-        }
-    }
-
-    /// The recording screen and restricted mode share one process idle timer.
-    /// Scene/background transitions release only this view's own token.
-    private func updateRecordingScreenAwake(isVisible: Bool = true) {
-        let shouldStayAwake = isVisible && scenePhase == .active && coordinator.isRecording
-        if shouldStayAwake && recordingScreenAwakeToken == nil {
-            recordingScreenAwakeToken = MobileScreenAwakeRegistry.shared.acquire()
-        } else if !shouldStayAwake, let token = recordingScreenAwakeToken {
-            recordingScreenAwakeToken = nil
-            MobileScreenAwakeRegistry.shared.release(token)
         }
     }
 

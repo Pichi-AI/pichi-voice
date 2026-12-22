@@ -1575,7 +1575,7 @@ final class PichiMeetingBufferedCaptionsTests: XCTestCase {
 /// No fixture downloads weights, records a microphone, or prepares a production model.
 @MainActor
 final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
-    private enum FixtureError: Error { case suspensionFailed }
+    private enum FixtureError: Error { case suspensionFailed, snapshotBusy }
 
     @MainActor private final class Gate {
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -1619,7 +1619,9 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         let restoreGate = Gate(open: true)
         var restored: [MeetingResidentModel] = []
         var restoreWasCancelled = false
+        var restoreHonorsCancellation = false
         var suspensionFails = false
+        var snapshotFails = false
 
         init() {
             self.snapshot = MeetingResidentModel(
@@ -1630,6 +1632,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
                 owner: "speech",
                 snapshot: { [weak self] in
                     guard let self else { throw CancellationError() }
+                    if self.snapshotFails { throw FixtureError.snapshotBusy }
                     return self.allocations.models.contains("dictation") ? self.snapshot : nil
                 },
                 suspend: { [weak self] in
@@ -1650,6 +1653,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
                     self.restoreEntered.open()
                     await self.restoreGate.wait()
                     self.restoreWasCancelled = Task.isCancelled
+                    if self.restoreHonorsCancellation, Task.isCancelled { throw CancellationError() }
                     self.restored.append(model)
                     self.allocations.load("dictation")
                 }
@@ -1701,6 +1705,24 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         }
     }
 
+    /// Parks a cold load so a test can act while the background restore is still running.
+    @MainActor private final class GatedWarmupProvider: TranscriptionProvider {
+        let name = "Gated restore fixture"
+        let isAvailable = true
+        var isReady = false
+        var prepareCalls = 0
+        let gate = Gate(open: true)
+        func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
+            self.prepareCalls += 1
+            await self.gate.wait()
+            self.isReady = true
+        }
+        func modelsExistOnDisk() -> Bool { true }
+        func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+            ASRTranscriptionResult(text: "", confidence: 0)
+        }
+    }
+
     private func waitUntil(_ predicate: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(3)
         while !predicate(), Date() < deadline {
@@ -1739,6 +1761,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
         // Joining a second finish cannot restore the same snapshot twice.
         await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
+        await fixture.service.waitForDictationModelRestoreForTesting()
 
         XCTAssertEqual(fixture.restored, [fixture.snapshot])
         XCTAssertEqual(fixture.allocations.models, ["dictation"])
@@ -1776,6 +1799,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         XCTAssertEqual(provider.prepareCalls, 1)
         XCTAssertTrue(fixture.allocations.models.isEmpty)
         await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
+        await fixture.service.waitForDictationModelRestoreForTesting()
         XCTAssertEqual(fixture.restored, [fixture.snapshot])
     }
 
@@ -1796,6 +1820,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         settings.selectedSpeechModel = .whisperBase
 
         await service.finishDictationModelsAfterMeetingCapture(lease)
+        await service.waitForDictationModelRestoreForTesting()
 
         XCTAssertEqual(original.prepareCalls, 1)
         XCTAssertEqual(replacement.artifactChecks, 0, "The production participant must veto a changed selection before inspecting its artifacts")
@@ -1803,7 +1828,7 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         XCTAssertFalse(service.isAsrReady)
     }
 
-    func testStreamingAndFinalScopesReturnBeforeJoinedDictationRestoration() async throws {
+    func testStreamingFinalScopesAndHandbackReturnBeforeDictationRestoration() async throws {
         let fixture = self.makeFixture()
         fixture.service.meetingModelParticipantsForTesting = [fixture.service.meetingResidencyParticipant()]
         let lease = try fixture.service.acquireExclusiveActivity(.meeting)
@@ -1828,21 +1853,126 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
         XCTAssertTrue(fixture.restored.isEmpty, "A cold dictation load must not delay the transcript")
 
         fixture.restoreGate.isOpen = false
-        var finished = false
-        let handback = Task {
-            await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
-            finished = true
-        }
+        await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
         let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
         XCTAssertTrue(didEnterRestore)
-        XCTAssertFalse(finished)
-        XCTAssertThrowsError(try fixture.service.acquireExclusiveActivity(.dictation))
+        XCTAssertTrue(fixture.service.hasPendingDictationModelRestoreForTesting,
+                      "Handback must return while the cold dictation load is still running")
+        fixture.service.releaseExclusiveActivity(lease)
+        // Dictation is admitted during the background load instead of waiting for it.
+        let dictation = try fixture.service.acquireExclusiveActivity(.dictation)
+        fixture.service.releaseExclusiveActivity(dictation)
         fixture.restoreGate.open()
-        await handback.value
+        await fixture.service.waitForDictationModelRestoreForTesting()
         await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
+        XCTAssertFalse(fixture.service.hasPendingDictationModelRestoreForTesting)
         XCTAssertEqual(fixture.restored, [fixture.snapshot])
         XCTAssertEqual(fixture.allocations.models, ["dictation"])
         XCTAssertEqual(fixture.allocations.maximum, 1)
+    }
+
+    func testNextCaptureCancelsUnfinishedRestoreAndInheritsItsSnapshot() async throws {
+        let fixture = self.makeFixture()
+        fixture.restoreHonorsCancellation = true
+        let first = try fixture.service.acquireExclusiveActivity(.meeting)
+        try await fixture.service.suspendDictationModelsForMeetingCapture(first)
+        fixture.restoreGate.isOpen = false
+        await fixture.service.finishDictationModelsAfterMeetingCapture(first)
+        let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
+        XCTAssertTrue(didEnterRestore)
+        fixture.service.releaseExclusiveActivity(first)
+
+        let second = try fixture.service.acquireExclusiveActivity(.meeting)
+        let handoff = Task { try await fixture.service.suspendDictationModelsForMeetingCapture(second) }
+        let didCancelRestore = await self.waitUntil { fixture.service.isDictationModelRestoreCancelledForTesting }
+        XCTAssertTrue(didCancelRestore, "The next capture must cancel the parked restore before retiring dictation")
+        fixture.restoreGate.open()
+        try await handoff.value
+
+        XCTAssertTrue(fixture.restoreWasCancelled)
+        XCTAssertTrue(fixture.restored.isEmpty)
+        XCTAssertTrue(fixture.allocations.models.isEmpty, "Captions may only allocate after dictation stays unloaded")
+        XCTAssertFalse(fixture.service.hasPendingDictationModelRestoreForTesting)
+
+        // The cancelled restore stays owed: the second capture restores the original model.
+        await fixture.service.finishDictationModelsAfterMeetingCapture(second)
+        await fixture.service.waitForDictationModelRestoreForTesting()
+        fixture.service.releaseExclusiveActivity(second)
+        XCTAssertEqual(fixture.restored, [fixture.snapshot])
+        XCTAssertEqual(fixture.allocations.models, ["dictation"])
+        XCTAssertEqual(fixture.allocations.maximum, 1)
+    }
+
+    func testFailedNextCaptureStillOwesCancelledRestore() async throws {
+        let fixture = self.makeFixture()
+        fixture.restoreHonorsCancellation = true
+        let first = try fixture.service.acquireExclusiveActivity(.meeting)
+        try await fixture.service.suspendDictationModelsForMeetingCapture(first)
+        fixture.restoreGate.isOpen = false
+        await fixture.service.finishDictationModelsAfterMeetingCapture(first)
+        let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
+        XCTAssertTrue(didEnterRestore)
+        fixture.service.releaseExclusiveActivity(first)
+
+        // The next capture cancels the restore, then its own snapshot fails (for example busy).
+        fixture.snapshotFails = true
+        let second = try fixture.service.acquireExclusiveActivity(.meeting)
+        let handoff = Task { try await fixture.service.suspendDictationModelsForMeetingCapture(second) }
+        let didCancelRestore = await self.waitUntil { fixture.service.isDictationModelRestoreCancelledForTesting }
+        XCTAssertTrue(didCancelRestore)
+        fixture.restoreGate.open()
+        do {
+            try await handoff.value
+            XCTFail("The fixture's snapshot fails")
+        } catch FixtureError.snapshotBusy {}
+        XCTAssertTrue(fixture.restored.isEmpty)
+
+        // Capture start failure hands back; the cancelled model is still restored.
+        fixture.snapshotFails = false
+        await fixture.service.finishDictationModelsAfterMeetingCapture(second)
+        await fixture.service.waitForDictationModelRestoreForTesting()
+        fixture.service.releaseExclusiveActivity(second)
+        XCTAssertEqual(fixture.restored, [fixture.snapshot])
+        XCTAssertEqual(fixture.allocations.models, ["dictation"])
+    }
+
+    func testDictationReadinessJoinsBackgroundRestoreInsteadOfFailingBusy() async throws {
+        let settings = SettingsStore.shared
+        let originalModel = settings.selectedSpeechModel
+        defer { settings.selectedSpeechModel = originalModel }
+        settings.selectedSpeechModel = .whisperTiny
+        let service = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let provider = GatedWarmupProvider()
+        service.modelProvidersForTesting[.whisperTiny] = provider
+        try await service.ensureAsrReady()
+        XCTAssertEqual(provider.prepareCalls, 1)
+
+        let meeting = try service.acquireExclusiveActivity(.meeting)
+        try await service.suspendDictationModelsForMeetingCapture(meeting)
+        XCTAssertFalse(service.isAsrReady)
+        provider.gate.isOpen = false
+        self.addTeardownBlock { @MainActor in provider.gate.open() }
+        await service.finishDictationModelsAfterMeetingCapture(meeting)
+        service.releaseExclusiveActivity(meeting)
+        let didStartRestore = await self.waitUntil { provider.prepareCalls == 2 }
+        XCTAssertTrue(didStartRestore, "The pre-meeting model reloads in the background after handback")
+
+        // A dictation started now runs the same readiness as its stop path and must wait, not fail.
+        let dictation = try service.acquireExclusiveActivity(.dictation)
+        var readinessFinished = false
+        let readiness = Task {
+            try await service.ensureAsrReady()
+            readinessFinished = true
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertFalse(readinessFinished)
+        provider.gate.open()
+        try await readiness.value
+        await service.waitForDictationModelRestoreForTesting()
+        service.releaseExclusiveActivity(dictation)
+
+        XCTAssertEqual(provider.prepareCalls, 2, "Dictation joins the restore instead of loading a second time")
+        XCTAssertTrue(service.isAsrReady)
     }
 
     func testFailedAndCancelledSuspensionJoinUncancelledRestoration() async throws {
@@ -1866,24 +1996,18 @@ final class ASRServiceMeetingCaptureResidencyTests: XCTestCase {
                 XCTAssertFalse(failure)
             }
 
-            var finished = false
             let handback = Task {
                 await fixture.service.finishDictationModelsAfterMeetingCapture(lease)
-                finished = true
             }
-            let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
-            XCTAssertTrue(didEnterRestore)
             handback.cancel()
-            // Let the cancelled caller run while restoration is deliberately parked.
-            // An immediate assertion in the same actor turn cannot detect early return.
-            try? await Task.sleep(nanoseconds: 20_000_000)
-            XCTAssertFalse(finished, "Cleanup must stay joined to non-cooperative restoration")
+            await handback.value
+            let didEnterRestore = await self.waitUntil { fixture.restoreEntered.isOpen }
+            XCTAssertTrue(didEnterRestore, "A cancelled handback caller still leaves restoration owed")
             XCTAssertTrue(fixture.allocations.models.isEmpty)
             fixture.restoreGate.open()
-            await handback.value
+            await fixture.service.waitForDictationModelRestoreForTesting()
 
-            XCTAssertTrue(finished)
-            XCTAssertFalse(fixture.restoreWasCancelled)
+            XCTAssertFalse(fixture.restoreWasCancelled, "The caller's cancellation must not reach the restore")
             XCTAssertEqual(fixture.restored, [fixture.snapshot])
             XCTAssertEqual(fixture.allocations.models, ["dictation"])
             XCTAssertEqual(fixture.allocations.maximum, 1)

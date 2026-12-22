@@ -149,10 +149,17 @@ final class AppServices: ObservableObject {
         if self._meetingSessionCoordinator?.isRecording == true {
             _ = try? await self._meetingSessionCoordinator?.stopAndTranscribe()
         } else { await privateProfiles.requestCaptureStop() }
+        await self.logout()
+    }
+
+    /// The dictation model may still be reloading after a recording. That must not refuse a sign-out.
+    func logout() async {
+        await self._asr?.cancelDictationModelRestoreAndWait()
         await accountSession.logout()
     }
 
     func retryPrivateProfileCleanupAndLogout() async {
+        await self._asr?.cancelDictationModelRestoreAndWait()
         if !privateProfiles.hasRetainedCaptureStopHandler,
            _meetingSessionCoordinator?.isQuiescent != false,
            _asr?.canBeginPrivateProfileTransition != false,
@@ -380,6 +387,8 @@ final class AppServices: ObservableObject {
             },
             activityReporter: { report in
                 AnalyticsService.shared.recordMeetingActivity(report)
+                PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
+                NotificationService.showInterruptedMeetingIfNeeded(for: report)
             }
         )
         self._meetingSessionCoordinator = coordinator
@@ -734,7 +743,7 @@ final class AppServices: ObservableObject {
 
     private func setupMeetingCoordinatorForwarding() {
         guard let coordinator = self._meetingSessionCoordinator else { return }
-        coordinator.objectWillChange
+        coordinator.changesOutsideLiveText
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &self.cancellables)
     }

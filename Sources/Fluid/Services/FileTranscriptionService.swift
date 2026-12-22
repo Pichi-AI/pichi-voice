@@ -302,7 +302,12 @@ nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
     }
 
     var jsonExport: Data {
-        get throws { try self.jsonExportData() }
+        get throws {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            return try encoder.encode(self)
+        }
     }
 
     var textExport: String {
@@ -320,47 +325,6 @@ nonisolated struct TranscriptionResult: Identifiable, Sendable, Codable {
             metadata.append("Unlabeled audio ranges: \(self.speakerLabelingGaps.map(\.timestampRangeText).joined(separator: ", "))")
         }
         return metadata.joined(separator: "\n") + "\n\n---\n\n" + self.text
-    }
-
-    /// Shared bytes for direct service exports and immutable FileDocument snapshots.
-    var textExportData: Data {
-        Data(self.textExport.utf8)
-    }
-
-    func jsonExportData() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(self)
-    }
-}
-
-/// Stable UI state survives interface-language changes while transcription continues.
-/// Only these known catalog keys are localized; file names and transcript content remain data.
-nonisolated enum FileTranscriptionStatus: Equatable, Sendable {
-    case idle, preparingModels, modelsReady, analyzingAudio, identifyingSpeakers, complete
-    case transcribingAudio(durationSeconds: Int?)
-    case transcribing(percent: Int)
-    case transcribingSpeakerSegments(index: Int, total: Int)
-
-    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
-        switch self {
-        case .idle: return ""
-        case .preparingModels: return AppLocalization.text("Preparing ASR models...", language: language, bundle: bundle)
-        case .modelsReady: return AppLocalization.text("Models ready", language: language, bundle: bundle)
-        case .analyzingAudio: return AppLocalization.text("Analyzing audio file...", language: language, bundle: bundle)
-        case .identifyingSpeakers: return AppLocalization.text("Identifying speakers...", language: language, bundle: bundle)
-        case .complete: return AppLocalization.text("Complete!", language: language, bundle: bundle)
-        case let .transcribingAudio(durationSeconds):
-            if let durationSeconds {
-                return AppLocalization.format("Transcribing audio (%llds)...", language: language, bundle: bundle, arguments: [durationSeconds])
-            }
-            return AppLocalization.text("Transcribing audio...", language: language, bundle: bundle)
-        case let .transcribing(percent):
-            return AppLocalization.format("Transcribing... %lld%%", language: language, bundle: bundle, arguments: [percent])
-        case let .transcribingSpeakerSegments(index, total):
-            return AppLocalization.format("Transcribing speaker segments (%lld/%lld)...", language: language, bundle: bundle, arguments: [index, total])
-        }
     }
 }
 
@@ -564,265 +528,271 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         let output = try self.historyStore.admitWrite()
         defer { output.finish() }
         let provider = try self.asrService.beginAdmittedTranscription(lease: activityLease)
-        let operation = { [self] () async throws -> TranscriptionResult in
-            let settings = SettingsStore.shared
-            let speakerLabelsEnabled = settings.fileTranscriptionSpeakerLabelsEnabled
-            let expectedSpeakers = settings.fileTranscriptionExpectedSpeakerCount
-            let analyticsModel = settings.selectedSpeechModel.analyticsDescriptor
-            let analytics = AnalyticsService.shared
-            var labelingNotice: String?
+        do {
+            let result = try await self.transcribeAdmittedFile(fileURL, provider: provider, profile: profile, output: output, callerCancellation: callerCancellation)
+            await self.asrService.endAdmittedTranscription(lease: activityLease)
+            return result
+        } catch {
+            await self.asrService.endAdmittedTranscription(lease: activityLease)
+            throw error
+        }
+    }
 
-            self.currentFileURL = fileURL
-            self.isTranscribing = true
-            error = nil
-            self.fallbackNotice = nil
+    private func transcribeAdmittedFile(
+        _ fileURL: URL,
+        provider: TranscriptionProvider,
+        profile: PrivateProfileSnapshot,
+        output: FileTranscriptionHistoryWriteAdmission,
+        callerCancellation: CallerCancellation
+    ) async throws -> TranscriptionResult {
+        let settings = SettingsStore.shared
+        let speakerLabelsEnabled = settings.fileTranscriptionSpeakerLabelsEnabled
+        let expectedSpeakers = settings.fileTranscriptionExpectedSpeakerCount
+        let analyticsModel = settings.selectedSpeechModel.analyticsDescriptor
+        let analytics = AnalyticsService.shared
+        var labelingNotice: String?
+
+        self.currentFileURL = fileURL
+        self.isTranscribing = true
+        error = nil
+        self.fallbackNotice = nil
+        self.progress = 0.0
+        let startTime = Date()
+
+        defer {
+            self.isTranscribing = false
             self.progress = 0.0
-            let startTime = Date()
+        }
 
-            defer {
-                self.isTranscribing = false
-                self.progress = 0.0
+        do {
+            // Initialize models if not already done (reuses ASRService models)
+            if !self.asrService.isAsrReady {
+                try await self.initializeModelsBound()
             }
 
+            // Get the current transcription provider (works for both Parakeet and Whisper)
+            try self.requireCurrentOperation()
+            guard provider.isReady else {
+                throw TranscriptionError.modelLoadFailed(AppLocalization.text("Transcription provider not ready"))
+            }
+
+            // Check file extension
+            let fileExtension = fileURL.pathExtension.lowercased()
+
+            guard Self.supportedFileExtensions.contains(fileExtension) else {
+                throw TranscriptionError
+                    .fileNotSupported(AppLocalization.format("Format .%@ not supported. %@", fileExtension,
+                                                               AppLocalization.text(Self.supportedFormatsDescription)))
+            }
+
+            analytics.recordUsage(mode: .meeting, transcriptionModel: analyticsModel)
+
+            // Get audio duration for progress display
+            self.status = .analyzingAudio
+            self.progress = 0.2
+
+            let asset = AVAsset(url: fileURL)
+            let duration: Double
             do {
-                // Initialize models if not already done (reuses ASRService models)
-                if !self.asrService.isAsrReady {
-                    try await self.initializeModelsBound()
-                }
-
-                // Get the current transcription provider (works for both Parakeet and Whisper)
+                let cmDuration = try await asset.load(.duration)
+                duration = CMTimeGetSeconds(cmDuration)
+            } catch {
                 try self.requireCurrentOperation()
-                guard provider.isReady else {
-                    throw TranscriptionError.modelLoadFailed(AppLocalization.text("Transcription provider not ready"))
+                // Fall back to 0 if we can't determine duration
+                duration = 0
+                DebugLogger.shared.warning("Could not determine audio duration: \(error.localizedDescription)", source: "FileTranscriptionService")
+            }
+
+            try self.requireCurrentOperation()
+            let isVideoContainer = UTType(filenameExtension: fileExtension)
+                .map { $0.conforms(to: .movie) } ?? false
+
+            // Speaker-labeled path: diarize first, then transcribe each speaker turn.
+            // Any diarization failure falls back to the standard paths below.
+            if speakerLabelsEnabled,
+               SpeakerDiarizationService.isSupported,
+               !isVideoContainer
+            {
+                if let labeledResult = try await self.transcribeFileWithSpeakerLabels(
+                    fileURL,
+                    provider: provider,
+                    duration: duration,
+                    startTime: startTime,
+                    expectedSpeakers: expectedSpeakers,
+                    entryID: output.entryID
+                ) {
+                    return try self.complete(labeledResult, profile: profile, admission: output, callerCancellation: callerCancellation)
                 }
-
-                // Check file extension
-                let fileExtension = fileURL.pathExtension.lowercased()
-
-                guard Self.supportedFileExtensions.contains(fileExtension) else {
-                    throw TranscriptionError
-                        .fileNotSupported(AppLocalization.format("Format .%@ not supported. %@", fileExtension,
-                                                                   AppLocalization.text(Self.supportedFormatsDescription)))
-                }
-
-                analytics.recordUsage(mode: .meeting, transcriptionModel: analyticsModel)
-
-                // Get audio duration for progress display
-                self.status = .analyzingAudio
-                self.progress = 0.2
-
-                let asset = AVAsset(url: fileURL)
-                let duration: Double
-                do {
-                    let cmDuration = try await asset.load(.duration)
-                    duration = CMTimeGetSeconds(cmDuration)
-                } catch {
-                    try self.requireCurrentOperation()
-                    // Fall back to 0 if we can't determine duration
-                    duration = 0
-                    DebugLogger.shared.warning("Could not determine audio duration: \(error.localizedDescription)", source: "FileTranscriptionService")
-                }
-
                 try self.requireCurrentOperation()
-                let isVideoContainer = UTType(filenameExtension: fileExtension)
-                    .map { $0.conforms(to: .movie) } ?? false
+                DebugLogger.shared.warning(
+                    "Speaker labeling unavailable for this file; falling back to standard transcription",
+                    source: "FileTranscriptionService"
+                )
+                labelingNotice = "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
+                self.fallbackNotice = labelingNotice
+                self.progress = 0.3
+            } else if speakerLabelsEnabled, isVideoContainer {
+                DebugLogger.shared.info(
+                    "Speaker labeling skipped for video container; using standard transcription",
+                    source: "FileTranscriptionService"
+                )
+            }
 
-                // Speaker-labeled path: diarize first, then transcribe each speaker turn.
-                // Any diarization failure falls back to the standard paths below.
-                if speakerLabelsEnabled,
-                   SpeakerDiarizationService.isSupported,
-                   !isVideoContainer
-                {
-                    if let labeledResult = try await self.transcribeFileWithSpeakerLabels(
-                        fileURL,
-                        provider: provider,
-                        duration: duration,
-                        startTime: startTime,
-                        expectedSpeakers: expectedSpeakers,
-                        entryID: output.entryID
-                    ) {
-                        return try self.complete(labeledResult, profile: profile, admission: output, callerCancellation: callerCancellation)
-                    }
-                    try self.requireCurrentOperation()
-                    DebugLogger.shared.warning(
-                        "Speaker labeling unavailable for this file; falling back to standard transcription",
-                        source: "FileTranscriptionService"
-                    )
-                    labelingNotice = "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
-                    self.fallbackNotice = labelingNotice
-                    self.progress = 0.3
-                } else if speakerLabelsEnabled, isVideoContainer {
-                    DebugLogger.shared.info(
-                        "Speaker labeling skipped for video container; using standard transcription",
-                        source: "FileTranscriptionService"
-                    )
-                }
-
-                if provider.prefersNativeFileTranscription && !isVideoContainer {
-                    self.status = .transcribingAudio(durationSeconds: duration > 0 ? Int(duration) : nil)
-                    self.progress = 0.3
-
-                    DebugLogger.shared.info(
-                        "FileTranscriptionService: using native file transcription path for provider=\(provider.name)",
-                        source: "FileTranscriptionService"
-                    )
-
-                    try self.requireCurrentOperation()
-                    let nativeResult = try await provider.transcribeFile(at: fileURL)
-                    let processingTime = Date().timeIntervalSince(startTime)
-                    let result = TranscriptionResult(
-                        id: output.entryID,
-                        text: nativeResult.text,
-                        confidence: nativeResult.confidence,
-                        duration: duration,
-                        processingTime: processingTime,
-                        fileName: fileURL.lastPathComponent,
-                        speakerLabelingNotice: labelingNotice
-                    )
-                    return try self.complete(result, profile: profile, admission: output, callerCancellation: callerCancellation)
-                }
-
-                if provider.prefersNativeFileTranscription && isVideoContainer {
-                    DebugLogger.shared.info(
-                        "FileTranscriptionService: using buffered transcription path for video container [provider=\(provider.name), extension=\(fileExtension)]",
-                        source: "FileTranscriptionService"
-                    )
-                }
-
-                // Transcribe using chunked processing for long files
-                // This reads audio in ~20 minute segments to avoid memory overflow on 3+ hour files
-                let chunkDurationSeconds: Double = 20 * 60 // 20 minutes per chunk (well under 24min model limit)
-                let sampleRate: Double = 16_000 // Target sample rate for ASR
-                let samplesPerChunk = Int(chunkDurationSeconds * sampleRate)
-
-                var allTranscriptions: [String] = []
-                var totalConfidence: Float = 0
-                var chunkCount = 0
-
-                // Open audio file for reading
-                let audioFile: AVAudioFile
-                do {
-                    audioFile = try AVAudioFile(forReading: fileURL)
-                } catch {
-                    throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not open audio file: %@", error.localizedDescription))
-                }
-
-                let fileFormat = audioFile.processingFormat
-                let totalFrames = AVAudioFrameCount(audioFile.length)
-                let fileSampleRate = fileFormat.sampleRate
-                guard fileSampleRate > 0 else {
-                    throw TranscriptionError.audioConversionFailed(AppLocalization.text("Invalid audio file: sample rate is 0"))
-                }
-                let resampleRatio = sampleRate / fileSampleRate
-
-                // Calculate chunk size in source file frames
-                let sourceFramesPerChunk = AVAudioFrameCount(Double(samplesPerChunk) / resampleRatio)
-                var currentFrame: AVAudioFramePosition = 0
-
+            if provider.prefersNativeFileTranscription && !isVideoContainer {
                 self.status = .transcribingAudio(durationSeconds: duration > 0 ? Int(duration) : nil)
+                self.progress = 0.3
 
-                while currentFrame < audioFile.length {
-                    try self.requireCurrentOperation()
-                    let remainingFrames = AVAudioFrameCount(audioFile.length - currentFrame)
-                    let framesToRead = min(sourceFramesPerChunk, remainingFrames)
+                DebugLogger.shared.info(
+                    "FileTranscriptionService: using native file transcription path for provider=\(provider.name)",
+                    source: "FileTranscriptionService"
+                )
 
-                    // Read chunk from file
-                    guard let buffer = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: framesToRead) else {
-                        throw TranscriptionError.audioConversionFailed(AppLocalization.text("Could not create audio buffer"))
-                    }
-
-                    audioFile.framePosition = currentFrame
-                    do {
-                        try audioFile.read(into: buffer, frameCount: framesToRead)
-                    } catch {
-                        throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not read audio chunk: %@", error.localizedDescription))
-                    }
-
-                    // Convert buffer to 16kHz mono Float32 samples
-                    var samples: [Float]
-                    do {
-                        samples = try AudioBufferConverter.monoSamples(
-                            from: buffer,
-                            targetSampleRate: sampleRate
-                        )
-                    } catch {
-                        throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not resample audio: %@", error.localizedDescription))
-                    }
-
-                    // Keep short files and final tails. The existing ASR minimum is met with
-                    // trailing silence, without dropping source audio or changing its duration.
-                    guard !samples.isEmpty else {
-                        currentFrame += AVAudioFramePosition(framesToRead)
-                        continue
-                    }
-                    if samples.count < Int(sampleRate) {
-                        samples.append(contentsOf: repeatElement(Float(0), count: Int(sampleRate) - samples.count))
-                    }
-
-                    // Transcribe this chunk using the provider (works for both Parakeet and Whisper)
-                    let chunkResult = try await provider.transcribe(samples)
-
-                    if !chunkResult.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        allTranscriptions.append(chunkResult.text)
-                        totalConfidence += chunkResult.confidence
-                        chunkCount += 1
-                    }
-
-                    currentFrame += AVAudioFramePosition(framesToRead)
-
-                    // Update progress
-                    let progressPercent = Double(currentFrame) / Double(audioFile.length)
-                    self.progress = 0.3 + (progressPercent * 0.6) // Progress from 30% to 90%
-                    self.status = .transcribing(percent: Int(progressPercent * 100))
-                }
-
-                if allTranscriptions.isEmpty, self.privateOperations.isCurrent {
-                    DebugLogger.shared.warning(
-                        "No audio chunks produced recognized text",
-                        source: "FileTranscriptionService"
-                    )
-                }
-
-                // Combine all chunk transcriptions
-                let finalText = allTranscriptions.joined(separator: " ")
-                let avgConfidence = chunkCount > 0 ? totalConfidence / Float(chunkCount) : 0
-
-                let transcriptionResult = (text: finalText, confidence: avgConfidence)
-
-                self.status = .complete
-                self.progress = 1.0
-
+                try self.requireCurrentOperation()
+                let nativeResult = try await provider.transcribeFile(at: fileURL)
                 let processingTime = Date().timeIntervalSince(startTime)
-
                 let result = TranscriptionResult(
                     id: output.entryID,
-                    text: transcriptionResult.text,
-                    confidence: transcriptionResult.confidence,
+                    text: nativeResult.text,
+                    confidence: nativeResult.confidence,
                     duration: duration,
                     processingTime: processingTime,
                     fileName: fileURL.lastPathComponent,
                     speakerLabelingNotice: labelingNotice
                 )
                 return try self.complete(result, profile: profile, admission: output, callerCancellation: callerCancellation)
-
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let error as TranscriptionError {
-                self.error = error.localizedDescription
-                throw error
-            } catch {
-                let wrappedError = TranscriptionError.transcriptionFailed(error.localizedDescription)
-                self.error = wrappedError.localizedDescription
-                throw wrappedError
             }
-        }
-        do {
-            let result = try await operation()
-            await self.asrService.endAdmittedTranscription(lease: activityLease)
-            return result
-        } catch {
-            await self.asrService.endAdmittedTranscription(lease: activityLease)
+
+            if provider.prefersNativeFileTranscription && isVideoContainer {
+                DebugLogger.shared.info(
+                    "FileTranscriptionService: using buffered transcription path for video container [provider=\(provider.name), extension=\(fileExtension)]",
+                    source: "FileTranscriptionService"
+                )
+            }
+
+            // Transcribe using chunked processing for long files
+            // This reads audio in ~20 minute segments to avoid memory overflow on 3+ hour files
+            let chunkDurationSeconds: Double = 20 * 60 // 20 minutes per chunk (well under 24min model limit)
+            let sampleRate: Double = 16_000 // Target sample rate for ASR
+            let samplesPerChunk = Int(chunkDurationSeconds * sampleRate)
+
+            var allTranscriptions: [String] = []
+            var totalConfidence: Float = 0
+            var chunkCount = 0
+
+            // Open audio file for reading
+            let audioFile: AVAudioFile
+            do {
+                audioFile = try AVAudioFile(forReading: fileURL)
+            } catch {
+                throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not open audio file: %@", error.localizedDescription))
+            }
+
+            let fileFormat = audioFile.processingFormat
+            let totalFrames = AVAudioFrameCount(audioFile.length)
+            let fileSampleRate = fileFormat.sampleRate
+            guard fileSampleRate > 0 else {
+                throw TranscriptionError.audioConversionFailed(AppLocalization.text("Invalid audio file: sample rate is 0"))
+            }
+            let resampleRatio = sampleRate / fileSampleRate
+
+            // Calculate chunk size in source file frames
+            let sourceFramesPerChunk = AVAudioFrameCount(Double(samplesPerChunk) / resampleRatio)
+            var currentFrame: AVAudioFramePosition = 0
+
+            self.status = .transcribingAudio(durationSeconds: duration > 0 ? Int(duration) : nil)
+
+            while currentFrame < audioFile.length {
+                try self.requireCurrentOperation()
+                let remainingFrames = AVAudioFrameCount(audioFile.length - currentFrame)
+                let framesToRead = min(sourceFramesPerChunk, remainingFrames)
+
+                // Read chunk from file
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: framesToRead) else {
+                    throw TranscriptionError.audioConversionFailed(AppLocalization.text("Could not create audio buffer"))
+                }
+
+                audioFile.framePosition = currentFrame
+                do {
+                    try audioFile.read(into: buffer, frameCount: framesToRead)
+                } catch {
+                    throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not read audio chunk: %@", error.localizedDescription))
+                }
+
+                // Convert buffer to 16kHz mono Float32 samples
+                var samples: [Float]
+                do {
+                    samples = try AudioBufferConverter.monoSamples(
+                        from: buffer,
+                        targetSampleRate: sampleRate
+                    )
+                } catch {
+                    throw TranscriptionError.audioConversionFailed(AppLocalization.format("Could not resample audio: %@", error.localizedDescription))
+                }
+
+                guard !samples.isEmpty else {
+                    currentFrame += AVAudioFramePosition(framesToRead)
+                    continue
+                }
+                // Match dictation: preserve short speech while meeting the ASR minimum.
+                if samples.count < Int(sampleRate) {
+                    samples.append(contentsOf: repeatElement(Float(0), count: Int(sampleRate) - samples.count))
+                }
+
+                // Transcribe this chunk using the provider (works for both Parakeet and Whisper)
+                let chunkResult = try await provider.transcribe(samples)
+
+                if !chunkResult.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    allTranscriptions.append(chunkResult.text)
+                    totalConfidence += chunkResult.confidence
+                    chunkCount += 1
+                }
+
+                currentFrame += AVAudioFramePosition(framesToRead)
+
+                // Update progress
+                let progressPercent = Double(currentFrame) / Double(audioFile.length)
+                self.progress = 0.3 + (progressPercent * 0.6) // Progress from 30% to 90%
+                self.status = .transcribing(percent: Int(progressPercent * 100))
+            }
+
+            if allTranscriptions.isEmpty, self.privateOperations.isCurrent {
+                DebugLogger.shared.warning(
+                    "No transcription text was produced for this file",
+                    source: "FileTranscriptionService"
+                )
+            }
+
+            // Combine all chunk transcriptions
+            let finalText = allTranscriptions.joined(separator: " ")
+            let avgConfidence = chunkCount > 0 ? totalConfidence / Float(chunkCount) : 0
+
+            let transcriptionResult = (text: finalText, confidence: avgConfidence)
+
+            self.status = .complete
+            self.progress = 1.0
+
+            let processingTime = Date().timeIntervalSince(startTime)
+
+            let result = TranscriptionResult(
+                id: output.entryID,
+                text: transcriptionResult.text,
+                confidence: transcriptionResult.confidence,
+                duration: duration,
+                processingTime: processingTime,
+                fileName: fileURL.lastPathComponent,
+                speakerLabelingNotice: labelingNotice
+            )
+            return try self.complete(result, profile: profile, admission: output, callerCancellation: callerCancellation)
+
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as TranscriptionError {
+            self.error = error.localizedDescription
             throw error
+        } catch {
+            let wrappedError = TranscriptionError.transcriptionFailed(error.localizedDescription)
+            self.error = wrappedError.localizedDescription
+            throw wrappedError
         }
     }
 

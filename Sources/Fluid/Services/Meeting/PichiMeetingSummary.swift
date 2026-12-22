@@ -24,6 +24,30 @@ nonisolated struct PichiMeetingSummaryConfiguration: Sendable {
             "This local server may forward the transcript to a cloud service. Check the model and server configuration.",
             language: language, bundle: bundle)
     }
+
+    // Only a local server competes with speech models for memory, so only then does dictation wait.
+    func generationNotice(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
+        guard self.usesLoopbackEndpoint else {
+            return AppLocalization.text(
+                "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.",
+                language: language, bundle: bundle)
+        }
+        return AppLocalization.text(
+            "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open.",
+            language: language, bundle: bundle)
+    }
+
+    func timeBudgetNotice(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
+        guard self.usesLoopbackEndpoint else {
+            return AppLocalization.text(
+                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality.",
+                language: language, bundle: bundle)
+        }
+        return AppLocalization.text(
+            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.",
+            language: language, bundle: bundle)
+    }
+
     var baseCacheIdentity: String {
         // Hash a canonical payload rather than delimiter-joining user-controlled values.
         // Credentials and the temporary inference alias never become persisted metadata.

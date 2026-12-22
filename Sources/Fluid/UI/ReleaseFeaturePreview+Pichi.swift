@@ -1,0 +1,121 @@
+import SwiftUI
+
+/// Card illustrations of Pichi releases: static pictures with no live data, like the ones in
+/// `ReleaseFeaturePreview`, which draws the shared frame around them.
+struct PichiReleaseFeaturePreview: View {
+    let kind: ReleaseHighlightsContent.Preview
+    @Environment(\.theme) private var theme
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        switch self.kind {
+        case .meetingList: self.meetingList
+        case .transcriptPages: self.transcriptPages
+        case .browserCalls: self.browserCalls
+        default: EmptyView()
+        }
+    }
+
+    /// One meeting is still being processed while another one can already be renamed.
+    private var meetingList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                self.symbol("waveform")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(self.text("Team sync")).font(.fluidSystem(size: 11, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(self.text("Processing…")).font(.fluidSystem(size: 9))
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                        Capsule().fill(self.theme.palette.cardBackground).frame(height: 4)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(self.theme.palette.accent).frame(width: 34, height: 4)
+                            }
+                    }
+                }
+            }
+            Divider()
+            HStack(spacing: 8) {
+                self.symbol("person.2")
+                Text(self.text("Lecture")).font(.fluidSystem(size: 11, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Image(systemName: "pencil")
+                    Text(self.text("Rename")).fixedSize()
+                }
+                .font(.fluidSystem(size: 9, weight: .semibold))
+                .foregroundStyle(self.theme.palette.accentText)
+                .padding(.vertical, 4).padding(.horizontal, 8)
+                .background(self.theme.palette.cardBackground, in: Capsule())
+            }
+        }
+    }
+
+    /// The reader of a long transcript with its page controls.
+    private var transcriptPages: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            self.line("A", "Let’s go over the plan for the week.")
+            self.line("M", "I’ll share the numbers first.")
+            Divider()
+            HStack(spacing: 8) {
+                Label(self.text("Back"), systemImage: "chevron.left")
+                Spacer(minLength: 0)
+                Text(verbatim: "2 / 14").font(.fluidSystem(size: 9, design: .monospaced))
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Text(self.text("Next"))
+                    Image(systemName: "chevron.right")
+                }
+            }
+            .font(.fluidSystem(size: 9, weight: .semibold))
+            .foregroundStyle(self.theme.palette.accentText)
+        }
+    }
+
+    /// A call page in the browser and the setting that decides whether it is noticed.
+    private var browserCalls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(self.theme.palette.cardBorder).frame(width: 6, height: 6)
+                }
+                Label { Text(verbatim: "meet.google.com") } icon: { Image(systemName: "video.fill") }
+                    .font(.fluidSystem(size: 9))
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .padding(.vertical, 4).padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(self.theme.palette.cardBackground, in: Capsule())
+            }
+            Divider()
+            HStack(spacing: 8) {
+                Text(self.text("Include browser meetings")).font(.fluidSystem(size: 10, weight: .medium))
+                Spacer(minLength: 0)
+                Capsule().fill(self.theme.palette.accent).frame(width: 26, height: 15)
+                    .overlay(alignment: .trailing) {
+                        Circle().fill(self.theme.palette.accentForeground).frame(width: 11, height: 11).padding(2)
+                    }
+            }
+        }
+    }
+
+    private func text(_ key: String) -> String {
+        AppLocalization.text(key, locale: self.locale)
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
+            .frame(width: 23, height: 23)
+            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func line(_ initial: String, _ key: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Circle().fill(self.theme.palette.accent.opacity(0.18))
+                .frame(width: 19, height: 19)
+                .overlay(Text(verbatim: initial).font(.fluidSystem(size: 9, weight: .medium))
+                    .foregroundStyle(self.theme.palette.accentText))
+            Text(self.text(key)).font(.fluidSystem(size: 10))
+        }
+    }
+}
