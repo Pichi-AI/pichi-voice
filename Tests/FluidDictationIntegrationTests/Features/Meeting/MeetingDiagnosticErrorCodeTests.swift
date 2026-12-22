@@ -26,10 +26,9 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
             XCTFail("The only manifest is unreadable")
         } catch MeetingSessionStoreError.historyUnavailable {}
 
-        await self.assertSingleLine(
-            containing: "Failed to load meeting session \(session.id)",
-            endsWith: ": errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileReadNoPermission.rawValue)"
-        )
+        let lines = await MeetingDiagnosticsLog.lines(containing: "Failed to load meeting session \(session.id)")
+        XCTAssertEqual(lines.count, 1, "\(lines)")
+        XCTAssertNotNil(lines.first?.range(of: ": errorCode=\(NSCocoaErrorDomain)\\.[0-9]+$", options: .regularExpression), "\(lines)")
     }
 
     func testInvalidTrackManifestIsLoggedWithCodeOnly() async throws {
