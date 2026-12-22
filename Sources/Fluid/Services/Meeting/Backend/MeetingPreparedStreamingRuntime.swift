@@ -162,37 +162,28 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             permitsIntermediateObservations: self.pacing.permitsIntermediateObservations, preview: growingPreview,
             consumePCM: { samples, start in
                 try Task.checkCancellation()
-                if self.useAdaptiveOwnerEvidence {
-                    // A coalesced twenty-second ASR delta may exceed the acoustic scoring
-                    // lag. Feed the same PCM in bounded slices before optional owner lookback
-                    // can evict its unscored tail. Publication still occurs once per ASR delta.
-                    for local in stride(from: 0, to: samples.count, by: 16_000) {
-                        try Task.checkCancellation()
-                        let end = min(samples.count, local + 16_000)
-                        let portion = Array(samples[local..<end])
-                        self.ownerSamples?.append(portion, sourceStartSample: start + local)
-                        let began = ProcessInfo.processInfo.systemUptime
-                        MeetingTimelineTrace.shared?.record("diarizer_append_begin", fields: ["attemptID": self.attemptID.uuidString,
-                            "sourceOffsetSample": String(start + local), "sampleCount": String(portion.count)])
-                        let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(portion, sourceStartSample: start + local) }
-                        self.traceDiarizer(next, since: began)
-                        try Task.checkCancellation()
-                        try self.accept(next, expectedAccepted: start + end, final: false)
-                        let priorOwner = self.confirmedOwnerTokens
-                        try await self.verifyLiveOwner()
-                        if priorOwner != self.confirmedOwnerTokens {
-                            try await self.onProgress(self.observation())
-                        }
-                    }
-                } else {
-                    self.ownerSamples?.append(samples, sourceStartSample: start)
+                // A coalesced twenty-second ASR delta may exceed the acoustic scoring
+                // lag. Feed the same PCM in bounded slices before optional owner lookback
+                // can evict its unscored tail. Publication still occurs once per ASR delta.
+                // Without adaptive owner evidence the whole (never empty) delta is one slice.
+                let slice = self.useAdaptiveOwnerEvidence ? 16_000 : max(1, samples.count)
+                for local in stride(from: 0, to: samples.count, by: slice) {
+                    try Task.checkCancellation()
+                    let end = min(samples.count, local + slice)
+                    let portion = Array(samples[local..<end])
+                    self.ownerSamples?.append(portion, sourceStartSample: start + local)
                     let began = ProcessInfo.processInfo.systemUptime
                     MeetingTimelineTrace.shared?.record("diarizer_append_begin", fields: ["attemptID": self.attemptID.uuidString,
-                        "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
-                    let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(samples, sourceStartSample: start) }
+                        "sourceOffsetSample": String(start + local), "sampleCount": String(portion.count)])
+                    let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(portion, sourceStartSample: start + local) }
                     self.traceDiarizer(next, since: began)
                     try Task.checkCancellation()
-                    try self.accept(next, expectedAccepted: start + samples.count, final: false)
+                    try self.accept(next, expectedAccepted: start + end, final: false)
+                    let priorOwner = self.confirmedOwnerTokens
+                    try await self.verifyLiveOwner()
+                    if priorOwner != self.confirmedOwnerTokens {
+                        try await self.onProgress(self.observation())
+                    }
                 }
                 // Publication joins durable IO and UI projection on the same worker.
                 // It consumes real capture headroom, unlike waiting for future PCM.
