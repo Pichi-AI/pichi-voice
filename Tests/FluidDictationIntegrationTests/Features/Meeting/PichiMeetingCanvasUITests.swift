@@ -399,11 +399,50 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
     }
 
+    /// One click renames a meeting on every page it goes through after Stop, as during its recording.
+    func testOneClickRenamesAMeetingOnEveryPageAfterStop() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let pages: [(MeetingTranscriptionCanvasState, String)] = [
+            (.processing(session: PichiMeetingUIFixtures.session("Call", state: .processing), stage: .transcribing), "transcription"),
+            (.failed(session: PichiMeetingUIFixtures.session("Call", state: .failed), message: "Synthetic failure"), "failure"),
+            (.result(PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Call", state: .completed))), "result"),
+        ]
+        for (state, name) in pages {
+            let page = TitlePage(state)
+            page.canRename = false
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+            defer { host.close() }
+            await host.settle()
+            let title = try XCTUnwrap(self.titlePlace(in: host), "\(name): the title is on the page\n\(host.dump())").point
+            host.click(title)
+            await host.settle(timeout: 0.4)
+            XCTAssertNil(host.textView(showing: "Call", editable: true), "\(name): a locked title stays as it is")
+
+            page.canRename = true
+            await host.settle(timeout: 0.3)
+            host.click(title)
+            let opened = await host.settle(timeout: 2) { host.textView(showing: "Call", editable: true) != nil }
+            XCTAssertTrue(opened, "\(name): one click opens the field\n\(host.dump())")
+            try host.type("Budget call", into: try XCTUnwrap(host.textView(showing: "Call", editable: true)))
+            host.pressReturn()
+            await host.settle(timeout: 1) { !page.renamed.isEmpty }
+            XCTAssertEqual(page.renamed, ["Call: Budget call"], name)
+        }
+    }
+
+    /// The title is the first thing from the top with a context menu.
+    private func titlePlace(in host: PichiMeetingUIHost) -> (point: NSPoint, menu: NSMenu)? {
+        stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
+            .map { NSPoint(x: 60, y: $0) }
+            .compactMap { point in host.contextMenu(at: point).map { (point, $0) } }
+            .first { !$0.1.items.isEmpty }
+    }
+
     /// Rename in the title's context menu, which every page of a meeting offers.
     private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
-        let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
-            .compactMap { host.contextMenu(at: NSPoint(x: 60, y: $0)) }.first { !$0.items.isEmpty }
-        let menu = try XCTUnwrap(titleMenu, "The title offers Rename in a context menu\n\(host.dump())")
+        let menu = try XCTUnwrap(self.titlePlace(in: host)?.menu, "The title offers Rename in a context menu\n\(host.dump())")
         XCTAssertTrue(menu.items[0].isEnabled)
         menu.performActionForItem(at: 0)
         await host.settle(timeout: 2) { host.textView(showing: title, editable: true) != nil }

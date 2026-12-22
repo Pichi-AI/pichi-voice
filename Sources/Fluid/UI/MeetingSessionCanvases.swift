@@ -318,6 +318,7 @@ struct MeetingProcessingCanvas: View {
                             id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                            singleClickEnabled: true,
                             onRename: { self.onRename?($0) }
                         )
                         .accessibilityIdentifier("meeting-processing-title")
@@ -976,6 +977,7 @@ struct MeetingResultCanvas: View {
                         id: self.session.editableTitleID,
                         enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                        singleClickEnabled: true,
                         onRename: self.onRenameSession
                     )
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
@@ -1362,6 +1364,7 @@ struct MeetingFailureCanvas: View {
                     id: self.session?.editableTitleID ?? "",
                     enabled: self.onRename != nil,
                     editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                    singleClickEnabled: true,
                     onRename: { self.onRename?($0) }
                 )
             Divider()
