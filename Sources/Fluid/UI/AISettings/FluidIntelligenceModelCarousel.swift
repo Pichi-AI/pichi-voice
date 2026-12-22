@@ -18,7 +18,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
     }
 
     private var itemIDs: [String] {
-        self.models.map(\.id) + (PrivateAIProviderFeature.shared.includesUpcomingModels ? PrivateAIUpcomingModel.allCases.map(\.id) : [])
+        self.models.map(\.id) + PrivateAIUpcomingModel.allCases.map(\.id)
     }
 
     private var displayedPreviewID: String {
@@ -88,8 +88,8 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.format("Show %@", self.title(for: id)))
-                    .accessibilityValue(self.displayedPreviewID == id ? AppLocalization.text("Current page") : "")
+                    .accessibilityLabel("Show \(self.title(for: id))")
+                    .accessibilityValue(self.displayedPreviewID == id ? "Current page" : "")
                 }
             }
         }
@@ -125,7 +125,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                 .contentShape(Circle())
         }
         .fluidGlassAction(circular: true)
-        .accessibilityLabel(AppLocalization.text(forward ? "Next model" : "Previous model"))
+        .accessibilityLabel(forward ? "Next model" : "Previous model")
         .disabled(self.itemIDs.count < 2)
     }
 
@@ -145,7 +145,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                     .font(compact ? self.theme.typography.sectionTitle : self.theme.typography.title)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(AppLocalization.text(model.note))
+                Text(model.note)
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.tertiaryText)
                 Spacer(minLength: 0)
@@ -164,7 +164,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: AppTheme.Metrics.Showcase.cardRadius))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(AppLocalization.format("Preview %@, coming soon", model.title))
+        .accessibilityLabel("Preview \(model.title), coming soon")
         .accessibilityHint("Preview only. This model cannot be activated or downloaded.")
     }
 }

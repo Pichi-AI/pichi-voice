@@ -6,29 +6,26 @@ struct VoiceEngineSettingsView: View {
     @Environment(\.colorScheme) var colorScheme
     @State var isShowingNemotronLanguagePicker = false
     @State var isShowingWhisperLanguagePicker = false
-    @State var isShowingSpeechModelDetails = false
     @State var whisperLanguageSearchText = ""
     @State var isShowingAppleSpeechLocalePicker = false
     @State var appleSpeechLocaleSearchText = ""
-    @State var pendingModelDeletion: ModelDeletionRequest?
     @State var appleSpeechLocaleOptions: [AppleSpeechLocaleOption] = []
     let theme: AppTheme
 
     var voiceEngineTitleText: Color {
-        self.theme.palette.primaryText
+        Color(nsColor: .labelColor)
     }
 
     var voiceEngineSecondaryText: Color {
-        self.theme.palette.primaryText
+        self.colorScheme == .light ? Color(nsColor: .labelColor).opacity(0.90) : self.theme.palette.primaryText.opacity(0.82)
     }
 
     var voiceEngineTertiaryText: Color {
-        self.theme.palette.secondaryText
+        self.colorScheme == .light ? Color(nsColor: .labelColor).opacity(0.85) : self.theme.palette.secondaryText
     }
 
     var body: some View {
         self.speechRecognitionCard
-            .confirmsModelDeletion(self.$pendingModelDeletion)
             .onAppear { self.viewModel.onAppear() }
             .onFluidPagePresented { self.viewModel.refreshCatalog() }
             .onChange(of: self.settings.selectedSpeechModel) { _, newValue in
