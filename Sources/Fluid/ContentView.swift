@@ -267,6 +267,10 @@ struct ContentView: View {
             self != .historyOnly
         }
 
+        /// A recording that ends without the person's Stop is only saved. The practice phrase has no
+        /// History to go to and still belongs on the practice page.
+        var whenEndedWithoutStop: Self { self == .onboardingSandbox ? self : .historyOnly }
+
         /// Final transcription needs visible feedback even when AI enhancement is off.
         func hidesOverlayOnStop(isCancelled: Bool) -> Bool {
             self == .historyOnly || isCancelled
@@ -2675,7 +2679,7 @@ struct ContentView: View {
             transcriptionModel: self.currentTranscriptionModelInfo().model
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
-            await self.stopAndProcessTranscription(route: .historyOnly)
+            await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
         }
         guard installed else {
             Task { await output.finish() }
@@ -3541,7 +3545,9 @@ struct ContentView: View {
             postProcessingModel = postProcessingModelInfo.model
             let postProcessingInputChars = normalizedTranscribedText.count
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
-            let processingFeedback = self.makeAIProcessingFeedback(lifecycleID: expectedOverlayLifecycleID)
+            let processingFeedback = self.makeAIProcessingFeedback(
+                lifecycleID: expectedOverlayLifecycleID, overlayIsHidden: stopOverlay.didRequestHide
+            )
             let refiningStatusTask = processingFeedback.statusTask
             defer { refiningStatusTask.cancel() }
             var cancelledAI = false
@@ -4013,7 +4019,7 @@ struct ContentView: View {
     }
 
     private func makeAIProcessingFeedback(
-        lifecycleID: UInt64
+        lifecycleID: UInt64, overlayIsHidden: Bool = false
     ) -> (statusTask: Task<Void, Never>, streamPreview: DictationAIStreamPreviewBuffer) {
         // Queued preview/status work keeps the source owner that admitted it.
         let privateOperations = self.privateOutputOperations
@@ -4022,7 +4028,7 @@ struct ContentView: View {
         let statusTask = scheduleDeferredMainActorOperation(
             afterNanoseconds: Self.aiProcessingStatusDelayNanoseconds
         ) {
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else {
                 self.appBench("processing_ui_skipped status=Refining reason=stale_lifecycle")
                 return
@@ -4034,7 +4040,7 @@ struct ContentView: View {
             self.appBench("processing_ui_requested status=Refining trigger=delayed_status")
         }
         let streamPreview = DictationAIStreamPreviewBuffer { text in
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else { return }
             NotchOverlayManager.shared.updateTranscriptionText(text)
         }
