@@ -8,11 +8,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEW = "Sources/Fluid/UI/MeetingSummaryView.swift"
+WRAPPER = "Sources/Fluid/UI/MeetingSummaryWorkflowView.swift"
 
 
 def declaration(source, marker):
@@ -30,17 +32,30 @@ def main():
     parser.add_argument("--baseline-ref", help="Run the reachability negative control against an older revision")
     args = parser.parse_args()
     source = (ROOT / VIEW).read_text()
+    wrapper_source = (ROOT / WRAPPER).read_text()
+    wrapper_marker = "struct MeetingSummaryWorkflowView: View"
+    template_marker = "struct MeetingSummaryView: View"
     if args.baseline_ref:
         source = subprocess.check_output(["git", "show", f"{args.baseline_ref}:{VIEW}"], cwd=ROOT, text=True)
+        try:
+            wrapper_source = subprocess.check_output(["git", "show", f"{args.baseline_ref}:{WRAPPER}"], cwd=ROOT, text=True,
+                                                     stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            # Before the wrapper had its own file, MeetingSummaryView.swift held the
+            # workflow switch as MeetingSummaryView and the parent view as
+            # TemplateMeetingSummaryView.
+            wrapper_source = source
+            wrapper_marker = "struct MeetingSummaryView: View"
+            template_marker = "struct TemplateMeetingSummaryView: View"
 
-    wrapper = declaration(source, "struct MeetingSummaryView: View")
+    wrapper = declaration(wrapper_source, wrapper_marker)
     assert 'Picker("Summary format", selection: self.workflowSelection)' in wrapper, "The original UI must have a reachable user choice"
     assert "switch self.presentedWorkflow" in wrapper
     assert "case .grounded:" in wrapper and "PichiMeetingSummaryView(session:" in wrapper
-    assert "case .templates:" in wrapper and "TemplateMeetingSummaryView(session:" in wrapper
+    assert "case .templates:" in wrapper and re.search(r"(?<!Pichi)MeetingSummaryView\(session:", wrapper)
     assert '@AppStorage("MeetingSummaryWorkflow", store: PrivateProfileDefaults.shared) private var workflow = MeetingSummaryWorkflow.grounded' in wrapper
     assert "controller: self.templateController" in wrapper
-    template = declaration(source, "struct TemplateMeetingSummaryView: View")
+    template = declaration(source, template_marker)
     assert "self.kindPicker" in declaration(template, "private var configurationPanel:")
     assert "self.customPromptEditor" in declaration(template, "private var configurationPanel:")
     assert "ForEach(MeetingSummaryKind.allCases)" in declaration(template, "private var kindPicker:")
@@ -50,7 +65,8 @@ def main():
     assert "self.controller.download()" in declaration(template, "private var actions:")
     assert "self.controller.deleteModel(asr: self.asrService ?? AppServices.shared.asr)" in template
     assert "self.$preferences.thinksFirst" in declaration(template, "private var thinkingRow:")
-    assert ".font(.system" not in source and ".font(.headline" not in source, "Summary UI must use shared typography"
+    for ui_source in (source, wrapper_source):
+        assert ".font(.system" not in ui_source and ".font(.headline" not in ui_source, "Summary UI must use shared typography"
     grounded = (ROOT / "Sources/Fluid/UI/PichiMeetingSummaryView.swift").read_text()
     for field, title in (("changes", "Corrections"), ("answers", "Answers")):
         section = declaration(grounded, f"if let {field} = document.{field}, !{field}.isEmpty")
@@ -69,7 +85,7 @@ def main():
     kind = declaration(saved_summary, "nonisolated enum MeetingSummaryKind:")
     selection = declaration(provider, "nonisolated struct MeetingSummarySelection:")
     preferences = declaration(provider, "final class MeetingSummaryPreferences:")
-    workflow = declaration(source, "nonisolated enum MeetingSummaryWorkflow:")
+    workflow = declaration(wrapper_source, "nonisolated enum MeetingSummaryWorkflow:")
     marker = declaration(source, "struct DictationTextTarget:")
     methods = "\n".join(declaration(template, member).replace("private ", "", 1) for member in (
         "private var refreshID:", "private var providerID:", "private var providerKey:", "private var providers:",

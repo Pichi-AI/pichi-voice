@@ -274,6 +274,15 @@
             check(service.starts == 1 && service.meetingSessionCoordinator.configurationOwners == ["B"],
                   "Fresh B discovery still reaches the existing coordinator with B's captured settings")
         }
+        // A first recording from the menu uses the meeting window's language, not a fixed English.
+        for saved in [nil, "en"] as [String?] {
+            SettingsStore.shared.meetingRecordingDefaults.languageCode = saved
+            let service = AppServices()
+            try await service.startMeetingRecordingFromMenuBar()
+            check(service.meetingSessionCoordinator.configurationLanguages == [saved ?? SettingsStore.shared.selectedModelDefaultLanguage],
+                  "The menu start freezes the saved language, else the selected model's default")
+        }
+        SettingsStore.shared.meetingRecordingDefaults.languageCode = nil
         PrivateProfileStorage.conceal(generation: UUID())
         let reads = MeetingCaptureSourceCatalog.microphoneReads
         do { try await AppServices().startMeetingRecordingFromMenuBar(); check(false, "Hidden sources cannot begin discovery") }

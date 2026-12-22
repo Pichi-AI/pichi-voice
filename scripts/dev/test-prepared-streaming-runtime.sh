@@ -31,7 +31,7 @@ query = next(line for line in source.splitlines() if line.startswith('typealias 
 Path(sys.argv[1]).write_text('import Foundation\n' + query + '\n' + source[start:end] + helper)
 runtime = Path('Sources/Fluid/Services/Meeting/Backend/MeetingProductionParakeetNemotronRuntime.swift').read_text()
 start = runtime.index('nonisolated struct MeetingPCMPreviewPacing')
-end = runtime.index('/// Small attempt-local identity evidence')
+end = runtime.index('#if arch(arm64)\n\n/// Shared-weight Nemotron factory')
 start_loop = runtime.index('    func recognizeProgressivePCMPhase(')
 end_loop = runtime.index('    func pcmSpeechObservation(', start_loop)
 # The ASR loop itself is the production source. The two downstream assembly methods are small
@@ -45,7 +45,7 @@ assembly = '''
     }
     func attributePCMSpeech(samples: [Float], output: MeetingParakeetEpochOutput, epoch: MeetingAnalysisEpochID,
         offset: Double, attemptID: UUID, configuration: MeetingFinalProcessingConfiguration,
-        priorProfiles: [MeetingSpeakerVoiceProfile], priorSpeakers: [MeetingSessionSpeaker]) async throws -> MeetingPCMTranscriptBatch {
+        priorSpeakers: [MeetingSessionSpeaker]) async throws -> MeetingPCMTranscriptBatch {
         self.batch(output, epoch: epoch, offset: offset)
     }
     private func batch(_ output: MeetingParakeetEpochOutput, epoch: MeetingAnalysisEpochID, offset: Double) -> MeetingPCMTranscriptBatch {
@@ -124,15 +124,19 @@ pure += re.search(r'    static let maximumDistance:[^\n]+', matcher).group(0) + 
 pure += re.search(r'    static let ambiguityMargin:[^\n]+', matcher).group(0) + '\n'
 pure += declaration(matcher, '    static func distance(') + declaration(matcher, '    static func validLinks(') + '}\n'
 pure += 'nonisolated enum MeetingPCMRuntimeDiagnostics {\n'
-pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', runtime).group(0) + '\n'
-pure += declaration(runtime, '    static func ownerVerificationObserver(') + '}\n'
+diagnostics = Path('Sources/Fluid/Services/Meeting/Backend/MeetingPCMRuntimeDiagnostics.swift').read_text()
+pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', diagnostics).group(0) + '\n'
+pure += declaration(diagnostics, '    static func ownerVerificationObserver(') + '}\n'
 Path(sys.argv[3]).write_text('import Foundation\n' + pure)
 provider = Path('Sources/Fluid/Services/TranscriptionProvider.swift').read_text()
 word_start = provider.index('nonisolated struct ASRWordTiming:')
-word_end = provider.index('/// A provider', word_start)
+word_end = provider.index('// MARK: - Transcription Provider Protocol', word_start)
+# ASRWordTiming carries its timing provenance, declared with the persisted metadata.
+provenance = declaration(Path('Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift').read_text(),
+    'nonisolated struct ASRWordTimingProvenance:')
 scopeHelpers = runtime[start:end].replace('private final nonisolated class MeetingIdleParakeetNemotronResources',
     'final nonisolated class MeetingIdleParakeetNemotronResources')
-Path(sys.argv[2]).write_text('import Foundation\n' + provider[word_start:word_end] + scopeHelpers + preflight +
+Path(sys.argv[2]).write_text('import Foundation\n' + provenance + provider[word_start:word_end] + scopeHelpers + preflight +
     '\nfinal nonisolated class MeetingParakeetNemotronRuntime: Sendable {\n' +
     '    let scope: StreamingScopeFixture?\n    let idleResources: MeetingIdleParakeetNemotronResources?\n' +
     '    init(scope: StreamingScopeFixture? = nil, idleResources: MeetingIdleParakeetNemotronResources? = nil) { self.scope = scope; self.idleResources = idleResources }\n' +

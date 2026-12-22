@@ -217,7 +217,12 @@ final class PichiTextPrivacyTests: XCTestCase {
         let runtime = PIINERRuntime()
         do { _ = try await runtime.tag("Иванов Иван"); XCTFail("must require real model") }
         catch { XCTAssertEqual(error as? TextPrivacyError, .notPrepared) }
-        let task = Task { try Task.checkCancellation(); return try await runtime.tag("Иванов Иван") }
+        // Reach the runtime only from an already cancelled task, so its own cancellation
+        // check is exercised whichever of the task start and cancel() runs first.
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await runtime.tag("Иванов Иван")
+        }
         task.cancel()
         do { _ = try await task.value; XCTFail("must cancel") } catch { XCTAssertTrue(error is CancellationError) }
     }

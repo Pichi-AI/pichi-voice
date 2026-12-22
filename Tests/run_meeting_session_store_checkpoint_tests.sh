@@ -45,7 +45,7 @@ assert len(versions) == 1, 'The pipeline owns one authoritative version'
 Path(sys.argv[1]).write_text('nonisolated enum MeetingProcessingPipeline {\n    ' + versions[0] + '\n}\n')
 sys.path.insert(0, 'Tests')
 from Standalone.ProbeContractDependencies import declaration
-settings = Path('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift').read_text()
+settings = Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text()
 support = Path('Tests/Support/StandaloneMeetingProcessingDependencies.swift').read_text()
 support = support.replace('enum SettingsStore {', 'enum SettingsStore {\n' + declaration(settings, '    nonisolated struct CustomDictionaryEntry:'), 1)
 Path(sys.argv[1]).with_name('ProcessingDependencies.swift').write_text(support)
@@ -85,6 +85,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
+    Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \
     Sources/Fluid/Services/Meeting/MeetingSummaryInput.swift \
     Sources/Fluid/Services/Meeting/PichiMeetingSummaryDocument.swift \
     Sources/Fluid/Services/FluidServe/FluidServeFileBoundary.swift \
@@ -94,9 +95,9 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerAttribution.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingReadingSpeakerResolver.swift \
     "$task_test_dir/AttributionTypes.swift" \
-    Sources/Fluid/Services/Meeting/MeetingPersistenceValidation.swift \
     Sources/Fluid/Services/Meeting/MeetingSessionStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioChunkLedger.swift Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift \
+    Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingVoiceMask.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingAudioChunkSink.swift Sources/Fluid/Services/Meeting/Backend/MeetingAudioFilePCMChunkSink.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPCMFormatContract.swift \

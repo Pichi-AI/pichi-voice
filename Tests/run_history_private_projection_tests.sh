@@ -8,11 +8,8 @@ python3 -S - "$task_test_dir" <<'PY'
 from pathlib import Path
 import sys
 source = Path('Sources/Fluid/UI/TranscriptionHistoryView.swift').read_text()
-imports = '\n'.join(line for line in source.splitlines() if line.startswith('import ')) + '\n'
-start = source.index('// MARK: - Joined history projection lifetime')
-end = source.index('// MARK: - History feedback sheet', start)
 (Path(sys.argv[1]) / 'HistoryPrivateProjection.swift').write_text(
-    imports + source[start:end])
+    Path('Sources/Fluid/UI/HistoryPrivateProjection.swift').read_text())
 # Typecheck the actual asynchronous native save-panel boundary without presenting it.
 export_start = source.index('    private func exportPair(_ entry: TranscriptionHistoryEntry)')
 export_end = source.index('    // MARK: - No Selection View', export_start)
@@ -40,7 +37,9 @@ def declaration(text, marker):
 
 for path, markers, name in [
     ('Sources/Fluid/Persistence/TranscriptionHistoryStore.swift',
-     ['nonisolated struct TranscriptionHistoryEntry:', 'nonisolated enum SourceTranscriptCorrection {'], 'HistoryValues.swift'),
+     ['nonisolated struct TranscriptionHistoryEntry:'], 'HistoryValues.swift'),
+    ('Sources/Fluid/Persistence/SourceTranscriptCorrection.swift',
+     ['nonisolated enum SourceTranscriptCorrection {'], 'SourceTranscriptCorrection.swift'),
     ('Sources/Fluid/Persistence/DictationAudioHistoryStore.swift',
      ['nonisolated struct DictationAudioMetadata:'], 'AudioValues.swift'),
     ('Sources/Fluid/UI/TranscriptionHistoryView.swift',
@@ -62,7 +61,7 @@ xcrun swiftc -parse-as-library -swift-version 6 \
     -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Services/DictionaryAcousticEvidence.swift Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
-    "$task_test_dir/HistoryValues.swift" "$task_test_dir/AudioValues.swift" \
+    "$task_test_dir/HistoryValues.swift" "$task_test_dir/SourceTranscriptCorrection.swift" "$task_test_dir/AudioValues.swift" \
     "$task_test_dir/HistoryRevealValues.swift" Sources/Fluid/UI/HistoryAudioAvailability.swift \
     Sources/Fluid/UI/HistoryTextDiff.swift Sources/Fluid/UI/ModelDisplayName.swift \
     Tests/HistoryPresentationTests.swift -o "$task_test_dir/presentation-tests"

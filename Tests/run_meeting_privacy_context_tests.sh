@@ -45,6 +45,8 @@ fi
 python3 - "$task_test_dir/EvidenceTypes.swift" <<'PY'
 from pathlib import Path
 import sys
+sys.path.insert(0, 'Tests')
+from Standalone.ProbeContractDependencies import declaration
 def section(path, start, end):
     text = Path(path).read_text()
     return text[text.index(start):text.index(end, text.index(start))]
@@ -64,9 +66,9 @@ source += config[:config.index('/// Immutable value snapshot')]
 # The rule-hit ledger of the live privacy context (issue #182) reads only the dictionary entry value,
 # the reading separator and the normalizer's text bound. Extract these owner declarations unchanged
 # instead of compiling the settings store, the transcript exporter or the normalizer.
-source += 'nonisolated enum SettingsStore {\n' + section('Sources/Fluid/Persistence/SettingsStoreMeetingPreferences.swift', '    nonisolated struct CustomDictionaryEntry:', '    var customDictionaryEntries:') + '}\n'
+source += 'nonisolated enum SettingsStore {\n' + declaration(Path('Sources/Fluid/Persistence/SettingsStore.swift').read_text(), '    nonisolated struct CustomDictionaryEntry:') + '\n}\n'
 source += ('nonisolated enum MeetingTranscriptExporter {\n    struct DisplayParagraph {\n'
-           + section('Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift', '        static let closingPunctuation', '    /// A reading turn uses the selected participant') + '}\n')
+           + section('Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift', '        static let closingPunctuation', '    /// A reading turn uses the selected participant') + '}\n')
 normalizer_bound = next(line for line in Path('Sources/Fluid/TextNormalization/FluidTextNormalizer.swift').read_text().splitlines()
                         if line.strip().startswith('static let maximumUTF8Length ='))
 source += 'nonisolated struct FluidTextNormalizer {\n' + normalizer_bound + '\n}\n'

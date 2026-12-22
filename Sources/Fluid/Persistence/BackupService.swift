@@ -169,7 +169,7 @@ struct AppBackupDocument: Codable, Equatable {
     let schemaVersion: BackupFileVersion
     let appVersion: String
     let exportedAt: Date
-    let settings: SettingsBackupPayload
+    var settings: SettingsBackupPayload
     let promptProfiles: [SettingsStore.DictationPromptProfile]
     let appPromptBindings: [SettingsStore.AppPromptBinding]
     let transcriptionHistory: [TranscriptionHistoryEntry]
@@ -177,17 +177,11 @@ struct AppBackupDocument: Codable, Equatable {
     // swiftlint:disable:next discouraged_optional_collection
     let pronunciationProfiles: [PronunciationDictionaryProfile]?
 
+    /// A copy, so every other field, including ones added later, passes through unchanged.
     nonisolated func redactingProviderCredentials() -> Self {
-        Self(
-            schemaVersion: self.schemaVersion,
-            appVersion: self.appVersion,
-            exportedAt: self.exportedAt,
-            settings: self.settings.redactingProviderCredentials(),
-            promptProfiles: self.promptProfiles,
-            appPromptBindings: self.appPromptBindings,
-            transcriptionHistory: self.transcriptionHistory,
-            pronunciationProfiles: self.pronunciationProfiles
-        )
+        var copy = self
+        copy.settings = self.settings.redactingProviderCredentials()
+        return copy
     }
 }
 
