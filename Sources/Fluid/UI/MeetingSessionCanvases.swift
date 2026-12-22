@@ -276,14 +276,7 @@ private struct MeetingLiveTranscriptCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var availabilityIndicator: String? {
-        switch self.snapshot.availability {
-        case .available:
-            return nil
-        case let .unavailable(reason), let .degraded(reason):
-            return MeetingUILocalization.captionAvailability(reason)
-        }
-    }
+    private var availabilityIndicator: String? { self.snapshot.availabilityNotice }
 
     private var scrollingBubbleList: some View {
         MeetingLiveTranscriptScrollList(snapshot: self.snapshot, pending: self.pendingSpeech, documentStyle: true)

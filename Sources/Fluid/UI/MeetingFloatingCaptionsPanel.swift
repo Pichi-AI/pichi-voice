@@ -262,16 +262,26 @@ struct MeetingFloatingCaptionsContent: View {
             if self.coordinator.activeSession?.isLocalContentConcealed == true {
                 MeetingLocalContentConcealmentView()
                     .frame(maxHeight: .infinity, alignment: .topLeading)
-            } else if self.coordinator.liveTranscript.utterances.isEmpty
-                && self.coordinator.liveTranscript.partials.values.allSatisfy({ $0.text.isEmpty })
-                && self.coordinator.pendingSpeech.tokens.isEmpty {
-                Text("Listening…")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                MeetingLiveTranscriptScrollList(snapshot: self.coordinator.liveTranscript,
-                    pending: self.coordinator.pendingSpeech, hidesPartialFromAccessibility: false)
+                let notice = self.coordinator.liveTranscript.availabilityNotice
+                if let notice {
+                    Label(notice, systemImage: "exclamationmark.circle")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("meeting.captions.availability")
+                }
+                if self.coordinator.liveTranscript.utterances.isEmpty
+                    && self.coordinator.liveTranscript.partials.values.allSatisfy({ $0.text.isEmpty })
+                    && self.coordinator.pendingSpeech.tokens.isEmpty {
+                    Text(notice == nil ? AppLocalization.text("Listening…") : AppLocalization.text("Waiting for captions"))
+                        .font(self.theme.typography.bodySmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                } else {
+                    MeetingLiveTranscriptScrollList(snapshot: self.coordinator.liveTranscript,
+                        pending: self.coordinator.pendingSpeech, hidesPartialFromAccessibility: false)
+                }
             }
         }
         .padding(14)
