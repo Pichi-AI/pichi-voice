@@ -1639,6 +1639,7 @@ final class SettingsStore: ObservableObject {
     var availableModelsByProvider: [String: [String]] {
         get { (self.defaults.dictionary(forKey: Keys.availableModelsByProvider) as? [String: [String]]) ?? [:] }
         set {
+            guard newValue != self.availableModelsByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.availableModelsByProvider)
         }
@@ -1673,6 +1674,7 @@ final class SettingsStore: ObservableObject {
     var selectedModelByProvider: [String: String] {
         get { (self.defaults.dictionary(forKey: Keys.selectedModelByProvider) as? [String: String]) ?? [:] }
         set {
+            guard newValue != self.selectedModelByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.selectedModelByProvider)
         }
