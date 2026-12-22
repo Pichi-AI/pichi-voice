@@ -565,6 +565,23 @@
         }
       }
     },
+    "Transcript and notes sent to %@ (%@) · Audio stays on your Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcript and notes sent to %@ (%@) · Audio stays on your Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка и заметки отправляются в %@ (%@) · Аудио остаётся на этом Mac"
+          }
+        }
+      }
+    },
     "Transcription can be retried from the saved audio.": {
       "extractionState": "manual",
       "localizations": {
