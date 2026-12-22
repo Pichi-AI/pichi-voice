@@ -2317,7 +2317,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     func renameSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil,
                        expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         if self.isPipelineSession(sessionID) {
-            return try await self.renamePipelineSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+            return try await self.renamePipelineSession(sessionID: sessionID, to: title, replacing: expected, expectedOwnership: expectedOwnership)
         }
         if self.activeSession?.id == sessionID, self.isRecording {
             return try await self.renameRecordingSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
@@ -4897,7 +4897,7 @@ extension MeetingSessionCoordinator {
     /// The edit is recorded before any await, so a pipeline finishing meanwhile still carries or
     /// saves it, and it shows at once in the copy the page reads. It is also written at once, so
     /// a crash in a long stage does not lose it.
-    private func renamePipelineSession(sessionID: MeetingSessionID, to title: String,
+    private func renamePipelineSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil,
                                        expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession {
         guard self.interruptionTask == nil, self.terminationTask == nil else { throw MeetingCoordinatorError.activityInProgress }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4911,10 +4911,15 @@ extension MeetingSessionCoordinator {
             session = try await self.resolveSession(sessionID)
             // Admission may have finished during the read; route the edit by the current owner.
             guard self.isPipelineSession(sessionID) else {
-                return try await self.renameSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+                return try await self.renameSession(sessionID: sessionID, to: title, replacing: expected, expectedOwnership: expectedOwnership)
             }
         }
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+        if let expected {
+            // A copy read from disk may not have the last typed name yet.
+            self.applyPipelineTitleEdit(to: &session)
+            if session.title != expected { return session }
+        }
         self.pipelineTitleEdit = (sessionID, trimmed, false)
         self.applyPipelineTitleEdit(to: &session)
         self.refreshSlots(with: session)

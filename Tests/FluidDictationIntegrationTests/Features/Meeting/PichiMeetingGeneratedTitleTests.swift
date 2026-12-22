@@ -189,6 +189,33 @@ final class PichiMeetingGeneratedTitleTests: XCTestCase {
         XCTAssertFalse(saved.isShowingGeneratedTitle)
     }
 
+    /// The model may still be at work when the meeting is transcribed again. The name typed meanwhile is newer.
+    func testANameTypedDuringAnotherTranscriptionOutlastsTheModels() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        let meeting = self.meeting()
+        try await store.create(meeting)
+        try await self.writeAudio(of: meeting, in: store)
+        let processing = PichiMeetingUIStubProcessing()
+        processing.isHeld = true
+        let model = PichiTitleModel(title: Self.title, isHeld: true)
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, processing: processing, titleGenerator: model.generator)
+
+        let naming = Task { try await coordinator.autoGenerateTitle(sessionID: meeting.id) }
+        try await self.waitUntil("the model works") { await model.running == 1 }
+        let retry = Task { try await coordinator.retryProcessing(sessionID: meeting.id) }
+        try await self.waitUntil("the meeting is transcribed again") { coordinator.isPipelineSession(meeting.id) }
+        _ = try await coordinator.renameSession(sessionID: meeting.id, to: "Typed by hand")
+        await model.release()
+        let shown = try await naming.value
+        XCTAssertEqual(shown.title, "Typed by hand", "The page keeps the name the user sees")
+        processing.finish()
+        _ = try await retry.value
+
+        let saved = try await store.load(id: meeting.id)
+        XCTAssertEqual(saved?.title, "Typed by hand")
+        XCTAssertNil(saved?.generatedTitle)
+    }
+
     func testTheReasonForNoNameFollowsTheInterfaceLanguage() {
         let errors: [(MeetingTitleRequestError, String, String)] = [
             (.tooShort, "This meeting is too short to name.", "Встреча слишком короткая, чтобы дать ей название."),
@@ -237,17 +264,21 @@ final class PichiMeetingGeneratedTitleTests: XCTestCase {
     }
 }
 
-/// Stands in for Apple's on-device model. It answers at once, or keeps working until it is cancelled.
+/// Stands in for Apple's on-device model. It answers at once, when a test lets it, or never until it is cancelled.
 private actor PichiTitleModel {
     private let title: String
     private let answers: Bool
+    private var isHeld: Bool
     private(set) var requests: [[String]] = []
     private(set) var running = 0
 
-    init(title: String, answers: Bool = true) {
+    init(title: String, answers: Bool = true, isHeld: Bool = false) {
         self.title = title
         self.answers = answers
+        self.isHeld = isHeld
     }
+
+    func release() { self.isHeld = false }
 
     nonisolated var generator: MeetingTitleGenerator {
         { lines in try await self.answer(lines) }
@@ -258,6 +289,7 @@ private actor PichiTitleModel {
         self.running += 1
         defer { self.running -= 1 }
         if !self.answers { try await Task.sleep(for: .seconds(60)) }
+        while self.isHeld { try await Task.sleep(for: .milliseconds(5)) }
         return self.title
     }
 }
