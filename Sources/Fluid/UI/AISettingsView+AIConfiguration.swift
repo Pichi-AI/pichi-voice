@@ -101,7 +101,7 @@ extension AIEnhancementSettingsView {
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.secondaryText)
                     } else if let setupIssue {
-                        Label(setupIssue, systemImage: "exclamationmark.circle")
+                        Label(AppLocalization.text(setupIssue), systemImage: "exclamationmark.circle")
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.readableText(.red))
                     }

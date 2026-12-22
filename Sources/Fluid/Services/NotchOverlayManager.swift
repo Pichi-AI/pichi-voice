@@ -107,7 +107,7 @@ final class NotchOverlayManager {
     private(set) var currentNotchPresentationPolicy = NotchPresentationPolicy.standard
     private(set) var currentScreenSupportsCompactPresentation = false
     private var presentationPolicyScreen: NSScreen?
-    private static let transientOverlayStatusTexts: Set<String> = [
+    private static var transientOverlayStatusTexts: Set<String> { [
         "Transcribing",
         "Refining",
         "Thinking",
@@ -117,7 +117,9 @@ final class NotchOverlayManager {
         "Thinking...",
         "Working...",
         "Reprocessing...",
-    ]
+        // ContentView passes this one already translated, because no overlay view translates it.
+        AppLocalization.text("Reprocessing..."),
+    ] }
 
     private init() {
         self.refreshNotchPresentationPolicy()
@@ -539,7 +541,9 @@ final class NotchOverlayManager {
         }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedText.isEmpty || Self.transientOverlayStatusTexts.contains(trimmedText) {
-            Self.overlayBench("text_update status=\(trimmedText.isEmpty ? "empty" : trimmedText)")
+            // The log keeps the English name of the translated status.
+            let status = trimmedText == AppLocalization.text("Reprocessing...") ? "Reprocessing..." : trimmedText
+            Self.overlayBench("text_update status=\(trimmedText.isEmpty ? "empty" : status)")
         }
 
         guard self.shouldShowOrTrackLivePreviewText else {

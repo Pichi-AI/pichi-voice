@@ -18,7 +18,7 @@ nonisolated struct CommandImageAttachment: Equatable {
 
         var errorDescription: String? {
             switch self {
-            case let .unreadable(path): return "Couldn't read an image at \(path)."
+            case let .unreadable(path): return AppLocalization.format("Couldn't read an image at %@.", path)
             }
         }
     }

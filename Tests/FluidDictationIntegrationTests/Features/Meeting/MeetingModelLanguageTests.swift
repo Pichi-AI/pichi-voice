@@ -240,6 +240,29 @@ final class MeetingModelLanguageTests: XCTestCase {
         XCTAssertEqual(chosen, .gigaam)
     }
 
+    func testIdlePreparationWarmsTheMeetingModelNotADictationOnlyOne() async throws {
+        let (settings, _) = try self.makeSettings(.whisperBase)
+        let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: .gigaam)
+        var prepared: [MeetingBackendID] = []
+        for (model, _) in self.registered {
+            let source = try XCTUnwrap(Factory.registeredBackendDescriptor(for: model.rawValue))
+            let descriptor = self.fixtureDescriptor(like: source)
+            registry.register(source.id, descriptor: descriptor) { _ in
+                prepared.append(source.id)
+                return StoppingBackend(descriptor: descriptor)
+            }
+        }
+        let pipeline = MeetingProcessingPipeline(
+            asrServiceProvider: { XCTFail("Choosing a backend does not load a model"); return ASRService() },
+            managesModelResidency: false, settings: settings, backendRegistry: registry)
+        pipeline.idlePreparedResourceOwner = MeetingIdlePreparedResourceOwner(residency: MeetingModelResidencyCoordinator())
+
+        _ = try await pipeline.prepareSelectedIdleResources(isInstalled: { $0 == Model.fluidParakeetPro.rawValue })
+
+        let meetingBackend = Factory.registeredBackendDescriptor(for: Model.fluidParakeetPro.rawValue)?.id
+        XCTAssertEqual(prepared, [try XCTUnwrap(meetingBackend)])
+    }
+
     // MARK: - Onboarding language for dictation models with their own setting
 
     func testActivatingAModelAdoptsTheOnboardingLanguageOnce() throws {

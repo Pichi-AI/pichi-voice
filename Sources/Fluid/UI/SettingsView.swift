@@ -1461,7 +1461,7 @@ struct SettingsView: View {
 
                         self.settingsToggleRow(
                             title: "Enable Local API",
-                            description: "Let other apps on this Mac transcribe audio, read transcription history and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
+                            description: "Let other apps on this Mac transcribe audio, process text with AI, read transcription history and meetings, including one in progress, and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
                             footnote: AppBrand.text("Changes take effect after you restart FluidVoice."),
                             isOn: Binding(
                                 get: { SettingsStore.shared.localAPIEnabled },

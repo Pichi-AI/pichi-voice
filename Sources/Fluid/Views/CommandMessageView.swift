@@ -75,11 +75,11 @@ struct CommandMessageView: View {
                             .font(self.theme.typography.captionStrong)
                             .foregroundStyle(self.theme.palette.warning)
                     }
-                    CommandMarkdownContent(text: self.message.content)
+                    CommandMarkdownContent(text: self.message.displayContent)
                 }
                 if !self.message.content.isEmpty {
                     HStack(spacing: 8) {
-                        CommandCopyButton(text: self.message.content, label: "Copy response")
+                        CommandCopyButton(text: self.message.displayContent, label: "Copy response")
                         if self.message.stepType == .success {
                             Label("Completed", systemImage: "checkmark.circle")
                                 .font(self.theme.typography.captionSmall)
