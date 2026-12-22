@@ -275,6 +275,7 @@ wrapper = '''
         let appInfo = snapshot?.appInfo ?? self.getCurrentAppInfo()
         let sendsExistingDraft = false
         let expectedOverlayLifecycleID: UInt64 = 1
+        let stopOverlay = (didRequestHide: false, isSynthetic: true)
         let pipelineID = "synthetic-normal-dictation"
         let promptOverride: String? = nil
         func preserveConcealedCapture() -> Bool { !self.privateOutputOperations.isCurrent }
