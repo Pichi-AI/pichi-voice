@@ -4498,7 +4498,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.events.append(MeetingSessionEvent(
                 id: UUID(),
                 occurredAt: Date(),
-                kind: .captureStoppedUnexpectedly,
+                kind: previousState == .processing ? .appTermination : .captureStoppedUnexpectedly,
                 trackID: nil,
                 detail: previousState == .processing
                     ? AppBrand.text("FluidVoice restarted before transcription completed.")

@@ -1023,6 +1023,33 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
 
+    /// A crash while the stopped meeting's audio is still being prepared: the recording itself had ended with
+    /// Stop, so only the transcription was interrupted.
+    func testARestartBeforeTheFirstStageInterruptsTheTranscriptionNotTheRecording() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        for (state, isRecordingInterrupted) in [(MeetingSessionState.processing, false), (.recording, true)] {
+            var session = self.makeSession(state: state, endedAt: Date(),
+                                           audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+            session.processingAttempts = [MeetingProcessingAttempt(
+                id: UUID(), startedAt: Date(), completedAt: nil, stage: .pending,
+                pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
+                diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil
+            )]
+            try await store.create(session)
+            try await self.writeFinalizedChunkFiles(of: session, in: store)
+            let coordinator = self.makeCoordinator(store: store, processing: GatedProcessingController())
+            await coordinator.ensureRestored()
+            let restored = try XCTUnwrap(coordinator.activeSession)
+            XCTAssertEqual(restored.id, session.id)
+            XCTAssertEqual(restored.state, .interrupted)
+            XCTAssertTrue(restored.hasRetryableAudio)
+            XCTAssertEqual(restored.stoppedRecordingByItself, isRecordingInterrupted, "\(state)")
+            try await coordinator.deleteSession(id: session.id)
+        }
+    }
+
     /// A recording that starts while the finished result is being saved puts the meeting aside with its old
     /// transcript. A completed attempt left in it would show the meeting as done after a restart.
     func testMeetingPutAsideDuringTheSaveOfItsResultIsNotRecordedAsTranscribed() async throws {
