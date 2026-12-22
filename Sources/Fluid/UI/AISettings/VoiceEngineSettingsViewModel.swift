@@ -419,7 +419,7 @@ final class VoiceEngineSettingsViewModel: ObservableObject {
         }
     }
 
-    private func performModelSourceOperation(
+    func performModelSourceOperation(
         _ model: SettingsStore.SpeechModel, restoringDefault: Bool,
         operation: @escaping @MainActor () async throws -> Void
     ) {
