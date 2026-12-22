@@ -142,16 +142,16 @@ final class MobileSetupTransactionTests: XCTestCase {
         let artifact = MeetingNemotronModelArtifact(packageURL: URL(fileURLWithPath: "/synthetic-unused"),
             totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic",
             profile: .experimentalFast128FP16CPU)
-        var voiceInstalls = 0
+        let voice = SetupVoiceResourceProbe()
         let selected = MeetingDiarizationModelStore(validate: { artifact },
             validateVoice: { throw URLError(.unsupportedURL) },
             installVoice: { _ in throw URLError(.unsupportedURL) })
         let canonical = MeetingDiarizationModelStore(validate: { artifact },
             validateVoice: { throw URLError(.fileDoesNotExist) },
-            installVoice: { _ in voiceInstalls += 1; throw URLError(.notConnectedToInternet) })
+            installVoice: { _ in voice.begin(); throw URLError(.notConnectedToInternet) })
         let resources = MobileRequiredResources(prepareSpeech: {}, voiceStore: canonical, speakerStore: { _ in selected })
         try await resources.prepare(modelID: "synthetic")
-        XCTAssertEqual(voiceInstalls, 1, "The optional model is still requested while it can be downloaded")
+        XCTAssertEqual(voice.starts, 1, "The optional model is still requested while it can be downloaded")
         XCTAssertEqual(resources.phase, .ready)
         XCTAssertFalse(canonical.voiceMatchingReady)
     }

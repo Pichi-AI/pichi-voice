@@ -103,6 +103,19 @@ final class MobileCaptureRecoveryTests: XCTestCase {
             "A microphone that returns is tried at once")
     }
 
+    func testRepeatedRouteChangesDoNotPostponeGivingUp() {
+        var recovery = Recovery()
+        _ = receive(&recovery, .interruptionBegan)
+        _ = receive(&recovery, .interruptionEnded(shouldResume: true))
+        var actions: [Recovery.Action] = []
+        for _ in Recovery.restartDelays {
+            actions += recovery.restartFailed()
+            // A failing start can post a route change of its own.
+            actions += receive(&recovery, .routeChanged, healthy: false, microphone: true)
+        }
+        XCTAssertEqual(actions, Recovery.restartDelays.dropFirst().map { .restart(after: $0) } + [.giveUp])
+    }
+
     func testChangesDuringAnInterruptionWaitForItsEnd() {
         var recovery = Recovery()
         _ = receive(&recovery, .interruptionBegan)

@@ -38,6 +38,44 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(rig.input.shutdowns, 1)
     }
 
+    /// The microphone clock ran ahead of the host clock, so the restarted input reports a time the
+    /// recording has already passed. The live source timeline refuses time that goes backwards.
+    func testRestartNeverStartsBeforeTheAudioAlreadyRecorded() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        await rig.endInterruption(shouldResume: true)
+        rig.input.deliver(at: 1_000.5)
+        rig.input.deliver(at: 1_001.5)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertEqual(track.chunks.count, 2)
+        XCTAssertEqual(try XCTUnwrap(track.chunks.last).presentationStart.seconds, 1_001, accuracy: 0.001)
+    }
+
+    func testNothingFromAFailedRestartEntersTheRecording() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        rig.input.failStarts(1, delivering: 1_005)
+        await rig.endInterruption(shouldResume: true)
+        try await self.wait { rig.events.interruptions.contains(.sourceRecovered) }
+        rig.input.deliver(at: 1_010)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_010])
+    }
+
     func testEndWithoutShouldResumeInTheBackgroundResumesWhenTheAppIsOpened() async throws {
         let rig = try RuntimeRig()
         defer { rig.remove() }
@@ -195,7 +233,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         let writer: MeetingAudioChunkWriter
         let runtime: IOSMeetingMicrophoneRuntime
 
-        init(resumes: Bool = true) throws {
+        init(resumes: Bool = true, consumer: (any MeetingMemoryAudioConsuming)? = nil) throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-input",
                 sourceDisplayName: "Synthetic input", format: nil,
@@ -207,7 +245,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
                 eventHandler: { _ in })
             runtime = try IOSMeetingMicrophoneRuntime(trackID: track.id,
                 microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
-                writer: writer, memoryConsumer: nil, eventHandler: { events.record($0) }, liveAudioHandler: nil,
+                writer: writer, memoryConsumer: consumer, eventHandler: { events.record($0) }, liveAudioHandler: nil,
                 resumesAfterInterruption: resumes, input: input, notifications: center,
                 sleep: { _ in })
         }
@@ -316,6 +354,7 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         var running = false
         var starts = 0, suspends = 0, rebuilds = 0, shutdowns = 0
         var failingStarts = 0
+        var failingStartDelivery: Double?
         var failsShutdown = false
     }
     private struct Failure: Error {}
@@ -332,17 +371,24 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
     var isMicrophoneAvailable: Bool { true }
     var isHealthy: Bool { lock.withLock { state.running } }
 
-    func failStarts(_ count: Int) { lock.withLock { state.failingStarts = count } }
+    /// `delivering` imitates an engine that runs, and hands over audio, before the start is refused.
+    func failStarts(_ count: Int, delivering seconds: Double? = nil) {
+        lock.withLock { state.failingStarts = count; state.failingStartDelivery = seconds }
+    }
     func failShutdown() { lock.withLock { state.failsShutdown = true } }
     func stopEngine() { lock.withLock { state.running = false } }
 
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
-        try lock.withLock {
+        let (fails, delivery): (Bool, Double?) = lock.withLock {
             state.starts += 1
-            if state.failingStarts > 0 { state.failingStarts -= 1; throw Failure() }
             state.onBuffer = onBuffer
-            state.running = true
+            guard state.failingStarts > 0 else { state.running = true; return (false, nil) }
+            state.failingStarts -= 1
+            return (true, state.failingStartDelivery)
         }
+        guard fails else { return }
+        if let delivery { deliver(at: delivery) }
+        throw Failure()
     }
 
     func suspend() { lock.withLock { state.running = false; state.suspends += 1 } }
@@ -369,6 +415,32 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         let onBuffer = lock.withLock { state.onBuffer }
         onBuffer?(pcm, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
     }
+}
+
+/// Live recognition's source clock: the same timeline the shipping consumer admits packets into.
+private nonisolated final class TimelineConsumer: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    private let lock = NSLock()
+    private let timeline: MeetingPCMSourceTimeline
+    private var samples = 0
+    private var refusals = 0
+
+    init() throws { timeline = try MeetingPCMSourceTimeline() }
+
+    var rejected: Int { lock.withLock { refusals } }
+
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        lock.withLock {
+            let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+            do {
+                try timeline.record(sourceStartSample: samples, frameCount: frames,
+                    presentationTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds)
+                samples += frames
+                return true
+            } catch { refusals += 1; return false }
+        }
+    }
+
+    func finish() async throws {}
 }
 
 private nonisolated final class EventLog: @unchecked Sendable {

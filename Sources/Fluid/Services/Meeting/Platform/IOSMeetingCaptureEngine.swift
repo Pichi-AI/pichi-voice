@@ -391,6 +391,10 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     // Both belong to the PCM queue: every restart begins a new native timeline and writer epoch.
     private var converter: MeetingCapturePCMConverter
     private var producerEpoch: UInt64 = 0
+    // Both on pcmQueue. A restarted input is stamped by the host clock again, while earlier audio
+    // advanced by its sample count; a fast microphone clock can leave the new start in the past.
+    private var deliveredEnd: CMTime?
+    private var epochShift: CMTime?
     private let trackID: MeetingAudioTrackID
     private let writer: MeetingAudioChunkWriter?
     private let memoryConsumer: (any MeetingMemoryAudioConsuming)?
@@ -596,6 +600,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                 do {
                     self.converter = try MeetingCapturePCMConverter()
                     self.producerEpoch += 1
+                    self.epochShift = nil
                 } catch { self.fail(error, kind: .clockDiscontinuity) }
                 continuation.resume()
             }
@@ -616,12 +621,12 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
 
     private func restartInput() async {
         guard self.lock.withLock({ !self.stopping && self.terminalFailure == nil }) else { return }
-        // Open admission first so that the first buffers of the restarted input are kept.
-        self.lock.withLock { self.suspended = false }
+        // Admission opens only after a successful start: a failed one may already have run the
+        // engine, possibly on another microphone, and nothing of that belongs in the recording.
         do {
             try await self.onControlQueue { [self] in try self.startInput() }
+            self.lock.withLock { self.suspended = false }
         } catch {
-            self.lock.withLock { self.suspended = true }
             await self.runOnControlQueue { [self] in self.input.suspend() }
             DebugLogger.shared.warning("capture_restart_failed sessionTrack=\(self.trackID) code=\((error as NSError).code)", source: "IOSMeetingCaptureEngine")
             await self.perform(self.recovery.restartFailed())
@@ -656,7 +661,12 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                 defer { self.gate.release(input.reservation) }
                 guard self.lock.withLock({ self.terminalFailure == nil }) else { return }
                 do {
-                    if let converted = try self.converter.convert(input.buffer, presentationTime: input.pts) { self.deliver(converted) }
+                    // One shift for the whole epoch keeps the native timestamps contiguous.
+                    let shift = self.epochShift ?? self.deliveredEnd.map { CMTimeMaximum(.zero, CMTimeSubtract($0, input.pts)) } ?? .zero
+                    self.epochShift = shift
+                    if let converted = try self.converter.convert(input.buffer, presentationTime: CMTimeAdd(input.pts, shift)) {
+                        self.deliver(converted)
+                    }
                 } catch { self.fail(error, kind: .clockDiscontinuity) }
             }
         } catch {
@@ -669,6 +679,8 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
 #if DEBUG
         let firstPCM = self.lock.withLock { self.health.lastSampleAt == nil }
 #endif
+        self.deliveredEnd = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(sample),
+                                      CMTime(value: CMTimeValue(CMSampleBufferGetNumSamples(sample)), timescale: 16_000))
         if let writer, !writer.enqueue(sample, producerEpoch: self.producerEpoch) {
             self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
             return

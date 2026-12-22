@@ -71,6 +71,7 @@ nonisolated struct IOSMeetingCaptureRecovery: Sendable {
     /// Recording starts from the foreground.
     private(set) var isApplicationActive = true
     private var attempts = 0
+    private var isMicrophoneMissing = false
     /// False while the interruption may still be going on: a failed probe then only keeps waiting.
     private var isRestartDefinitive = false
 
@@ -96,9 +97,16 @@ nonisolated struct IOSMeetingCaptureRecovery: Sendable {
         case .routeChanged:
             guard !self.isInterrupted, !self.areServicesLost else { return [] }
             if !self.isPaused {
-                return isInputHealthy ? [] : self.pause() + self.restart(definitive: true)
+                guard !isInputHealthy else { return [] }
+                self.isMicrophoneMissing = !isMicrophoneAvailable
+                return self.pause() + self.restart(definitive: true)
             }
-            return isMicrophoneAvailable ? self.restart(definitive: true) : []
+            // Only a returning microphone starts the attempts over. A restart can itself change
+            // the route, and that must not postpone giving up forever.
+            guard isMicrophoneAvailable else { self.isMicrophoneMissing = true; return [] }
+            guard self.isMicrophoneMissing else { return [] }
+            self.isMicrophoneMissing = false
+            return self.restart(definitive: true)
         case .configurationChanged:
             // A paused input is already being restarted or waits for another signal.
             guard !self.isPaused, !self.isInterrupted, !self.areServicesLost, !isInputHealthy else { return [] }
@@ -116,6 +124,7 @@ nonisolated struct IOSMeetingCaptureRecovery: Sendable {
     mutating func restartSucceeded() {
         self.isPaused = false
         self.isInterrupted = false
+        self.isMicrophoneMissing = false
         self.attempts = 0
     }
 
