@@ -274,7 +274,8 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                   let data = try? Data(contentsOf: directory.appendingPathComponent("pichi-meeting-summary.json")),
                   let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: data)
             else { return (nil, nil) }
-            guard let validated = try? artifact.validated(for: session) else { return (nil, .meeting) }
+            // A file of an older format says nothing about the meeting itself.
+            guard let validated = try? artifact.validated(for: session) else { return (nil, artifact.version == 6 ? .meeting : nil) }
             guard artifact.baseConfigurationIdentity == baseIdentity,
                   offline || artifact.configurationIdentity == identity
             else { return (nil, .settings) }
