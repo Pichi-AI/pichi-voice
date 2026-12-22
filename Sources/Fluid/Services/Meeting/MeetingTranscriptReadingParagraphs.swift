@@ -137,6 +137,18 @@ nonisolated extension MeetingTranscriptExporter {
         return (positions, blocked)
     }
 
+    /// The words follow one another in the whole session on one track, and none of them is blocked.
+    private static func isContiguous(_ range: ClosedRange<Int>, of segments: [MeetingTranscriptSegment],
+                                     positions: [MeetingTranscriptSegmentID: Int], blocked: Set<Int>) -> Bool {
+        let first = segments[range.lowerBound]
+        guard let start = positions[first.id] else { return false }
+        return range.allSatisfy {
+            let position = start + $0 - range.lowerBound
+            return positions[segments[$0].id] == position && !blocked.contains(position)
+                && segments[$0].sourceTrackID == first.sourceTrackID
+        }
+    }
+
     /// An unreadable gap boundary counts as a gap.
     private static func hasCoverageGap(from first: MeetingTranscriptSegment, to last: MeetingTranscriptSegment,
                                        in session: MeetingSession) -> Bool {
@@ -204,10 +216,8 @@ nonisolated extension MeetingTranscriptExporter {
         for run in runs {
             let range = run.before...run.after
             let first = segments[run.before], last = segments[run.after]
-            guard let owner = anchors[run.before], let sourceStart = positions[first.id],
-                  range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - run.before
-                      && !blocked.contains(sourceStart + $0 - run.before)
-                      && segments[$0].sourceTrackID == first.sourceTrackID }),
+            guard let owner = anchors[run.before],
+                  self.isContiguous(range, of: segments, positions: positions, blocked: blocked),
                   !self.hasCoverageGap(from: first, to: last, in: session) else { continue }
             let epochs = Set(range.flatMap { index in
                 (segments[index].nativeSpeakerAssignment?.tokens
@@ -384,22 +394,17 @@ nonisolated extension MeetingTranscriptExporter {
             }
             let head = segments[scopeStart], incoming = segments[incomingPosition]
             let range = scopeStart...incomingPosition
-            guard let sourceStart = positions[head.id],
-                  isTinySameSpeakerResidual || intervals[incomingPosition].start - intervals[first].start
+            guard isTinySameSpeakerResidual || intervals[incomingPosition].start - intervals[first].start
                     <= policy.maximumUnknownRunSeconds + policy.comparisonTolerance,
-                  range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - scopeStart
-                      && !blocked.contains(sourceStart + $0 - scopeStart) && segments[$0].sourceTrackID == head.sourceTrackID }),
+                  self.isContiguous(range, of: segments, positions: positions, blocked: blocked),
                   !self.hasCoverageGap(from: head, to: incoming, in: session) else { continue }
             for index in first..<incomingPosition { owners[segments[index].id] = id }
         }
         for run in runs {
             let range = run.before...run.after, first = segments[run.before], last = segments[run.after]
             guard let token = anchors[run.after], let id = identities[token]?.first,
-                  let start = positions[first.id], range.allSatisfy({
-                      positions[segments[$0].id] == start + $0 - run.before
-                          && !blocked.contains(start + $0 - run.before)
-                          && segments[$0].sourceTrackID == first.sourceTrackID
-                  }), !self.hasCoverageGap(from: first, to: last, in: session) else { continue }
+                  self.isContiguous(range, of: segments, positions: positions, blocked: blocked),
+                  !self.hasCoverageGap(from: first, to: last, in: session) else { continue }
             let epochs = Set(range.flatMap { index in
                 (segments[index].nativeSpeakerAssignment?.tokens ?? []) + [anchors[index]].compactMap { $0 }
             }.map(\.analysisEpochID))
@@ -470,14 +475,10 @@ nonisolated extension MeetingTranscriptExporter {
             let first = position
             while position < segments.count, eligible(segments[position]) { position += 1 }
             let last = position - 1
-            guard first > 0, let (owner, token) = anchor(segments[first - 1]),
-                  let sourceStart = positions[segments[first - 1].id] else { continue }
-            let range = (first - 1)...last
+            guard first > 0, let (owner, token) = anchor(segments[first - 1]) else { continue }
             let prior = segments[first - 1], head = segments[first], tail = segments[last]
             guard existingOwners[prior.id].map({ $0 == owner }) ?? true,
-                  range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - first + 1
-                      && !blocked.contains(sourceStart + $0 - first + 1)
-                      && segments[$0].sourceTrackID == prior.sourceTrackID }),
+                  self.isContiguous((first - 1)...last, of: segments, positions: positions, blocked: blocked),
                   !self.hasCoverageGap(from: prior, to: tail, in: session) else { continue }
             let gap = head.start.seconds - prior.end.seconds
             guard gap >= -policy.comparisonTolerance else { continue }
@@ -498,9 +499,7 @@ nonisolated extension MeetingTranscriptExporter {
                       self.resolvedSpeakerID(next.speakerID, in: session, activeSpeakerIDs: active) != nil,
                       next.start.seconds - tail.end.seconds > policy.maximumNeighborGapSeconds
                         + policy.comparisonTolerance,
-                      next.sourceTrackID == prior.sourceTrackID,
-                      positions[next.id] == sourceStart + position - first + 1,
-                      !blocked.contains(sourceStart + position - first + 1),
+                      self.isContiguous((first - 1)...position, of: segments, positions: positions, blocked: blocked),
                       case let .assigned(nextToken) = next.nativeSpeakerAssignment,
                       nextToken.analysisEpochID == token.analysisEpochID,
                       !self.hasCoverageGap(from: prior, to: next, in: session) else { continue }
@@ -557,10 +556,7 @@ nonisolated extension MeetingTranscriptExporter {
                   let preceding = anchor(segments[first - 1]),
                   let incoming = anchor(segments[position]) else { continue }
             let range = (first - 1)...position
-            guard let sourceStart = positions[segments[first - 1].id],
-                  range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - (first - 1)
-                      && !blocked.contains(sourceStart + $0 - (first - 1))
-                      && segments[$0].sourceTrackID == segments[first - 1].sourceTrackID }),
+            guard self.isContiguous(range, of: segments, positions: positions, blocked: blocked),
                   MeetingSpeakerAttribution.admitsNeighborRun(range.map {
                       .init(start: segments[$0].start.seconds, end: segments[$0].end.seconds)
                   }, policy: .standard,
