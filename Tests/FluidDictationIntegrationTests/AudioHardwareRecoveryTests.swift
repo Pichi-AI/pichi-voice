@@ -1065,6 +1065,41 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testLostMicrophoneIsAnnouncedOnceTheRecordingHasStopped() async throws {
+        for dismissedBeforeStop in [false, true] {
+            try await withASRRecoveryFixture(queryDelay: 0) { fixture in
+                let owner = UUID()
+                let profiles = PrivateProfileService.shared
+                XCTAssertNil(profiles.captureStopHandlerID, "Another test left a recording owner")
+                defer { profiles.clearCaptureStopHandler(id: owner) }
+                // The menu bar opens the main window only when the recording is no longer running.
+                var runningAtAnnouncement: [Bool] = []
+                let observation = fixture.service.audioCaptureFailurePresented.sink {
+                    runningAtAnnouncement.append(fixture.service.isRunning)
+                }
+                defer { observation.cancel() }
+                var announcedWhenStopReturned = 0
+                let ownerFinished = self.expectation(description: "The owner finishes its recording")
+                XCTAssertTrue(profiles.installCaptureStopHandler(id: owner) {
+                    if dismissedBeforeStop { fixture.service.showError = false }
+                    _ = await fixture.service.stop()
+                    announcedWhenStopReturned = runningAtAnnouncement.count
+                    profiles.clearCaptureStopHandler(id: owner)
+                    ownerFinished.fulfill()
+                })
+
+                await fixture.service.failAudioRouteRecoveryForTesting()
+                XCTAssertTrue(fixture.service.showError, "An open main window shows the error at once")
+                await self.fulfillment(of: [ownerFinished], timeout: 10)
+
+                XCTAssertEqual(runningAtAnnouncement, dismissedBeforeStop ? [] : [false])
+                XCTAssertEqual(announcedWhenStopReturned, runningAtAnnouncement.count,
+                               "The announcement must not wait for the text to be processed")
+            }
+        }
+    }
+
+    @MainActor
     func testFailedRecoveryCancelsWaitingRetryAndResumesMediaBeforeNativeCleanup() async throws {
         try await withASRRecoveryFixture(queryDelay: 0, builtInStartDelay: 0.8) { fixture in
             await fixture.service.stopWithoutTranscription()

@@ -510,6 +510,7 @@ final class ASRService: ObservableObject {
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
+                self.announceCaptureFailureAfterStop()
             }
         }
     }
@@ -1056,12 +1057,25 @@ final class ASRService: ObservableObject {
     @Published var errorMessage: String = ""
     @Published var showError: Bool = false
     let audioCaptureFailurePresented = PassthroughSubject<Void, Never>()
+    private var announcesCaptureFailureAfterStop = false
 
     private func presentAudioCaptureFailure(title: String, message: String) {
         self.errorTitle = title
         self.errorMessage = message
         self.showError = true
+        // The menu bar opens the main window only for a recording that has ended. An owner's Stop
+        // ends it a little later, so the announcement waits for that moment.
+        guard self.isRunning == false else {
+            self.announcesCaptureFailureAfterStop = true
+            return
+        }
         self.audioCaptureFailurePresented.send()
+    }
+
+    private func announceCaptureFailureAfterStop() {
+        guard self.announcesCaptureFailureAfterStop else { return }
+        self.announcesCaptureFailureAfterStop = false
+        if self.showError { self.audioCaptureFailurePresented.send() }
     }
 
     #if DEBUG
