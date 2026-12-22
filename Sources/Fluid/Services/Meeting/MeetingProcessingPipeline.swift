@@ -1421,6 +1421,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     let backendRegistry: MeetingTranscriptionBackendRegistry
     private let backendIDProvider: @MainActor (String) -> MeetingBackendID
     private let usesRecordingBackendPin: Bool
+    private let hasFixedBackend: Bool
     let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
@@ -1473,6 +1474,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.privacyRedactorProvider = privacyRedactorProvider
         self.pcmAdmissionContextProvider = pcmAdmissionContextProvider
         self.usesRecordingBackendPin = backendID == nil && backendIDProvider == nil && backendRegistry == nil
+        self.hasFixedBackend = backendID != nil || backendIDProvider != nil
         self.preferredASRModelProvider = preferredASRModelProvider ?? { settings.selectedSpeechModel }
         self.dictionaryEntriesProvider = dictionaryEntriesProvider ?? { settings.customDictionaryEntries }
         self.managesModelResidency = managesModelResidency
@@ -1568,6 +1570,21 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         return MeetingProviderOptions.defaultModel(installedModelIDs: installed)
     }
 
+    /// The registered backend that takes over a saved recording its own backend cannot process.
+    private func replacementBackendID(for backendID: MeetingBackendID, session: MeetingSession) -> MeetingBackendID? {
+        guard let descriptor = self.backendRegistry.descriptor(for: backendID),
+              let modelID = PichiMeetingProviderFactory.replacementModelID(
+                  for: descriptor, languageCode: session.languageCode, speakerMode: session.effectiveSpeakerProcessingMode,
+                  speakerLabelsEnabled: session.speakerLabelsEnabled ?? true,
+                  preferredModelIDs: [session.recordingASRModel, PichiMeetingProviderFactory.meetingModelID(for: self.settings)]
+                      .compactMap { $0 }),
+              let replacement = PichiMeetingProviderFactory.registeredBackendDescriptor(for: modelID)?.id,
+              self.backendRegistry.descriptor(for: replacement) != nil else { return nil }
+        DebugLogger.shared.info("Meeting final processing replaced backend=\(backendID.rawValue) with=\(replacement.rawValue)",
+            source: "MeetingProcessingPipeline")
+        return replacement
+    }
+
     func process(
         session: MeetingSession,
         sessionDirectory: URL,
@@ -1638,10 +1655,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // The selection is read exactly once, here, and every later decision in this attempt uses
         // the local copy. Re-reading the preference after an await could split one attempt across
         // two backends — planning under one, failing the legacy callback against another.
-        let backendID: MeetingBackendID
+        var backendID: MeetingBackendID
         // A restored streaming recording keeps its original model even when preferences
         // for new captures changed. Live PCM finalization has no retained inference pin.
-        let usesRecordingPin = self.usesRecordingBackendPin && (
+        var usesRecordingPin = self.usesRecordingBackendPin && (
             session.effectiveSpeakerProcessingMode == .streaming
                 || (session.processingAttempts.count <= 1
                     && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
@@ -1651,6 +1668,12 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             backendID = MeetingBackendID(rawValue: recordingBackendID)
         } else {
             backendID = self.backendIDProvider(session.languageCode)
+        }
+        // A redo in another language, or a recording its backend can never process, moves to a
+        // registered model that can. A resumed attempt and a fixed backend stay as they are.
+        if retainedPin == nil, !self.hasFixedBackend, let replacement = self.replacementBackendID(for: backendID, session: session) {
+            backendID = replacement
+            usesRecordingPin = false
         }
         if let descriptor = self.backendRegistry.descriptor(for: backendID),
            !descriptor.supportedLanguageCodes.contains(session.languageCode) {
