@@ -706,16 +706,27 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         try Task.checkCancellation()
         try configuration.validate()
-        let selectedSpeechModel = self.settings.selectedSpeechModel
-        let selectedModelID = selectedSpeechModel.rawValue
+        let selectedModelID = self.settings.selectedSpeechModel.rawValue
         let savedBackendID = self.settings.meetingTranscriptionBackendID
+        // A dictation-only choice still records with a registered model, so live text, speaker
+        // labels and the final transcript come from one model that knows the meeting's language.
+        let meetingModelID = configuration.transcriptionBackendID != nil ? selectedModelID
+            : PichiMeetingProviderFactory.meetingModelID(for: selectedModelID, savedBackendID: savedBackendID,
+                isInstalled: self.registeredModelsExistOnDisk)
+        let selectedSpeechModel = SettingsStore.SpeechModel(rawValue: meetingModelID) ?? self.settings.selectedSpeechModel
+        if configuration.transcriptionBackendID == nil,
+           PichiMeetingProviderFactory.registeredLanguageCodes(for: meetingModelID) != nil {
+            // Every entry point may carry a language saved for another model.
+            configuration.languageCode = PichiMeetingProviderFactory.meetingLanguageCode(
+                saved: configuration.languageCode, modelID: meetingModelID)
+        }
         let requestedBackendID = configuration.transcriptionBackendID.map(MeetingBackendID.init(rawValue:))
             ?? PichiMeetingProviderFactory.selectedBackendID(languageCode: configuration.languageCode,
-                selectedModelID: selectedModelID, savedBackendID: savedBackendID)
+                selectedModelID: meetingModelID, savedBackendID: savedBackendID)
         if configuration.transcriptionBackendID == nil,
-           PichiMeetingProviderFactory.registeredLanguageCodes(for: selectedModelID) != nil {
+           PichiMeetingProviderFactory.registeredLanguageCodes(for: meetingModelID) != nil {
             do {
-                _ = try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(asrModel: selectedModelID,
+                _ = try MeetingProviderOptions.resolve(MeetingFinalProcessingConfiguration(asrModel: meetingModelID,
                     languageCode: configuration.languageCode, speakerLabelsEnabled: configuration.speakerLabelsEnabled ?? true,
                     speakerProcessingMode: configuration.effectiveSpeakerProcessingMode))
             } catch {
@@ -788,7 +799,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // Retained capture writes independently while optional live captions are preparing.
         // A missing installation still uses the existing download owner before admission.
         if configuration.transcriptionBackendID == nil,
-           self.registeredModelsExistOnDisk(selectedModelID) != true {
+           self.registeredModelsExistOnDisk(meetingModelID) != true {
             if configuration.audioStorageMode != .memoryOnly, Self.usesPCMProcessing(configuration) {
                 deferSpeechAtStart("model_not_installed")
             } else {
@@ -824,7 +835,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                   self.settings.meetingTranscriptionBackendID == savedBackendID else { throw CancellationError() }
         }
         let dependencyDescriptor = initialDescriptor
-            ?? PichiMeetingProviderFactory.registeredBackendDescriptor(for: self.settings.selectedSpeechModel.rawValue)
+            ?? PichiMeetingProviderFactory.registeredBackendDescriptor(for: meetingModelID)
         if configuration.audioStorageMode == .memoryOnly, configuration.speakerLabelsEnabled != false, let dependencyDescriptor,
            CPUArchitecture.isAppleSilicon || !dependencyDescriptor.allowsTranscriptOnlyOnUnsupportedHardware || Self.usesPCMProcessing(configuration) {
             do { try await self.prepareRecordingSpeakerResources(for: dependencyDescriptor, configuration: validationSnapshot) }
@@ -890,7 +901,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // their chosen model pinned; only freeze its installed artifact after preparation.
             guard self.settings.selectedSpeechModel.rawValue == selectedModelID,
               self.settings.meetingTranscriptionBackendID == savedBackendID else { throw CancellationError() }
-            recordingModelID = selectedModelID
+            recordingModelID = meetingModelID
             recordingBackendID = requestedBackendID
             let admittedPCMDescriptor: MeetingBackendDescriptor?
             do { admittedPCMDescriptor = try self.processing.validateRecordingInput(configuration: configuration, backendID: recordingBackendID) }
@@ -910,7 +921,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 try Task.checkCancellation()
             guard self.settings.fluidMeetEnabled else { throw MeetingCoordinatorError.featureDisabled }
                 guard self.startReservation == reservation,
-                      self.settings.selectedSpeechModel.rawValue == recordingModelID,
+                      self.settings.selectedSpeechModel.rawValue == selectedModelID,
                       self.settings.meetingTranscriptionBackendID == savedBackendID,
                       self.terminationTask == nil, !self.isMutatingSession else { throw CancellationError() }
             }
@@ -932,7 +943,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 recordingASRConfiguration = validationSnapshot; deferSpeechAtStart("frozen_configuration", error)
               }
                 guard self.startReservation == reservation,
-                      self.settings.selectedSpeechModel.rawValue == recordingModelID,
+                      self.settings.selectedSpeechModel.rawValue == selectedModelID,
                       self.settings.meetingTranscriptionBackendID == savedBackendID,
                       self.terminationTask == nil, !self.isMutatingSession else { throw CancellationError() }
             }
@@ -953,7 +964,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             } else { recordingLiveConfiguration = recordingASRConfiguration }
             try Task.checkCancellation()
             guard self.startReservation == reservation,
-                  self.settings.selectedSpeechModel.rawValue == recordingModelID,
+                  self.settings.selectedSpeechModel.rawValue == selectedModelID,
                   self.settings.meetingTranscriptionBackendID == savedBackendID,
                   self.terminationTask == nil, !self.isMutatingSession else { throw CancellationError() }
             recordingProfileOwnership = try await self.store.captureOwnership(for: recordingSessionID, configuration: configuration)

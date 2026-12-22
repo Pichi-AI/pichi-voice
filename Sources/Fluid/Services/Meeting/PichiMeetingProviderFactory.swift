@@ -222,6 +222,14 @@ enum PichiMeetingProviderFactory {
         self.registrations[modelID]?.modelsExistOnDisk()
     }
 
+    /// The saved meeting language when the model knows it, otherwise the model's own default, which
+    /// may be automatic detection. An unregistered model has no list to check against.
+    nonisolated static func meetingLanguageCode(saved: String?, modelID: String) -> String {
+        guard let registration = self.registrations[modelID] else { return saved ?? "ru" }
+        return saved.flatMap { registration.descriptor.supportedLanguageCodes.contains($0) ? $0 : nil }
+            ?? registration.defaultLanguageCode
+    }
+
     nonisolated static func registeredLiveAdmission(for modelID: String) -> LiveAdmission? {
         self.registrations[modelID]?.liveAdmission
     }
@@ -289,6 +297,51 @@ enum PichiMeetingProviderFactory {
             ? [.speakerSeparation] : (locator.supportsOwnerVoiceVerification
                 ? [.speakerSeparation, .voiceMatching] : [.speakerSeparation])
         try await MeetingDiarizationModelStore.shared(for: locator.profile).prepare(dependencies: dependencies)
+    }
+
+    // MARK: - The model and language a meeting really uses
+
+    /// Meetings transcribe with a registered model. A registered dictation choice is used as is; any
+    /// other one is served by Fluid Speech Pro, or Parakeet v3 when only that one is installed. Intel
+    /// and an explicitly saved backend keep the choice, which recording admission judges as before.
+    static func meetingModelID(
+        for selectedModelID: String,
+        savedBackendID: MeetingBackendID,
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
+        isAppleSilicon: Bool = CPUArchitecture.isAppleSilicon
+    ) -> String {
+        guard self.registrations[selectedModelID] == nil, isAppleSilicon,
+              savedBackendID == .productionDefault || savedBackendID == .legacyCompatibility else { return selectedModelID }
+        let installed = [SettingsStore.SpeechModel.fluidParakeetPro.rawValue, self.parakeetV3ModelID].filter { isInstalled($0) == true }
+        return MeetingProviderOptions.defaultModel(installedModelIDs: Set(installed)).rawValue
+    }
+
+    static func meetingModelID(for settings: SettingsStore) -> String {
+        self.meetingModelID(for: settings.selectedSpeechModel.rawValue, savedBackendID: settings.meetingTranscriptionBackendID)
+    }
+
+    /// The registered model for a saved recording that its own backend can never process: the
+    /// recording's language is one it does not know, or it cannot run the recording's speaker mode
+    /// (a dictation-only model was selected). Nil keeps the recording's backend.
+    static func replacementModelID(
+        for descriptor: MeetingBackendDescriptor,
+        languageCode: String,
+        speakerMode: MeetingSpeakerProcessingMode,
+        speakerLabelsEnabled: Bool,
+        preferredModelIDs: [String],
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
+        isAppleSilicon: Bool = CPUArchitecture.isAppleSilicon
+    ) -> String? {
+        guard descriptor.id == .productionDefault || self.registrations.values.contains(where: { $0.descriptor.id == descriptor.id }),
+              !descriptor.supportedLanguageCodes.contains(languageCode)
+              || (speakerLabelsEnabled && !descriptor.supportedSpeakerProcessingModes.contains(speakerMode))
+        else { return nil }
+        let others = self.registrations.sorted { $0.value.onboardingPriority < $1.value.onboardingPriority }.map(\.key)
+        let installed = others.filter { isInstalled($0) == true }
+        return (preferredModelIDs + installed + others).first { modelID in
+            self.registrations[modelID]?.descriptor.supportedLanguageCodes.contains(languageCode) == true
+                && (isAppleSilicon || SettingsStore.SpeechModel(rawValue: modelID)?.requiresAppleSilicon != true)
+        }
     }
 
     static func registerBackends(in registry: MeetingTranscriptionBackendRegistry) {
