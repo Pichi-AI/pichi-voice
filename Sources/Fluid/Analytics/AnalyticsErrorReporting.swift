@@ -11,6 +11,20 @@ nonisolated extension AnalyticsErrorCode {
         )
     }
 
+    /// Reads back a `MeetingSessionFailure.diagnosticCode` from a log line under the same review.
+    init(diagnosticCode: String) {
+        guard let separator = diagnosticCode.lastIndex(of: ".") else {
+            self.init(domain: "other", code: Self.approvedBareCodes.contains(diagnosticCode) ? diagnosticCode : "other")
+            return
+        }
+        self.init(
+            domain: Self.reportedDomain(String(diagnosticCode[..<separator])),
+            code: Self.reportedToken(String(diagnosticCode[diagnosticCode.index(after: separator)...]))
+        )
+    }
+
+    private static let approvedBareCodes: Set<String> = ["noSavedDirectory"]
+
     private static let appModulePrefix = String(String(reflecting: AnalyticsErrorCode.self).prefix { $0 != "." }) + "."
 
     // Third-party domains are not reviewed and may embed arbitrary text. App

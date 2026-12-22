@@ -35,6 +35,9 @@ struct AnalyticsPrivacyView: View {
                         self.bullet("Speech recognition runs on this Mac. AI enhancement may use a provider you configure.")
                     } else {
                     self.bullet(AppLocalization.format("Analytics destination: %@", AnalyticsConfig.fromBundle().postHogHost))
+                    if AnalyticsLogConfig.fromBundle().isConfigured {
+                        self.bullet(AppLocalization.format("Meeting log destination: %@", AnalyticsLogConfig.fromBundle().host))
+                    }
                     self.sectionTitle("Always collected")
                     self.bullet("A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.")
                     self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
@@ -42,6 +45,9 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly.")
                     self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.")
                     self.bullet("A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.")
+                    if AnalyticsLogConfig.fromBundle().isConfigured {
+                        self.bullet("Technical log lines when a meeting recording, its processing or summary fails, and after a crash: the step, error codes, app version and build, the app profile ID and a short meeting ID. No error text.")
+                    }
                     self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
 
                     self.sectionTitle("Only when you press Send")
@@ -55,6 +61,9 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Approved public transcription and AI provider/model identifiers, counted as daily totals. Custom names are replaced with generic categories.")
                     self.bullet("Model download source, outcome, and download duration.")
                     self.bullet("Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.")
+                    if AnalyticsLogConfig.fromBundle().isConfigured {
+                        self.bullet("Technical log lines about meetings: call detection and recording suggestions, including calls you do not record, capture, microphone and processing states, durations, the app profile ID and a short meeting ID.")
+                    }
                     self.bullet("Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.")
 
                     self.sectionTitle("We do NOT collect")
@@ -63,7 +72,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Terminal commands or outputs from Command Mode.")
                     self.bullet("Window titles, names of apps other than a supported call service, file names/paths, clipboard contents, or anything you type outside the messages you send us.")
                     self.bullet("Meeting titles, participant names or meeting links.")
-                    self.bullet("Hardware serial numbers, other unique device identifiers, target-app identity, or individual transcription and insertion timings/events.")
+                    self.bullet("Hardware serial numbers, other unique device identifiers, target-app identity, or individual dictation and insertion timings/events.")
                     self.bullet("No session replay, automatic UI capture, person profiles or geographic enrichment are enabled.")
 
                     self.sectionTitle("How it’s used")
@@ -75,7 +84,7 @@ struct AnalyticsPrivacyView: View {
 
                     self.sectionTitle("Control")
                     self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled.")
+                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports, meeting failure log lines and beta timing summaries remain enabled.")
                     }
                 }
                 .padding(.vertical, 6)

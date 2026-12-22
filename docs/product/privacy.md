@@ -43,7 +43,20 @@ Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal, error
 and crash reports and any enabled beta signal continue.
 
-Usage analytics contains no audio, transcripts, prompts, file names, account
+An analytics-enabled build may also send technical log lines about meetings to
+Grafana Cloud in the EU. When recording, processing or summarizing a meeting
+fails, or after a crash, a line names the step, the error code and the app
+version. By default the app also sends lines about how recording and processing
+went: capture, microphone and mute states, durations, and when a call was
+detected and a recording suggested, including calls you do not record. A call
+app is named only if it is a supported call service. Lines carry the same random
+profile ID as usage analytics and a shortened random meeting ID. They contain no
+error text, device names, file paths or links. Turning off **Share Detailed
+Anonymous Analytics** leaves only the failure and crash lines and removes the
+others that are waiting on this Mac. Lines that cannot be sent are deleted after
+six days.
+
+Usage analytics and meeting log lines contain no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.
 
 When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, if you turn that option on, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the

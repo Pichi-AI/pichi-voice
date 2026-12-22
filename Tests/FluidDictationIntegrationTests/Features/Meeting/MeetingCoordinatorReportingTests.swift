@@ -42,6 +42,58 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
+    func testStartFailureReachesTheLogQueueWhileDeliveryFails() async throws {
+        let dir = self.makeTempDirectory()
+        let previous = PrivateProfileStorage.current
+        let previousAdmitted = PrivateProfileStorage.acceptsNewWork
+        defer {
+            PrivateProfileStorage.select(previous)
+            if !previousAdmitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: dir)
+        PrivateProfileStorage.select(profile)
+        let attempted = self.expectation(description: "The queued line was offered to the server")
+        let exporter = MeetingLogExporter(
+            config: AnalyticsLogConfig(host: "https://logs.synthetic.invalid", user: "1", token: "glc_fixture"),
+            appVersion: "0.6.0",
+            appBuild: "90",
+            profileID: { "profile-id" },
+            detailedEnabled: { false },
+            send: { items, _, _ in
+                XCTAssertEqual(items.count, 1)
+                XCTAssertTrue(items.allSatisfy { String(bytes: $0.payload, encoding: .utf8)?.contains("event=start outcome=failed mode=inRoom") == true })
+                attempted.fulfill()
+                throw URLError(.notConnectedToInternet)
+            },
+            log: { _ in }
+        )
+        let capture = ReportingCapture()
+        capture.preflightError = NSError(domain: "MeetingProbe", code: 7)
+        capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
+        var lines: [String] = []
+        let coordinator = self.makeCoordinator(
+            store: MeetingSessionStore(rootDirectory: dir.appendingPathComponent("meetings")),
+            capture: capture,
+            logger: { lines.append($0) }
+        )
+        do {
+            _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
+            XCTFail("Expected the permission preflight to fail")
+        } catch {
+            XCTAssertEqual((error as NSError).code, 7)
+        }
+        for line in lines where line.hasPrefix("Meeting start outcome=") {
+            await exporter.record(MeetingLogEntry(date: Date(), level: "INFO", message: line, profile: PrivateProfileStorage.current))
+        }
+        await exporter.flush()
+        await self.fulfillment(of: [attempted], timeout: 5)
+
+        capture.preflightError = nil
+        _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertEqual(capture.startCount, 1, "An undelivered log must not affect the next recording")
+    }
+
     func testDefaultConfigurationFailureLogsCodeButNotCancellation() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

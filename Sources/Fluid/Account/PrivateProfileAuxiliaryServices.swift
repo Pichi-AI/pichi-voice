@@ -10,6 +10,7 @@ import Foundation
         await AppSearchService.shared.stopAndJoinForProfileTransition()
         await FluidZeppelinRoot.shared.shutdown()
         await AnalyticsService.shared.suspendForProfileTransition()
+        await MeetingLogExport.shared.suspendForProfileTransition()
         #endif
         await MeetingTimelineTrace.shared?.finishForProfileTransition()
         await DebugLogger.shared.joinForProfileTransition()
@@ -22,6 +23,7 @@ import Foundation
         #if os(macOS)
         AppSearchService.shared.activateCurrentProfile()
         AnalyticsService.shared.activateCurrentProfile()
+        await MeetingLogExport.shared.activateCurrentProfile()
         #endif
     }
 }
