@@ -316,6 +316,7 @@ final class GlobalHotkeyManager: NSObject {
     private var shortcutCaptureHandler: ((NSEvent) -> NSEvent?)?
     private let isSessionLockedProvider: () -> Bool
     private var cancelCallback: (() -> CancelHandlingResult)?
+    private var cancelPressWasHandled = false
     private var meetingRecordingCallback: (() -> Void)?
     private var meetingShortcutPressedKey: UInt16?
     private var pasteLastTranscriptionCallback: (() -> Void)?
@@ -1312,7 +1313,10 @@ final class GlobalHotkeyManager: NSObject {
             { self.activePrimaryShortcutPress = nil }
             // The application owns cancellation output; fallback managers only discard capture.
             if SettingsStore.shared.cancelRecordingHotkeyShortcut?.matches(keyCode: keyCode, modifiers: eventModifiers) == true {
+                // Only a new press is a second Escape; a held key repeats the one already handled.
+                if isAutorepeat, self.cancelPressWasHandled { return nil }
                 let result = self.cancelCallback?() ?? .unhandled
+                self.cancelPressWasHandled = result != .unhandled
                 ClipboardAudit.recordShortcutTrace(type: type, event: event, cancelResult: String(describing: result))
                 // Closing a suggestion must preserve the held shortcut and capture.
                 if result == .dismissedOverlay {

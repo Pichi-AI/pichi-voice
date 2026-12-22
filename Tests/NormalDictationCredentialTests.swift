@@ -172,6 +172,7 @@ import Foundation
         await self.waitUntil { AdmissionURLProtocol.hasDeferredResponse }
         self.check(output == nil && owner.cancelOutputAI != nil, "The stop waits for the model and Escape can reach the request")
         owner.cancelledOutputLifecycleID = 1
+        owner.cleanupCancelledLifecycleID = 1
         owner.cancelOutputAI?()
         await self.waitUntil { output != nil }
         await stop.value
@@ -183,6 +184,7 @@ import Foundation
         self.check(await owner.finish(self.normalInput, snapshot: snapshot) == self.normalInput && AdmissionURLProtocol.requestCount == requests,
             "Escape before the AI step sends no request")
         owner.cancelledOutputLifecycleID = nil
+        owner.cleanupCancelledLifecycleID = nil
         self.check(await owner.finish(self.normalInput, snapshot: snapshot) == "Synthetic summary" && owner.finishedModel != nil, "The next dictation is processed as usual")
     }
     private static func normalProfileAndPrivateAdmission() async throws {

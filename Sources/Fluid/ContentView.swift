@@ -311,6 +311,8 @@ struct ContentView: View {
     @State private var pendingVoiceCommandLifecycleID: UInt64?
     @State private var cancelledOutputLifecycleID: UInt64?
     @State private var isSavingCancelledRecording = false
+    /// The dictation whose text goes to History without waiting for the model, even when Escape came before that step.
+    @State private var cleanupCancelledLifecycleID: UInt64?
     /// Stops only the model request of the current stop, so Escape frees the shortcuts at once.
     @State private var cancelOutputAI: (@MainActor () -> Void)?
 
@@ -509,6 +511,8 @@ struct ContentView: View {
     func pressCancelShortcutForTesting() -> GlobalHotkeyManager.CancelHandlingResult {
         self.handleCancelShortcutResult()
     }
+
+    var isCleanupCancelledForTesting: Bool { self.cleanupCancelledLifecycleID == self.overlayLifecycleID }
 
     var isAutoSendActiveForTesting: Bool { self.activeDictationAutoSend }
 
@@ -1077,7 +1081,7 @@ struct ContentView: View {
     ) -> NSEvent? {
         guard isRecordingAnyShortcut else {
             if self.cancelRecordingHotkeyShortcut?.matches(keyCode: event.keyCode, modifiers: eventModifiers) == true,
-               self.handleCancelShortcut()
+               (event.isARepeat && self.isSavingCancelledRecording) || self.handleCancelShortcut()
             {
                 return nil
             }
@@ -3540,7 +3544,7 @@ struct ContentView: View {
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
         // Escape during recognition: the text goes to History as it is, without waiting for the model.
-        let cancelledBeforeAI = !cancelledAtASRStop && self.cancelledOutputLifecycleID == expectedOverlayLifecycleID
+        let cancelledBeforeAI = self.cleanupCancelledLifecycleID == expectedOverlayLifecycleID
         let shouldUseAI = !cancelledBeforeAI && !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
@@ -5730,9 +5734,15 @@ struct ContentView: View {
         self.handleCancelShortcutResult() != .unhandled
     }
 
+    /// The request may not have started yet, so the dictation is remembered as well.
+    private func cancelDictationCleanup(_ lifecycleID: UInt64) {
+        self.cleanupCancelledLifecycleID = lifecycleID
+        self.cancelOutputAI?()
+    }
+
     private func handleCancelShortcutResult() -> GlobalHotkeyManager.CancelHandlingResult {
         // A second Escape also ends the cleanup of a recording that the first one sent to History.
-        if self.isSavingCancelledRecording { self.cancelOutputAI?() }
+        if self.isSavingCancelledRecording { self.cancelDictationCleanup(self.overlayLifecycleID) }
         if self.isSavingCancelledRecording { return .cancelled }
         var handled = false
 
@@ -5756,7 +5766,7 @@ struct ContentView: View {
             self.cancelDictationContextCapture()
             // A stop already owns the audio; suppress its pending output without stopping again.
             self.cancelledOutputLifecycleID = lifecycleID
-            self.cancelOutputAI?()
+            self.cancelDictationCleanup(lifecycleID)
             handled = true
         } else if self.privateCaptureStopID == nil,
                   let captureID = PrivateProfileService.shared.captureStopHandlerID {
