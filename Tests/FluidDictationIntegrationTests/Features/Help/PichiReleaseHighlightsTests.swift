@@ -170,6 +170,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     }
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.5.3", withExtension: "md"))
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                              displayVersion: "0.5.3", tag: "v0.5.3"))
