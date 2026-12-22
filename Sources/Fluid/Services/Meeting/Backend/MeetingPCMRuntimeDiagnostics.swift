@@ -117,7 +117,7 @@ nonisolated enum MeetingPCMRuntimeDiagnostics {
         if let began { completed(phase, since: began, samples: samples, succeeded: succeeded) }
     }
 
-    private static func physicalFootprintBytes() -> UInt64? {
+    static func physicalFootprintBytes() -> UInt64? {
         #if canImport(Darwin)
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

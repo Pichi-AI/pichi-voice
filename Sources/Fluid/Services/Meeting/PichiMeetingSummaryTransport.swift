@@ -2,18 +2,10 @@ import Foundation
 
 // Summary destinations are user-selected. Never forward private transcript bodies
 // through a redirect, even if the original URL was localhost.
-final nonisolated class PichiMeetingSummaryRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 nonisolated enum PichiMeetingSummaryTransport {
     static let ollamaContextTokens = 8192
     static let maximumLedgerSchemaEnumValues = 1000
-    static let redirectPolicy = PichiMeetingSummaryRedirectPolicy()
+    static let redirectPolicy = RedirectRefusal()
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 180

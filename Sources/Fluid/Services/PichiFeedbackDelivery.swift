@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import SwiftUI
 
 /// Chooses how the native feedback form reaches the team. A distribution with an HTTPS collector keeps
 /// the upstream POST. A build with analytics sends the message as one PostHog event. One with only a

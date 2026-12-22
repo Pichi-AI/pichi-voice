@@ -1,8 +1,4 @@
-import AppKit
-import AVFoundation
-import Combine
-import CoreGraphics
-import SwiftUI
+import Foundation
 
 /// Capacity is captured once for readiness; its presentation follows the interface locale.
 nonisolated enum MeetingStorageStatus: Equatable, Sendable {
