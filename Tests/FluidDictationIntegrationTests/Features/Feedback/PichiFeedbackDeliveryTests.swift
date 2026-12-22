@@ -585,6 +585,64 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example\n\n" + FeedbackSubmission.appDetails)
     }
 
+    private func hostPage(_ form: FeedbackFormModel) -> (NSWindow, NSView) {
+        let size = NSSize(width: 640, height: 900)
+        let host = NSHostingView(rootView: FeedbackView(model: form).frame(width: size.width, height: size.height).appTheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
+    /// The page's switches from top to bottom.
+    private func switches(in host: NSView) -> [NSSwitch] {
+        var views = [host], found: [NSSwitch] = []
+        while let view = views.popLast() {
+            if let control = view as? NSSwitch { found.append(control) }
+            views.append(contentsOf: view.subviews)
+        }
+        return found.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
+    }
+
+    func testSwitchesStartOnAndTurningThemOffKeepsVersionsAndCodeOutOfTheMessage() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { "F2B19E9A" }
+        let (window, host) = self.hostPage(form)
+        defer { window.close() }
+        let switches = self.switches(in: host)
+        XCTAssertEqual(switches.map(\.state), [.on, .on])
+
+        _ = try XCTUnwrap(switches.first).accessibilityPerformPress()
+        XCTAssertFalse(form.includeDetails)
+        XCTAssertTrue(form.includeProfileCode, "The first switch leaves the code on")
+        _ = try XCTUnwrap(switches.last).accessibilityPerformPress()
+        XCTAssertFalse(form.includeDetails)
+        XCTAssertFalse(form.includeProfileCode)
+
+        form.message = "Example"
+        await form.submit()
+        XCTAssertTrue(form.sent)
+        let sent = try self.sentProperties()
+        let text = try XCTUnwrap(sent["feedback_text"] as? String)
+        XCTAssertTrue(text.hasPrefix("Example"))
+        XCTAssertFalse(text.contains("F2B19E9A"))
+        XCTAssertFalse(text.contains(FeedbackSubmission.appDetails))
+        XCTAssertNil(sent["app_version"])
+    }
+
+    func testPageWithoutAProfileCodeHasOnlyTheVersionsSwitch() throws {
+        let form = self.codeForm(session: self.isolatedSession()) { nil }
+        let (window, host) = self.hostPage(form)
+        defer { window.close() }
+        let switches = self.switches(in: host)
+        XCTAssertEqual(switches.map(\.state), [.on])
+        _ = try XCTUnwrap(switches.first).accessibilityPerformPress()
+        XCTAssertFalse(form.includeDetails)
+        XCTAssertTrue(form.includeProfileCode)
+    }
+
     func testProfileCodeNeedsConfiguredLogsAndAReadableProfileID() {
         XCTAssertEqual(FeedbackSubmission.profileCode(profileID: self.profileID, logs: self.logs), "F2B19E9A")
         XCTAssertNil(FeedbackSubmission.profileCode(profileID: "", logs: self.logs))
