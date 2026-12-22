@@ -22594,7 +22594,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завершите или отмените сводку перед возвратом к настройке встречи"
+            "value": "Завершите или отмените подготовку итогов перед возвратом к настройке встречи"
           }
         },
         "en": {
@@ -22616,7 +22616,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завершите или отмените сводку перед началом новой встречи"
+            "value": "Завершите или отмените подготовку итогов перед началом новой встречи"
           }
         }
       }
@@ -28246,19 +28246,19 @@
         }
       }
     },
-    "Let other apps on this Mac transcribe audio, read transcription history and edit the dictionary through a local HTTP endpoint at 127.0.0.1.": {
+    "Let other apps on this Mac transcribe audio, process text with AI, read transcription history and meetings, including one in progress, and edit the dictionary through a local HTTP endpoint at 127.0.0.1.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Let other apps on this Mac transcribe audio, read transcription history and edit the dictionary through a local HTTP endpoint at 127.0.0.1."
+            "value": "Let other apps on this Mac transcribe audio, process text with AI, read transcription history and meetings, including one in progress, and edit the dictionary through a local HTTP endpoint at 127.0.0.1."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разрешить другим приложениям на этом Mac распознавать аудио, читать историю расшифровок и изменять словарь через локальный HTTP-эндпоинт 127.0.0.1."
+            "value": "Разрешить другим приложениям на этом Mac распознавать аудио, обрабатывать текст с помощью ИИ, читать историю расшифровок и встречи, в том числе идущую, и изменять словарь через локальный HTTP-эндпоинт 127.0.0.1."
           }
         }
       }
@@ -51542,7 +51542,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для сводок используется провайдер из настроек ИИ. Добавьте и проверьте его, чтобы создать сводку этой встречи."
+            "value": "Для итогов используется провайдер из настроек ИИ. Добавьте и проверьте его, чтобы подготовить итоги этой встречи."
           }
         }
       }
@@ -54374,6 +54374,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "The saved audio is transcribed again and replaces this transcript. Choose a language the meeting model supports."
+          }
+        }
+      }
+    },
+    "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённое аудио будет расшифровано заново. Новый текст заменит эту расшифровку вместе с вашими правками и именами участников."
           }
         }
       }
@@ -75109,7 +75126,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Встреча изменилась после того, как была написана эта сводка. При необходимости подготовьте её заново."
+            "value": "Встреча изменилась после подготовки этих итогов. При необходимости подготовьте их заново."
           }
         }
       }
@@ -75568,7 +75585,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Завершите или отмените сводку перед возвратом к встречам"
+            "value": "Завершите или отмените подготовку итогов перед возвратом к встречам"
           }
         }
       }

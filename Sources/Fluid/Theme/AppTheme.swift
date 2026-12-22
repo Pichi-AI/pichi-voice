@@ -40,7 +40,7 @@ struct AppTheme {
             self.readableText(self.accent, minimumContrast: 4.5)
         }
 
-        private var backgrounds: [Color] {
+        var backgrounds: [Color] {
             [windowBackground, contentBackground, sidebarBackground,
              cardBackground, elevatedCardBackground, toolbarBackground]
         }

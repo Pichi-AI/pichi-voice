@@ -87,6 +87,71 @@ final class MobileLocalizationRenderingTests: XCTestCase {
         XCTAssertTrue(session.hasDistinctMobileTitle)
     }
 
+    func testFinishedRecordingWarnsAboutAudioWithoutText() throws {
+        var session = locationSession()
+        session.transcriptIsComplete = false
+        for state in [MeetingSessionState.recording, .stopping, .processing] {
+            session.state = state
+            XCTAssertFalse(session.showsIncompleteTranscriptNotice, "\(state): the text is still arriving")
+        }
+        session.state = .completed
+        XCTAssertTrue(session.showsIncompleteTranscriptNotice)
+        XCTAssertEqual(AppLocalization.text("Some recorded audio was not transcribed.", language: .russian, bundle: .main),
+                       "Часть записанного аудио не расшифрована.")
+        // Without measured gaps the notice stands alone; with them it names how much is missing.
+        XCTAssertNil(MeetingTranscriptExporter.coverageDescription(in: session, language: .russian))
+        session.transcriptCoverageGaps = [.init(trackID: UUID(), start: 2, end: 5, reason: .processingFailed)]
+        let detail = try XCTUnwrap(MeetingTranscriptExporter.coverageDescription(in: session, language: .russian))
+        XCTAssertTrue(detail.contains("3,0 с"), detail)
+        // A later retry that covered everything takes the warning away.
+        session.transcriptIsComplete = true
+        XCTAssertFalse(session.showsIncompleteTranscriptNotice)
+    }
+
+    func testTranscribingAgainAsksInBothLanguagesBeforeItReplacesEdits() {
+        let question = MobileRecordingConfirmation.transcript(locationSession())
+        XCTAssertEqual(question.message,
+                       "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names.")
+        XCTAssertEqual(AppLocalization.text(question.title, language: .russian, bundle: .main), "Повторить расшифровку")
+        XCTAssertEqual(AppLocalization.text(question.action, language: .russian, bundle: .main), "Распознать")
+        XCTAssertEqual(AppLocalization.text(question.message, language: .russian, bundle: .main),
+                       "Сохранённое аудио будет расшифровано заново. Новый текст заменит эту расшифровку вместе с вашими правками и именами участников.")
+        // The three questions of the page stay distinct: none promises what another one removes.
+        let questions = [question, .audio(locationSession()), .meeting(locationSession())]
+        XCTAssertEqual(Set(questions.map(\.message)).count, 3)
+        XCTAssertEqual(Set(questions.map(\.action)).count, 3)
+    }
+
+    func testFinishedRecordingWithoutTextExplainsWhyInBothLanguages() {
+        func segment(_ text: String, echo: Bool = false) -> MeetingTranscriptSegment {
+            var value = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),
+                end: .init(value: 1, timescale: 1), sourceTrackID: UUID(), speakerID: nil, text: text,
+                revision: 0, status: .final, overlap: .none, completeness: .complete)
+            value.isLikelyEcho = echo
+            return value
+        }
+        var session = locationSession()
+        session.state = .processing
+        XCTAssertNil(session.missingTranscriptReason, "The text is still arriving")
+        session.state = .completed
+        XCTAssertFalse(session.hasTranscriptText)
+        XCTAssertEqual(session.missingTranscriptReason,
+                       "There is no transcript text or saved audio available for this recording.")
+        session.transcriptSegments = [segment(" \n"), segment("Only an echo", echo: true)]
+        XCTAssertFalse(session.hasTranscriptText, "Copy and export would be empty")
+        session.retention.audioDeletedAt = Date()
+        XCTAssertEqual(session.missingTranscriptReason,
+                       "No transcript text is available. The captured audio has been deleted.")
+        for key in ["No transcript text", "Your captured audio is preserved",
+                    "There is no transcript text or saved audio available for this recording.",
+                    "No transcript text is available. The captured audio has been deleted."] {
+            XCTAssertNotEqual(AppLocalization.text(key, language: .russian, bundle: .main), key)
+        }
+        session.transcriptSegments.append(segment("Ёжик"))
+        XCTAssertTrue(session.hasTranscriptText)
+        XCTAssertNil(session.missingTranscriptReason)
+    }
+
     func testPlaceMetadataKeepsGeneratedLanguageAndRespectsMissingOrConcealedLocations() {
         var session = locationSession()
         session.automaticTitle = .init(algorithmVersion: MeetingAutomaticTitle.supportedAlgorithmVersion,

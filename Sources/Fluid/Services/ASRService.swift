@@ -2959,10 +2959,20 @@ final class ASRService: ObservableObject {
     /// Pichi: a load nobody asked for must not refuse a profile change, for example when the server
     /// rejects the account right after launch. The next window of the app starts it again.
     func cancelLaunchModelLoadAndWait() async {
-        guard let load = self.launchModelLoad, self.activeActivityLease == nil else { return }
+        guard self.activeActivityLease == nil else { return }
+        await self.endLaunchModelLoad()
+    }
+
+    /// Returns the model whose load was cut short, so the caller can keep it owed.
+    @discardableResult
+    private func endLaunchModelLoad() async -> MeetingResidentModel? {
+        guard let load = self.launchModelLoad else { return nil }
         load.cancel()
         await load.value
         if self.launchModelLoad == load { self.launchModelLoad = nil }
+        guard !self.isAsrReady else { return nil }
+        let id = SettingsStore.shared.selectedSpeechModel.id
+        return MeetingResidentModel(id: id, configuration: id)
     }
 
     /// Check if models exist on disk without loading them (synchronous).
@@ -4751,6 +4761,10 @@ final class ASRService: ObservableObject {
         let task = Task { @MainActor in
             // A restore the previous capture left unfinished stays owed to this capture.
             self.meetingCaptureResidentModel = await self.cancelDictationModelRestoreAndWait()
+            // Pichi: nor may the load at launch refuse a recording. It starts again after the meeting.
+            if let model = await self.endLaunchModelLoad(), self.meetingCaptureResidentModel == nil {
+                self.meetingCaptureResidentModel = model
+            }
             if let resident = try await participant.snapshot() { self.meetingCaptureResidentModel = resident }
             try Task.checkCancellation()
             try await participant.suspend()
