@@ -487,6 +487,13 @@ struct ContentView: View {
         await self.beginCommandRecording()
     }
 
+    /// The service the spoken command goes to, after `prepare` put it into the state under test.
+    func speakCommandForTesting(_ command: String, prepare: (CommandModeService) -> Void) async -> CommandModeService {
+        prepare(self.commandModeService)
+        await self.processCommandWithVoice(command, lifecycleID: self.overlayLifecycleID)
+        return self.commandModeService
+    }
+
     func beginRewriteModeSwitchForTesting() async {
         await self.beginRewriteRecording()
     }
@@ -5099,6 +5106,15 @@ struct ContentView: View {
         // This recording already ended the approval of the previous spoken command, so its proposal
         // must not swallow the new one.
         self.commandModeService.cancelInvalidPendingCommand()
+
+        // A typed command that waits or runs, or a summary on this Mac, refuses the spoken one: a card keeps the words.
+        if let reason = self.commandModeService.refusalOfNextCommand
+            ?? (MeetingSummaryActivityCoordinator.shared.isSummarizing ? "Summary in Progress" : nil)
+        {
+            self.menuBarManager.setProcessing(false)
+            DeliveryFailureOverlayController.shared.show(kind: .commandNotSent(reason), transcript: command)
+            return
+        }
 
         // Process the command through CommandModeService
         // This stores the conversation history and executes any terminal commands

@@ -96,8 +96,16 @@ final class UserDefaults {
     }
 
     func endProcessing(_ id: UUID) { self.processing.remove(id) }
+    let isSummarizing = false
     static var busyErrors = 0
     static func presentBusyError() { self.busyErrors += 1 }
+}
+
+@MainActor final class DeliveryFailureOverlayController {
+    enum Kind: Equatable { case commandNotSent(String) }
+    static let shared = DeliveryFailureOverlayController()
+    private(set) var shown: [Kind] = []
+    func show(kind: Kind, transcript: String) { self.shown.append(kind) }
 }
 
 @MainActor final class NotificationService {
@@ -242,6 +250,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse, httpError(I
     let service: CommandModeService
     var afterRequest: (() -> Void)?
     var pendingCommand: CommandModeService.PendingCommand? { self.service.pendingCommand }
+    var refusalOfNextCommand: String? { self.service.refusalOfNextCommand }
     init(_ service: CommandModeService) { self.service = service }
     func processUserCommand(_ text: String, notifyInvalidRequest: Bool, isOutputValid: @escaping @MainActor () -> Bool) async {
         await self.service.processUserCommand(text, notifyInvalidRequest: notifyInvalidRequest, isOutputValid: isOutputValid)

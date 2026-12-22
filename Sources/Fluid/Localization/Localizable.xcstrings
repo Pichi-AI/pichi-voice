@@ -73363,6 +73363,40 @@
         }
       }
     },
+    "The previous command is still running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous command is still running"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предыдущая команда ещё выполняется"
+          }
+        }
+      }
+    },
+    "The command was not sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The command was not sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда не отправлена."
+          }
+        }
+      }
+    },
     "Command Awaiting Approval": {
       "extractionState": "manual",
       "localizations": {

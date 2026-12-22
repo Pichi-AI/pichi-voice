@@ -4,6 +4,12 @@ import Foundation
 /// consents of Dictation and Edit Mode. A command's image comes only from Command Mode's capture folder, and
 /// each capture is removed once the command that made it is done with it. See `CommandImageCaptures`.
 extension CommandModeService {
+    /// Why the next command would be dropped without a word. The composer keeps its text itself.
+    var refusalOfNextCommand: String? {
+        if self.pendingCommand != nil { return "Command Awaiting Approval" }
+        return self.isProcessing ? "The previous command is still running" : nil
+    }
+
     /// The profile's answer: nil until it is asked, then whether screenshots and images may go to the model.
     var commandImageSharing: Bool? { SettingsStore.shared.commandModeImageSharing }
 
