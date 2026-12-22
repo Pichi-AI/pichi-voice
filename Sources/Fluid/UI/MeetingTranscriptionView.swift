@@ -436,7 +436,9 @@ struct MeetingTranscriptionView: View {
             },
             canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
-            canRenameSession: { self.privateState.accepts(projection) && self.coordinator.canRenameSession($0) },
+            canRenameSession: {
+                self.privateState.accepts(projection) && !self.isHeldBySummary && self.coordinator.canRenameSession($0)
+            },
             canEditSession: {
                 self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
                     && self.coordinator.canMutateSession($0)
@@ -705,7 +707,7 @@ struct MeetingTranscriptionView: View {
         guard self.profileService.isPrivateDataVisible else { return .setup(isStarting: false, recentSession: nil) }
         // A live summary owns a frozen session even when history has not loaded yet.
         // Reopening Meet must expose its progress and cancellation despite the lock.
-        if let active = self.appServices.activeMeetingSummarySession { return .result(active) }
+        if let active = self.appServices.activeMeetingSummarySession, self.isHeldBySummary { return .result(active) }
         if let selectedHistorySession, self.canBrowseMeetingHistory {
             return .history(selectedHistorySession)
         }
@@ -759,6 +761,10 @@ struct MeetingTranscriptionView: View {
         default:
             return nil
         }
+    }
+
+    private var isHeldBySummary: Bool {
+        Self.isHeldBySummary(isSummaryRunning: self.summaryActivity.selectionLock != nil, state: self.coordinator.state)
     }
 
     private var canBrowseMeetingHistory: Bool {
@@ -1183,6 +1189,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
+        guard !self.isHeldBySummary else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
