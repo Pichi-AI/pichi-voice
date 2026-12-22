@@ -60417,6 +60417,23 @@
         }
       }
     },
+    "voice model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "voice model"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "модель распознавания"
+          }
+        }
+      }
+    },
     "Voice practice needs a ready Voice Engine model and microphone access. You can still try the written examples.": {
       "extractionState": "manual",
       "localizations": {
@@ -73614,6 +73631,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Распознавание речи восстанавливается"
+          }
+        }
+      }
+    },
+    "Speech recognition took too long to finish. This recording could not be transcribed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition took too long to finish. This recording could not be transcribed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распознавание речи заняло слишком много времени. Эту запись не удалось расшифровать."
           }
         }
       }
