@@ -7,7 +7,8 @@ import XCTest
 /// (docs/development/recording-reliability.md). The parent's
 /// `testNotesTypedDuringAFailedStartSurviveOnTheRecoverableOffer` now reaches its failed start by
 /// cancellation, so Pichi's earlier adaptation of that test lives on here, with checks of the delayed
-/// metadata, the continuing recording and the saved audio. The fixture helpers, `EventRecorder` and
+/// metadata, the continuing recording and the saved audio. The same rule at the other end of a recording:
+/// notes typed while the finished meeting is saved survive a refused write. The fixture helpers, `EventRecorder` and
 /// `GatedThrowingSaveStore` are the parent's, shared without `private`. The doubles below are smaller
 /// copies of the private ones in MeetingRecoveryTests.swift, a parent file: other Pichi files declare
 /// private doubles with the same names, so the parent's stay private.
@@ -48,6 +49,81 @@ extension MeetingRecoveryTests {
         XCTAssertEqual(reloaded?.notes, "typed while start failed")
         XCTAssertEqual(reloaded?.hasFinalizedAudio, true)
     }
+
+    /// No later step writes notes again, so a refused write of them must fail the pipeline: only its
+    /// failure save still carries them to the disk. The audio stays, and a retry finishes the meeting.
+    func testNotesTypedDuringTheFinalSaveSurviveARefusedWrite() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = RefusedNotesStore(inner: MeetingSessionStore(rootDirectory: dir))
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        try self.writeFinalizedChunkFiles(of: started, inSessionDirectory: try await store.sessionDirectory(for: started.id))
+        await store.typeNotesDuringTheFinalSave { @MainActor in
+            do { _ = try await coordinator.updateNotes(sessionID: started.id, to: "typed during the final save") } catch { XCTFail("\(error)") }
+        }
+
+        do {
+            _ = try await coordinator.stopAndTranscribe()
+            XCTFail("Notes that did not reach the disk must not end in a finished meeting")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteUnknown)
+        }
+        let refusedWrites = await store.refusedWrites
+        XCTAssertEqual(refusedWrites, 1)
+        let failed = try await store.load(id: started.id)
+        XCTAssertEqual(failed?.notes, "typed during the final save")
+        XCTAssertEqual(failed?.hasFinalizedAudio, true)
+
+        let completed = try await coordinator.retryProcessing(sessionID: started.id)
+        XCTAssertEqual(completed.state, .completed)
+        XCTAssertEqual(completed.notes, "typed during the final save")
+        let reloaded = try await store.load(id: started.id)
+        XCTAssertEqual(reloaded?.state, .completed)
+        XCTAssertEqual(reloaded?.notes, "typed during the final save")
+    }
+}
+
+/// Runs a step inside the first save of a finished meeting, then refuses the next write.
+private actor RefusedNotesStore: MeetingSessionStoring {
+    private let inner: MeetingSessionStore
+    private var typeNotes: (@Sendable () async -> Void)?
+    private var refusesNextSave = false
+    private(set) var refusedWrites = 0
+
+    init(inner: MeetingSessionStore) { self.inner = inner }
+
+    func typeNotesDuringTheFinalSave(_ step: @escaping @Sendable () async -> Void) { self.typeNotes = step }
+
+    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
+
+    func save(_ session: MeetingSession) async throws {
+        if self.refusesNextSave {
+            self.refusesNextSave = false
+            self.refusedWrites += 1
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try await self.inner.save(session)
+        guard session.state == .completed, let typeNotes = self.typeNotes else { return }
+        self.typeNotes = nil
+        await typeNotes()
+        self.refusesNextSave = true
+    }
+
+    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
+    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
+    func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
+        try await self.inner.existingSessionDirectory(for: id)
+    }
+
+    func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
 }
 
 private final class StubCaptureController: MeetingCaptureControlling, @unchecked Sendable {
