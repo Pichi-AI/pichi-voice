@@ -1856,6 +1856,7 @@ private func withASRRecoveryFixture(
     queryDelay: TimeInterval,
     queryFailures: Int = 0,
     externalStopDelay: TimeInterval = 0,
+    externalInput: RecoveryInput? = nil,
     operationTimeout: TimeInterval? = nil,
     firstQueryDelay: TimeInterval? = nil,
     builtInStartDelay: TimeInterval = 0,
@@ -1866,6 +1867,7 @@ private func withASRRecoveryFixture(
         queryDelay: queryDelay,
         queryFailures: queryFailures,
         externalStopDelay: externalStopDelay,
+        externalInput: externalInput,
         operationTimeout: operationTimeout,
         firstQueryDelay: firstQueryDelay,
         builtInStartDelay: builtInStartDelay,
@@ -1915,6 +1917,7 @@ private final class ASRRecoveryFixture {
         queryDelay: TimeInterval,
         queryFailures: Int,
         externalStopDelay: TimeInterval,
+        externalInput: RecoveryInput?,
         operationTimeout: TimeInterval?,
         firstQueryDelay: TimeInterval?,
         builtInStartDelay: TimeInterval,
@@ -1969,6 +1972,7 @@ private final class ASRRecoveryFixture {
             queryDelay: queryDelay,
             queryFailures: queryFailures,
             externalStopDelay: externalStopDelay,
+            externalInput: externalInput,
             firstQueryDelay: firstQueryDelay,
             builtInStartDelay: builtInStartDelay
         )
@@ -2140,15 +2144,24 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
     private let queryDelay: TimeInterval
     private var builtInStartDelay: TimeInterval
     private let externalStopDelay: TimeInterval
+    private let externalInput: RecoveryInput?
     private let firstQueryDelay: TimeInterval?
     private var queryFailures: Int
     private var queries = 0
     private var inputs: [RecoveryInput] = []
 
-    init(queryDelay: TimeInterval, queryFailures: Int, externalStopDelay: TimeInterval, firstQueryDelay: TimeInterval?, builtInStartDelay: TimeInterval) {
+    init(
+        queryDelay: TimeInterval,
+        queryFailures: Int,
+        externalStopDelay: TimeInterval,
+        externalInput: RecoveryInput?,
+        firstQueryDelay: TimeInterval?,
+        builtInStartDelay: TimeInterval
+    ) {
         self.builtInStartDelay = builtInStartDelay
         self.firstQueryDelay = firstQueryDelay
         self.externalStopDelay = externalStopDelay
+        self.externalInput = externalInput
         self.queryDelay = queryDelay
         self.queryFailures = queryFailures
     }
@@ -2168,7 +2181,11 @@ private final nonisolated class ASRRecoveryHardware: @unchecked Sendable {
 
     func makeInput(_ id: AudioObjectID, handler: @escaping DirectCoreAudioPacketHandler) -> RecoveryInput {
         let startDelay = self.lock.withLock { self.builtInStartDelay }
-        let input = RecoveryInput(deviceID: id, delays: id == 200 ? ["stop": self.externalStopDelay] : ["start": startDelay], automaticPCM: true)
+        let input = (id == 200 ? self.externalInput : nil) ?? RecoveryInput(
+            deviceID: id,
+            delays: id == 200 ? ["stop": self.externalStopDelay] : ["start": startDelay],
+            automaticPCM: true
+        )
         input.setHandler(handler)
         self.lock.withLock { self.inputs.append(input) }
         return input
