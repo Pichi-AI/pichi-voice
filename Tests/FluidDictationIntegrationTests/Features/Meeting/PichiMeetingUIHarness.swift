@@ -203,6 +203,15 @@ final class PichiMeetingUIHost {
         return NSPoint(x: frame.midX, y: frame.midY)
     }
 
+    /// The window centers of the controls with this name. SwiftUI draws most buttons and menus itself, so there is
+    /// no native view to find; an assistive app finds them by name. Needs `PichiHostedAccessibility.turnOn(for:)`.
+    func centers(ofControlsLabelled label: String) -> [NSPoint] {
+        AccessibilityTree.elements(labelled: label, under: self.view).map { control in
+            let frame = self.window.convertFromScreen(AccessibilityTree.frame(of: control))
+            return NSPoint(x: frame.midX, y: frame.midY)
+        }
+    }
+
     /// Clicks the control at this window point as a user does to open its menu. While the menu tracks, its
     /// items go to `choose` and the item it picks is performed; then the menu closes. SwiftUI builds the
     /// items of its pop-up buttons only while they open, and draws some menus without a pop-up button, so
@@ -251,6 +260,9 @@ final class PichiMeetingUIHost {
             watchdog.invalidate()
             NotificationCenter.default.removeObserver(observer)
         }
+        // A pop-up button's own tracking ends the click; a menu that SwiftUI draws still waits for the release,
+        // and without it the next menu of the window does not open.
+        let endsItsClick = self.hitView(at: point).map(Self.isInsidePopUp) ?? false
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
             self.eventNumber += 1
@@ -261,7 +273,7 @@ final class PichiMeetingUIHost {
             ) else { return nil }
             self.window.sendEvent(event)
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-            if tracking.titles != nil { break }
+            if tracking.titles != nil, endsItsClick { break }
         }
         return tracking.titles
     }
@@ -651,9 +663,12 @@ enum PichiMeetingEnglishSpeechSettings {
 @MainActor
 enum PichiMeetingUICoordinators {
     /// A coordinator over a temporary store whose capture, processing and calendar are doubles.
+    /// Meetings are never named by the Mac's own model here; a test that names them passes its own generator.
     static func make(store: MeetingSessionStore, capture: PichiMeetingUIStubCapture = PichiMeetingUIStubCapture(),
                      processing: PichiMeetingUIStubProcessing? = nil,
-                     calendar: PichiMeetingUIFakeCalendar? = nil) throws -> MeetingSessionCoordinator {
+                     calendar: PichiMeetingUIFakeCalendar? = nil,
+                     titleGenerator: @escaping MeetingTitleGenerator = { _ in throw MeetingTitleGeneration.Failure.unavailable }
+    ) throws -> MeetingSessionCoordinator {
         let calendarEnabled = calendar != nil
         return MeetingSessionCoordinator(
             store: store, capture: capture, processing: processing ?? PichiMeetingUIStubProcessing(), audioArbiter: PichiMeetingUIStubArbiter(),
@@ -663,7 +678,8 @@ enum PichiMeetingUICoordinators {
             calendarProvider: calendar ?? PichiMeetingUIFakeCalendar(access: .denied),
             isCalendarEnabled: { calendarEnabled },
             readCallLink: { _ in nil },
-            calendarRetryDelays: []
+            calendarRetryDelays: [],
+            titleGenerator: titleGenerator
         )
     }
 

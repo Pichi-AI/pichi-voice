@@ -212,15 +212,15 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             }
             for (label, opens) in places {
                 destinations = []
-                let buttons = HighlightsAccessibility.elements(labelled: label, under: host)
+                let buttons = AccessibilityTree.elements(labelled: label, under: host)
                 XCTAssertEqual(buttons.count, opens.count, "\(version) \(label)")
                 for button in buttons {
-                    XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, "\(version) \(label)")
-                    if eligible { HighlightsAccessibility.press(button) }
+                    XCTAssertEqual(AccessibilityTree.isEnabled(button), eligible, "\(version) \(label)")
+                    if eligible { AccessibilityTree.press(button) }
                 }
                 XCTAssertEqual(destinations, eligible ? opens : [], "\(version) \(label)")
             }
-            XCTAssertTrue(HighlightsAccessibility.elements(labelled: "Open this release on GitHub", under: host).isEmpty)
+            XCTAssertTrue(AccessibilityTree.elements(labelled: "Open this release on GitHub", under: host).isEmpty)
         }
     }
 
@@ -264,6 +264,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     }
 
     func testOnlyHistoryCardNavigatesWhenEligible() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
             var destinations: [ReleaseHighlightsContent.Destination?] = []
@@ -277,12 +278,18 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(host.fittingSize.width, 800, accuracy: 1)
-            // The left card explains how to reopen the sheet. Only the right column has an action.
-            for x in [80.0, 455.0] {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            // The left card explains how to reopen the sheet. Only the right card has an action.
+            let title = AppLocalization.text(try XCTUnwrap(release.features(for: AppLocalization.locale).last).action)
+            let buttons = AccessibilityTree.elements(labelled: title, under: host)
+            XCTAssertEqual(buttons.count, 1, title)
+            let button = window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(buttons.first)))
+            XCTAssertGreaterThan(button.minX, host.bounds.midX, "The action is on the right card")
+            for x in [button.midX - host.bounds.midX, button.midX] {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     let event = try XCTUnwrap(NSEvent.mouseEvent(
                         with: type,
-                        location: NSPoint(x: x, y: 85),
+                        location: NSPoint(x: x, y: button.midY),
                         modifierFlags: [],
                         timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber,
@@ -297,53 +304,5 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             }
             XCTAssertEqual(destinations, eligible ? [.history] : [])
         }
-    }
-}
-
-/// SwiftUI exposes its controls to AppKit accessibility as objects under the hosting view
-/// that answer the informal NSAccessibility methods, as assistive apps read them.
-@MainActor
-private enum HighlightsAccessibility {
-    static func element(labelled label: String, under root: NSObject) -> NSObject? {
-        self.elements(labelled: label, under: root).first
-    }
-
-    /// Controls with this label. What a control contains is part of it, not another control.
-    static func elements(labelled label: String, under root: NSObject) -> [NSObject] {
-        var found: [NSObject] = []
-        var pending: [NSObject] = [root]
-        var visited = 0
-        while let node = pending.popLast(), visited < 10_000 {
-            visited += 1
-            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label {
-                found.append(node)
-            } else {
-                pending.append(contentsOf: self.children(of: node))
-            }
-        }
-        return found
-    }
-
-    static func isEnabled(_ element: NSObject) -> Bool? {
-        guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
-        return element.value(forKey: "accessibilityEnabled") as? Bool
-    }
-
-    static func press(_ element: NSObject) {
-        let selector = NSSelectorFromString("accessibilityPerformPress")
-        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
-        _ = element.perform(selector)
-    }
-
-    private static func string(_ node: NSObject, _ name: String) -> String? {
-        let selector = NSSelectorFromString(name)
-        guard node.responds(to: selector) else { return nil }
-        return node.perform(selector)?.takeUnretainedValue() as? String
-    }
-
-    private static func children(of node: NSObject) -> [NSObject] {
-        let selector = NSSelectorFromString("accessibilityChildren")
-        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
-        return children.compactMap { $0 as? NSObject }
     }
 }

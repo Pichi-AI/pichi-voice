@@ -130,12 +130,12 @@ final class PichiSettingsPageTests: XCTestCase {
             settings.spokenSendPhrase = phrase
         }
         settings.spokenSendEnabled = false
-        let (window, host) = self.settingsPage(.dictation, dictationKeys: settings.primaryDictationShortcuts, theme: .light)
+        let (window, host) = self.settingsPage(.shortcuts, dictationKeys: settings.primaryDictationShortcuts, theme: .light)
         defer { self.close(window) }
         try await self.settle(host, timeout: 0.6)
         let statesOff = self.switchStates(in: host)
         let fieldsOff = self.editableFields(in: host)
-        XCTAssertFalse(statesOff.isEmpty, "Dictation options are switches")
+        XCTAssertFalse(statesOff.isEmpty, "The options of the page are switches")
 
         // Turned on elsewhere, the option's switch follows and its phrase field appears.
         settings.spokenSendEnabled = true

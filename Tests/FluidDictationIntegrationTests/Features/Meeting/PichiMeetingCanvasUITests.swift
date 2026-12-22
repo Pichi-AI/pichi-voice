@@ -99,27 +99,15 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             // then a new one. Choosing a speaker reassigns that paragraph alone.
             let unknownText = try XCTUnwrap(self.paragraphField(unknown.text, in: host))
             let unknownFrame = host.frameInWindow(unknownText)
-            let rowMenus = host.popUpButtons().filter { popUp in
-                let frame = host.frameInWindow(popUp)
-                return popUp.pullsDown && frame.minY > unknownFrame.maxY && frame.minY < unknownFrame.maxY + 44
-            }
-            if !(rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI) {
-                XCTAssertEqual(rowMenus.count, 1, "dark \(dark): one speaker menu, for the unknown paragraph\n\(host.dump())")
-                let menu = try XCTUnwrap(rowMenus.first)
-                let titles = host.chooseFromMenu(at: host.center(of: menu)) { items in
-                    items.firstIndex { $0.title == grace.displayName }
-                } ?? []
-                XCTAssertTrue(titles.contains(ada.displayName) && titles.contains(grace.displayName), "\(titles)")
-                XCTAssertEqual(titles.count, 3, "Both speakers and a new one: \(titles)")
-                XCTAssertEqual(reassigned.map(\.0), [[unknown.id]], "Only the unknown paragraph is reassigned")
-                XCTAssertEqual(reassigned.map(\.1), [grace.id])
-            }
-            let knownMenus = host.popUpButtons().filter { popUp in
-                guard let field = self.paragraphField(first.text, in: host) else { return false }
-                let frame = host.frameInWindow(popUp), text = host.frameInWindow(field)
-                return popUp.pullsDown && frame.minY > text.maxY && frame.minY < text.maxY + 44
-            }
-            XCTAssertTrue(knownMenus.isEmpty, "dark \(dark): a paragraph with a speaker has no speaker menu")
+            let menus = host.centers(ofControlsLabelled: AppLocalization.text("Assign speaker to unknown paragraph"))
+            XCTAssertEqual(menus.count, 1, "dark \(dark): one speaker menu, for the unknown paragraph\n\(host.dump())")
+            let menu = try XCTUnwrap(menus.first)
+            XCTAssertTrue(menu.y > unknownFrame.maxY && menu.y < unknownFrame.maxY + 44, "dark \(dark): \(menu) above \(unknownFrame)")
+            let titles = host.chooseFromMenu(at: menu) { items in items.firstIndex { $0.title == grace.displayName } } ?? []
+            XCTAssertTrue(titles.contains(ada.displayName) && titles.contains(grace.displayName), "\(titles)")
+            XCTAssertEqual(titles.count, 3, "Both speakers and a new one: \(titles)")
+            XCTAssertEqual(reassigned.map(\.0), [[unknown.id]], "Only the unknown paragraph is reassigned")
+            XCTAssertEqual(reassigned.map(\.1), [grace.id])
 
             // The first paragraph's own controls sit in the band above its text: Audio (unavailable without
             // audio) and Edit. Edit opens the paragraph in an editor holding its text.
@@ -444,16 +432,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             playback.stop()
 
             // The invite's people, others by name and then you, fill the name in one choice.
-            let rowMenus = host.popUpButtons().filter { abs(host.frameInWindow($0).midY - fieldFrame.midY) < 20 }
-                .sorted { host.frameInWindow($0).minX < host.frameInWindow($1).minX }
-            if rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { continue }
-            // The row also has a merge menu; the invite menu is the one offering the invite's people.
-            var titles: [String] = []
-            for popUp in rowMenus where !titles.contains("Linus") {
-                titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
-                    items.firstIndex { $0.title == "Linus" }
-                } ?? []
-            }
+            let shownName = first.shownName(language: AppLocalization.language)
+            let menus = host.centers(ofControlsLabelled: AppLocalization.format("Choose a name for %@ from the invite", shownName))
+            XCTAssertEqual(menus.count, 1, "dark \(dark): one invite menu for the first speaker\n\(host.dump())")
+            let menu = try XCTUnwrap(menus.first)
+            XCTAssertEqual(menu.y, fieldFrame.midY, accuracy: 20, "dark \(dark): the menu sits beside the name")
+            let titles = host.chooseFromMenu(at: menu) { items in items.firstIndex { $0.title == "Linus" } } ?? []
             XCTAssertEqual(titles.count, 3, "dark \(dark): the invite menu lists its three people: \(titles)\n\(host.dump())")
             XCTAssertEqual(Array(titles.prefix(2)), ["Grace", "Linus"], "Other people first, by name")
             XCTAssertTrue(titles.last?.hasPrefix("Me") == true, "You come last, under your own name: \(titles)")

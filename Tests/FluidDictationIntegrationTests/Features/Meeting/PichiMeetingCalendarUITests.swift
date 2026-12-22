@@ -100,6 +100,7 @@ final class PichiMeetingCalendarUITests: XCTestCase {
     }
 
     func testBlockedCalendarPromptStaysAndAnOffCalendarConnectsThroughTheProvider() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         // Denied by macOS after the user turned matching on: the prompt can't be dismissed.
         let denied = PichiMeetingUIFakeCalendar(access: .denied)
         let blocked = MeetingCalendarConnection(provider: denied)
@@ -130,14 +131,25 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         let size = NSSize(width: 560, height: 260)
         let host = PichiMeetingUIHost(VStack { MeetingCalendarConnectBanner(connection: connection); Spacer() }, size: size)
         defer { host.close() }
-        await host.settle(timeout: 0.5)
-        // The connect button sits under the text on the left; the dismiss button is top right.
-        var clicked = false
-        for point in host.candidatePoints(in: host.view.bounds).sorted(by: { $0.x < $1.x }) where !clicked {
-            host.click(point)
-            clicked = await host.settle(timeout: 0.3) { undecided.accessRequests > 0 }
+        // Connect lists the calendars first. Only choosing one there asks macOS for access.
+        let connect = AppLocalization.text("Connect")
+        func connectButton(under root: NSView) async -> NSObject? {
+            var button: NSObject?
+            await host.settle(timeout: 5) {
+                button = AccessibilityTree.elements(labelled: connect, under: root).first
+                return button != nil
+            }
+            return button
         }
-        XCTAssertTrue(clicked, "Connect asks the calendar provider for access\n\(host.dump())")
+        let prompt = await connectButton(under: host.view)
+        AccessibilityTree.press(try XCTUnwrap(prompt, "The prompt offers to connect\n\(host.dump())"))
+        let sheet = await host.presentedSheet(timeout: 5)
+        let calendars = try XCTUnwrap(sheet?.contentView, "Connect lists the calendars\n\(host.dump())")
+        XCTAssertEqual(undecided.accessRequests, 0, "The list alone asks for nothing")
+        let apple = await connectButton(under: calendars)
+        AccessibilityTree.press(try XCTUnwrap(apple, "Apple Calendar can be connected"))
+        let asked = await host.settle(timeout: 5) { undecided.accessRequests > 0 }
+        XCTAssertTrue(asked, "Choosing Apple Calendar asks the calendar provider for access")
         _ = await host.settle(timeout: 2) { !connection.isConnecting }
         XCTAssertFalse(SettingsStore.shared.meetingCalendarEnabled, "Matching stays off when access is not granted")
     }

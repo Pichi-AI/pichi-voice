@@ -268,6 +268,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
     // MARK: - Library page
 
     func testSearchRenameAndDeleteAllConfirmationOnTheLibraryPage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let previousSelection = self.store.selectedEntryID
         let interview = self.addEntry("interview", text: "Alpha words in the interview.")
         let lecture = self.addEntry("lecture", text: "Beta words in the lecture.")
@@ -329,18 +330,10 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         XCTAssertEqual(self.visibleMenus(in: host).count, total, "Clearing the search lists every transcript")
         XCTAssertEqual(search.stringValue, "", "The clear button empties the search")
 
-        // Delete all asks first; cancelling keeps every transcript. Clicks stay above the drop zone,
-        // which would open a file panel.
-        let dropZone = try XCTUnwrap(self.dropZones(in: host).first, "The library offers a drop zone")
-        let safeBottom = self.frame(of: dropZone, in: host).minY - 4
-        var confirmation: NSWindow?
-        for y in [38.0, 32, 44, 26, 50] where confirmation == nil && y < safeBottom {
-            for x in stride(from: host.bounds.width - 30, through: host.bounds.width - 160, by: -10) where confirmation == nil {
-                try self.click(NSPoint(x: x, y: y), in: window, host: host)
-                try await self.settle(host, timeout: 0.3) { window.attachedSheet != nil }
-                confirmation = window.attachedSheet
-            }
-        }
+        // Delete all asks first; cancelling keeps every transcript.
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.elements(labelled: AppLocalization.text("Delete all"), under: host).first,
+                                              "The library offers to delete every transcript"))
+        let confirmation = try await self.waitForSheet(on: window, host: host)
         let deleteAll = try XCTUnwrap(confirmation, "Delete all asks for confirmation")
         let cancel = try XCTUnwrap(self.all(NSButton.self, in: try XCTUnwrap(deleteAll.contentView)).first { $0.keyEquivalent == "\u{1b}" },
                                    "The confirmation can be cancelled: \(self.buttonDump(deleteAll))")
@@ -383,6 +376,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
     // MARK: - Transcript page
 
     func testRevealOpensTheTranscriptWithItsSpeakersExportFormatsAndNameEditor() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let previousSelection = self.store.selectedEntryID
         let meeting = self.addEntry("meeting", text: "Hello there. Hi.", speakers: [
             SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 2, text: "Hello there."),
@@ -403,21 +397,18 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
                                        theme: .dark)
         defer { self.close(window) }
 
-        // A search hit opens its transcript once and clears the request. The library slides away, so the only
-        // menu left on screen is the transcript's actions menu. macOS 27 can draw that menu in SwiftUI without a
-        // pop-up button, as it does others (see NativePaletteAppearanceTests); CI run 48990880602 counted none.
+        // A search hit opens its transcript once and clears the request. The library slides away and its rows take
+        // their menus with them. SwiftUI draws the transcript's own menus, so those are found by name instead.
         let firstSegment = "Hello there."
-        func showsOnlyTheTranscriptMenu() -> Bool {
-            let menus = self.visibleMenus(in: host).count
-            return PichiMeetingUIHost.menusMayBeDrawnInSwiftUI ? menus <= 1 : menus == 1
-        }
         try await self.settle(host) {
-            reveal.value == nil && showsOnlyTheTranscriptMenu() && self.shownText(firstSegment, in: host) != nil
+            reveal.value == nil && self.visibleMenus(in: host).isEmpty && self.shownText(firstSegment, in: host) != nil
         }
         XCTAssertNil(reveal.value, "The reveal request is consumed")
         XCTAssertEqual(self.store.selectedEntryID, meeting.id, "The revealed transcript is the selected one")
         XCTAssertNotNil(service.error, "Opening a transcript keeps the failed upload's error for its header action")
-        XCTAssertTrue(showsOnlyTheTranscriptMenu(), "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertTrue(self.visibleMenus(in: host).isEmpty, "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertEqual(AccessibilityTree.elements(labelled: AppLocalization.text("Transcript actions"), under: host).count, 1,
+                       "The transcript has its own actions menu")
         XCTAssertNotNil(self.shownText(firstSegment, in: host),
                         "The transcript shows its first segment\n\(PichiMeetingUIHost.viewTree(host))")
 
