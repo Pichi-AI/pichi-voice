@@ -521,22 +521,15 @@ final class PichiSurveyPromptTests: XCTestCase {
     // MARK: - Presenter
 
     func testPresenterShowsNothingWhileTheAppIsBusy() async throws {
-        let clock = Clock(self.start)
-        let coordinator = self.dueCoordinator(clock, defaults: try self.isolatedDefaults())
-        clock.advance(seconds: PichiSurveyCoordinator.npsLaunchDelay)
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
         XCTAssertEqual(coordinator.nextPrompt(), .nps)
-        let view = Color.clear.frame(width: 320, height: 200)
-            .modifier(PichiSurveyPresenter(isEligible: false, coordinator: coordinator, settleDelay: .zero))
-        let host = NSHostingView(rootView: view.appTheme(.light))
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        self.settle(host)
+        let conditions = PresenterConditions()
+        conditions.eligible = false
+        let (window, host) = self.hostPresenter(coordinator, conditions: conditions)
+        defer { self.closePresenter(window) }
+        await self.idle(host, for: 0.3)
         coordinator.crashReportStored(identity: "crash-during-recording")
-        self.settle(host)
-        await Task.yield()
+        await self.idle(host, for: 0.5)
         XCTAssertFalse(coordinator.askedThisLaunch, "No prompt during onboarding, a recording or processing")
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(coordinator.nextPrompt(), .crash, "The crash question waits for a free moment")
