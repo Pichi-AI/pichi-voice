@@ -108,6 +108,68 @@ extension MeetingSessionStoreCheckpointTests {
         try await checkSharedGuestLibrary(root: root.appendingPathComponent("shared-library"), check: check)
         try await checkSharedGuestCipherGeneration(root: root.appendingPathComponent("shared-cipher"), check: check)
         try await checkOwnerBoundExistingSource(root: root.appendingPathComponent("playback-source"), check: check)
+        try await checkHousekeepingNeverReadsAudio(root: root.appendingPathComponent("housekeeping"), check: check)
+    }
+
+    /// The store looks up the size of an audio file right before it hashes the whole file.
+    private final nonisolated class AudioReadCounter: FileManager, @unchecked Sendable {
+        private(set) var audioReads = 0
+        override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+            if path.hasSuffix(".caf") { self.audioReads += 1 }
+            return try super.attributesOfItem(atPath: path)
+        }
+    }
+
+    /// Folder lookups, edits and audio removal need the owner of a recording, never its sound.
+    private static func checkHousekeepingNeverReadsAudio(root: URL, check: (Bool, String) -> Void) async throws {
+        let original = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(original) }
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(guest)
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil)
+        let audio = Data(repeating: 7, count: 4_096), path = "tracks/microphone/chunk_0.caf"
+        let hash = SHA256.hash(data: audio).map { String(format: "%02x", $0) }.joined()
+        var chunk = MeetingAudioChunk(id: UUID(), sequence: 0, relativeFilePath: path,
+            presentationStart: .init(value: 0, timescale: 1), presentationEnd: .init(value: 1, timescale: 1),
+            discontinuities: [], sha256: hash, byteCount: Int64(audio.count), finalizationState: .finalized)
+        chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1, presence: .ready,
+            relativeFilePath: path, byteCount: Int64(audio.count), sha256: hash, sampleRate: 1_000,
+            channelCount: 1, frameCount: 1_000)
+        var session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic housekeeping",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")), timebase: timebase)
+        session.state = .completed; session.transcriptTimeDomain = .meetingRelative
+        session.profileOwnership = .init(profile: guest)
+        session.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic", format: nil, timebase: timebase, health: .waiting, chunks: [chunk])]
+        let owner = MeetingProfileOwnership(profile: guest), meetings = guest.directory("Meetings")
+        try await MeetingSessionStore(rootDirectory: meetings).create(session)
+        let file = meetings.appendingPathComponent(session.id.uuidString).appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try audio.write(to: file)
+
+        let counter = AudioReadCounter()
+        let store = PrivateProfileMeetingStore(fileManager: counter)
+        let source = try await store.loadExistingSource(id: session.id, expectedOwnership: owner)
+        check(counter.audioReads == 1 && source?.session.audioTracks.first?.chunks.first?.finalizationState == .finalized,
+            "Playback still verifies the saved audio, so the counter sees real reads")
+        let owned = try await store.existingSessionDirectory(for: session.id, expectedOwnership: owner)
+        let plain = try await store.existingSessionDirectory(for: session.id)
+        let writable = try await store.sessionDirectory(for: session.id)
+        check(owned == source?.directory && plain == owned && writable == owned, "Every lookup names the same folder")
+        session.title = "Renamed"
+        try await store.save(session)
+        check(counter.audioReads == 1, "Folder lookups and edits of a finished meeting read no audio")
+        let foreign = MeetingProfileOwnership(profileID: "synthetic-other", issuer: "https://identity.invalid/other",
+            subject: "other", internalUserID: "other", organizationID: "organization", workspaceID: "workspace")
+        do {
+            _ = try await store.existingSessionDirectory(for: session.id, expectedOwnership: foreign)
+            check(false, "Another owner cannot look up the folder")
+        } catch { check(true, "Another owner cannot look up the folder") }
+        try await store.deleteAudioFiles(for: session.id, expectedOwnership: owner)
+        check(counter.audioReads == 1 && !FileManager.default.fileExists(atPath: file.path),
+            "Audio is removed without reading it first")
+        check(try await store.loadTranscript(id: session.id)?.title == "Renamed", "The edit was saved")
     }
 
     private static func checkOwnerBoundExistingSource(root: URL, check: (Bool, String) -> Void) async throws {

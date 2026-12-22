@@ -2150,7 +2150,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         let directory: URL?
         if let directoryOwner = expectedOwnership ?? target.profileOwnership {
-            directory = try await self.store.loadExistingSource(id: sessionID, expectedOwnership: directoryOwner)?.directory
+            directory = try await self.store.existingSessionDirectory(for: sessionID, expectedOwnership: directoryOwner)
         } else {
             // Legacy ownerless guest mode has one root and no account fallback. Custom
             // ownerless stores retain their existing summary-migration compatibility.
@@ -2377,7 +2377,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard session.retention.audioDeletedAt != nil || fullyCompleted else { return nil }
         let directory: URL?
         if let owner = session.profileOwnership {
-            directory = try? await self.store.loadExistingSource(id: session.id, expectedOwnership: owner)?.directory
+            directory = try? await self.store.existingSessionDirectory(for: session.id, expectedOwnership: owner)
         } else { directory = try? await self.store.existingSessionDirectory(for: session.id) }
         guard let directory else { return nil }
         let hasWorkingState = (try? MeetingRetainedProcessingCheckpoint.hasWorkingState(in: directory)) ?? false
