@@ -277,6 +277,8 @@ struct PichiSurveyPresenter: ViewModifier {
         }
         self.cancelSettling()
         guard let model = self.model else { return }
+        // The person is answering, possibly by dictation: closing would drop the answer and the dictated words.
+        if model.score != nil || !model.text.isEmpty || self.host.window?.attachedSheet?.isKeyWindow == true { return }
         // Interrupted before an answer, it was not asked; an answer already being sent still counts.
         if !model.sending { self.coordinator.didInterrupt(model.prompt) }
         model.close()
