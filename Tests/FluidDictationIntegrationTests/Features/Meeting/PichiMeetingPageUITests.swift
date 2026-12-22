@@ -498,4 +498,128 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertEqual(stored?.state, .completed, "The first meeting is finished without anybody asking")
         XCTAssertTrue(fixture.coordinator.waitingProcessing.isEmpty)
     }
+
+    // MARK: - A transcription that waits for another meeting
+
+    /// The first meeting waits, and the second is stopped outside the window and transcribed while held.
+    /// Returns before the second one is finished; `finish(holding:)` then lets only it through.
+    private func recordOverATranscription(_ fixture: Fixture, host: PichiMeetingUIHost)
+        async throws -> (first: MeetingSession, second: MeetingSession, stop: Task<MeetingSession, Error>)
+    {
+        await host.settle(timeout: 3) { fixture.history.hasLoaded }
+        let (first, firstStop) = try await self.recordAndStop(fixture, title: "First call")
+        let processingShown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == first.id
+        }
+        XCTAssertTrue(processingShown, host.dump())
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        let setup = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != first.id }
+        XCTAssertTrue(setup, host.dump())
+        let (second, secondStop) = try await self.recordAndStop(fixture, title: "Second call")
+        _ = try await firstStop.value
+        let shown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == second.id
+        }
+        XCTAssertTrue(shown, "The page follows the recording stopped outside the window\n\(host.dump())")
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
+        return (first, second, secondStop)
+    }
+
+    private func isTranscribing(_ session: MeetingSession, in fixture: Fixture) -> Bool {
+        if case let .processing(id, _) = fixture.coordinator.state { return id == session.id }
+        return false
+    }
+
+    /// The setup page was open when the recording began. Its result must not give way to that setup when
+    /// the waiting meeting continues.
+    func testResultStaysWhenTheWaitingMeetingContinues() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let (first, second, stop) = try await self.recordOverATranscription(fixture, host: host)
+
+        fixture.processing.finish(holding: [first.id])
+        let result = try await stop.value
+        XCTAssertEqual(result.state, .completed)
+        let continued = await host.settle(timeout: 3) { self.isTranscribing(first, in: fixture) }
+        XCTAssertTrue(continued, "The waiting meeting continues by itself")
+        await host.settle(timeout: 0.6)
+        XCTAssertEqual(AppServices.shared.meetingNotes?.sessionID, second.id, "The result stays on the page\n\(host.dump())")
+
+        fixture.processing.finish()
+        await host.settle(timeout: 3) { fixture.coordinator.isQuiescent }
+        await host.settle(timeout: 0.4)
+        XCTAssertEqual(AppServices.shared.meetingNotes?.sessionID, second.id, "Nor does the other result replace it")
+    }
+
+    /// The person left the second meeting for the list and searches it. Neither its result nor the meeting
+    /// that continues next may take the list away.
+    func testListKeepsItsSearchWhileMeetingsFinishBehindIt() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let (first, _, stop) = try await self.recordOverATranscription(fixture, host: host)
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let home = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor })
+        try host.type("Plan", into: search)
+        await host.settle(timeout: 0.3)
+        host.window.makeFirstResponder(nil)
+
+        func assertSearching(_ moment: String) {
+            XCTAssertTrue(self.isShowingHome(host), "\(moment)\n\(host.dump())")
+            XCTAssertTrue(host.descendants(NSTextField.self).contains { $0.isEditable && $0.stringValue == "Plan" },
+                          "\(moment): the search is still there\n\(host.dump())")
+        }
+        assertSearching("Before the result")
+        fixture.processing.finish(holding: [first.id])
+        _ = try await stop.value
+        let continued = await host.settle(timeout: 3) { self.isTranscribing(first, in: fixture) }
+        XCTAssertTrue(continued)
+        await host.settle(timeout: 0.6)
+        assertSearching("After the second meeting")
+        fixture.processing.finish()
+        await host.settle(timeout: 3) { fixture.coordinator.isQuiescent }
+        await host.settle(timeout: 0.4)
+        assertSearching("After the first meeting")
+    }
+
+    /// A waiting meeting opened from the list is followed through its transcription to its result, and one
+    /// Back leaves it.
+    func testOpenWaitingMeetingIsFollowedToItsResult() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let (first, _, stop) = try await self.recordOverATranscription(fixture, host: host)
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let listed = await host.settle(timeout: 3) {
+            self.isShowingHome(host) && fixture.history.sessions.contains { $0.id == first.id }
+        }
+        XCTAssertTrue(listed, host.dump())
+        model.route = .meeting(first.id)
+        let opened = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == first.id }
+        XCTAssertTrue(opened, "A waiting meeting opens\n\(host.dump())")
+
+        fixture.processing.finish(holding: [first.id])
+        _ = try await stop.value
+        let continued = await host.settle(timeout: 3) { self.isTranscribing(first, in: fixture) }
+        XCTAssertTrue(continued)
+        await host.settle(timeout: 0.6)
+        XCTAssertEqual(AppServices.shared.meetingNotes?.sessionID, first.id, "The page stays on its meeting\n\(host.dump())")
+        fixture.processing.finish()
+        let finished = await host.settle(timeout: 3) {
+            fixture.coordinator.isQuiescent && fixture.coordinator.state == .completed(first.id)
+        }
+        XCTAssertTrue(finished)
+        await host.settle(timeout: 0.4)
+        XCTAssertEqual(AppServices.shared.meetingNotes?.sessionID, first.id)
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let home = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(home, "One Back returns to the list\n\(host.dump())")
+    }
 }
