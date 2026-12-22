@@ -63,14 +63,18 @@ struct MobileKioskRoot: View {
         if !access.isAvailable {
             return "Administrator access is unavailable. Try again after unlocking the device."
         }
-        if recordingError { return "Recording could not be completed. Contact your administrator." }
+        if recordingError { return Self.recordingFailed }
         return Self.recordingStatus(of: coordinator, isBusy: isBusy)
     }
 
+    private static let recordingFailed = "Recording could not be completed. Contact your administrator."
+
     /// While a call or another app holds the microphone the operator reads the same words as on
-    /// the ordinary recording screen and the Lock Screen.
+    /// the ordinary recording screen and the Lock Screen. A meeting that failed stays reported while
+    /// earlier ones are finished, until the next recording: no other page here would say so.
     static func recordingStatus(of coordinator: MeetingSessionCoordinator, isBusy: Bool) -> String {
         if coordinator.isRecording, coordinator.isCapturePaused { return "Recording paused" }
+        if !isBusy, coordinator.waitingProcessing.passedFailureID != nil { return recordingFailed }
         return status(state: coordinator.state, isBusy: isBusy,
                       isWaiting: { coordinator.waitingProcessing.contains($0) })
     }

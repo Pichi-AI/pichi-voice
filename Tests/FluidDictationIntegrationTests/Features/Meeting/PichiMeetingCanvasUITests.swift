@@ -350,6 +350,41 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(page.renamed, [])
     }
 
+    /// The field was opened right after Stop and nothing typed yet. It waits for the first key while the pages replace
+    /// each other, each with its own form of the default name, and shows the automatic title instead of hiding it.
+    func testAnUntouchedTitleFieldFollowsTheTitleOfEveryPage() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting, 22 Dec, 04:46", state: .processing))
+        session.defaultTitleBase = "Meeting"
+        XCTAssertEqual(session.displayTitle, "Meeting")
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        _ = try await self.openTitleField(showing: "Meeting, 22 Dec, 04:46", in: host)
+
+        page.state = .processing(session: session, stage: .transcribing)
+        let waits = await host.settle(timeout: 2) {
+            let editor = host.window.firstResponder as? NSTextView
+            return editor?.string == "Meeting" && editor?.selectedRange() == NSRange(location: 0, length: 7)
+        }
+        XCTAssertTrue(waits, "The first key replaces the default name on the next page too\n\(host.dump())")
+
+        session.defaultTitleBase = nil
+        session.title = "Budget review"
+        session.state = .completed
+        page.state = .result(session)
+        await host.settle(timeout: 2) { host.textView(showing: "Budget review", editable: true) != nil }
+        XCTAssertNotNil(host.textView(showing: "Budget review", editable: true), host.dump())
+        XCTAssertNil(host.textView(showing: "Meeting", editable: true), "The default name does not hide the automatic one")
+        host.pressReturn()
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
+        XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Return closed the field")
+    }
+
     /// Rename in the title's context menu, which every page of a meeting offers.
     private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
         let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy

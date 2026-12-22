@@ -6,11 +6,13 @@ import SwiftUI
 /// text over. Not observed, so a keystroke redraws nothing but the field.
 @MainActor
 final class EditableTitleDraft {
-    private var open: (id: String, text: String)?
+    private var open: (id: String, text: String, isTyped: Bool)?
 
-    func text(for id: String) -> String? { self.open?.id == id ? self.open?.text : nil }
+    func field(for id: String) -> (text: String, isTyped: Bool)? {
+        self.open.flatMap { $0.id == id ? ($0.text, $0.isTyped) : nil }
+    }
 
-    func keep(_ text: String, for id: String) { self.open = (id, text) }
+    func keep(_ text: String, for id: String, isTyped: Bool) { self.open = (id, text, isTyped) }
 
     func discard() { self.open = nil }
 
@@ -36,6 +38,7 @@ extension EnvironmentValues {
 /// The open field also takes dictated text, as a name field of any other app does.
 struct EditableTitleDraftKeeper: ViewModifier {
     let id: String
+    let title: String
     let enabled: Bool
     @Binding var editing: Bool
     @Binding var draft: String
@@ -49,7 +52,7 @@ struct EditableTitleDraftKeeper: ViewModifier {
             .background { if self.editing { DictationTextTarget() } }
             .onChange(of: self.editing ? self.draft : nil) { _, text in
                 if let text {
-                    self.kept?.keep(text, for: self.id)
+                    self.kept?.keep(text, for: self.id, isTyped: text != self.title)
                 } else if self.enabled {
                     self.kept?.discard()
                 }
@@ -67,13 +70,14 @@ struct EditableTitleDraftKeeper: ViewModifier {
     }
 
     private func resume() {
-        guard self.enabled, !self.editing, let kept = self.kept, let text = kept.text(for: self.id) else { return }
-        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, editor.string != text {
+        guard self.enabled, !self.editing, let kept = self.kept, let field = kept.field(for: self.id) else { return }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable, editor.string != field.text {
             // The person types somewhere else by now.
             return kept.discard()
         }
-        self.draft = text
-        self.isResumed = true
+        // A field nobody typed into goes on with the title of this page, which may be the automatic one by now.
+        self.draft = field.isTyped ? field.text : self.title
+        self.isResumed = field.isTyped
         self.editing = true
     }
 
