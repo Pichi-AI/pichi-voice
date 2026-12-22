@@ -473,6 +473,31 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertThrowsError(try read().validated(for: session))
     }
 
+    func testTheOwnerIsNamedInTheReadersLanguageWhileMachineFormatsStayEnglish() {
+        var session = self.session()
+        session.speakers[0].isLocalUser = true
+        let turns = PichiMeetingSummaryInput.turns(for: session)
+        XCTAssertEqual(turns.map(\.speaker), ["You"], "Model input and fingerprints stay stable")
+
+        // What copy and export on a Russian screen produce.
+        let text = MeetingTranscriptExporter.text(for: session, language: .russian)
+        XCTAssertTrue(text.contains("Вы: "), text)
+        XCTAssertFalse(text.contains("You"), text)
+        let markdown = MeetingTranscriptExporter.markdown(for: session, language: .russian)
+        XCTAssertTrue(markdown.contains("Вы"), markdown)
+        XCTAssertFalse(markdown.contains("You"), markdown)
+        let document = self.document(owner: "You")
+        let summary = document.copyMarkdown(language: .russian, sources: turns)
+        XCTAssertTrue(summary.contains("Вы"), summary)
+        XCTAssertFalse(summary.contains("You"), summary)
+        XCTAssertFalse(document.copyText(language: .russian).contains("You"))
+
+        // The Local API and the command-line tool call these without a language.
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: session).contains("You: "))
+        XCTAssertTrue(document.copyMarkdown(language: .english, sources: turns).contains("You"))
+        XCTAssertEqual(PichiMeetingSummaryDocument.readableName("Иван", language: .russian), "Иван")
+    }
+
     func testProvisionalAndEchoTurnsAreExcluded() {
         var session = self.session()
         XCTAssertEqual(PichiMeetingSummaryInput.turns(for: session).count, 1)

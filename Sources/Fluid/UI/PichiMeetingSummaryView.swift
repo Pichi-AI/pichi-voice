@@ -281,7 +281,7 @@ struct PichiMeetingSummaryView: View {
                                     .foregroundStyle(item.urgency == .urgent ? self.theme.palette.warning : self.theme.palette.secondaryText)
                             }
                             if let owner = item.owner {
-                                Text(AppLocalization.text("Owner: ") + owner)
+                                Text(AppLocalization.text("Owner: ") + PichiMeetingSummaryDocument.readableName(owner, language: self.interfaceLanguage))
                                     .font(self.theme.typography.captionStrong)
                             }
                             if let deadline = item.deadline {
@@ -306,7 +306,7 @@ struct PichiMeetingSummaryView: View {
         let turn = (self.controller.documentSourceSession ?? self.session).flatMap { PichiMeetingSummaryInput.turns(for: $0).first { $0.id == evidence.segmentID } }
         let seconds = Int(max(0, turn?.seconds ?? 0))
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-            Text("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn?.speaker ?? AppLocalization.text("Speaker"))")
+            Text("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn.map { PichiMeetingSummaryDocument.readableName($0.speaker, language: self.interfaceLanguage) } ?? AppLocalization.text("Speaker"))")
                 .font(self.theme.typography.captionStrong)
             Text(evidence.quote).textSelection(.enabled)
         }

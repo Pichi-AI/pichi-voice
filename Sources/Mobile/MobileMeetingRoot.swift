@@ -1156,7 +1156,7 @@ struct MobileMeetingRoot: View {
                 output = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: session, using: redactor)
             } else { output = session }
             guard privatePresentation.publications.canPublish(admission) else { return }
-            UIPasteboard.general.string = MeetingTranscriptExporter.text(for: output)
+            UIPasteboard.general.string = MeetingTranscriptExporter.text(for: output, language: AppLocalization.language)
             copiedSessionID = session.id
             privatePresentation.publications.start(affectsBusy: false) { confirmation in
                 try await Task.sleep(for: .seconds(2))
@@ -1181,7 +1181,7 @@ struct MobileMeetingRoot: View {
                 output = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: fresh, using: redactor)
             } else { output = fresh }
             guard privatePresentation.publications.canPublish(admission) else { return }
-            let data = json ? try MeetingTranscriptExporter.json(for: output) : Data(MeetingTranscriptExporter.text(for: output).utf8)
+            let data = json ? try MeetingTranscriptExporter.json(for: output) : Data(MeetingTranscriptExporter.text(for: output, language: AppLocalization.language).utf8)
             let payload = try MeetingSharePayload.transcript(data: data, title: output.title, fileExtension: json ? "json" : "txt")
             guard privatePresentation.publications.canPublish(admission) else { payload.cleanup(); return }
             share?.cleanup(); share = payload

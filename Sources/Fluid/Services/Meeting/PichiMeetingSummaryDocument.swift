@@ -395,6 +395,13 @@ nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
 }
 
 extension PichiMeetingSummaryDocument {
+    /// Summary data keeps the English owner marker for the model and saved files.
+    /// People read it in their own language.
+    nonisolated static func readableName(_ name: String, language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
+        name == AppLocalization.text("You", language: .english, bundle: bundle)
+            ? AppLocalization.text("You", language: language, bundle: bundle) : name
+    }
+
     /// Assemble readable Markdown from canonical structured fields. Source text
     /// remains literal when rendered; escaped punctuation cannot create links/HTML.
     nonisolated func copyMarkdown(language: PichiInterfaceLanguage, bundle: Bundle = .main, sources: [PichiMeetingSummaryTurn] = []) -> String {
@@ -432,12 +439,15 @@ extension PichiMeetingSummaryDocument {
                         ?? PichiMeetingSummaryActionUrgency.unspecified.text(language: language, bundle: bundle)
                     lines.append("- " + literal(urgency))
                 }
-                if let owner = item.owner { lines.append("- " + literal(AppLocalization.text("Owner: ", language: language, bundle: bundle) + owner)) }
+                if let owner = item.owner {
+                    lines.append("- " + literal(AppLocalization.text("Owner: ", language: language, bundle: bundle)
+                        + Self.readableName(owner, language: language, bundle: bundle)))
+                }
                 if let deadline = item.deadline { lines.append("- " + literal(AppLocalization.text("Due: ", language: language, bundle: bundle) + deadline)) }
                 for evidence in item.evidence {
                     if let turn = sources.first(where: { $0.id == evidence.segmentID }), turn.seconds.isFinite, turn.seconds < Double(Int.max) {
                         let seconds = Int(max(0, turn.seconds))
-                        lines.append("> " + literal("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn.speaker)"))
+                        lines.append("> " + literal("\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(Self.readableName(turn.speaker, language: language, bundle: bundle))"))
                     }
                     lines.append(evidence.quote.components(separatedBy: .newlines).map { "> " + literal($0) }.joined(separator: "\n"))
                 }
@@ -458,7 +468,7 @@ extension PichiMeetingSummaryDocument {
             AppLocalization.text(key, language: language, bundle: bundle) + "\n" + items.map { item in
                 "- " + (item.superseded == true ? AppLocalization.text("[Superseded] ", language: language, bundle: bundle) : "")
                     + (item.resolved == true ? AppLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
-                    + item.text + (item.owner.map { " (\($0))" } ?? "") + (item.deadline.map { " [\($0)]" } ?? "")
+                    + item.text + (item.owner.map { " (\(Self.readableName($0, language: language, bundle: bundle)))" } ?? "") + (item.deadline.map { " [\($0)]" } ?? "")
                     + "\n" + item.evidence.map { "  > \($0.quote)" }.joined(separator: "\n")
             }.joined(separator: "\n")
         }.joined(separator: "\n\n")
