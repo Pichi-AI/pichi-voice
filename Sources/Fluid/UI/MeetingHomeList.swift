@@ -283,6 +283,7 @@ struct MeetingHomeList: View {
         Button("Reveal Audio", systemImage: "folder") {
             self.actions.revealAudio(session)
         }
+        .disabled(!session.hasFinalizedAudio)
         Button("Export Audio…", systemImage: "square.and.arrow.up") {
             self.actions.exportAudio(session)
         }
