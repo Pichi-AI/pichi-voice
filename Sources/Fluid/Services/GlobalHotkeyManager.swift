@@ -2847,11 +2847,16 @@ extension GlobalHotkeyManager {
         return shortcuts.contains { $0.matches(keyCode: keyCode, modifiers: modifiers) }
     }
 
+    /// Every dictation key can be muted, also the one with its own prompt. Edit and Command cannot.
+    private var isDictationRecording: Bool {
+        (self.isDictateRecordingProvider?() ?? false) || (self.isPromptModeRecordingProvider?() ?? false)
+    }
+
     private var canTypeMuteTap: Bool {
         self.muteRecordingGeneration == self.asrService.dictationMuteGeneration &&
             SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
             !self.asrService.isDictionaryTrainingCaptureActive &&
-            (self.isDictateRecordingProvider?() ?? false) &&
+            self.isDictationRecording &&
             !(self.isShortcutCaptureActiveProvider?() ?? false)
     }
 
@@ -2877,7 +2882,7 @@ extension GlobalHotkeyManager {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let canBegin = SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
                 !self.asrService.isDictionaryTrainingCaptureActive &&
-                (self.isDictateRecordingProvider?() ?? false) &&
+                self.isDictationRecording &&
                 !(self.isShortcutCaptureActiveProvider?() ?? false) &&
                 modifiers.isDisjoint(with: HotkeyShortcut.relevantModifierMask) &&
                 !self.hasConfiguredShortcut(keyCode: 49, modifiers: [])
