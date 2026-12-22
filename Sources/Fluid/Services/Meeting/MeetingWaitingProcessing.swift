@@ -1,0 +1,51 @@
+import Foundation
+
+/// Meetings whose transcription stepped aside for a live recording. Their audio and saved steps stay
+/// on disk; the coordinator continues them, oldest first, once the microphone is free again.
+nonisolated struct MeetingWaitingProcessing: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let sessionID: MeetingSessionID
+        /// Set only when the interrupted run was changing the transcript's language.
+        let languageCode: String?
+    }
+
+    /// One continued transcription, with the meeting whose result was on the coordinator before it.
+    struct Resumed: Equatable, Sendable {
+        let sessionID: MeetingSessionID
+        let finishedSessionID: MeetingSessionID?
+    }
+
+    private(set) var entries: [Entry] = []
+
+    var isEmpty: Bool { self.entries.isEmpty }
+
+    func contains(_ sessionID: MeetingSessionID) -> Bool {
+        self.entries.contains { $0.sessionID == sessionID }
+    }
+
+    mutating func add(_ entry: Entry) {
+        guard !self.contains(entry.sessionID) else { return }
+        self.entries.append(entry)
+    }
+
+    mutating func remove(_ sessionID: MeetingSessionID) {
+        self.entries.removeAll { $0.sessionID == sessionID }
+    }
+
+    /// The meeting on the coordinator's active slot goes first: continuing another one would
+    /// dismiss its recovery offer.
+    func next(activeSessionID: MeetingSessionID?) -> Entry? {
+        self.entries.first { $0.sessionID == activeSessionID } ?? self.entries.first
+    }
+
+    /// Something else holds the models or the microphone right now, so the same meeting is tried again later.
+    static func isTemporaryRefusal(_ error: Error) -> Bool {
+        if error is ASRActivityError || error is MeetingModelResidencyError { return true }
+        guard let error = error as? MeetingCoordinatorError else { return false }
+        switch error {
+        case .activityInProgress, .maintenanceInProgress, .recordingAlreadyActive, .dictationActive, .summaryInProgress: return true
+        case .featureDisabled, .noActiveMeeting, .noRecoverableAudio, .noCorrectionToUndo,
+             .unsupportedRetranscriptionLanguage, .retainedTranscriptionDeferred: return false
+        }
+    }
+}
