@@ -548,7 +548,7 @@ struct FileTranscriptionView: View {
                 }
             )
         }
-        .fluidPageColumn(.standard)
+        .fluidPageColumn()
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {

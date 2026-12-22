@@ -25,7 +25,7 @@ nonisolated struct SpeechModelPerformanceRatings { let speedRating: Int; let acc
 nonisolated struct SpeechModelLibraryMetadata { let size: String; let processor: String; let recommendedMemory: String; let features: String; let performanceRatings: SpeechModelPerformanceRatings; let performanceExplanation: String; let cardDescription: String?; let hardwareLabel: String? }
 @MainActor protocol TranscriptionProvider {}
 enum IncrementalPreviewRequest: Error { case needsFullAudio }
-@MainActor protocol IncrementalDictationPreviewProviding: TranscriptionProvider {}
+@MainActor protocol IncrementalStreamingPreviewProvider: TranscriptionProvider {}
 nonisolated final class DebugLogger {
     static let shared = DebugLogger()
     func log(_ message: String, source: String) {}

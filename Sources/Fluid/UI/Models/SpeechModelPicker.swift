@@ -17,24 +17,25 @@ struct SpeechModelPickerContent {
     }
 }
 
-struct SpeechModelPicker: View {
+struct SpeechModelPicker<Back: View>: View {
     @Environment(\.theme) private var theme
     @ObservedObject var viewModel: VoiceEngineSettingsViewModel
     @ObservedObject var settings: SettingsStore
     let memoryBytes: UInt64?
-    let close: () -> Void
+    @ViewBuilder let back: () -> Back
     @State private var content: SpeechModelPickerContent?
     @State private var selectedModel: SettingsStore.SpeechModel
     @State private var drafts: [SettingsStore.SpeechModel: VoiceEngineLanguageRoute.LanguageBinding] = [:]
     @State private var choices: [SettingsStore.SpeechModel: [VoiceEngineLanguageRoute.LanguageBinding]] = [:]
+    @State private var fastModeOffer: CohereFastModeOffer?
     @State private var removalTarget: SettingsStore.SpeechModel?
     @State private var sort = ModelPickerSort.suggested
 
-    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, close: @escaping () -> Void) {
+    init(viewModel: VoiceEngineSettingsViewModel, settings: SettingsStore, memoryBytes: UInt64?, @ViewBuilder back: @escaping () -> Back) {
         self.viewModel = viewModel
         self.settings = settings
         self.memoryBytes = memoryBytes
-        self.close = close
+        self.back = back
         self._selectedModel = State(initialValue: settings.selectedSpeechModel)
     }
 
@@ -42,7 +43,9 @@ struct SpeechModelPicker: View {
         self.drafts[self.selectedModel] ?? VoiceEngineLanguageCatalog.binding(for: self.selectedModel, settings: self.settings)
     }
 
-    private static let columns = ModelPickerColumns(first: "Speed", second: "Accuracy")
+    private static var columns: ModelPickerColumns {
+        ModelPickerColumns(first: "Speed", second: "Accuracy")
+    }
 
     private var rows: [ModelPickerRow] {
         let allowed = self.viewModel.providerFilter == .all ? nil : Set(self.viewModel.filteredSpeechModels)
@@ -63,7 +66,7 @@ struct SpeechModelPicker: View {
     var body: some View {
         let rows = self.sort.apply(self.rows)
         let best = ModelPickerColumns.bestValues(rows)
-        ModelPickerSheet(title: "Speech model", close: self.close) {
+        ModelPickerPage(title: "Speech model", back: self.back) {
             if let memory = self.memoryText { Text("This Mac: \(memory) ·") }
             FluidDropdownPicker("Provider", selectedTitle: self.viewModel.providerFilter == .all ? AppLocalization.text("All providers") : self.viewModel.providerFilter.displayName, selection: self.$viewModel.providerFilter) {
                 ForEach(SpeechProviderFilter.allCases) { Text($0 == .all ? AppLocalization.text("All providers") : $0.displayName).tag($0) }
@@ -88,10 +91,7 @@ struct SpeechModelPicker: View {
                 self.detail(self.selectedModel)
             }
         } footer: {
-            if rows.isEmpty {
-                Spacer()
-                Button("Done", action: self.close).fluidAction(size: .large)
-            } else {
+            if !rows.isEmpty {
                 self.footer(self.selectedModel)
             }
         }
@@ -99,6 +99,10 @@ struct SpeechModelPicker: View {
             if !ids.contains(self.selectedModel.id), let id = ids.first, let model = SettingsStore.SpeechModel(rawValue: id) {
                 self.selectedModel = model
             }
+        }
+        .cohereFastModeConfirmation(self.$fastModeOffer) { offer in
+            guard offer.model == self.selectedModel else { return }
+            self.viewModel.activateFastMode(offer, language: self.language)
         }
         .alert("Remove downloaded model?", isPresented: Binding(get: { self.removalTarget != nil }, set: { if !$0 { self.removalTarget = nil } }), presenting: self.removalTarget) { model in
             Button("Cancel", role: .cancel) {}
@@ -169,6 +173,31 @@ struct SpeechModelPicker: View {
         )
         self.languageRow(model)
         FluidFactRow(label: "Words while you talk", value: AppLocalization.text(model.supportsStreaming ? "Yes" : "No, they appear when you stop"))
+        if let metal = self.viewModel.availableFastMode(for: model) {
+            let downloaded = self.viewModel.installations.value.result.fastModeInstalledIDs.contains(model.id)
+            let download = ByteCountFormatter.string(fromByteCount: metal.expectedDownloadBytes, countStyle: .file)
+            FluidFactRow(label: "Fast mode") {
+                Toggle("Fast mode", isOn: Binding(
+                    get: { self.viewModel.installations.usesFastMode(for: model) },
+                    set: { enabled in
+                        if enabled {
+                            self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
+                        } else {
+                            self.viewModel.turnOffFastMode(for: model)
+                        }
+                    }
+                ))
+                .fluidSettingsSwitch()
+                .disabled(self.viewModel.areSpeechModelActionsBlocked)
+                .accessibilityHint(Self.fastModeNote)
+            }
+            .help(downloaded ? "Uses the files on this Mac." : "Downloads \(download) the first time.")
+            Text(Self.fastModeNote)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, self.theme.metrics.spacing.sm)
+        }
         if let minimum = DashboardModelRecommendationPolicy.minimumMemoryGB(for: model) {
             FluidFactRow(label: "Good for", value: AppLocalization.format("%lld GB Macs and up", minimum))
         }
@@ -194,6 +223,10 @@ struct SpeechModelPicker: View {
         if let source = model.externalCoreMLSpec?.sourceURL {
             Link("Model source", destination: source).fluidAction()
         }
+    }
+
+    private static var fastModeNote: String {
+        AppLocalization.format("Up to %@ faster. Uses more battery.", CohereFastModeCopy.speedup)
     }
 
     /// The header already shows this Mac's memory, so the reason does not repeat it.
@@ -251,15 +284,8 @@ struct SpeechModelPicker: View {
             Text("This model needs to be installed locally.")
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
         } else if active && installed && sameLanguage && self.viewModel.asr.isAsrReady {
-            Spacer(minLength: 0)
-            Button("Done", action: self.close)
-                .fluidAction(.primary, size: .large)
-                .keyboardShortcut(.cancelAction)
+            FluidStatusLabel(text: "In use")
         } else {
             if self.viewModel.areSpeechModelActionsBlocked {
                 Text("Another model is busy. Try again in a moment.")
@@ -268,20 +294,93 @@ struct SpeechModelPicker: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Cancel", action: self.close)
-                .fluidAction(size: .large)
-                .keyboardShortcut(.cancelAction)
             Button(installed ? (active && !sameLanguage ? "Apply language" : "Use this model") : (model.requiresFolderImport ? "Import model folder" : "Download and use")) {
                 if installed {
                     self.viewModel.activateSpeechModel(model, language: self.language)
-                    self.close()
+                } else if self.viewModel.installations.usesFastMode(for: model) {
+                    self.fastModeOffer = self.viewModel.fastModeOffer(for: model)
                 } else {
                     self.viewModel.downloadAndActivateSpeechModel(model, language: self.language)
                 }
             }
             .fluidAction(.primary, size: .large)
-            .keyboardShortcut(.defaultAction)
             .disabled(self.viewModel.areSpeechModelActionsBlocked)
         }
+    }
+}
+
+extension View {
+    func cohereFastModeConfirmation(
+        _ offer: Binding<CohereFastModeOffer?>,
+        cancel: @escaping () -> Void = {},
+        activate: @escaping (CohereFastModeOffer) -> Void
+    ) -> some View {
+        self.modifier(CohereFastModePresenter(offer: offer, cancel: cancel, activate: activate))
+    }
+}
+
+private struct CohereFastModePresenter: ViewModifier {
+    @Binding var offer: CohereFastModeOffer?
+    let cancel: () -> Void
+    let activate: (CohereFastModeOffer) -> Void
+    @State private var accepted: CohereFastModeOffer?
+
+    func body(content: Content) -> some View {
+        content.sheet(item: self.$offer, onDismiss: {
+            guard let accepted = self.accepted else { return }
+            self.accepted = nil
+            self.activate(accepted)
+        }) { current in
+            CohereFastModeConfirmation(offer: current) {
+                self.offer = nil
+                self.cancel()
+            } activate: {
+                self.accepted = current
+                self.offer = nil
+            }
+            .interactiveDismissDisabled()
+        }
+    }
+}
+
+private struct CohereFastModeConfirmation: View {
+    @Environment(\.theme) private var theme
+    let offer: CohereFastModeOffer
+    let cancel: () -> Void
+    let activate: () -> Void
+
+    var body: some View {
+        let spacing = self.theme.metrics.spacing
+        VStack(alignment: .leading, spacing: spacing.xl) {
+            VStack(alignment: .leading, spacing: 0) {
+                ModelPickerDetailHeader(
+                    title: AppLocalization.text("Turn on Fast mode?"),
+                    logo: .speech(self.offer.model),
+                    summary: self.offer.benefit
+                )
+                FluidFactRow(label: "Battery use", value: AppLocalization.text("Higher · Best when plugged in"))
+                FluidFactRow(label: self.offer.bytes == nil ? "Model files" : "Extra download", value: self.offer.downloadSize)
+                FluidHairline()
+            }
+
+            Text("To turn it off, open **Speech & AI**, click **Change** under **Speech model**, then select **\(AppLocalization.text(self.offer.model.humanReadableName))**.")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: spacing.sm) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: self.cancel)
+                    .fluidAction(size: .large)
+                    .keyboardShortcut(.cancelAction)
+                Button(self.offer.action, action: self.activate)
+                    .fluidAction(.primary, size: .large)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(spacing.xxl)
+        .frame(width: AppTheme.Look.confirmationWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(self.theme.look.sheet)
     }
 }

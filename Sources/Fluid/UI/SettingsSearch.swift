@@ -219,8 +219,7 @@ struct SettingsSearchAvailability {
              .usageStreak,
              .skipSilentRecordings,
              .pauseMedia,
-             .dictionarySuggestions,
-             .analyticsPrivacy:
+             .dictionarySuggestions:
             return self.accessibilityEnabled
         case .audioStorage:
             return self.accessibilityEnabled &&
@@ -283,8 +282,11 @@ enum SettingsSearchIndex {
         ),
         .init(
             target: .analyticsPrivacy,
-            title: "Share Detailed Anonymous Analytics",
-            terms: ["Analytics Privacy what we collect telemetry data active use weekly opt out"]
+            title: "Share daily usage and detailed analytics",
+            terms: [
+                "Share Analytics", "Share daily usage", "Share detailed analytics", "Share Detailed Anonymous Analytics",
+                "Privacy what we collect telemetry data active use weekly opt out chip RAM hardware GeoIP approximate location",
+            ]
         ),
 
         .init(target: .dictation, title: "Dictation", terms: ["typing transcription keyboard preferences"]),
@@ -414,7 +416,7 @@ enum SettingsSearchIndex {
         .init(
             target: .overlayPosition,
             title: "Overlay Position",
-            terms: ["recording indicator screen notch pill bottom location"]
+            terms: ["recording indicator screen notch panel pill top bottom location"]
         ),
         .init(
             target: .transcriptionPreviewLength,

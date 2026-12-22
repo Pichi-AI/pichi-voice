@@ -422,8 +422,32 @@ actor PrivateAIIntegrationService {
     func prewarmDictation(localOnly: Bool = false) async {
         let provider = self.dictationProvider
         guard !Task.isCancelled, !localOnly || provider.isLocalRuntimeConfigured else { return }
-        _ = try? await Self.modelActivity(modelID: provider.configuredModelID) {
-            await provider.prewarmDictation()
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prewarmDictation() }
+        }
+    }
+
+    func prepareDictationForStop() async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prepareDictationForStop() }
+        }
+    }
+
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute,
+    /// so it is safe to run concurrently while GPU-backed ASR (e.g. Cohere Metal) finishes.
+    func holdDictationResidency() async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.holdDictationResidency() }
+    }
+
+    func prewarmDictationPartial(_ partialText: String) async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prewarmDictationPartial(partialText) }
         }
     }
 
@@ -457,13 +481,15 @@ actor PrivateAIIntegrationService {
     ) async throws -> EnhancementResult {
         let provider = self.dictationProvider
         let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity(modelID: runtime.model) {
-            try await provider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: outputTokenLimit
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity(modelID: runtime.model) {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: outputTokenLimit
+                )
+            }
         }
     }
 
@@ -475,14 +501,62 @@ actor PrivateAIIntegrationService {
     ) async throws -> EnhancementResult {
         let provider = self.dictationProvider
         let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity(modelID: runtime.model) {
-            try await provider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: outputTokenLimit,
-                streamHandler: streamHandler
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity(modelID: runtime.model) {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: outputTokenLimit,
+                    streamHandler: streamHandler
+                )
+            }
+        }
+    }
+
+    /// Main-actor entry point that acquires `MeetingModelResidencyCoordinator` admission
+    /// synchronously before leaving the main actor, avoiding a main-run-loop round-trip
+    /// behind pending UI updates before local inference can start.
+    @MainActor
+    func enhanceDictationFromMainActor(
+        _ inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        let provider = self.dictationProvider
+        let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
+        let token = try MeetingModelResidencyCoordinator.shared.beginOperation(owner: "fluid", modelID: runtime.model)
+        defer { MeetingModelResidencyCoordinator.shared.endOperation(token) }
+        return try await Self.runTrackedDictation(
+            provider: provider,
+            inputText: inputText,
+            runtime: runtime,
+            context: context,
+            maxOutputTokens: outputTokenLimit,
+            streamHandler: streamHandler
+        )
+    }
+
+    @concurrent
+    private static func runTrackedDictation(
+        provider: any PrivateAIIntegrationProviding,
+        inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        maxOutputTokens: Int,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await self.idleUnloader.tracking {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: maxOutputTokens,
+                    streamHandler: streamHandler
+                )
+            }
         }
     }
 

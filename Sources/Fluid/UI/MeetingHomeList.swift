@@ -102,7 +102,7 @@ struct MeetingHomeList: View {
             self.header
             self.content
         }
-        .fluidPageColumn(.standard)
+        .fluidPageColumn()
         .background(self.theme.palette.windowBackground)
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil },
@@ -494,7 +494,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.captureSourceName
+        self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
     }
 
     private var statusText: String {

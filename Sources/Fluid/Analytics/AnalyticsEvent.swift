@@ -2,7 +2,7 @@ import Foundation
 
 /// Allowed analytics event names.
 nonisolated enum AnalyticsEvent: String {
-    /// Only queued by older versions; still read so their buffered rows keep the weekly hold.
+    /// Sent once per active day with a dedicated installation ID.
     case activeUser = "active_user"
     case installationFirstLaunch = "installation_first_launch"
     case installationGuestStatusChanged = "installation_guest_status_changed"
@@ -202,11 +202,6 @@ enum DictationPerformanceLogSummary {
             + "appOverheadMs=\(appOverhead) readyMs=\(readyMilliseconds) "
             + "slowest=\(slowest) outcome=\(outcome)"
     }
-}
-
-enum AnalyticsActivityKind: String {
-    case app
-    case coreAction = "core_action"
 }
 
 enum AnalyticsUsageMode: String {

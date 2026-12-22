@@ -2396,7 +2396,6 @@ extension AIEnhancementSettingsView {
             HStack(spacing: 16) {
                 Toggle("Enable reasoning", isOn: self.$viewModel.editingReasoningEnabled)
                     .fluidSwitch()
-                    .tint(self.theme.look.switchOn)
             }
 
             if self.viewModel.editingReasoningEnabled {

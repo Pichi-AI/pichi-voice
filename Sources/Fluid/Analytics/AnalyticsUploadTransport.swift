@@ -7,7 +7,7 @@ nonisolated enum AnalyticsUploadTransport {
     private static let approvedPropertyKeys: Set<String> = {
         var keys: Set<String> = [
             "distinct_id", "platform", "$os", "app_version", "ram_gb", "chip", "schema_version",
-            "activity_kind", "activity_date", "usage_date", "dictation_count", "command_count", "edit_count", "meeting_count",
+            "activity_date", "summary_date", "usage_date", "dictation_count", "command_count", "edit_count", "meeting_count",
             "live_meeting_count",
             "role", "mode", "provider", "model", "use_count", "flow_id", "origin", "step", "outcome",
             "duration_bucket", "attempt_count_bucket", "start_method", "failure_stage", "download_id", "source", "duration_seconds",
@@ -35,7 +35,9 @@ nonisolated enum AnalyticsUploadTransport {
         "$survey_id", "$survey_response", "$survey_response_1", "$survey_submission_id", "$survey_completed",
     ]
     static let redirectPolicy = RedirectRefusal()
-    static let session: URLSession = {
+    static let session = Self.makeSession()
+
+    static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -43,8 +45,8 @@ nonisolated enum AnalyticsUploadTransport {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
-        return URLSession(configuration: configuration, delegate: redirectPolicy, delegateQueue: nil)
-    }()
+        return URLSession(configuration: configuration, delegate: self.redirectPolicy, delegateQueue: nil)
+    }
 
     static func request(items: [AnalyticsOutboxItem], config: AnalyticsConfig) throws -> URLRequest {
         try self.batchRequest(items: items, config: config).request
@@ -59,7 +61,7 @@ nonisolated enum AnalyticsUploadTransport {
         // It is left out rather than failing the batch, so it cannot hold back valid rows;
         // acknowledging the batch then removes it from the outbox.
         let batch = items.compactMap { item -> Any? in
-            guard let stored = (try? JSONSerialization.jsonObject(with: item.payload)) as? [String: Any],
+            guard let stored = try? item.eventForUpload(),
                   let name = stored["event"] as? String, let eventType = AnalyticsEvent(rawValue: name),
                   let storedProperties = stored["properties"] as? [String: Any]
             else { return nil }
@@ -104,12 +106,20 @@ nonisolated enum AnalyticsUploadTransport {
         return (request, batch.count)
     }
 
-    static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
+    /// `isStillAllowed` is asked last, so a report switched off meanwhile sends nothing.
+    static func send(
+        items: [AnalyticsOutboxItem],
+        config: AnalyticsConfig,
+        session: URLSession = Self.session,
+        isStillAllowed: @Sendable () -> Bool = { true }
+    ) async throws -> Int {
         let (request, deliverable) = try self.batchRequest(items: items, config: config)
         // Nothing deliverable: report the batch handled without a request, so the outbox
         // drops those rows instead of retrying them forever.
         guard deliverable > 0 else { return 204 }
-        let (_, response) = try await self.session.data(for: request)
+        try Task.checkCancellation()
+        guard isStillAllowed() else { throw CancellationError() }
+        let (_, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return http.statusCode
     }

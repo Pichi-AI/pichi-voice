@@ -23,10 +23,8 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
         let database = try self.makeDatabase(url: url)
         let firstDay = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01 UTC
         for day in 0..<3 {
-            try database.recordActivity(.app, at: firstDay.addingTimeInterval(Double(day) * 86_400))
+            try database.recordActivity(at: firstDay.addingTimeInterval(Double(day) * 86_400))
         }
-        // Recording a day summarizes the days before it; summarize the last day too.
-        try database.finalizeDays(before: firstDay.addingTimeInterval(3 * 86_400))
         // Older rows sort first, so they share the batch with every valid row.
         try self.insertUndeliverableOutboxRows(url: url, createdAt: firstDay.addingTimeInterval(-86_400))
         let now = firstDay.addingTimeInterval(30 * 86_400)
@@ -38,17 +36,38 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
         )
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         let batch = try XCTUnwrap(body["batch"] as? [[String: Any]])
-        XCTAssertEqual(batch.map { $0["event"] as? String }, Array(repeating: AnalyticsEvent.dailySummary.rawValue, count: 3))
+        XCTAssertEqual(batch.map { $0["event"] as? String }, Array(repeating: AnalyticsEvent.activeUser.rawValue, count: 3))
 
         try database.completeUpload(ids: items.map(\.id), status: 200, at: now)
         XCTAssertFalse(try database.hasPendingOutboxItems())
+    }
+
+    func testTheDailyPingAndTheDailySummaryKeepOnlyTheirApprovedFields() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        try outbox.database.recordActivity(at: monday)
+        try outbox.database.recordUsage(mode: .dictation, transcriptionModel: nil, aiModel: nil, at: monday)
+        try outbox.database.finalizeDays(before: monday.addingTimeInterval(86_400))
+
+        let batch = try outbox.uploadedBatch()
+        let sent = try Dictionary(uniqueKeysWithValues: batch.map { event in
+            (try XCTUnwrap(event["event"] as? String), try XCTUnwrap(event["properties"] as? [String: Any]))
+        })
+        let ping = try XCTUnwrap(sent[AnalyticsEvent.activeUser.rawValue])
+        XCTAssertEqual(Set(ping.keys), ["distinct_id", "activity_date", "$process_person_profile", "$geoip_disable", "$ip",
+                                        "app_bundle_id", "app_product"], "The ping says only that the app was used that day")
+        XCTAssertEqual(ping["activity_date"] as? String, "2025-01-06")
+        let summary = try XCTUnwrap(sent[AnalyticsEvent.dailySummary.rawValue])
+        XCTAssertEqual(summary["summary_date"] as? String, "2025-01-06")
+        XCTAssertNil(summary["activity_date"])
+        XCTAssertEqual(summary["dictation_count"] as? Int, 1)
+        XCTAssertEqual(summary["$geoip_disable"] as? Bool, true, "Pichi turns location off for every event")
     }
 
     func testBatchWithNothingDeliverableIsAcknowledgedWithoutARequest() async throws {
         let url = self.temporaryDirectory.appendingPathComponent("analytics.sqlite3")
         let database = try self.makeDatabase(url: url)
         let now = Date(timeIntervalSince1970: 1_735_689_600)
-        // Activity rows wait for the end of their week; these are from an earlier week.
         try self.insertUndeliverableOutboxRows(url: url, createdAt: now.addingTimeInterval(-30 * 86_400))
         let items = try database.readyOutbox(limit: 50, at: now)
         XCTAssertEqual(items.count, 3)
@@ -93,11 +112,7 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
             url: url,
             distinctID: "test-install-id",
             appVersion: "test",
-            systemConfiguration: AnalyticsSystemConfiguration(
-                ramGB: 24,
-                chip: "Apple M3 Pro",
-                osVersion: "macOS 15.6.1"
-            ),
+            osVersion: "macOS 15.6.1",
             calendar: calendar
         )
     }

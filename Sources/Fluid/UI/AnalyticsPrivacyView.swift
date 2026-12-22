@@ -8,9 +8,9 @@ struct AnalyticsPrivacyView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Anonymous Analytics")
+                    Text("What we collect")
                         .font(.fluidSystem(size: 18, weight: .semibold))
-                    Text(AppLocalization.text(AnalyticsConfig.fromBundle().isConfigured ? "Daily activity and optional detailed analytics" : "Telemetry is disabled in this distribution"))
+                    Text(AppLocalization.text(AnalyticsConfig.fromBundle().isConfigured ? "Two switches in Settings control these reports" : "Telemetry is disabled in this distribution"))
                         .font(.fluidSystem(size: 12))
                         .foregroundStyle(self.theme.look.secondaryText)
                 }
@@ -38,26 +38,29 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("Always collected")
                     self.bullet("A one-time launch signal with a random installation ID and whether you are in guest mode. It is sent after installing or updating to a version that supports installation analytics.")
                     self.bullet("The same installation ID is used when you sign in or out. Changes to guest mode are reported using that ID.")
-                    self.bullet("A random ID for the local app profile, app version, the macOS label, and basic hardware information.")
-                    self.bullet("One active-use signal per local day after you interact with the app, buffered on this Mac and sent weekly. With detailed analytics on, it is sent the next day together with that day's totals.")
+
+                    self.sectionTitle("Daily usage")
+                    self.bullet("One ping tells us you used FluidVoice today.")
                     self.bullet("An error report when starting, stopping, processing or saving a meeting recording, creating a summary or sending feedback fails: where it failed and the error code, at most once a day per failure. No error text.")
                     self.bullet("A crash report at the next launch after the app crashes: crash type, signal, standard system exception name and the version that crashed. No stack or crash text.")
-                    self.bullet(AppBrand.text("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent."))
+                    self.bullet("The daily report has its own random ID, which is not linked to detailed analytics.")
 
                     self.sectionTitle("Only when you press Send")
                     self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
                     self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
                     self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
 
-                    self.sectionTitle("When detailed analytics is enabled")
+                    self.sectionTitle("Detailed analytics")
+                    self.bullet("Which version of FluidVoice you use, and the chip and memory of this Mac.")
                     self.bullet("Daily totals for Dictation, Command Mode, Edit Mode, file transcription, and live meeting recordings started.")
                     self.bullet("Onboarding steps viewed and completed, including skips.")
                     self.bullet("Approved public transcription and AI provider/model identifiers, counted as daily totals. Custom names are replaced with generic categories.")
                     self.bullet("Model download source, outcome, and download duration.")
                     self.bullet("Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.")
                     self.bullet("Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.")
+                    self.bullet("Beta builds also send one daily aggregate of ASR and Fluid Intelligence timing distributions, including macOS version. No individual timing samples are sent.")
 
-                    self.sectionTitle("We do NOT collect")
+                    self.sectionTitle("Never included in analytics")
                     self.bullet("Any transcription text or audio.")
                     self.bullet("Selected text, rewrite prompts, or AI responses.")
                     self.bullet("Terminal commands or outputs from Command Mode.")
@@ -71,11 +74,11 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Error reports show which meeting recording, summary and feedback steps fail and how often.")
                     self.bullet("Crash reports show how often the app crashes and in which versions.")
                     self.bullet("Optional detailed analytics helps us understand feature adoption, insertion performance, onboarding completion, and model usage.")
-                    self.bullet(AppBrand.text("Beta timing summaries help us compare ASR and Fluid Intelligence speed across Mac hardware and macOS versions."))
+                    self.bullet("Beta timing summaries help us compare ASR and Fluid Intelligence speed across Mac hardware and macOS versions.")
 
                     self.sectionTitle("Control")
-                    self.bullet("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.")
-                    self.bullet("Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled.")
+                    self.bullet("You can turn off either report anytime in Settings → Dictation → Privacy. Its unsent data is deleted from this Mac, and turning it on again starts with a new random ID.")
+                    self.bullet("Installation signals stay on. They only count installed copies.")
                     }
                 }
                 .padding(.vertical, 6)
@@ -123,7 +126,7 @@ struct AnalyticsPrivacyView: View {
         HStack(alignment: .top, spacing: 8) {
             Text("•")
                 .foregroundStyle(self.theme.look.secondaryText)
-            Text(AppLocalization.text(text))
+            Text(AppBrand.text(text))
                 .font(.fluidSystem(size: 13))
                 .foregroundStyle(self.theme.palette.primaryText)
             Spacer(minLength: 0)

@@ -36,11 +36,27 @@ struct DictationProviderRoute: Equatable {
             return self.build(settings: settings, selectedProviderID: settings.selectedProviderID, configuredModel: nil, credentialSnapshot: credentialSnapshot)
         }
         let selection = settings.resolvedDictationPromptSelection(for: dictationSlot, appBundleID: appBundleID)
+        return self.resolve(
+            settings: settings,
+            selection: selection,
+            appBundleID: appBundleID,
+            verifiedPrivateModelID: PrivateAIProviderPromptFormat.verifiedModelID(settings: settings),
+            credentialSnapshot: credentialSnapshot
+        )
+    }
+
+    static func resolve(
+        settings: SettingsStore,
+        selection: SettingsStore.DictationPromptSelection,
+        appBundleID: String?,
+        verifiedPrivateModelID: @autoclosure () -> String?,
+        credentialSnapshot: [String: String]? = nil
+    ) -> Self {
         switch self.modelChoice(settings: settings, selection: selection, appBundleID: appBundleID) {
         case .none:
             return Self(providerID: "", providerKey: "", baseURL: "", model: "", apiKey: "")
         case .privateAI:
-            return self.privateAIRoute(settings: settings)
+            return self.privateAIRoute(verifiedModelID: verifiedPrivateModelID())
         case let .provider(providerID, model):
             return self.build(settings: settings, selectedProviderID: providerID, configuredModel: model, credentialSnapshot: credentialSnapshot)
         }
@@ -176,7 +192,11 @@ struct DictationProviderRoute: Equatable {
     }
 
     static func privateAIRoute(settings: SettingsStore) -> Self {
-        guard let modelID = PrivateAIProviderPromptFormat.verifiedModelID(settings: settings) else {
+        self.privateAIRoute(verifiedModelID: PrivateAIProviderPromptFormat.verifiedModelID(settings: settings))
+    }
+
+    private static func privateAIRoute(verifiedModelID: String?) -> Self {
+        guard let modelID = verifiedModelID else {
             return Self(providerID: "", providerKey: "", baseURL: "", model: "", apiKey: "")
         }
         return Self(

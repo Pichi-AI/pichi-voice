@@ -216,7 +216,7 @@ struct OverlayAppearanceEditor: View {
                     Text(AppLocalization.text(low)).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
                         .lineLimit(1).fixedSize().frame(minWidth: 48, alignment: .leading)
                     Slider(value: value, in: range, step: 0.05)
-                        .tint(self.theme.look.switchOn)
+                        .fluidSlider()
                         .accessibilityLabel(AppLocalization.text(title))
                     Text(AppLocalization.text(high)).fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
                         .lineLimit(1).fixedSize().frame(minWidth: 48, alignment: .trailing)
@@ -226,7 +226,8 @@ struct OverlayAppearanceEditor: View {
     }
 }
 
-private struct OverlayAppearanceSample: View {
+/// The bottom overlay as it looks while recording, drawn at its real size.
+struct OverlayAppearanceSample: View {
     private static let appIcon = BrandMarkView.appIcon
     let size: SettingsStore.OverlaySize
     let appearance: BottomOverlayAppearance

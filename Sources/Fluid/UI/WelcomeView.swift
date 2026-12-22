@@ -1713,7 +1713,7 @@ struct OnboardingFlowView: View {
 
                 Spacer()
 
-                Text(LocalizedStringKey(self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize))
+                Text(LocalizedStringKey(self.installations.downloadSize(for: model)))
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(self.theme.palette.primaryText)
                     .lineLimit(1)
@@ -2117,7 +2117,7 @@ struct OnboardingFlowView: View {
 
     private func onboardingModelTooltip(for route: VoiceEngineLanguageRoute) -> String {
         let model = route.model
-        let downloadSize = AppLocalization.text(self.installations.latestDescriptors[model.id]?.downloadSize ?? model.downloadSize, locale: self.locale)
+        let downloadSize = AppLocalization.text(self.installations.downloadSize(for: model), locale: self.locale)
         let credit = model.creditLine.map { "\n\(AppLocalization.text($0, locale: self.locale))" } ?? ""
         return "\(self.onboardingModelSubtitle(for: model)) - \(downloadSize)\n\(AppLocalization.text(model.cardDescription))\(credit)"
     }

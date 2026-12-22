@@ -53,11 +53,8 @@ struct SettingsView: View {
     @State private var cachedDefaultInputUID: String = ""
     @State private var cachedDefaultOutputName: String = ""
 
-    // Detailed analytics defaults on; the basic daily activity policy is separate.
-    @State private var shareDetailedAnalytics: Bool = AnalyticsConfig.fromBundle().isConfigured && SettingsStore.shared.shareDetailedAnalytics
     @State private var showAnalyticsPrivacy: Bool = false
-    @State private var pendingDetailedAnalyticsValue: Bool? = nil
-    @State private var showDetailedAnalyticsConfirmation: Bool = false
+    @State private var analyticsOptOut: AnalyticsReport?
     @State private var rollbackVersion: String = ""
     @State private var isRollingBack: Bool = false
     @State private var rollbackOptions: [SimpleUpdater.ReleaseBuildOption] = []
@@ -82,44 +79,6 @@ struct SettingsView: View {
 
     private func isRecording(_ target: ShortcutRecordingTarget) -> Bool {
         self.activeShortcutRecordingTarget == target
-    }
-
-    private var detailedAnalyticsToggleBinding: Binding<Bool> {
-        Binding(
-            get: {
-                self.pendingDetailedAnalyticsValue ?? self.shareDetailedAnalytics
-            },
-            set: { newValue in
-                // User is trying to turn OFF → ask first
-                if self.shareDetailedAnalytics, !newValue {
-                    self.pendingDetailedAnalyticsValue = false
-                    self.showDetailedAnalyticsConfirmation = true
-
-                    return
-                }
-
-                // Normal ON path
-                self.applyAnalyticsConsentChange(newValue)
-            }
-        )
-    }
-
-    private var detailedAnalyticsConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { self.showDetailedAnalyticsConfirmation },
-            set: { newValue in
-                // Only open modal if we have a pending value
-                if newValue {
-                    if self.pendingDetailedAnalyticsValue != nil {
-                        self.showDetailedAnalyticsConfirmation = true
-                    }
-                } else {
-                    // Closing the modal: reset pending state
-                    self.showDetailedAnalyticsConfirmation = false
-                    self.pendingDetailedAnalyticsValue = nil
-                }
-            }
-        )
     }
 
     private var currentAppVersion: String {
@@ -213,20 +172,8 @@ struct SettingsView: View {
                 .frame(minWidth: 520, minHeight: 520)
                 .appTheme(self.theme)
         }
-        .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
-            AnalyticsConfirmationView(
-                onConfirm: {
-                    if let pending = pendingDetailedAnalyticsValue {
-                        self.applyAnalyticsConsentChange(pending)
-                    }
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                },
-                onCancel: {
-                    self.pendingDetailedAnalyticsValue = nil
-                    self.showDetailedAnalyticsConfirmation = false
-                }
-            )
+        .sheet(item: self.$analyticsOptOut) { report in
+            self.analyticsOptOutConfirmation(for: report).appTheme(self.theme)
         }
         .task(id: self.selectedSection) {
             await self.prepareSelectedSection()
@@ -234,6 +181,24 @@ struct SettingsView: View {
         .onChange(of: self.visualizerNoiseThreshold) { _, newValue in
             SettingsStore.shared.visualizerNoiseThreshold = newValue
         }
+    }
+
+    static func analyticsToggleBinding(
+        for report: AnalyticsReport,
+        sharing: Binding<Bool>,
+        confirmingOptOut: Binding<AnalyticsReport?>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { sharing.wrappedValue },
+            set: { requested in
+                guard confirmingOptOut.wrappedValue == nil, requested != sharing.wrappedValue else { return }
+                if requested {
+                    sharing.wrappedValue = true
+                } else {
+                    confirmingOptOut.wrappedValue = report
+                }
+            }
+        )
     }
 
     private var fluidMeetPage: some View {
@@ -468,8 +433,16 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.audio, selectedSection: self.selectedSection)
 
-                // Overlay: its look (bottom overlay only), where and how it shows, and the visualizer.
+                // Overlay: where it shows first, since that decides the rows below; then its look (bottom
+                // overlay only), how it behaves, and the visualizer.
                 VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+                    FluidSettingsGroup {
+                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
+                            OverlayPositionPicker()
+                        }
+                        .settingsSearchTarget(.overlayPosition)
+                    }
+
                     if self.settings.overlayPosition == .bottom {
                         FluidSettingsGroup(title: "Look") {
                             self.overlayMaterialSettings
@@ -477,18 +450,7 @@ struct SettingsView: View {
                     }
 
                     // Pichi: these settings work during a recording too, so there is no note that they are disabled.
-                    FluidSettingsGroup(title: "Placement & Behavior") {
-                        FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
-                            FluidDropdownPicker("Overlay position", selectedTitle: AppLocalization.text(self.settings.overlayPosition.displayName), selection: self.$settings.overlayPosition) {
-                                ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
-                                    Text(AppLocalization.text(position.displayName)).tag(position)
-                                }
-                            }
-                            .fluidDropdownStyle()
-                            .frame(width: 170, alignment: .trailing)
-                        }
-                        .settingsSearchTarget(.overlayPosition)
-
+                    FluidSettingsGroup(title: "Behavior") {
                         FluidSettingsRow(
                             title: self.settings.overlayPosition == .bottom ? "Dictation Overlay Size" : "Notch Style",
                             description: self.settings.overlayPosition == .bottom
@@ -523,7 +485,7 @@ struct SettingsView: View {
                             FluidSettingsRow(title: "Bottom Offset", description: "Distance from the bottom of the screen.") {
                                 HStack(spacing: 6) {
                                     Slider(value: self.$settings.overlayBottomOffset, in: 20...500)
-                                        .tint(self.theme.look.switchOn)
+                                        .fluidSlider()
                                         .controlSize(.small)
                                         .frame(width: 110)
                                         .accessibilityLabel("Bottom offset")
@@ -781,7 +743,7 @@ struct SettingsView: View {
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
             try await BackupService.shared.restore(document)
-            self.syncLocalSettingsAfterBackupRestore()
+            self.refreshAudioHistoryUsage()
 
             self.presentInfoAlert(
                 title: "Backup Imported",
@@ -793,13 +755,6 @@ struct SettingsView: View {
                 message: error.localizedDescription
             )
         }
-    }
-
-    private func syncLocalSettingsAfterBackupRestore() {
-        self.shareDetailedAnalytics = AnalyticsConfig.fromBundle().isConfigured && SettingsStore.shared.shareDetailedAnalytics
-        self.pendingDetailedAnalyticsValue = nil
-        self.showDetailedAnalyticsConfirmation = false
-        self.refreshAudioHistoryUsage()
     }
 
     private func refreshAudioHistoryUsage() {
@@ -902,11 +857,6 @@ struct SettingsView: View {
         alert.runModal()
     }
 
-    private func applyAnalyticsConsentChange(_ enabled: Bool) {
-        SettingsStore.shared.shareDetailedAnalytics = enabled
-        self.shareDetailedAnalytics = SettingsStore.shared.shareDetailedAnalytics
-    }
-
     // MARK: - Helper Views
 
     private var livePreviewNote: String? {
@@ -951,7 +901,7 @@ struct SettingsView: View {
                 .foregroundStyle(self.theme.look.secondaryText)
                 ProgressView(value: self.audioHistoryUsageFraction())
                     .progressViewStyle(.linear)
-                    .tint(self.theme.look.switchOn)
+                    .tint(self.theme.look.data)
                     .frame(maxWidth: 220)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1955,71 +1905,6 @@ private struct DictionarySuggestionsSettingsRow: View {
     }
 }
 
-// MARK: - Analytics modal confirmation
-
-struct AnalyticsConfirmationView: View {
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-    @Environment(\.theme) private var theme
-
-    private var contactInfoText: AttributedString {
-        var text = AttributedString(AppLocalization.text("For privacy questions, contact our support team."))
-        if let range = text.range(of: AppLocalization.text("support team")) {
-            text[range].link = AppBrand.supportURL
-            text[range].foregroundColor = self.theme.palette.accentText
-        }
-
-        return text
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Stop sharing detailed anonymous analytics?")
-                .fluidText(.sheetTitle)
-
-            Text("We never collect audio, transcription text, prompts, or other personal information.")
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(self.theme.look.sheet)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(self.theme.look.edge.opacity(0.6), lineWidth: 1)
-                )
-
-            Text(self.contactInfoText)
-                .fluidText(.body)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .textSelection(.enabled)
-
-            FluidHairline()
-
-            HStack {
-                Spacer()
-
-                Button("Cancel") {
-                    self.onCancel()
-                }
-                .fluidAction()
-
-                Button("Stop Detailed Analytics") {
-                    self.onConfirm()
-                }
-                .fluidAction(.primary)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-        .foregroundStyle(self.theme.palette.primaryText)
-        .background(self.theme.palette.contentBackground)
-    }
-}
-
 private extension SettingsView {
     var returnToStartingFieldToggle: some View {
         self.switchRow(
@@ -2060,7 +1945,7 @@ private extension SettingsView {
                 .fixedSize()
                 .frame(minWidth: 36, alignment: .leading)
             slider()
-                .tint(self.theme.look.switchOn)
+                .fluidSlider()
             Text(high)
                 .fluidText(.label)
                 .foregroundStyle(self.theme.look.secondaryText)
@@ -2166,6 +2051,7 @@ private extension SettingsView {
             } else {
                 self.accessibilityAccessGroup
             }
+            self.analyticsPrivacyGroup
         }
     }
 
@@ -2286,7 +2172,7 @@ private extension SettingsView {
                             TranscriptionSoundPlayer.shared.playPreviewAtVolume(SettingsStore.shared.transcriptionSoundVolume)
                         }
                     }
-                    .tint(self.theme.look.switchOn)
+                    .fluidSlider()
                     .frame(width: 170)
                     .accessibilityLabel("Volume")
                 }
@@ -2394,25 +2280,80 @@ private extension SettingsView {
         FluidSettingsGroup(title: "Dictionary") {
             DictionarySuggestionsSettingsRow()
         }
+    }
 
-        FluidSettingsGroup(title: "Privacy") {
+    private func analyticsToggle(for report: AnalyticsReport) -> Binding<Bool> {
+        Self.analyticsToggleBinding(
+            for: report,
+            sharing: Binding(
+                get: { AnalyticsConfig.fromBundle().isConfigured && self.settings.shares(report) },
+                set: { self.settings.setSharing($0, for: report) }
+            ),
+            confirmingOptOut: self.$analyticsOptOut
+        )
+    }
+
+    private func analyticsOptOutConfirmation(for report: AnalyticsReport) -> some View {
+        let other: AnalyticsReport = report == .daily ? .detailed : .daily
+        let remaining = other == .daily ? "Daily usage sharing will stay on." : "Detailed analytics will stay on."
+        let message = AppLocalization.text(self.settings.shares(other) ? remaining : "Only installation signals will still be sent.")
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.xl) {
+            Text(report == .daily ? "Turn off daily usage sharing?" : "Turn off detailed analytics?")
+                .fluidText(.sheetTitle)
+            Text("Unsent reports for this setting will be deleted. \(message)")
+                .fluidText(.body)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: spacing.sm) {
+                Button("Cancel") { self.analyticsOptOut = nil }
+                    .buttonStyle(FluidActionStyle(size: .large, fillsWidth: true))
+                    .keyboardShortcut(.cancelAction)
+                Button("Turn Off") {
+                    self.settings.setSharing(false, for: report)
+                    self.analyticsOptOut = nil
+                }
+                .buttonStyle(FluidActionStyle(role: .primary, size: .large, fillsWidth: true))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(spacing.xxl)
+        .frame(width: AppTheme.Look.confirmationWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(self.theme.look.text)
+        .background(self.theme.look.sheet)
+    }
+
+    private var analyticsPrivacyGroup: some View {
+        let isConfigured = AnalyticsConfig.fromBundle().isConfigured
+        // Pichi: installation signals do not depend on the switches, and the daily report carries errors and crashes.
+        return FluidSettingsGroup(
+            title: "Privacy",
+            footnote: isConfigured
+                ? "With both switches off, only installation signals are sent."
+                : "Telemetry is disabled in this distribution."
+        ) {
+            self.switchRow(
+                title: "Share daily usage",
+                description: "One ping a day that the app was used, and reports about errors and crashes.",
+                isOn: self.analyticsToggle(for: .daily)
+            )
+            .disabled(!isConfigured)
             FluidSettingsRow(
-                title: "Share Detailed Anonymous Analytics",
-                description: AnalyticsConfig.fromBundle().isConfigured
-                    ? "Share anonymous daily feature, insertion performance, onboarding, and model metrics. Never includes transcription text or prompts."
-                    : "Telemetry is disabled in this distribution."
+                title: "Share detailed analytics",
+                description: "Share feature use, performance and device details."
             ) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("What we collect") { self.showAnalyticsPrivacy = true }
                         .fluidAction()
-                    Toggle("Share Detailed Anonymous Analytics", isOn: self.detailedAnalyticsToggleBinding)
+                    Toggle("Share detailed analytics", isOn: self.analyticsToggle(for: .detailed))
                         .fluidSettingsSwitch()
-                        .disabled(!AnalyticsConfig.fromBundle().isConfigured)
+                        .disabled(!isConfigured)
                 }
                 .fixedSize()
             }
-            .settingsSearchTarget(.analyticsPrivacy)
         }
+        .settingsSearchTarget(.analyticsPrivacy)
     }
 
     // MARK: - General page

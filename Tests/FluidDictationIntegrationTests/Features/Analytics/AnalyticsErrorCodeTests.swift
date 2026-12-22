@@ -90,19 +90,37 @@ final class AnalyticsErrorCodeTests: XCTestCase {
         XCTAssertEqual(properties["error_code"] as? String, "3")
     }
 
-    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() throws {
-        let outbox = try AnalyticsTestOutbox()
-        let database = outbox.database
-        let firstDay = Date(timeIntervalSince1970: 1_735_689_600)
+    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() async throws {
+        let reports = try AnalyticsTestReports()
         let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let daily = try reports.context(.daily)
 
-        try database.recordError(area: .meetingStart, code: microphone, at: firstDay)
-        try database.recordOnboardingStarted(origin: .firstRun, at: firstDay)
-        try database.purgeDetailedAnalytics()
-        try database.recordError(area: .meetingStart, code: microphone, at: firstDay.addingTimeInterval(60))
+        let accepted = try await reports.core(.daily).recordError(area: .meetingStart, code: microphone, context: daily)
+        try await reports.core(.detailed).recordOnboardingStarted(origin: .firstRun, context: reports.context(.detailed))
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue])
 
-        let names = try outbox.events().map(\.name)
-        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.errorOccurred.rawValue }.count, 1)
-        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+        try await reports.setEnabled(false, for: .detailed)
+        _ = try await reports.core(.daily).recordError(area: .meetingStart, code: microphone, context: daily)
+
+        XCTAssertEqual(try reports.queued(.detailed), [])
+        XCTAssertEqual(try reports.queued(.daily), [AnalyticsEvent.errorOccurred.rawValue])
+    }
+
+    func testDailyOptOutRemovesQueuedErrorsAndStopsNewOnes() async throws {
+        let reports = try AnalyticsTestReports()
+        let daily = try reports.context(.daily)
+        let first = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let second = AnalyticsErrorCode(domain: "LLMClient", code: "3")
+        _ = try await reports.core(.daily).recordError(area: .meetingStart, code: first, context: daily)
+        try await reports.core(.detailed).recordOnboardingStarted(origin: .firstRun, context: reports.context(.detailed))
+
+        try await reports.setEnabled(false, for: .daily)
+        let accepted = try await reports.core(.daily).recordError(area: .summary, code: second, context: daily)
+
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(try reports.queued(.daily), [])
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue],
+                       "The detailed report keeps its own choice")
     }
 }

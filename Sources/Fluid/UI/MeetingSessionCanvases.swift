@@ -969,8 +969,8 @@ struct MeetingResultCanvas: View {
 
     /// Actions sit beside the title so the header has no empty corner above the tabs.
     private func documentHeader(hasText: Bool, protectsDraft: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.lg) {
                 MeetingDocumentTitle(title: self.session.displayTitle)
                     .editableTitle(
                         self.session.displayTitle,
@@ -980,21 +980,21 @@ struct MeetingResultCanvas: View {
                         menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
                     )
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                    self.meetingMetadata
-                    if let event = self.session.calendarLink?.event {
-                        MeetingInviteeLine(event: event)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FluidGlassControlGroup {
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        self.transcriptActions(hasText: hasText, protectsDraft: protectsDraft)
                     }
                 }
-                if self.session.state != .completed { self.documentStatus }
+                .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    self.transcriptActions(hasText: hasText, protectsDraft: protectsDraft)
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                self.meetingMetadata
+                if let event = self.session.calendarLink?.event {
+                    MeetingInviteeLine(event: event)
                 }
             }
-            .fixedSize()
+            if self.session.state != .completed { self.documentStatus }
         }
     }
 

@@ -223,7 +223,7 @@ import FluidAudio
 
 /// TranscriptionProvider implementation using FluidAudio (optimized for Apple Silicon)
 /// This wraps the existing FluidAudio-based ASR for use on Apple Silicon Macs.
-final class FluidAudioProvider: TranscriptionProvider {
+final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPreviewProvider {
     /// Mobile capture and strict text-only inference keep the same model resident when
     /// the app backgrounds. Select the documented CPU route at load time, never Metal.
     static var platformModelConfiguration: MLModelConfiguration? {
@@ -2307,8 +2307,4 @@ final class FluidAudioProvider: TranscriptionProvider {
 
     func resetStreamingPreviewCache() {}
 }
-#endif
-
-#if arch(arm64)
-extension FluidAudioProvider: IncrementalDictationPreviewProviding {}
 #endif

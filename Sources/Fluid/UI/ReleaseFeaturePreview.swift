@@ -63,7 +63,7 @@ struct ReleaseFeaturePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(self.theme.look.surface)
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
                 .strokeBorder(self.theme.look.edge, lineWidth: 1)
         }
         .foregroundStyle(self.theme.look.text)

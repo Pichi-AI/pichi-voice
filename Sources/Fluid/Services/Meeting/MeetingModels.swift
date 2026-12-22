@@ -1434,6 +1434,13 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
+    /// Computer audio and microphone-only sessions both have no captured application.
+    /// Ready to show: the app keeps its own name, the other sources are interface words.
+    var captureSourceName: String {
+        if let name = self.capturedApplication?.displayName { return name }
+        return AppLocalization.text(self.mode == .systemAudio ? "Computer audio" : self.audioSourceDisplayName)
+    }
+
     var schemaVersion: Int
     var id: MeetingSessionID
     /// Nil only for legacy unowned guest history. Cloud consent is a separate N5 policy.
@@ -1620,11 +1627,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         if self.mode == .inRoom { return "In-room meeting" }
         if self.effectiveApplicationAudioScope == .systemAudio { return "System audio" }
         return self.capturedApplication?.displayName ?? "Meeting audio"
-    }
-
-    /// What was recorded, ready to show: the app keeps its own name, the other sources are interface words.
-    var captureSourceName: String {
-        self.capturedApplication?.displayName ?? AppLocalization.text(self.audioSourceDisplayName)
     }
 
     var duration: TimeInterval {

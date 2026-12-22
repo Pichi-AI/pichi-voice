@@ -38,15 +38,24 @@ private final class ReleaseHighlightsCoordinator {
 
 struct ReleaseHighlightsPresenter: ViewModifier {
     @Binding var requested: Bool
+    let popupOpen: Bool
     let isEligible: Bool
     let onExplore: (ReleaseHighlightsContent.Destination) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var appServices: AppServices
+    @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
+    /// The Pichi release that first ships Cohere's Fast mode offers it once, at launch.
+    private static let fastModeOfferVersion = "0.7.0"
+    @AppStorage("CohereFastModeOffer1615Answered") private var answered = false
+    @State private var launchModel: SettingsStore.SpeechModel?
+    @State private var fastModeOffer: CohereFastModeOffer?
     @State private var owner = UUID()
     @State private var host = WindowReference()
     @State private var visible = false
     @State private var processing = false
     @State private var refining = false
     @State private var isPresented = false
+    @State private var showsIllustrations = false
     @State private var session: ReleaseHighlightsPolicy.Session?
     @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -71,14 +80,42 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                 self.host.window = window
                 self.presentIfNeeded()
             })
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom >= AppTheme.Look.releaseHighlightsExpandedHeight
+            } action: { self.showsIllustrations = $0 }
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
                 if let highlights {
-                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, onClose: self.close)
+                    ReleaseHighlightsView(
+                        canExplore: self.canExplore,
+                        showsIllustrations: self.showsIllustrations,
+                        content: highlights,
+                        onClose: self.close
+                    )
                 }
             }
-            .onAppear { self.visible = true; self.presentIfNeeded() }
+            .cohereFastModeConfirmation(self.$fastModeOffer, cancel: { self.answered = true }) { offer in
+                self.answered = true
+                self.speechSettings.activateFastMode(offer, fromLaunch: true)
+            }
+            .onAppear {
+                let settings = SettingsStore.shared
+                if self.version == Self.fastModeOfferVersion, !self.answered, !settings.shouldShowOnboarding, settings.selectedSpeechModel.isCohereV2Model {
+                    self.launchModel = settings.selectedSpeechModel
+                }
+                self.visible = true
+                self.presentIfNeeded()
+            }
+            .onChange(of: self.canOfferFastMode) { _, ready in
+                if ready {
+                    self.presentIfNeeded()
+                } else if !self.canExplore || self.popupOpen || self.launchModel != SettingsStore.shared.selectedSpeechModel {
+                    self.fastModeOffer = nil
+                }
+            }
             .onDisappear {
                 self.visible = false
+                self.fastModeOffer = nil
+                self.launchModel = nil
                 self.pendingDestination = nil
                 self.session = nil
                 self.isPresented = false
@@ -106,8 +143,19 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             }
     }
 
+    private var speechSettings: VoiceEngineSettingsViewModel {
+        VoiceEngineSettingsViewModel(settings: .shared, appServices: self.appServices)
+    }
+
+    private var canOfferFastMode: Bool {
+        guard let launchModel, !self.answered, !self.popupOpen, self.canExplore,
+              self.appServices.isUIReady, self.installations.canUseModelActions,
+              launchModel == SettingsStore.shared.selectedSpeechModel else { return false }
+        return !VoiceEngineSettingsViewModel.actionsBlocked(asr: self.appServices.asr, installations: self.installations, allowPreparation: true)
+    }
+
     private func presentIfNeeded() {
-        guard self.visible, self.session == nil, let window = self.host.window,
+        guard self.visible, self.session == nil, self.fastModeOffer == nil, let window = self.host.window,
               window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive else { return }
         guard let presentation = self.coordinator.presentation(
             owner: self.owner,
@@ -115,7 +163,12 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             build: self.build,
             eligible: self.canExplore,
             hasNotes: self.highlights != nil
-        ) else { return }
+        ) else {
+            if self.canOfferFastMode, let launchModel {
+                self.fastModeOffer = self.speechSettings.fastModeOffer(for: launchModel, onLaunch: true)
+            }
+            return
+        }
         switch presentation {
         case let .notes(session):
             self.session = session
@@ -150,7 +203,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         self.pendingDestination = nil
         if result == true, self.canExplore, self.visible, let destination {
             self.onExplore(destination)
-        } else if result == false {
+        } else if result != nil {
             self.presentIfNeeded()
         }
     }

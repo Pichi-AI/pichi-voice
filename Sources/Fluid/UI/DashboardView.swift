@@ -231,7 +231,7 @@ struct DashboardView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .fluidCardButton(padding: self.theme.metrics.spacing.sm, isHighlighted: self.statisticsFocused)
+        .fluidCardButton(isHighlighted: self.statisticsFocused)
         .fluidLeadGlow()
         .focused(self.$statisticsFocused)
         .focusEffectDisabled()

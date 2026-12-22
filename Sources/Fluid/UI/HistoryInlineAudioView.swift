@@ -30,7 +30,7 @@ struct HistoryInlineAudioView: View {
                         ) { editing in
                             self.playback.seek(editing: editing)
                         }
-                        .tint(look.switchOn)
+                        .fluidSlider()
                         .accessibilityLabel(AppLocalization.text("Recording position"))
                         Text(Self.timeLabel(self.playback.duration)).fluidMonospacedDigit().frame(width: 42)
                     }

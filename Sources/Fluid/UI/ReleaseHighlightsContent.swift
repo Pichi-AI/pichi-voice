@@ -1,5 +1,10 @@
 import Foundation
 
+/// How much faster Cohere's Fast mode can be, for every text that names it.
+enum CohereFastModeCopy {
+    static let speedup = "5×"
+}
+
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
     enum Destination { case history, meetings, meetingSettings, privacy }

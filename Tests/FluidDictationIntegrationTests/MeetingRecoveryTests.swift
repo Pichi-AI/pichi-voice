@@ -2968,33 +2968,23 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")
     }
 
-    func testCallMicrophoneSwitchUpdatesOnlyItsSetupDraftWhenDetectionIsOff() throws {
-        let fixture = self.makeMeetingUISetupFixture()
-        var draft = fixture.draft
-        draft.autoDetectEnabled = false
-        draft.followCallMicrophone = true
-        let sheet = MeetingRecordingSettings(draft: Binding(get: { draft }, set: { draft = $0 }), retentionPolicy: .constant(.days7),
-            applications: fixture.applications, microphones: fixture.microphones, readiness: fixture.readiness, isFirstSetup: false,
-            onRefreshSources: {}, onOpenMicrophoneSettings: {}, onOpenScreenRecordingSettings: {}, onOpenVoiceEngine: {},
-            onCancel: {}, onSave: { true })
-        let host = NSHostingView(rootView: sheet.frame(width: 820, height: 700))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        var views = [host as NSView], switches: [NSSwitch] = []
-        while let view = views.popLast() {
-            if let control = view as? NSSwitch { switches.append(control) }
-            views.append(contentsOf: view.subviews)
+    func testMeetingSourceMatchesCaptureModeWithoutChangingSession() throws {
+        var configuration = self.makeConfiguration()
+        for mode in MeetingCaptureMode.allCases {
+            configuration.mode = mode
+            configuration.application = mode == .onlineCall ? MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", displayName: "Zoom") : nil
+            let session = MeetingSession(configuration: configuration, startedAt: Date(), timebase: self.makeTimebase())
+            let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+            let expected = switch mode {
+            case .onlineCall: "Zoom"
+            case .systemAudio: "Computer audio"
+            case .inRoom: "In-room meeting"
+            }
+            XCTAssertEqual(session.captureSourceName, expected)
+            XCTAssertEqual(restored.captureSourceName, expected)
+            XCTAssertEqual(restored.mode, mode)
+            XCTAssertEqual(restored.capturedApplication, configuration.application)
         }
-        // With automatic detection off, sync is the only switch whose value starts on.
-        let enabled = switches.filter { $0.state == .on }
-        XCTAssertEqual(enabled.count, 1)
-        let control = try XCTUnwrap(enabled.first)
-        _ = control.accessibilityPerformPress()
-        XCTAssertFalse(draft.followCallMicrophone)
-        XCTAssertFalse(draft.autoDetectEnabled)
     }
 
     func testFluidMeetCompletedActionErrorRendersWithoutSideEffects() throws {

@@ -25,25 +25,16 @@ final class SettingsStore: ObservableObject {
         static let snoozedUpdateVersion = "SnoozedUpdateVersion"
     }
 
-    #if os(macOS)
-    static let shared = SettingsStore(updateDetailedAnalytics: { enabled, persist in
-        AnalyticsService.shared.setDetailedAnalyticsEnabled(enabled, persist: persist)
-    })
-    #else
     static let shared = SettingsStore()
-    #endif
     let defaults: UserDefaults
-    private let updateDetailedAnalytics: (Bool, () -> Void) -> Void
     static let automaticWhisperLanguageCode = "auto"
     static let privateAIBackendPreferenceDefaultsKey = "FluidIntelligenceBackendPreference"
 
     init(
         defaults: UserDefaults = PrivateProfileDefaults.shared,
-        initializeDesktop: Bool = true,
-        updateDetailedAnalytics: @escaping (Bool, () -> Void) -> Void = { _, persist in persist() }
+        initializeDesktop: Bool = true
     ) {
         self.defaults = defaults
-        self.updateDetailedAnalytics = updateDetailedAnalytics
         #if os(macOS)
         if initializeDesktop { self.initializeDesktopPreferences() }
         #endif
@@ -892,10 +883,18 @@ final class SettingsStore: ObservableObject {
     }
 
     func dictationOverlayLabel(for slot: DictationShortcutSlot, appBundleID: String?) -> String {
-        let selection = self.resolvedDictationPromptSelection(for: slot, appBundleID: appBundleID)
-        guard selection != .off else { return "Basic" }
         let route = DictationProviderRoute.resolve(settings: self, dictationSlot: slot, appBundleID: appBundleID)
-        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID)
+        return self.dictationOverlayLabel(for: slot, appBundleID: appBundleID, route: route, privateAIAvailable: nil)
+    }
+
+    func dictationOverlayLabel(
+        for slot: DictationShortcutSlot,
+        appBundleID: String?,
+        route: DictationProviderRoute,
+        privateAIAvailable: Bool?
+    ) -> String {
+        guard !route.model.isEmpty else { return "Basic" }
+        let mode = self.dictationPromptDisplayName(for: slot, appBundleID: appBundleID, privateAIAvailable: privateAIAvailable)
         let modelName = PrivateAIModelRegistry.model(id: route.model)?.displayName ?? route.model
         let model = modelName.replacingOccurrences(of: "Fluid-1 ", with: "")
         // An unroutable selection runs no cleanup at all, so it reads as Basic rather than
@@ -1402,16 +1401,16 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil) -> String {
+    func effectiveDictationSystemPrompt(for slot: DictationShortcutSlot, appBundleID: String? = nil, privateAIAvailable: Bool? = nil) -> String {
         if let manual = DictationAppSession.shared.choice(for: slot, appID: appBundleID) {
             return self.manualDictationPromptBody(manual, system: true)
         }
         if self.promptRoutingScope(for: .dictate) == .selectedAppsOnly {
-            guard self.dictationPromptSelection(for: slot) != .off else { return "" }
+            guard self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) != .off else { return "" }
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         }
 
-        switch self.dictationPromptSelection(for: slot) {
+        switch self.dictationPromptSelection(for: slot, privateAIAvailable: privateAIAvailable) {
         case .off, .default, .privateAI:
             return self.effectiveSystemPrompt(for: .dictate, appBundleID: appBundleID)
         case let .profile(promptID):
@@ -1618,30 +1617,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Detailed analytics is on until a choice is saved. Existing saved choices
-    /// keep their legacy key; the basic daily activity policy remains separate.
-    var shareDetailedAnalytics: Bool {
-        get { Self.detailedAnalyticsEnabled(in: self.defaults) }
-        set {
-            let changed = self.shareDetailedAnalytics != newValue
-            let persist = {
-                self.objectWillChange.send()
-                self.defaults.set(newValue, forKey: Keys.shareAnonymousAnalytics)
-                #if os(macOS)
-                // The opted-out preference is also the restart fallback if the queue's
-                // revocation marker cannot be written.
-                if changed, !newValue { _ = self.defaults.synchronize() }
-                #endif
-            }
-            if changed { self.updateDetailedAnalytics(newValue, persist) }
-            else { persist() }
-        }
+    func shares(_ report: AnalyticsReport) -> Bool {
+        report.store.installID != nil
     }
 
-    /// Allows preference tests to use an isolated suite without initializing the
-    /// settings singleton, its Keychain migrations or login-item operations.
-    static func detailedAnalyticsEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: Keys.shareAnonymousAnalytics) as? Bool ?? true
+    func setSharing(_ enabled: Bool, for report: AnalyticsReport) {
+        guard enabled != self.shares(report) else { return }
+        self.objectWillChange.send()
+        AnalyticsService.shared.setEnabled(enabled, for: report)
     }
 
     var privateAIInterestCaptured: Bool {
@@ -4013,7 +3996,8 @@ final class SettingsStore: ObservableObject {
     }
 
     func makeBackupPayload() -> SettingsBackupPayload {
-        SettingsBackupPayload(
+        let fastModeIDs = self.cohereV2FastModeModelIDs
+        return SettingsBackupPayload(
             selectedProviderID: self.selectedProviderID,
             selectedModelByProvider: self.selectedModelByProvider,
             savedProviders: self.savedProviders.map { $0.redactingAPIKey() },
@@ -4026,6 +4010,8 @@ final class SettingsStore: ObservableObject {
             selectedWhisperLanguageCode: Self.whisperLanguageBackupValue(for: self.selectedWhisperLanguageCode),
             selectedCohereLanguage: self.selectedCohereLanguage,
             selectedCohereV2Language: self.selectedCohereV2Language,
+            cohereV2FastModeAutomatic: fastModeIDs == nil ? true : nil,
+            cohereV2FastModeModelIDs: fastModeIDs?.sorted(),
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4064,7 +4050,8 @@ final class SettingsStore: ObservableObject {
             automaticUpdateDownloads: self.automaticUpdateDownloads,
             betaReleasesEnabled: self.betaReleasesEnabled,
             enableDebugLogs: self.enableDebugLogs,
-            shareAnonymousAnalytics: self.shareDetailedAnalytics,
+            shareAnonymousAnalytics: self.shares(.detailed),
+            shareDailyUsage: self.shares(.daily),
             pressAndHoldMode: self.pressAndHoldMode,
             hotkeyMode: self.hotkeyMode,
             holdSpaceToMute: self.holdSpaceToMute,
@@ -4182,6 +4169,11 @@ final class SettingsStore: ObservableObject {
         if let selectedCohereV2Language = payload.selectedCohereV2Language {
             self.selectedCohereV2Language = selectedCohereV2Language
         }
+        if let fastModeModelIDs = payload.cohereV2FastModeModelIDs {
+            self.cohereV2FastModeModelIDs = Set(fastModeModelIDs)
+        } else if payload.cohereV2FastModeAutomatic == true {
+            self.cohereV2FastModeModelIDs = nil
+        }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
         }
@@ -4240,7 +4232,9 @@ final class SettingsStore: ObservableObject {
         }
         self.betaReleasesEnabled = payload.betaReleasesEnabled
         self.enableDebugLogs = payload.enableDebugLogs
-        self.shareDetailedAnalytics = payload.shareAnonymousAnalytics
+        // An older backup must never silently reverse a local opt-out.
+        if !(payload.shareDailyUsage ?? payload.shareAnonymousAnalytics) { self.setSharing(false, for: .daily) }
+        if !payload.shareAnonymousAnalytics { self.setSharing(false, for: .detailed) }
         self.hotkeyMode = payload.hotkeyMode ?? (payload.pressAndHoldMode ? .hold : .toggle)
         self.holdSpaceToMute = payload.holdSpaceToMute ?? false
         self.enableStreamingPreview = payload.enableStreamingPreview
@@ -6421,11 +6415,11 @@ final class SettingsStore: ObservableObject {
                 return spec.validatesInstalledArtifacts(at: directory)
             case .cohereV2, .cohereV2Nano:
                 guard let descriptor = self.cohereV2Descriptor,
-                      let directory = CohereV2SpeechModelCatalog.defaultCacheDirectory(for: descriptor)
+                      let root = CohereV2SpeechModelCatalog.defaultModelsDirectory()
                 else {
                     return false
                 }
-                return descriptor.artifactsAreComplete(at: directory)
+                return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.cohereV2FastModePreference(for: self) != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 let hint: String
                 switch self {
@@ -6621,7 +6615,6 @@ extension SettingsStore {
         static let savedProviders = "SavedProviders"
         static let verifiedProviderFingerprints = "VerifiedProviderFingerprints"
         static let verifiedPrivateAIModelFingerprints = "VerifiedPrivateAIModelFingerprints"
-        static let shareAnonymousAnalytics = "ShareAnonymousAnalytics"
         static let privateAIInterestCaptured = "PrivateAIProviderInterestCaptured"
         static let hotkeyShortcutKey = "HotkeyShortcutKey"
         static let primaryDictationShortcutsKey = "PrimaryDictationShortcuts"
@@ -6764,6 +6757,7 @@ extension SettingsStore {
         static let selectedWhisperLanguageCode = "SelectedWhisperLanguageCode"
         static let selectedCohereLanguage = "SelectedCohereLanguage"
         static let selectedCohereV2Language = "SelectedCohereV2Language"
+        static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
@@ -7220,6 +7214,26 @@ extension SettingsStore {
             objectWillChange.send()
             self.defaults.set(newValue.rawValue, forKey: Keys.selectedCohereV2Language)
         }
+    }
+
+    // No saved list means automatic. An explicitly empty list keeps Fast mode off.
+    // swiftlint:disable:next discouraged_optional_collection
+    var cohereV2FastModeModelIDs: Set<String>? {
+        get { self.defaults.stringArray(forKey: Keys.cohereV2FastModeModelIDs).map { Set($0) } }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue?.sorted(), forKey: Keys.cohereV2FastModeModelIDs)
+        }
+    }
+
+    func cohereV2FastModePreference(for model: SpeechModel) -> Bool? {
+        self.cohereV2FastModeModelIDs?.contains(model.rawValue)
+    }
+
+    func setCohereV2FastMode(_ isOn: Bool, for model: SpeechModel, defaultIDs: @autoclosure () -> Set<String>) {
+        var ids = self.cohereV2FastModeModelIDs ?? defaultIDs()
+        if isOn { ids.insert(model.rawValue) } else { ids.remove(model.rawValue) }
+        self.cohereV2FastModeModelIDs = ids
     }
 
     var selectedNemotronLanguage: NemotronLanguage {

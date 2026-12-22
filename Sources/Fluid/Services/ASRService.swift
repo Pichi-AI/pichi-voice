@@ -1289,6 +1289,12 @@ final class ASRService: ObservableObject {
         self.modelDownloadTask != nil
     }
 
+    /// A launch-time engine switch must not compete with the current provider's initial load.
+    func waitForCurrentModelPreparation() async throws {
+        try await self.ensureReadyTask?.value
+        try Task.checkCancellation()
+    }
+
     func cancelModelPreparation() {
         guard let task = self.ensureReadyTask else { return }
 
@@ -1595,6 +1601,7 @@ final class ASRService: ObservableObject {
         _ model: SettingsStore.SpeechModel,
         source: AnalyticsModelDownloadSource = .settings,
         updateWeights: Bool = false,
+        fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup? = nil,
         progressHandler: ((Double) -> Void)?
     ) async throws {
         try Task.checkCancellation()
@@ -1634,7 +1641,15 @@ final class ASRService: ObservableObject {
         }
 
         let operationID = UUID()
-        let provider = self.getProvider(for: model, updateWeights: updateWeights)
+        let provider: TranscriptionProvider
+        if let fastModeSetup {
+            guard model.isCohereV2Model, !self.isRunningOrStarting, self.activeExclusiveActivity == nil else {
+                throw ASRActivityError.activityInProgress(self.activeExclusiveActivity ?? .modelMaintenance)
+            }
+            provider = CohereV2Provider(model: model, fastModeSetup: fastModeSetup)
+        } else {
+            provider = self.getProvider(for: model, updateWeights: updateWeights)
+        }
         self.modelDownloadOperationID = operationID
         self.downloadingModelId = model.id
         self.downloadProgress = nil
@@ -2423,6 +2438,11 @@ final class ASRService: ObservableObject {
     }
     #endif
 
+    /// Whether the active ASR provider runs heavy GPU/Metal work during transcription.
+    var usesGPUDuringTranscription: Bool {
+        self.transcriptionProvider.usesGPUDuringTranscription
+    }
+
     /// Thread-safe buffer to prevent "Array mutation while enumerating" and memory corruption crashes
     /// during long sessions where reallocation occurs frequently.
     private let audioBuffer = ThreadSafeAudioBuffer()
@@ -2451,6 +2471,7 @@ final class ASRService: ObservableObject {
     private var resetProviderAfterStreamingRecovery = false
     private var streamingHealthCheckCount: Int = 0
     private var streamingHealthLastBufferCount: Int = 0
+    private var streamingLastObservedBufferCount: Int = 0
     private var lastProcessedSampleCount: Int = 0
     private var isProcessingChunk: Bool = false
     private var skipNextChunk: Bool = false
@@ -2654,12 +2675,22 @@ final class ASRService: ObservableObject {
     }
 
     private var streamingChunkDurationSeconds: Double {
+        #if arch(arm64)
+        if let cohere = self.transcriptionProvider as? CohereV2Provider {
+            return cohere.streamingPreviewIntervalSeconds
+        }
+        #endif
         let selectedModel = self.selectedTranscriptionModel
         return selectedModel.streamingPreviewIntervalSeconds
     }
 
     private var minimumStreamingPreviewSamples: Int {
-        Int(self.selectedTranscriptionModel.minimumStreamingPreviewSeconds * 16_000)
+        #if arch(arm64)
+        if let cohere = self.transcriptionProvider as? CohereV2Provider {
+            return Int(cohere.minimumStreamingPreviewSeconds * 16_000)
+        }
+        #endif
+        return Int(self.selectedTranscriptionModel.minimumStreamingPreviewSeconds * 16_000)
     }
 
     /// Handles AVAudioEngine tap processing off the @MainActor to avoid touching main-actor state
@@ -3460,6 +3491,7 @@ final class ASRService: ObservableObject {
         self.streamingWorkState.beginSession(self.benchmarkSessionID)
         self.streamingHealthCheckCount = 0
         self.streamingHealthLastBufferCount = 0
+        self.streamingLastObservedBufferCount = 0
         self.silentPCMRecoveryWatchdog = AudioCaptureIdlePolicy.SilentPCMRecoveryWatchdog()
         let captureSessionID = self.benchmarkSessionID
         // Start media work alongside microphone startup; never await it on the
@@ -7943,13 +7975,35 @@ final class ASRService: ObservableObject {
             self.streamingHealthCheckCount = 0
         }
 
-        let interval = UInt64(self.streamingChunkDurationSeconds * 1_000_000_000)
-        let delay = StreamingTaskLifecycle.nextPreviewDelay(
-            interval: interval,
-            origin: self.transcriptionProvider.usesFixedPreviewCadence ? self.streamingClockOrigin : nil,
-            now: DispatchTime.now().uptimeNanoseconds
+        let observedBufferCount = self.audioBuffer.count
+        let bufferAdvanced = observedBufferCount > self.streamingLastObservedBufferCount
+        self.streamingLastObservedBufferCount = observedBufferCount
+
+        let delay: UInt64
+        if !self.isDictationMuted,
+           bufferAdvanced,
+           self.lastProcessedSampleCount == 0,
+           observedBufferCount < self.minimumStreamingPreviewSamples
+        {
+            // While waiting for the very first minimum preview prefix, wake right after
+            // the remaining samples arrive instead of sleeping a full extra interval.
+            let missingSamples = max(0, self.minimumStreamingPreviewSamples - observedBufferCount)
+            let remainingSeconds = Double(missingSamples) / 16_000.0 + 0.02
+            let delaySeconds = min(self.streamingChunkDurationSeconds, max(0.05, remainingSeconds))
+            delay = UInt64(delaySeconds * 1_000_000_000)
+        } else {
+            // Pichi: a provider with a fixed cadence keeps its previews on the clock of the recording.
+            delay = StreamingTaskLifecycle.nextPreviewDelay(
+                interval: UInt64(self.streamingChunkDurationSeconds * 1_000_000_000),
+                origin: self.transcriptionProvider.usesFixedPreviewCadence ? self.streamingClockOrigin : nil,
+                now: DispatchTime.now().uptimeNanoseconds
+            )
+        }
+
+        self.scheduleNextStreamingChunk(
+            sessionID: sessionID,
+            delayNanoseconds: delay
         )
-        self.scheduleNextStreamingChunk(sessionID: sessionID, delayNanoseconds: delay)
     }
 
     private func processStreamingChunk(sessionID: Int, operationID: UUID) async {
@@ -8009,16 +8063,12 @@ final class ASRService: ObservableObject {
             return
         }
 
-        // An admitted incremental session can consume only newly captured PCM.
-        // Other providers and the first incremental preview still receive the full prefix.
-        #if arch(arm64)
-        let incrementalProvider = self.transcriptionProvider as? any IncrementalDictationPreviewProviding
+        // Once an incremental provider has an active session, copy only newly captured PCM.
+        // Other providers and the first preview still receive the full prefix.
+        let incrementalProvider = self.transcriptionProvider as? IncrementalStreamingPreviewProvider
         let incrementalDeltaStart = incrementalProvider?.incrementalPreviewDeltaStart(
             totalSampleCount: currentSampleCount
         )
-        #else
-        let incrementalDeltaStart: Int? = nil
-        #endif
         let chunk: [Float]
         if let incrementalDeltaStart {
             chunk = self.audioBuffer.getRange(
@@ -8052,7 +8102,6 @@ final class ASRService: ObservableObject {
         do {
             DebugLogger.shared.debug("Streaming chunk starting transcription (samples: \(currentSampleCount), input: \(chunk.count)) using \(self.transcriptionProvider.name)", source: "ASRService")
             let result: ASRTranscriptionResult
-            #if arch(arm64)
             if incrementalDeltaStart != nil, let incrementalProvider {
                 do {
                     result = try await self.transcriptionExecutor.run {
@@ -8103,17 +8152,6 @@ final class ASRService: ObservableObject {
                     return result
                 }
             }
-            #else
-            result = try await self.transcriptionExecutor.run { [provider = self.transcriptionProvider] in
-                let result = try await provider.transcribeStreaming(chunk)
-                logStreamingProviderOperationReturn(
-                    sessionID: sessionID,
-                    operationID: operationID,
-                    route: "full_prefix"
-                )
-                return result
-            }
-            #endif
 
             let canPublishPreview = self.streamingWorkState.canPublishPreview(
                 sessionID: sessionID,
@@ -8262,6 +8300,7 @@ final class ASRService: ObservableObject {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
         let requestedAt = ProcessInfo.processInfo.systemUptime
@@ -8280,6 +8319,7 @@ final class ASRService: ObservableObject {
             tracksDictionaryCorrections: tracksDictionaryCorrections,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             requiredFocusTarget: requiredFocusTarget,
+            onBeforeDispatch: onBeforeDispatch,
             isOutputValid: isOutputValid
         )
         let dispatchedAt = ProcessInfo.processInfo.systemUptime
