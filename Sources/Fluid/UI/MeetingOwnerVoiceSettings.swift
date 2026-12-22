@@ -356,6 +356,8 @@ final class MeetingOwnerVoiceEnrollmentModel: ObservableObject, PrivateProfileTr
             default: break
             }
         }
+        // A call or another app took the microphone: checking it would not help.
+        if let error = error as? MeetingOwnerVoiceCaptureError { return error.localizedDescription }
         return AppLocalization.text("Voice setup could not finish. Check your microphone and connection, then try again.")
     }
 }

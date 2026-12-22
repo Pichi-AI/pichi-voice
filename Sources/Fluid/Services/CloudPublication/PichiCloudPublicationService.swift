@@ -913,8 +913,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         await task.value
     }
 
-    /// `forLocalCapture` admits the recording steps, which only read and write local files, while
-    /// the account is being checked in place. Every other caller waits for the check to finish.
+    /// `forLocalCapture` admits the recording steps, which only read and write local files, while the
+    /// account is being checked in place and after the server ended its session. Every other caller waits.
     private func currentScope(expected: PrivateProfileSnapshot? = nil, forLocalCapture: Bool = false) throws
         -> (PrivateProfileSnapshot, AccountContext, PichiPublicationOutboxStore, PichiPublicationConsentStore) {
         guard !self.shutDown, let configuration = self.account.publicationConfiguration else { throw AccountError.unconfigured }

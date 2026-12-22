@@ -313,7 +313,7 @@ final class WhisperProvider: TranscriptionProvider {
             throw NSError(
                 domain: "WhisperProvider",
                 code: -3,
-                userInfo: [NSLocalizedDescriptionKey: "\(targetModel.displayName) model file is missing or corrupted. Please re-download the model."]
+                userInfo: [NSLocalizedDescriptionKey: AppLocalization.format("%@ model file is missing or corrupted. Please re-download the model.", targetModel.displayName)]
             )
         }
         // A download can take minutes. Keep the completed file if memory fell meanwhile.
@@ -737,6 +737,21 @@ final class WhisperProvider: TranscriptionProvider {
         }.value
     }
 
+    static func downloadFailureMessage(_ error: NSError, modelName: String,
+                                       language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        switch error.code {
+        case NSURLErrorNotConnectedToInternet:
+            return AppLocalization.format("No internet connection. Please connect to the internet to download %@.",
+                language: language, bundle: .main, arguments: [modelName])
+        case NSURLErrorTimedOut:
+            return AppLocalization.text("Download timed out. Please check your internet connection and try again.", language: language, bundle: .main)
+        case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost:
+            return AppLocalization.text("Cannot reach download server. Please check your internet connection.", language: language, bundle: .main)
+        default:
+            return AppLocalization.format("Network error: %@", language: language, bundle: .main, arguments: [error.localizedDescription])
+        }
+    }
+
     private func downloadModel(progressHandler: ((Double) -> Void)?) async throws {
         guard let url = self.modelDownloadURL else {
             throw NSError(
@@ -766,17 +781,7 @@ final class WhisperProvider: TranscriptionProvider {
 
                 let isLastAttempt = attempt == maxAttempts
                 if error.domain == NSURLErrorDomain {
-                    let message: String
-                    switch error.code {
-                    case NSURLErrorNotConnectedToInternet:
-                        message = "No internet connection. Please connect to the internet to download \(self.selectedModel.displayName)."
-                    case NSURLErrorTimedOut:
-                        message = "Download timed out. Please check your internet connection and try again."
-                    case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost:
-                        message = "Cannot reach download server. Please check your internet connection."
-                    default:
-                        message = "Network error: \(error.localizedDescription)"
-                    }
+                    let message = Self.downloadFailureMessage(error, modelName: self.selectedModel.displayName)
 
                     if isLastAttempt {
                         throw NSError(

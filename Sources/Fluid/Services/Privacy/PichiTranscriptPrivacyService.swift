@@ -93,12 +93,18 @@ actor PichiTranscriptPrivacyModelStore {
         guard directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().standardizedFileURL.path else { throw TextPrivacyError.incompatibleModel }
     }
 
-    private static func downloadArtifact(_ source: URL, maximumBytes: Int64,
-                                         progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
+    /// About 100 MB without resuming: ten minutes was never enough on a slow connection. A stalled
+    /// one still ends after a minute without data. The speech models allow the same hour.
+    static func downloadConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 600
-        return try await ProgressiveFileDownloader.download(from: source, configuration: configuration, maximumBytes: maximumBytes, onProgress: progress)
+        configuration.timeoutIntervalForResource = 3600
+        return configuration
+    }
+
+    private static func downloadArtifact(_ source: URL, maximumBytes: Int64,
+                                         progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
+        try await ProgressiveFileDownloader.download(from: source, configuration: self.downloadConfiguration(), maximumBytes: maximumBytes, onProgress: progress)
     }
 }
 
