@@ -63988,6 +63988,23 @@
         }
       }
     },
+    "account.error.credentialsRejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wrong email or password. Check them and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неверная почта или пароль. Проверьте их и повторите попытку."
+          }
+        }
+      }
+    },
     "account.error.credentialsUnavailable": {
       "extractionState": "manual",
       "localizations": {

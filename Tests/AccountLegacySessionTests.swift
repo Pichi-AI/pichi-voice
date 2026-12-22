@@ -251,7 +251,7 @@ extension AccountLegacySessionChecks {
         _ = try await first.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
         expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == nil, "logout clears local cookie")
         await first.shutdown()
-        for (status, body, expected) in [(429, "{\"requireCaptcha\":true}", AccountError.captchaRequired), (429, "{}", .rateLimited), (403, "{\"message\":\"error.auth.ciam_required\"}", .browserLoginRequired), (401, "{}", .reauthenticationRequired)] {
+        for (status, body, expected) in [(429, "{\"requireCaptcha\":true}", AccountError.captchaRequired), (429, "{}", .rateLimited), (403, "{\"message\":\"error.auth.ciam_required\"}", .browserLoginRequired), (400, "{}", .credentialsRejected), (401, "{}", .credentialsRejected)] {
             LegacyHTTPFixtureProtocol.configure(status: status, body: body)
             let blocked = try transport()
             do { _ = try await blocked.login(email: "synthetic@example.invalid", password: "synthetic-only", captchaToken: nil); fatalError("guard bypass") }
