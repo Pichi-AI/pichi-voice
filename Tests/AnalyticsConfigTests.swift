@@ -1,8 +1,5 @@
 import Foundation
 
-// The application defines the same outbox value in AnalyticsDatabase.swift.
-struct AnalyticsOutboxItem { let id: String; let payload: Data }
-
 @main
 enum AnalyticsConfigTests {
     static func main() throws {

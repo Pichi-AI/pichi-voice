@@ -555,7 +555,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
                 "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. "
                 + "Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение.", endpoint)
             XCTAssertEqual(config.timeBudgetNotice(language: .english),
-                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. "
+                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. "
                 + "Local Ollama context is limited to 16K; more time does not guarantee better quality. "
                 + "Speech recognition is paused until processing finishes or is cancelled.", endpoint)
             XCTAssertEqual(config.timeBudgetNotice(language: .russian),
@@ -574,7 +574,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
             "Обработка продолжается при переходе на другие экраны приложения. Диктовка при этом работает. "
             + "Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение.")
         XCTAssertEqual(config.timeBudgetNotice(language: .english),
-            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. "
+            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. "
             + "More time does not guarantee better quality.")
         XCTAssertEqual(config.timeBudgetNotice(language: .russian),
             "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». "
