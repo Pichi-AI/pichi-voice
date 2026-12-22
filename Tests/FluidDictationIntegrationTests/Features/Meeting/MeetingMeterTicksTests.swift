@@ -220,12 +220,14 @@ final class MeetingMeterTicksTests: XCTestCase {
 /// The production recording page the way the window shows it: recomputed whenever the coordinator changes.
 private struct RecordingPage: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
+    let notes = MeetingNotesModel { _, _ in throw CancellationError() }
     let drawn: () -> Void
 
     var body: some View {
         let _ = self.drawn()
         if let session = self.coordinator.activeSession {
-            MeetingRecordingCanvas(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: .empty, isStopping: false, onStop: {})
+            MeetingRecordingCanvas(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: .empty, isStopping: false,
+                                   notes: self.notes, onStop: {})
                 .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
         }
     }
