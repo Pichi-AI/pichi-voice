@@ -13,7 +13,7 @@ This step changes how the app looks: flat cards and buttons, a new Settings wind
 | Input | Revision |
 | --- | --- |
 | Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
-| Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08` |
+| Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08`, `5e028d769` |
 | Common ancestor with the parent | `39b49777b` |
 | Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
 | Fetched `upstream/main` at the time | `d0fe3cc5a` |
@@ -60,6 +60,8 @@ Commits on the branch, first parent order:
 | `eaff73c4a` to `2ac196842` | The eight findings of the review, one commit each or two together (section 9) |
 | `6f7bb5169` | Two messages call Command Mode by its current Russian name |
 | `ae9e4d2d5`, `16543268a` | The launch offer of Fast mode is the parent's again; a test of the folder import in the model picker |
+| `ee00bfda6` | The Russian page test opens every page and keeps a light and a dark picture of each |
+| `596be3127`, `3cbb54821` | Layout of four places the merge touched, one of them the parent's text again; the common branch at `5e028d769` |
 
 ## 3. Owner decisions
 
@@ -256,7 +258,9 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `6f7bb5169` | Type check of the iPhone and iPad app, its module and its tests | Passed |
 | `16543268a` | Type check of the macOS module and all 359 test files | Passed |
 | `16543268a` | Project settings, mobile project, localization (5036 keys, 20 plural entries) | Passed |
-| `16543268a` and later | L0; L1 XCTest, iOS and probes | Waiting for the shared Mac when this line was written |
+| `0dd3576b2` | L0 | Passed in 164 s |
+| `3cbb54821` | Type check of the macOS app, its module and all 359 test files; project settings; localization | Passed |
+| `0dd3576b2` and later | L1 XCTest, iOS and probes | Waiting for the shared Mac when this line was written |
 
 ## 9. Independent review
 
