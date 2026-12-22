@@ -225,6 +225,35 @@ extension PichiPublicationOutboxTests {
             catch PichiPublicationOutboxFailure.notAdmitted {}
             try await service.send(source.id)
             check(await transport.requestPaths == ["/api/recordings/transcript-drafts"], "A saved draft never accesses a paid endpoint")
+            // Recording on the device needs no server answer, but keeps its encryption and cleanup rules.
+            await transport.setOffline(true)
+            let offline = try await createSource()
+            try await wait { try record(offline.id)?.state == .retryScheduled }
+            await transport.setOffline(false); await transport.holdValidationCalls(1)
+            let checking = Task { await service.notifySceneActive(true) }
+            try await wait { await transport.heldValidationCount() == 1 }
+            let whileChecking = try await service.prepareCapturePersistencePolicy()
+            check(whileChecking.requiresEncryptedPersistence && whileChecking.requiresPIIRedaction,
+                  "A recording can start while the server is being asked about the session again")
+            await transport.releaseValidationCall(0); await checking.value
+            try await wait { try record(offline.id)?.receipt != nil }
+            await transport.setSessionEnded(true)
+            _ = try await createSource()
+            try await wait { account.state == .reauthenticationRequired }
+            let afterEnd = try await service.prepareCapturePersistencePolicy()
+            check(afterEnd.requiresEncryptedPersistence && afterEnd.requiresPIIRedaction,
+                  "A recording can start after the server ended the session")
+            let postsBeforeEndedCapture = await transport.postCount()
+            let endedSource = try await createSource()
+            let savedAfterEnd = try await meetings.loadTranscript(id: endedSource.id)
+            let postsAfterEndedCapture = await transport.postCount()
+            check(savedAfterEnd != nil && postsAfterEndedCapture == postsBeforeEndedCapture,
+                  "It is kept on the device and nothing is sent without a session")
+            await transport.setSessionEnded(false)
+            await account.signIn(email: "a@synthetic.example", password: "synthetic-only")
+            try await service.activateCurrentProfile()
+            try await wait { try record(endedSource.id)?.receipt != nil }
+            check(true, "The same person's next sign-in delivers it")
             await service.shutdown(); await account.shutdown()
             return checks
         }
@@ -549,6 +578,9 @@ extension PichiPublicationOutboxTests {
         let restoring = Task { await account.restoreAfterConnectivity() }
         try await wait { await transport.heldValidationCount() == 2 }
         check(!account.isCurrent(context), "Concurrent connectivity validation temporarily closes network admission without replacing the local owner")
+        let capturePolicy = try await service.prepareCapturePersistencePolicy()
+        check(capturePolicy.requiresEncryptedPersistence && capturePolicy.requiresPIIRedaction,
+              "A recording started during the server check keeps the protected delivery policy instead of being refused")
         check(try record()?.state == .sending && record()?.attemptCount == 2,
               "The retry is durably sending before its account validation collides with restoration")
         if restorationFinishesFirst {
@@ -721,6 +753,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
     private var userID = "123", offline = false, loseNext = false, holdNext = false, holding = false
     private var accountThrottled = false
     private var workspaceAvailable = true
+    private var sessionEnded = false
     private var validationGets = 0
     private var accountRetryAfter: String?
     private var nextHTTPFailure: Int?
@@ -752,6 +785,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
             }
         }
         if offline { throw LegacyAccountConnectivityFailure.unavailable }
+        if sessionEnded { throw AccountError.reauthenticationRequired }
         if accountThrottled { throw LegacyAccountConnectivityFailure.rateLimited(retryAfter: accountRetryAfter) }
         return .init(schemaVersion: 1, account: .init(id: userID, displayName: "Synthetic", email: nil),
             identity: .init(issuer: "", subject: "", legacyOrigin: configuration.apiBaseURL.absoluteString),
@@ -759,6 +793,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
                 ? [.init(id: "9", name: "Synthetic", capabilities: ["recordings:import"])] : [])],
             activeOrganizationID: "17")
     }
+    func setSessionEnded(_ ended: Bool) { sessionEnded = ended }
     func setWorkspaceAvailable(_ available: Bool) { workspaceAvailable = available }
     func switchOrganization(_ organizationID: String) async throws -> AccountSnapshot { try await account() }
     func logout() async throws {}

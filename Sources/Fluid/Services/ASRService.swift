@@ -653,6 +653,7 @@ final class ASRService: ObservableObject {
     private var meetingCaptureResidentModel: MeetingResidentModel?
     private var meetingCaptureModelSuspension: Task<Void, Error>?
     private var meetingCaptureModelFinish: Task<Void, Never>?
+    private var launchModelLoad: Task<Void, Never>?
     private var dictationModelRestore: (id: UUID, model: MeetingResidentModel, task: Task<Void, Never>)?
     // Keep the existing descriptive state or persisted evidence field name.
     // swiftlint:disable:next identifier_name
@@ -2892,26 +2893,59 @@ final class ASRService: ObservableObject {
         // does not start the device or show the microphone privacy indicator.
         await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
 
-        // Check if models exist on disk and auto-load if present
-        // This is done in a Task to support async model detection (e.g., AppleSpeechAnalyzerProvider)
+        // Pichi: join the load that started before the audio gate instead of checking the files again.
+        let modelLoad = self.launchModelLoad ?? self.startInstalledModelLoad(warmupGeneration)
         Task { [weak self] in
-            guard let self = self else { return }
+            await modelLoad.value
+            guard let self else { return }
+            if self.launchModelLoad == modelLoad { self.launchModelLoad = nil }
+            guard self.isAsrReady else { return }
+            await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
+        }
+    }
+
+    /// Pichi: reading a downloaded model touches files and Core ML but no audio device, so it does
+    /// not wait for `AudioStartupGate`. Apple's recognizers belong to the system and still do.
+    func startInstalledModelLoadBeforeAudio() {
+        guard self.launchModelLoad == nil, !self.isTerminating else { return }
+        switch SettingsStore.shared.selectedSpeechModel {
+        case .appleSpeech, .appleSpeechAnalyzer: return
+        default: self.startInstalledModelLoad(self.meetingModelResidency.warmupGeneration)
+        }
+    }
+
+    /// Check if models exist on disk and auto-load if present
+    /// This is done in a Task to support async model detection (e.g., AppleSpeechAnalyzerProvider)
+    @discardableResult
+    private func startInstalledModelLoad(_ warmupGeneration: UUID?) -> Task<Void, Never> {
+        let load = Task { [weak self] in
+            guard let self = self, !self.isTerminating else { return }
 
             // Use async check to accurately detect models (especially for Apple Speech Analyzer)
             await self.checkIfModelsExistAsync()
 
             // Auto-load models if they exist on disk to avoid "Downloaded but not loaded" state
-            if self.modelsExistOnDisk, self.meetingModelResidency.canRunWarmup(warmupGeneration) {
+            if !Task.isCancelled, self.modelsExistOnDisk, self.meetingModelResidency.canRunWarmup(warmupGeneration) {
                 DebugLogger.shared.info("Models found on disk, auto-loading...", source: "ASRService")
                 do {
                     try await self.ensureAsrReady()
                     DebugLogger.shared.info("Models auto-loaded successfully on startup", source: "ASRService")
-                    await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
                 } catch {
                     DebugLogger.shared.error("Failed to auto-load models on startup: \(error)", source: "ASRService")
                 }
             }
         }
+        self.launchModelLoad = load
+        return load
+    }
+
+    /// Pichi: a load nobody asked for must not refuse a profile change, for example when the server
+    /// rejects the account right after launch. The next window of the app starts it again.
+    func cancelLaunchModelLoadAndWait() async {
+        guard let load = self.launchModelLoad, self.activeActivityLease == nil else { return }
+        load.cancel()
+        await load.value
+        if self.launchModelLoad == load { self.launchModelLoad = nil }
     }
 
     /// Check if models exist on disk without loading them (synchronous).
@@ -7597,6 +7631,8 @@ final class ASRService: ObservableObject {
             if Task.isCancelled || Self.isModelPreparationCancellation(error) {
                 throw CancellationError()
             }
+            // Free memory can change independently of the model. Deleting its files cannot fix it.
+            if error is WhisperProvider.InsufficientMemoryError { throw error }
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
                 // checkpoint. Explicit Update/Delete owns that choice instead.

@@ -124,13 +124,13 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             var automatic = false
             if self.account.isLegacySession, let selected = self.account.context,
                selected.organizationID != nil, selected.workspaceID != nil {
-                let (profile, context, store, consent) = try self.currentScope()
+                let (profile, context, store, consent) = try self.currentScope(forLocalCapture: true)
                 automatic = try await consent.automaticPublicationEnabled(for: context)
                 if automatic {
-                    try await self.ensureRecordingCipher(profile: profile, context: context, store: store)
+                    try await self.ensureRecordingCipher(profile: profile, context: context, store: store, forLocalCapture: true)
                     if self.savesDraftsOnly { try await store.retirePreviousDeliveriesForDrafts() }
                     try await store.preflightAutomaticCapture()
-                    try self.check(profile, context: context)
+                    try self.check(profile, context: context, forLocalCapture: true)
                 }
             }
             if localEncryption && !automatic { try await self.ensureLocalRecordingCipher(profile: visible) }
@@ -226,13 +226,13 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     }
 
     private func ensureRecordingCipher(profile: PrivateProfileSnapshot, context: AccountContext,
-                                       store: PichiPublicationOutboxStore) async throws {
+                                       store: PichiPublicationOutboxStore, forLocalCapture: Bool = false) async throws {
         try await ensureLocalRecordingCipher(profile: profile)
         guard let cipher = recordingCipher, cipher.profileID == profile.id else {
             throw PichiPublicationOutboxFailure.unavailable
         }
         try await store.installCipher(cipher)
-        try check(profile, context: context)
+        try check(profile, context: context, forLocalCapture: forLocalCapture)
     }
 
     private func waitForProtectedData() {
@@ -817,12 +817,12 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     func captureAdmitted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {
         await self.localOperation {
             do {
-                let (profile, context, store, consent) = try self.currentScope(expected: admission.profile)
+                let (profile, context, store, consent) = try self.currentScope(expected: admission.profile, forLocalCapture: true)
                 let stored = try await consent.automaticPublicationEnabled(for: context)
-                try self.check(profile, context: context)
+                try self.check(profile, context: context, forLocalCapture: true)
                 let enabled = stored && self.offLatch?.profileID != profile.id && !self.account.isLegacySession
                 let record = try await store.capture(id: id, automaticConsent: enabled)
-                try self.check(profile, context: context)
+                try self.check(profile, context: context, forLocalCapture: true)
                 self.project(id, Self.status(record), profile: profile, automatic: record.automaticAccountContext == true)
             } catch {
                 // Missing durable admission always means local-only on later callbacks.
@@ -845,17 +845,17 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             // Local-only encryption also works without a publication workspace.
             guard let selected = self.account.context,
                   selected.organizationID != nil, selected.workspaceID != nil else { return }
-            let (profile, context, store, consent) = try self.currentScope(expected: admission.profile)
-            try await self.ensureRecordingCipher(profile: profile, context: context, store: store)
+            let (profile, context, store, consent) = try self.currentScope(expected: admission.profile, forLocalCapture: true)
+            try await self.ensureRecordingCipher(profile: profile, context: context, store: store, forLocalCapture: true)
             let enabled = try await consent.automaticPublicationEnabled(for: context)
                 && self.offLatch?.profileID != profile.id
             let deleteLocal = try await consent.deleteLocalAfterAcceptance(for: context)
-            try self.check(profile, context: context)
+            try self.check(profile, context: context, forLocalCapture: true)
             let record = try await store.capture(id: id, automaticConsent: enabled,
                 automaticAccountContext: enabled && self.account.isLegacySession,
                 mobileDraft: enabled && self.account.isLegacySession && self.savesDraftsOnly, requiresEncryptedPersistence: true,
                 deleteLocalAfterAcceptance: enabled && deleteLocal)
-            try self.check(profile, context: context)
+            try self.check(profile, context: context, forLocalCapture: true)
             self.project(id, Self.status(record), profile: profile, automatic: record.automaticAccountContext == true)
         }
     }
@@ -913,10 +913,13 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         await task.value
     }
 
-    private func currentScope(expected: PrivateProfileSnapshot? = nil) throws
+    /// `forLocalCapture` admits the recording steps, which only read and write local files, while the
+    /// account is being checked in place and after the server ended its session. Every other caller waits.
+    private func currentScope(expected: PrivateProfileSnapshot? = nil, forLocalCapture: Bool = false) throws
         -> (PrivateProfileSnapshot, AccountContext, PichiPublicationOutboxStore, PichiPublicationConsentStore) {
         guard !self.shutDown, let configuration = self.account.publicationConfiguration else { throw AccountError.unconfigured }
-        guard let context = self.account.context, self.account.isCurrent(context) else { throw AccountError.staleOperation }
+        guard let context = self.account.context,
+              forLocalCapture ? self.account.admitsLocalCapture(context) : self.account.isCurrent(context) else { throw AccountError.staleOperation }
         let profile = PrivateProfileStorage.current
         guard !profile.isGuest, profile.context == context, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
               expected.map({ $0 == profile }) != false else { throw AccountError.staleOperation }
@@ -943,9 +946,10 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         return (profile, context, self.outbox!, self.consent!)
     }
 
-    private func check(_ profile: PrivateProfileSnapshot, context: AccountContext) throws {
+    private func check(_ profile: PrivateProfileSnapshot, context: AccountContext, forLocalCapture: Bool = false) throws {
         try Task.checkCancellation()
-        guard !self.shutDown, !self.closing, self.account.isCurrent(context),
+        guard !self.shutDown, !self.closing,
+              forLocalCapture ? self.account.admitsLocalCapture(context) : self.account.isCurrent(context),
               PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.current.context == context else { throw AccountError.staleOperation }
     }

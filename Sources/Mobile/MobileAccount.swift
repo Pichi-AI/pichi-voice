@@ -570,7 +570,10 @@ private struct MobileAccountPanel: View {
             .disabled(interaction.action != nil || !session.isSignInAvailable || !session.isCurrent(context))
             .id(privateProfile.projectionRevision)
         }
-        if session.isAwaitingLegacyServerValidation {
+        if session.isCheckingAdmittedAccount {
+            ProgressView(AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
+                .accessibilityIdentifier("account.updating")
+        } else if session.isAwaitingLegacyServerValidation {
             Text(AppLocalization.text("account.legacy.offline", defaultValue: "Offline. Your account will be checked again before anything is sent."))
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("account.legacy.offline")
@@ -583,7 +586,7 @@ private struct MobileAccountPanel: View {
             Text(AppLocalization.text("account.workspace.empty", defaultValue: "No workspaces are available for this account. You can continue recording on this device."))
                 .font(theme.typography.bodySmall).accessibilityIdentifier("account.workspaces.empty")
         }
-        if interaction.action != nil {
+        if interaction.action != nil, !session.isCheckingAdmittedAccount {
             ProgressView(AppLocalization.text("account.state.updating", defaultValue: "Updating account"))
                 .accessibilityIdentifier("account.updating")
         }

@@ -26,6 +26,7 @@ final class AppServices: ObservableObject {
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
+    private var accountValidationTask: Task<Void, Never>?
     private static var didCleanExportStaging = false
     private let settings: SettingsStore
     private let meetingModelResidency: MeetingModelResidencyCoordinator
@@ -305,7 +306,8 @@ final class AppServices: ObservableObject {
                     }
                 }
                 guard !Task.isCancelled else { return }
-                await accountSession.restore()
+                // The saved profile opens from local data; the server confirms it below.
+                await accountSession.restore(deferringServerValidation: true)
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
                 if current.isReadable { PrivateProfileStorage.select(current) }
@@ -317,9 +319,13 @@ final class AppServices: ObservableObject {
                     DebugLogger.shared.warning("Local recording encryption key unavailable", source: "MobileAppServices")
                     return
                 }
-                await cloudPublicationActivation?.activateAfterAccountCommand()
                 guard !Task.isCancelled else { return }
                 hasRestoredAccount = true
+                accountValidationTask = Task { @MainActor in
+                    if accountSession.isAwaitingLegacyServerValidation { await accountSession.restoreAfterConnectivity() }
+                    guard !Task.isCancelled else { return }
+                    await cloudPublicationActivation?.activateAfterAccountCommand()
+                }
             }
         }
         await accountRestorationTask?.value
@@ -366,6 +372,8 @@ final class AppServices: ObservableObject {
         await recordingActivity?.shutdown()
         accountRestorationTask?.cancel(); await accountRestorationTask?.value
         accountRestorationTask = nil
+        accountValidationTask?.cancel(); await accountValidationTask?.value
+        accountValidationTask = nil
         await cloudPublicationActivation?.shutdown()
         await accountSession.shutdown()
         await idlePreparation.shutdown()

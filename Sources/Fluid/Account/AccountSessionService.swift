@@ -34,7 +34,8 @@ import Foundation
     private let restoration: AccountRestorationPolicy
     private var lifecycle: (any AccountSessionLifecycle)?
     private var grant: AccountGrant?
-    private enum OperationKind { case admission, restoration, workspace }
+    /// `validation` checks the already admitted owner in place. It never selects another profile.
+    private enum OperationKind { case admission, restoration, workspace, validation }
     private struct OwnedOperation {
         let id: UUID
         let kind: OperationKind
@@ -179,9 +180,12 @@ import Foundation
     }
 
     /// Explicit startup operation, only after N2 has installed the safe profile boundary.
-    func restore() async {
+    /// With `deferringServerValidation` a saved legacy identity opens its local profile without a
+    /// network request, exactly as an offline launch does. The caller then owes one
+    /// `restoreAfterConnectivity()`; until it succeeds nothing is sent for this account.
+    func restore(deferringServerValidation: Bool = false) async {
         defer { lifecycle?.accountSessionDidRestore() }
-        if isLegacySession { await restoreLegacySession(); return }
+        if isLegacySession { await restoreLegacySession(deferringServerValidation: deferringServerValidation); return }
         guard let configuration, isSignInAvailable, restoration.isAllowed, ownedOperation == nil, grant == nil else { return }
         let captured = generation, id = UUID()
         let task = Task { @MainActor in
@@ -435,8 +439,19 @@ import Foundation
     }
 
     func isCurrent(_ context: AccountContext) -> Bool {
-        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress
-            && !cleanupRequired && ownedOperation == nil && state == .signedIn && self.context == context
+        ownedOperation == nil && state == .signedIn && admitsLocalCapture(context)
+    }
+
+    /// The server is confirming the admitted owner now, which is not the same as being offline.
+    var isCheckingAdmittedAccount: Bool { ownedOperation?.kind == .validation }
+
+    /// Recording on the device needs the admitted owner's own profile and key, not the server. So an
+    /// in-place server check, which can wait for a slow network, and a session the server ended do not
+    /// refuse it, until the profile itself changes. Requests use `isCurrent`.
+    func admitsLocalCapture(_ context: AccountContext) -> Bool {
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress && !cleanupRequired
+            && (ownedOperation == nil || ownedOperation?.kind == .validation)
+            && (state == .signedIn || state == .reauthenticationRequired) && self.context == context
     }
 
     private func failedAdmission(_ error: Error, generation captured: UUID) async {
@@ -650,7 +665,7 @@ extension AccountSessionService {
         }
     }
 
-    private func restoreLegacySession() async {
+    private func restoreLegacySession(deferringServerValidation: Bool = false) async {
         guard let configuration = legacyConfiguration, let legacyTransport, let legacyCredentials,
               isSignInAvailable, (restoration.isAllowed || pendingLegacySession != nil), ownedOperation == nil, context == nil else { return }
         generation = UUID()
@@ -668,13 +683,15 @@ extension AccountSessionService {
                 try self.check(captured)
                 var snapshot = saved.snapshot
                 var awaitingServer = true
-                do {
-                    let fresh = try await self.freshLegacySnapshot()
-                    try self.validateLegacySelection(fresh, saved: saved)
-                    snapshot = fresh; awaitingServer = false
-                } catch where error is LegacyAccountConnectivityFailure || (error as? AccountError) == .rateLimited {
-                    // Cached identity is solely a local recovery admission. Remote requests
-                    // still require fresh identity and editable-workspace evidence.
+                if !deferringServerValidation {
+                    do {
+                        let fresh = try await self.freshLegacySnapshot()
+                        try self.validateLegacySelection(fresh, saved: saved)
+                        snapshot = fresh; awaitingServer = false
+                    } catch where error is LegacyAccountConnectivityFailure || (error as? AccountError) == .rateLimited {
+                        // Cached identity is solely a local recovery admission. Remote requests
+                        // still require fresh identity and editable-workspace evidence.
+                    }
                 }
                 try self.check(captured)
                 let next = AccountContext(identity: saved.snapshot.stableIdentity,
@@ -821,7 +838,7 @@ extension AccountSessionService {
                 }
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .restoration, task: task)
+        ownedOperation = OwnedOperation(id: id, kind: .validation, task: task)
         await withTaskCancellationHandler { _ = try? await task.value } onCancel: { task.cancel() }
         if ownedOperation?.id == id { ownedOperation = nil }
     }

@@ -133,7 +133,8 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
-        if refreshDeviceState { self.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false) }
+        // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
+        if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
         // canonicalization may consult ModelRepository/SettingsStore again.
         DispatchQueue.main.async { self.refreshProviderAPIKeys() }
@@ -1638,6 +1639,7 @@ final class SettingsStore: ObservableObject {
     var availableModelsByProvider: [String: [String]] {
         get { (self.defaults.dictionary(forKey: Keys.availableModelsByProvider) as? [String: [String]]) ?? [:] }
         set {
+            guard newValue != self.availableModelsByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.availableModelsByProvider)
         }
@@ -1672,6 +1674,7 @@ final class SettingsStore: ObservableObject {
     var selectedModelByProvider: [String: String] {
         get { (self.defaults.dictionary(forKey: Keys.selectedModelByProvider) as? [String: String]) ?? [:] }
         set {
+            guard newValue != self.selectedModelByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.selectedModelByProvider)
         }
@@ -3058,7 +3061,7 @@ final class SettingsStore: ObservableObject {
 
     func initializeAppSettings() {
         #if os(macOS)
-        self.refreshLaunchAtStartupStatus(clearError: true)
+        Task { await self.refreshLaunchAtStartupStatusInBackground(logMismatch: true) }
 
         // Apply dock visibility setting on app launch
         let dockVisible = self.showInDock
