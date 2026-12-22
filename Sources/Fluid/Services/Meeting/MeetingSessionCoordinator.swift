@@ -539,14 +539,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.readCallLink = readCallLink
         self.detectedCallApplication = detectedCallApplication
         self.calendarRetryDelays = calendarRetryDelays
+        self.titleGenerator = titleGenerator
+        self.titleTimeout = titleTimeout
         self.locationPreferenceObserver = settings.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.settings.meetingLocationEnabled else { return }
                 self.locationTask?.cancel()
             }
         }
-        self.titleGenerator = titleGenerator
-        self.titleTimeout = titleTimeout
     }
 
     var currentSession: MeetingSession? {
