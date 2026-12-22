@@ -3,10 +3,11 @@ import SwiftUI
 /// Asks how a finished meeting turned out, above its transcript.
 struct PichiMeetingRatingView: View {
     let session: MeetingSession
-    var makeModel: @MainActor (MeetingSession) -> PichiMeetingRatingModel = { PichiMeetingRatingModel(session: $0) }
+    var makeModel: @MainActor (MeetingSession) -> PichiMeetingRatingModel = { PichiMeetingRatingModels.model(for: $0) }
+    var prompt: PichiMeetingRatingPromptController = .shared
 
     var body: some View {
-        PichiMeetingRatingRow(model: self.makeModel(self.session))
+        PichiMeetingRatingRow(sessionID: self.session.id, prompt: self.prompt, model: self.makeModel(self.session))
             .id([self.session.id.uuidString, self.session.state.rawValue])
     }
 }
@@ -15,21 +16,23 @@ private struct PichiMeetingRatingRow: View {
     @StateObject private var model: PichiMeetingRatingModel
     @Environment(\.theme) private var theme
 
-    init(model: @autoclosure @escaping () -> PichiMeetingRatingModel) {
+    private let sessionID: MeetingSessionID
+    private let prompt: PichiMeetingRatingPromptController
+
+    init(sessionID: MeetingSessionID, prompt: PichiMeetingRatingPromptController, model: @autoclosure @escaping () -> PichiMeetingRatingModel) {
+        self.sessionID = sessionID
+        self.prompt = prompt
         self._model = StateObject(wrappedValue: model())
     }
 
     var body: some View {
         switch self.model.phase {
         case .hidden: EmptyView()
-        case .asking: self.card { self.question }
-        case .thanked:
-            self.card {
-                Label(AppLocalization.text("Thank you! This helps us make recordings better."), systemImage: "checkmark.circle")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .accessibilityIdentifier("pichi-meeting-rating-thanks")
-            }
+        case .asking:
+            self.card { PichiMeetingRatingQuestion(model: self.model, onNotNow: { self.model.dismiss() }) }
+                .onAppear { self.prompt.rowAppeared(self.sessionID) }
+                .onDisappear { self.prompt.rowDisappeared(self.sessionID) }
+        case .thanked: self.card { PichiMeetingRatingThanks() }
         }
     }
 
@@ -42,8 +45,25 @@ private struct PichiMeetingRatingRow: View {
             .overlay(shape.strokeBorder(self.theme.palette.separator, lineWidth: 1))
             .frame(maxWidth: .infinity, alignment: .center)
     }
+}
 
-    private var question: some View {
+struct PichiMeetingRatingThanks: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Label(AppLocalization.text("Thank you! This helps us make recordings better."), systemImage: "checkmark.circle")
+            .font(self.theme.typography.body)
+            .foregroundStyle(self.theme.palette.secondaryText)
+            .accessibilityIdentifier("pichi-meeting-rating-thanks")
+    }
+}
+
+struct PichiMeetingRatingQuestion: View {
+    @ObservedObject var model: PichiMeetingRatingModel
+    let onNotNow: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             HStack(spacing: self.theme.metrics.spacing.md) {
                 Text(AppLocalization.text("How did the meeting recording turn out?"))
@@ -128,7 +148,7 @@ private struct PichiMeetingRatingRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            Button(AppLocalization.text("Not now")) { self.model.dismiss() }
+            Button(AppLocalization.text("Not now")) { self.onNotNow() }
                 .fluidGlassAction(quiet: true)
                 .accessibilityIdentifier("pichi-meeting-rating-dismiss")
             if self.model.rating != nil {

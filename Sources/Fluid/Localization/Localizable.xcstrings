@@ -74179,6 +74179,23 @@
         }
       }
     },
+    "Open recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть запись"
+          }
+        }
+      }
+    },
     "What went wrong?": {
       "extractionState": "manual",
       "localizations": {

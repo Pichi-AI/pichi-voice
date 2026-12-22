@@ -587,6 +587,11 @@ struct MeetingTranscriptionView: View {
             self.privateState.pendingSourceChoiceRefresh = true
             self.applyPendingSourceChoiceRefresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pichiMeetingRatingOpensRecording)) { notification in
+            guard self.privateState.capture() != nil, self.summaryActivity.selectionLock == nil,
+                  let id = notification.object as? MeetingSessionID else { return }
+            self.privateState.selectedHistorySessionID = self.coordinator.state == .completed(id) ? nil : id
+        }
         .onChange(of: self.canRefreshSetupAfterBackupRestore) { _, canRefresh in
             if canRefresh {
                 self.applyPendingBackupSetupRefresh()
