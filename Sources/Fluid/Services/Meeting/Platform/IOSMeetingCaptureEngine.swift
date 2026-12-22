@@ -393,7 +393,8 @@ nonisolated struct IOSMeetingCaptureStoppedError: LocalizedError {
 /// Shared microphone runtime, also used for explicit RAM-only voice enrollment.
 ///
 /// A meeting survives a phone call, Siri, an alarm or a changed audio device: the runtime closes
-/// admission, records the gap and starts the same microphone again. Voice enrollment needs one
+/// admission, records the gap and starts the same microphone again. A hole in the microphone's own
+/// timeline or a packet that cannot be recorded costs only that moment. Voice enrollment needs one
 /// uninterrupted sample, so there every such event still ends capture.
 final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @unchecked Sendable {
     private struct OwnedInput: @unchecked Sendable {
@@ -411,7 +412,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     private let input: any IOSMeetingAudioInput
     private let controlQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.control", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let pcmQueue = DispatchQueue(label: "com.fluidvoice.meeting.ios.pcm", qos: .userInitiated, autoreleaseFrequency: .workItem)
-    private let gate = MeetingPCMIntakeGate()
+    private let gate: MeetingPCMIntakeGate
     private let producerGroup = DispatchGroup()
     private let lock = NSLock()
     // Both belong to the PCM queue: every restart begins a new native timeline and writer epoch.
@@ -435,6 +436,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     private var stopping = false
     private var suspended = false
     private var terminalFailure: Error?
+    private var timingLoss = MeetingLiveAudioShedMeter.timingLoss()
     private var health = MeetingTrackHealth.waiting
     private var lastHealthTime = Date.distantPast
     // The recovery task alone reads and writes these; stop() reads them after joining it.
@@ -462,6 +464,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         self.liveIntake = IOSMeetingLiveIntake(consumer: memoryConsumer, recordsToFile: writer != nil,
                                                trackID: trackID, eventHandler: eventHandler)
         self.resumesAfterInterruption = resumesAfterInterruption
+        self.gate = MeetingPCMIntakeGate(closeOnRejection: !resumesAfterInterruption)
         self.notifications = notifications
         self.sleep = sleep
         self.converter = try MeetingCapturePCMConverter()
@@ -565,7 +568,34 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     private func drainConverterTail() {
         guard self.lock.withLock({ self.terminalFailure == nil }) else { return }
         do { if let tail = try self.converter.finish() { self.deliver(tail) } }
-        catch { self.fail(error, kind: .clockDiscontinuity) }
+        catch { self.lose(frames: 0, sampleRate: 0, error: error, kind: .clockDiscontinuity) }
+    }
+
+    /// On the PCM queue. The next sample starts a new chunk at its own host time.
+    private func startEpoch() {
+        self.drainConverterTail()
+        do {
+            self.converter = try MeetingCapturePCMConverter()
+            self.producerEpoch += 1
+            self.epochShift = nil
+        } catch { self.fail(error, kind: .clockDiscontinuity) }
+    }
+
+    /// A packet that cannot be recorded costs only itself: the next accepted one follows an explicit
+    /// gap. More than two seconds in a row without a recorded packet end capture.
+    private func lose(frames: Int, sampleRate: Double, error: Error, kind: MeetingInterruptionKind) {
+        guard self.resumesAfterInterruption else { self.fail(error, kind: kind); return }
+        let step = self.lock.withLock {
+            self.terminalFailure == nil ? self.timingLoss.shedUntimed(frames: frames, sampleRate: sampleRate) : nil
+        }
+        guard let step else { return }
+        if case .exhausted = step { self.fail(error, kind: kind); return }
+        self.pcmQueue.async { self.startEpoch() }
+        guard step == .started else { return }
+        DebugLogger.shared.warning("capture_packet_lost sessionTrack=\(self.trackID) interruption=\(kind.rawValue) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
+        self.writer?.recordSkippedInput()
+        self.eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: self.trackID,
+            detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
     }
 
     private func handle(_ event: RecoveryEvent) async {
@@ -623,12 +653,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         await self.joinProducers()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             self.pcmQueue.async {
-                self.drainConverterTail()
-                do {
-                    self.converter = try MeetingCapturePCMConverter()
-                    self.producerEpoch += 1
-                    self.epochShift = nil
-                } catch { self.fail(error, kind: .clockDiscontinuity) }
+                self.startEpoch()
                 continuation.resume()
             }
         }
@@ -674,9 +699,11 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         guard admitted else { return }
         defer { self.producerGroup.leave() }
         self.afterAdmission?()
-        guard let reservation = self.gate.reserve(frames: Int(buffer.frameLength),
-                                                   channels: Int(buffer.format.channelCount), sampleRate: buffer.format.sampleRate) else {
-            self.fail(MeetingCapturePCMError.conversionFailed(AppLocalization.text("The bounded microphone queue is full.")), kind: .writerBackpressure)
+        let frames = Int(buffer.frameLength), sampleRate = buffer.format.sampleRate
+        guard let reservation = self.gate.reserve(frames: frames,
+                                                   channels: Int(buffer.format.channelCount), sampleRate: sampleRate) else {
+            self.lose(frames: frames, sampleRate: sampleRate,
+                error: MeetingCapturePCMError.conversionFailed(AppLocalization.text("The bounded microphone queue is full.")), kind: .writerBackpressure)
             return
         }
         do {
@@ -688,34 +715,46 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                 defer { self.gate.release(input.reservation) }
                 guard self.lock.withLock({ self.terminalFailure == nil }) else { return }
                 do {
-                    // One shift for the whole epoch keeps the native timestamps contiguous.
-                    let shift = self.epochShift ?? self.deliveredEnd.map { CMTimeMaximum(.zero, CMTimeSubtract($0, input.pts)) } ?? .zero
-                    self.epochShift = shift
-                    if let converted = try self.converter.convert(input.buffer, presentationTime: CMTimeAdd(input.pts, shift)) {
-                        self.deliver(converted)
+                    let converted: CMSampleBuffer?
+                    do { converted = try self.convert(input) }
+                    catch MeetingCapturePCMError.timelineDiscontinuity where self.resumesAfterInterruption {
+                        // This packet is sound; the audio before it is missing.
+                        self.startEpoch()
+                        converted = try self.convert(input)
                     }
-                } catch { self.fail(error, kind: .clockDiscontinuity) }
+                    if let converted, self.deliver(converted) { _ = self.lock.withLock { self.timingLoss.resume() } }
+                } catch { self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity) }
             }
         } catch {
             self.gate.release(reservation)
-            self.fail(error, kind: .clockDiscontinuity)
+            self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity)
         }
     }
 
-    private func deliver(_ sample: CMSampleBuffer) {
+    private func convert(_ input: OwnedInput) throws -> CMSampleBuffer? {
+        // One shift for the whole epoch keeps the native timestamps contiguous.
+        let shift = self.epochShift ?? self.deliveredEnd.map { CMTimeMaximum(.zero, CMTimeSubtract($0, input.pts)) } ?? .zero
+        self.epochShift = shift
+        return try self.converter.convert(input.buffer, presentationTime: CMTimeAdd(input.pts, shift))
+    }
+
+    /// Returns whether the recording took the sample.
+    @discardableResult
+    private func deliver(_ sample: CMSampleBuffer) -> Bool {
 #if DEBUG
         let firstPCM = self.lock.withLock { self.health.lastSampleAt == nil }
 #endif
         self.deliveredEnd = CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(sample),
                                       CMTime(value: CMTimeValue(CMSampleBufferGetNumSamples(sample)), timescale: 16_000))
         if let writer, !writer.enqueue(sample, producerEpoch: self.producerEpoch) {
-            self.fail(MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
-            return
+            self.lose(frames: CMSampleBufferGetNumSamples(sample), sampleRate: MeetingCapturePCMConverter.sampleRate,
+                error: MeetingCaptureError.writerFailed(AppLocalization.text("The bounded audio writer rejected microphone PCM.")), kind: .writerBackpressure)
+            return false
         }
         let liveRecognitionTookSample: Bool
         do { liveRecognitionTookSample = try self.liveIntake.admit(sample) } catch {
             self.fail(error, kind: .writerBackpressure)
-            return
+            return false
         }
         // Tee only after the selected sink accepted this PCM. The coordinator uses this for
         // scalar capture progress in strict mode, without starting a second recognizer.
@@ -742,6 +781,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         if firstPCM { self.trace("runtime.firstPCM") }
 #endif
         if let snapshot { self.eventHandler(.trackHealth(trackID: self.trackID, health: snapshot)) }
+        return true
     }
 
     private func observeLifecycle() {

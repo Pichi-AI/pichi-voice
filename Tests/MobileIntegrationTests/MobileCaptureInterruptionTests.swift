@@ -76,6 +76,72 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_010])
     }
 
+    /// The system can skip a moment of input without any notification.
+    func testAHoleInTheMicrophoneTimelineKeepsTheRecordingAndItsTime() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001.1)
+        rig.input.deliver(at: 1_002.1)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [], "No recorded packet was lost and nothing ended the recording")
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(track.chunks.count, 2)
+        XCTAssertEqual(try XCTUnwrap(track.chunks.first).presentationStart.seconds, 1_000, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(track.chunks.last).presentationStart.seconds, 1_001.1, accuracy: 0.001)
+        XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+    }
+
+    func testAnUnusablePacketIsSkippedAndCountedAndLaterAudioIsKept() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001, corrupt: true)
+        rig.input.deliver(at: 1_002)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.transcriptCoverageIncomplete])
+        XCTAssertEqual(track.health.droppedSampleCount, 1)
+        XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_002])
+        XCTAssertEqual(try rig.recordedFrames(track), 32_000)
+    }
+
+    func testMoreThanTwoSecondsOfUnusablePacketsEndCaptureAndKeepWhatWasRecorded() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        for second in 1...3 { rig.input.deliver(at: 1_000 + Double(second), corrupt: true) }
+        do {
+            try await rig.runtime.stop()
+            XCTFail("A microphone without usable audio cannot look like a normal Stop")
+        } catch { XCTAssertEqual(error as? MeetingCapturePCMError, .nonFiniteSample) }
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.transcriptCoverageIncomplete, .clockDiscontinuity, .captureStoppedUnexpectedly])
+        XCTAssertEqual(try rig.recordedFrames(track), 16_000)
+    }
+
+    func testVoiceEnrollmentStillEndsOnAHoleInTheTimeline() async throws {
+        let rig = try RuntimeRig(resumes: false)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001.1)
+        do {
+            try await rig.runtime.stop()
+            XCTFail("One uninterrupted sample is required")
+        } catch { XCTAssertEqual(error as? MeetingCapturePCMError, .timelineDiscontinuity) }
+        XCTAssertEqual(rig.events.interruptions, [.clockDiscontinuity, .captureStoppedUnexpectedly])
+        _ = await rig.writer.stop()
+    }
+
     func testEndWithoutShouldResumeInTheBackgroundResumesWhenTheAppIsOpened() async throws {
         let rig = try RuntimeRig()
         defer { rig.remove() }
@@ -325,6 +391,12 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             ])
         }
 
+        func recordedFrames(_ track: MeetingAudioTrack) throws -> AVAudioFramePosition {
+            try track.chunks.reduce(0) {
+                $0 + (try AVAudioFile(forReading: directory.appendingPathComponent($1.relativeFilePath)).length)
+            }
+        }
+
         func remove() { try? FileManager.default.removeItem(at: directory) }
     }
 
@@ -462,13 +534,14 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
     func trace(_ phase: String, hasAudio: Bool, notification: Notification?) {}
 
     /// One second of invented speech-band tone stamped with the given host time.
-    func deliver(at seconds: Double) {
+    func deliver(at seconds: Double, corrupt: Bool = false) {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,
                                          interleaved: false),
               let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
               let samples = pcm.floatChannelData?[0] else { return XCTFail("No synthetic PCM") }
         pcm.frameLength = 16_000
         for index in 0..<16_000 { samples[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
+        if corrupt { samples[100] = .nan }
         let onBuffer = lock.withLock { state.onBuffer }
         onBuffer?(pcm, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
     }
