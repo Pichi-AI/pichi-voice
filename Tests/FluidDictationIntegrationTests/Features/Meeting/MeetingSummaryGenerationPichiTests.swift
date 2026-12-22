@@ -48,6 +48,13 @@ final class MeetingSummaryGenerationPichiTests: XCTestCase {
         }
     }
 
+    func testTheSummaryWithSourcesSaysThatItLeavesTheNotesOut() {
+        let source = "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+        XCTAssertEqual(PichiMeetingSummaryView.notesNotice("- budget"), AppLocalization.text(source))
+        XCTAssertNotEqual(AppLocalization.text(source, language: .russian, bundle: .main), source)
+        for empty in [nil, "", " \n"] { XCTAssertNil(PichiMeetingSummaryView.notesNotice(empty)) }
+    }
+
     func testProfileChangeCancelsTheRunningJobAndForgetsEncryptedSummaries() async throws {
         let (remote, transport) = self.remoteService()
         defer { transport.invalidateAndCancel() }

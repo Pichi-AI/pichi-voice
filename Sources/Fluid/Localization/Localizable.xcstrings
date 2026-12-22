@@ -62542,6 +62542,23 @@
         }
       }
     },
+    "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши заметки здесь не учитываются: каждый вывод должен ссылаться на расшифровку. Их читают шаблоны и свой запрос."
+          }
+        }
+      }
+    },
     "Your Typing Speed": {
       "extractionState": "manual",
       "localizations": {

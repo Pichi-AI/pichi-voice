@@ -34,6 +34,13 @@ struct PichiMeetingSummaryView: View {
             + self.preferences.selectionIdentity + "|" + (self.configuration?.cacheIdentity ?? "")
     }
 
+    /// The templates read the notes and this summary does not, so a meeting with notes says which one does.
+    static func notesNotice(_ notes: String?) -> String? {
+        MeetingSummaryInput.notesSection(notes).isEmpty ? nil : AppLocalization.text(
+            "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+        )
+    }
+
     private var canGenerate: Bool {
         self.isQuiescent && !self.controller.generating && !self.controller.checking && self.requestConfiguration != nil
             && self.session.map { !PichiMeetingSummaryInput.turns(for: $0).isEmpty } == true
@@ -50,6 +57,13 @@ struct PichiMeetingSummaryView: View {
                     Text("A factual recap, decisions and follow-ups with transcript sources.")
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
+                    if let notesNotice = Self.notesNotice(self.session?.notes) {
+                        Text(notesNotice)
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("meeting.summary.notes-unused")
+                    }
                 }
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 if self.controller.generating {
