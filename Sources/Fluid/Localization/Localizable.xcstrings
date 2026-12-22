@@ -73835,6 +73835,108 @@
           }
         }
       }
+    },
+    "Turn on data cleanup?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on data cleanup?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить очистку данных?"
+          }
+        }
+      }
+    },
+    "Turn on both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on both"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить обе функции"
+          }
+        }
+      }
+    },
+    "Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Черновики отправляются в аккаунт только при включённой очистке данных. Она убирает личные данные из новых расшифровок на этом устройстве. Возможно, сначала понадобится скачать модель очистки."
+          }
+        }
+      }
+    },
+    "Data cleanup could not be turned on, so saving drafts stays off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data cleanup could not be turned on, so saving drafts stays off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистку данных включить не удалось, поэтому сохранение черновиков остаётся выключенным."
+          }
+        }
+      }
+    },
+    "Recording cannot start while data cleanup is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording cannot start while data cleanup is off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока очистка данных выключена, начать запись нельзя."
+          }
+        }
+      }
+    },
+    "Turn on data cleanup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on data cleanup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить очистку данных"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

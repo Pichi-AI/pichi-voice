@@ -72,7 +72,16 @@ final class MobileAccountSyncWalkthroughUITests: XCTestCase {
         }
         reveal(sync); settle(); capture("07-sync-before")
         if sends, sync.exists, sync.isEnabled, sync.value as? String == "0" {
-            tapSwitch(sync); pause(3); captureScrolling("08-sync-enabled")
+            tapSwitch(sync)
+            // Drafts turn data cleanup on as well; accept that question when cleanup is still off.
+            let cleanupQuestion = app.alerts.firstMatch
+            if cleanupQuestion.waitForExistence(timeout: 3) {
+                cleanupQuestion.buttons.matching(NSPredicate(format: "label IN %@",
+                    ["Turn on both", "Включить обе функции"])).firstMatch.tap()
+                _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"),
+                    object: sync)], timeout: 300)
+            }
+            pause(3); captureScrolling("08-sync-enabled")
         }
 
         backToSettings()

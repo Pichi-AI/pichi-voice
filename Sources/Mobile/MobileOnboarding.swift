@@ -280,7 +280,8 @@ struct MobileOnboarding: View {
                 .frame(maxWidth: .infinity)
             if accountSession.isConfigured {
                 MobileAccountOnboarding(session: accountSession, continueAsGuest: next,
-                    actionChanged: { accountActionIsActive = $0 }, cloudPublication: cloudPublication)
+                    actionChanged: { accountActionIsActive = $0 }, cloudPublication: cloudPublication,
+                    privacyActivation: privacy)
             }
             if advancing && asr.modelPreparationPhase == nil {
                 ProgressView(AppLocalization.text("Checking setup…")).frame(maxWidth: .infinity)

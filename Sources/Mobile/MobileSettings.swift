@@ -114,7 +114,8 @@ struct MobileSettingsRoot: View {
             .navigationDestination(for: MobileSettingsDestination.self) { destination in
                 if destination == .account {
                     MobileAccountSettings(session: accountSession, interaction: accountInteraction,
-                        cloudPublication: cloudPublication, cloudInteraction: cloudInteraction)
+                        cloudPublication: cloudPublication, cloudInteraction: cloudInteraction,
+                        privacyActivation: privacyActivation)
                 } else if destination == .licenses {
                     MobileLicensesSettings()
                 } else if !privateProfile.isPrivateDataVisible {

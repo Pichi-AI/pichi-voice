@@ -88,8 +88,18 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             closePrivacy(app)
             expose(automatic, in: app, step: prefix + "-automatic-still-off")
             XCTAssertEqual(automatic.value as? String, "0", "Privacy choices must not silently grant upload consent")
+            // Drafts need data cleanup: cancelling the question leaves them off.
+            tap(automatic, app: app, step: prefix + "-automatic-asks")
+            let question = app.alerts.firstMatch
+            XCTAssertTrue(question.waitForExistence(timeout: 5))
+            capture(prefix + "-automatic-cleanup-question")
+            question.buttons[language == "ru" ? "Отмена" : "Cancel"].tap()
+            waitForValue(automatic, "0")
             tap(automatic, app: app, step: prefix + "-automatic-visible")
+            XCTAssertTrue(question.waitForExistence(timeout: 5))
+            question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].tap()
             waitForValue(automatic, "1")
+            XCTAssertFalse(app.descendants(matching: .any)["cloud.sync.cleanup.required"].firstMatch.exists)
             openPrivacy(app, step: prefix + "-protected-sync")
             expose(encryption, in: app, step: prefix + "-forced-encryption")
             waitForValue(encryption, "1", enabled: false)

@@ -288,4 +288,21 @@ final class MobilePrivacyActivation: ObservableObject {
         waiters.removeAll()
         for waiter in joined { waiter.resume(with: result) }
     }
+
+    /// Protected delivery refuses to record while data cleanup is off. Cleanup is prepared first
+    /// and `dependent` runs only once it is ready. A failed preparation restores the earlier choice,
+    /// so asking for delivery cannot leave recording behind a cleanup model that does not load.
+    func enable(requiredBy dependent: () async throws -> Void) async throws {
+        let wasRequested = isRequested
+        setEnabled(true)
+        do {
+            try await waitUntilReadyIfRequested()
+            guard state == .active else { throw MeetingProcessingError.modelUnavailable }
+        } catch {
+            // Cancellation is either the user turning cleanup off or a profile change; neither is ours to undo.
+            if !wasRequested, !(error is CancellationError) { setEnabled(false) }
+            throw error
+        }
+        try await dependent()
+    }
 }

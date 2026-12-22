@@ -225,6 +225,54 @@ final class MobileSetupTransactionTests: XCTestCase {
         XCTAssertEqual(activation.state, .off)
     }
 
+    func testDependentFeatureStartsOnlyAfterCleanupIsReady() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in }
+        var cleanupWasOn: [Bool] = []
+        try await activation.enable(requiredBy: { cleanupWasOn.append(settings.meetingPIIRedactionEnabled) })
+        XCTAssertEqual(cleanupWasOn, [true])
+        XCTAssertTrue(settings.meetingPIIRedactionRequested)
+        XCTAssertEqual(activation.state, .active)
+    }
+
+    func testFailedCleanupKeepsTheDependentFeatureOffAndRestoresTheEarlierChoice() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in throw URLError(.notConnectedToInternet) }
+        var started = false
+        do { try await activation.enable(requiredBy: { started = true }); XCTFail("Cleanup did not load") }
+        catch MeetingProcessingError.modelUnavailable {}
+        XCTAssertFalse(started)
+        XCTAssertFalse(settings.meetingPIIRedactionRequested, "Recording stays possible without cleanup")
+        XCTAssertEqual(activation.state, .off)
+    }
+
+    func testFailedCleanupThatWasAlreadyRequestedStaysRequested() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in throw URLError(.notConnectedToInternet) }
+        activation.setEnabled(true)
+        do { try await activation.enable(requiredBy: { XCTFail("Cleanup did not load") }); XCTFail("Cleanup did not load") }
+        catch MeetingProcessingError.modelUnavailable {}
+        XCTAssertTrue(settings.meetingPIIRedactionRequested)
+        XCTAssertFalse(settings.meetingPIIRedactionEnabled)
+    }
+
+    func testTurningCleanupOffWhileItLoadsCancelsTheDependentFeature() async throws {
+        let settings = try settings()
+        var continuation: CheckedContinuation<Void, Never>?
+        let activation = MobilePrivacyActivation(settings: settings) { _ in
+            await withCheckedContinuation { continuation = $0 }
+        }
+        var started = false
+        let pending = Task { try await activation.enable(requiredBy: { started = true }) }
+        for _ in 0..<1_000 where continuation == nil { await Task.yield() }
+        activation.setEnabled(false)
+        continuation?.resume()
+        do { try await pending.value; XCTFail("The user withdrew cleanup") }
+        catch is CancellationError {}
+        XCTAssertFalse(started)
+        XCTAssertFalse(settings.meetingPIIRedactionRequested)
+    }
+
     func testPrivacyRestoreClearsPreviousProfileActiveStateAndCanEnableNewProfile() async throws {
         let fixture = try profileScopedSettings()
         let settings = fixture.settings

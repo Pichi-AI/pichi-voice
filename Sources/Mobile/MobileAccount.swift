@@ -331,12 +331,14 @@ struct MobileAccountSettings: View {
     var interaction: MobileAccountInteraction? = nil
     var cloudPublication: PichiCloudPublicationService? = nil
     var cloudInteraction: MobileCloudInteraction? = nil
+    var privacyActivation: MobilePrivacyActivation? = nil
     var body: some View {
         Form {
             Section { MobileAccountPanel(session: session, interaction: interaction) }
             if let cloudPublication {
                 Section {
-                    MobileCloudSyncSettings(service: cloudPublication, session: session, interaction: cloudInteraction)
+                    MobileCloudSyncSettings(service: cloudPublication, session: session, interaction: cloudInteraction,
+                        privacy: privacyActivation)
                 }
             }
         }
@@ -354,6 +356,7 @@ struct MobileAccountOnboarding: View {
     let continueAsGuest: @MainActor () -> Void
     let actionChanged: (Bool) -> Void
     var cloudPublication: PichiCloudPublicationService? = nil
+    var privacyActivation: MobilePrivacyActivation? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -363,7 +366,7 @@ struct MobileAccountOnboarding: View {
             MobileAccountPanel(session: session, continueAsGuest: continueAsGuest, actionChanged: actionChanged)
             if let cloudPublication {
                 Divider()
-                MobileCloudSyncSettings(service: cloudPublication, session: session)
+                MobileCloudSyncSettings(service: cloudPublication, session: session, privacy: privacyActivation)
             }
         }.padding(16)
             .background(theme.palette.secondaryText.opacity(0.06), in: RoundedRectangle(cornerRadius: theme.metrics.corners.md))
@@ -730,11 +733,14 @@ struct MobileCloudSyncSettings: View {
     @ObservedObject private var profiles = PrivateProfileService.shared
     @StateObject private var interaction: MobileCloudInteraction
     @State private var showsDetails = false
+    @State private var asksForCleanup = false
+    @State private var cleanupFailed = false
+    private let privacy: MobilePrivacyActivation?
     @Environment(\.theme) private var theme
 
     init(service: PichiCloudPublicationService, session: AccountSessionService,
-         interaction supplied: MobileCloudInteraction? = nil) {
-        self.service = service; self.session = session
+         interaction supplied: MobileCloudInteraction? = nil, privacy: MobilePrivacyActivation? = nil) {
+        self.service = service; self.session = session; self.privacy = privacy
         self._interaction = StateObject(wrappedValue: supplied ?? MobileCloudInteraction(session: session))
     }
 
@@ -743,7 +749,10 @@ struct MobileCloudSyncSettings: View {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
                 Toggle(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.title" : (service.isLegacySession ? "automatic.compactTitle" : "title")), isOn: Binding(
                     get: { service.snapshot.cloudSyncEnabled },
-                    set: { enabled in command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) } }))
+                    set: { enabled in
+                        if enabled, service.isLegacySession, let privacy, !privacy.isRequested { asksForCleanup = true }
+                        else { setDelivery(enabled) }
+                    }))
                     .disabled(isBusy || unavailable)
                     .accessibilityIdentifier("cloud.sync.toggle")
                 Text(MobileCloudCopy.text(service.savesDraftsOnly ? "draft.summary" : (service.isLegacySession ? "automatic.summary" : "summary")))
@@ -766,7 +775,11 @@ struct MobileCloudSyncSettings: View {
                     Button(MobileCloudCopy.text("action.resume")) { command(.resume) { try await service.resume() } }
                         .accessibilityIdentifier("cloud.sync.resume")
                 }
-                if interaction.failed { cloudFailure }
+                if let privacy, service.isLegacySession {
+                    MobileDraftsCleanupNotice(activation: privacy, deliveryEnabled: service.snapshot.cloudSyncEnabled,
+                        failed: cleanupFailed)
+                }
+                if interaction.failed && !cleanupFailed { cloudFailure }
                 DisclosureGroup(isExpanded: $showsDetails) {
                     syncDetails
                 } label: {
@@ -781,7 +794,16 @@ struct MobileCloudSyncSettings: View {
             .foregroundStyle(theme.palette.primaryText)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("cloud.sync.settings")
-            .onChange(of: profiles.projectionRevision) { _, _ in showsDetails = false }
+            .onChange(of: profiles.projectionRevision) { _, _ in
+                showsDetails = false; asksForCleanup = false; cleanupFailed = false
+            }
+            .alert(AppLocalization.text("Turn on data cleanup?"), isPresented: $asksForCleanup) {
+                Button(AppLocalization.text("Turn on both")) { setDelivery(true) }
+                    .accessibilityIdentifier("cloud.sync.cleanup.confirm")
+                Button(AppLocalization.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(AppLocalization.text("Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first."))
+            }
         }
     }
 
@@ -839,8 +861,48 @@ struct MobileCloudSyncSettings: View {
             .foregroundStyle(theme.palette.warning).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("cloud.sync.error")
     }
+    private func setDelivery(_ enabled: Bool) {
+        cleanupFailed = false
+        command(.toggle(enabled)) {
+            guard enabled, service.isLegacySession, let privacy else {
+                return try await service.setCloudSyncEnabled(enabled)
+            }
+            do { try await privacy.enable(requiredBy: { try await service.setCloudSyncEnabled(true) }) }
+            catch MeetingProcessingError.modelUnavailable {
+                cleanupFailed = true
+                throw MeetingProcessingError.modelUnavailable
+            }
+        }
+    }
     private func command(_ action: MobileCloudInteraction.Action, operation: @escaping @MainActor () async throws -> Void) {
         interaction.run(action) { _ in try await operation() }
+    }
+}
+
+/// Why automatic drafts and data cleanup depend on each other, shown only when it matters.
+private struct MobileDraftsCleanupNotice: View {
+    @ObservedObject var activation: MobilePrivacyActivation
+    let deliveryEnabled: Bool
+    let failed: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if activation.isPreparing {
+            Text(AppLocalization.text("Enabling data cleanup…"))
+                .font(theme.typography.caption).accessibilityIdentifier("cloud.sync.cleanup.preparing")
+        } else if failed {
+            Text(AppLocalization.text("Data cleanup could not be turned on, so saving drafts stays off."))
+                .font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("cloud.sync.cleanup.failed")
+        } else if deliveryEnabled && !activation.isRequested {
+            Text(AppLocalization.text("Recording cannot start while data cleanup is off."))
+                .font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("cloud.sync.cleanup.required")
+            Button(AppLocalization.text("Turn on data cleanup")) { activation.setEnabled(true) }
+                .accessibilityIdentifier("cloud.sync.cleanup.enable")
+        }
     }
 }
 
