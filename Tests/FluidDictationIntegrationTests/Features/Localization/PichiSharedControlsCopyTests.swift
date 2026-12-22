@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import XCTest
 
@@ -40,6 +41,22 @@ final class PichiSharedControlsCopyTests: XCTestCase {
         }
         PichiInterfaceLanguageOverride.run(.english) {
             XCTAssertEqual(mode(.personal, "Personal").displayName, "Personal")
+        }
+    }
+
+    /// A shortcut's name arrives in the interface language, while the parent orders keycaps by their English names.
+    func testKeycapsKeepTheirOrderAndSidesInRussian() {
+        let chord = HotkeyShortcut(keyCode: UInt16(kVK_Space), modifierFlags: [.command, .option])
+        let sides = HotkeyShortcut(keyCode: UInt16(kVK_Command), modifierFlags: [], modifierKeyCodes: [UInt16(kVK_Command), UInt16(kVK_RightOption)])
+        PichiInterfaceLanguageOverride.run(.russian) {
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: chord.displayString), ["⌥", "⌘", "пробел"], chord.displayString)
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: sides.displayString), ["Правая ⌥", "⌘"], sides.displayString)
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: sides.displayString, preservingModifierSides: true), ["Правая ⌥", "Левая ⌘"], sides.displayString)
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: "`"), ["Обр. кавычка"])
+        }
+        PichiInterfaceLanguageOverride.run(.english) {
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: chord.displayString), ["⌥", "⌘", "space"], chord.displayString)
+            XCTAssertEqual(ShortcutKeycaps.localizedCaps(for: sides.displayString), ["Right ⌥", "⌘"], sides.displayString)
         }
     }
 
