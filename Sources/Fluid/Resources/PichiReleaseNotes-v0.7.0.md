@@ -9,7 +9,7 @@
 Meetings have a page of their own with search, notes and names from your calendar, and Command Mode can look at your screen.
 
 - **All meetings on one page.** Open, rename, export or delete a meeting from one list. Search also finds the words that were said, not only titles, apps and names.
-- **Notes next to the transcript.** Write notes during a recording or later, with headings and lists. The summary takes them into account, and Markdown and JSON exports include them.
+- **Notes next to the transcript.** Write notes during a recording or later, with headings and lists. Summaries made from a template or your own prompt take them into account, and Markdown and JSON exports include them.
 - **Names from your calendar.** Connect Apple Calendar, and a recording gets the title of the meeting you joined, while the invite suggests names for the speakers. The calendar is read on your Mac and never changed.
 - **Command Mode can look at your screen.** Ask about what is on the screen or attach an image. Images go to the selected model, which may be a cloud service, only after you allow it.
 - **A model that knows the language.** If the chosen speech model does not know the language of a meeting, Pichi Voice uses one that does and names it in the settings on the Meetings page.
@@ -36,7 +36,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 У встреч появилась своя страница с поиском, заметками и именами из календаря, а Command Mode может посмотреть на ваш экран.
 
 - **Все встречи на одной странице.** Открывайте, переименовывайте, экспортируйте и удаляйте встречи в одном списке. Поиск находит и сказанные слова, а не только названия, приложения и имена.
-- **Заметки рядом с расшифровкой.** Пишите заметки во время записи или позже, с заголовками и списками. Сводка их учитывает, а экспорт в Markdown и JSON включает.
+- **Заметки рядом с расшифровкой.** Пишите заметки во время записи или позже, с заголовками и списками. Итоги по шаблону или своему запросу их учитывают, а экспорт в Markdown и JSON включает.
 - **Имена из календаря.** Подключите Календарь Apple, и запись получит название встречи, к которой вы подключились, а приглашение подскажет имена участников. Календарь читается на вашем Mac и никогда не изменяется.
 - **Command Mode видит экран.** Спросите о том, что на экране, или прикрепите изображение. Изображения уходят выбранной модели, которая может быть облачным сервисом, только после вашего разрешения.
 - **Модель, которая знает язык.** Если выбранная модель речи не знает языка встречи, Pichi Voice возьмёт ту, которая знает, и назовёт её в настройках на странице встреч.
