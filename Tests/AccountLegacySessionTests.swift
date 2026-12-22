@@ -157,6 +157,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         var cookie = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure"
         var permission = "edit"
         var offline = false
+        var offlineCode = URLError.Code.notConnectedToInternet
         var userID = 41
         var meStatus = 200
         var recordingStatus = 200
@@ -167,11 +168,11 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         var extraWorkspaces: [Int] = []
     }
     private static let state = State()
-    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil,
+    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, offlineCode: URLError.Code = .notConnectedToInternet, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil,
                           extraCookie: String? = nil, meCookie: String? = nil, extraWorkspaces: [Int] = []) {
         state.lock.lock(); defer { state.lock.unlock() }
         state.requests = []; state.loginStatus = status; state.loginBody = body; state.cookie = cookie; state.permission = permission
-        state.offline = offline; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.optionsStatus = optionsStatus; state.retryAfter = retryAfter
+        state.offline = offline; state.offlineCode = offlineCode; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.optionsStatus = optionsStatus; state.retryAfter = retryAfter
         state.extraCookie = extraCookie; state.meCookie = meCookie; state.extraWorkspaces = extraWorkspaces
     }
     static var requests: [URLRequest] { state.lock.lock(); defer { state.lock.unlock() }; return state.requests }
@@ -181,11 +182,11 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         Self.state.lock.lock()
         Self.state.requests.append(request)
         let status = Self.state.loginStatus, loginBody = Self.state.loginBody, cookie = Self.state.cookie, permission = Self.state.permission
-        let offline = Self.state.offline, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, optionsStatus = Self.state.optionsStatus
+        let offline = Self.state.offline, offlineCode = Self.state.offlineCode, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, optionsStatus = Self.state.optionsStatus
         let retryAfter = Self.state.retryAfter, extraCookie = Self.state.extraCookie, meCookie = Self.state.meCookie
         let extraWorkspaces = Self.state.extraWorkspaces
         Self.state.lock.unlock()
-        if offline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        if offline { client?.urlProtocol(self, didFailWithError: URLError(offlineCode)); return }
         var responseStatus = 200, headers = ["Content-Type": "application/json"], body = "{}"
         if let retryAfter { headers["Retry-After"] = retryAfter }
         switch request.url!.path {
@@ -517,6 +518,20 @@ extension AccountLegacySessionChecks {
         expect(paced.context?.identity.internalUserID == "42" && !paced.isAwaitingLegacyServerValidation,
                "Explicit retirement and new login cannot inherit a prior owner's validation floor")
         await paced.shutdown()
+
+        // Mobile data off for the app, a Wi-Fi sign-in page, a wrong clock: the server never answered.
+        for code in [URLError.Code.dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed,
+                     .serverCertificateUntrusted, .serverCertificateNotYetValid, .badServerResponse] {
+            LegacyHTTPFixtureProtocol.configure(offline: true, offlineCode: code)
+            let unreachedStore = LegacyMemorySessionStore(saved), unreached = try make(unreachedStore)
+            await unreached.restore()
+            expect(unreached.context != nil && unreached.state == .signedIn && unreached.isAwaitingLegacyServerValidation,
+                   "A network that never reached the server keeps the person signed in on the device")
+            await unreached.restoreAfterConnectivity()
+            expect(unreached.context != nil && unreached.state == .signedIn, "A later check on the same network keeps them signed in too")
+            expect(await unreachedStore.session == saved, "Their saved session is kept")
+            await unreached.shutdown()
+        }
 
         for failure in [401, 403] {
             LegacyHTTPFixtureProtocol.configure(meStatus: failure)

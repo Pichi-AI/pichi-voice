@@ -205,3 +205,41 @@ extension MeetingTrackHealth {
         }
     }
 }
+
+private struct MeetingTrackLevelsKey: EnvironmentKey {
+    static let defaultValue: MeetingTrackLevels? = nil
+}
+
+extension EnvironmentValues {
+    /// The levels of the running recording, set by the meeting page and the recording pill.
+    var meetingTrackLevels: MeetingTrackLevels? {
+        get { self[MeetingTrackLevelsKey.self] }
+        set { self[MeetingTrackLevelsKey.self] = newValue }
+    }
+}
+
+/// Draws one level. Only this view changes with it: levels move several times a second for a whole meeting,
+/// and recomputing the window that often kept a processor core busy.
+struct MeetingTrackLevel<Meter: View>: View {
+    let kind: MeetingAudioTrackKind
+    var shownWithoutRecording: Float = 0
+    @ViewBuilder let meter: (Float) -> Meter
+
+    @Environment(\.meetingTrackLevels) private var levels
+
+    var body: some View {
+        if let levels {
+            Live(levels: levels, kind: self.kind, meter: self.meter)
+        } else {
+            self.meter(self.shownWithoutRecording)
+        }
+    }
+
+    private struct Live: View {
+        @ObservedObject var levels: MeetingTrackLevels
+        let kind: MeetingAudioTrackKind
+        let meter: (Float) -> Meter
+
+        var body: some View { self.meter(self.levels.values[self.kind] ?? 0) }
+    }
+}
