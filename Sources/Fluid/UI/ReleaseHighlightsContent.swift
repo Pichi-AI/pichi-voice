@@ -101,7 +101,7 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.5.3", 2): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
         case ("v0.6.0", 0): (.meetingList, "Meetings", "Open meetings", .meetings)
         case ("v0.6.0", 1): (.transcriptPages, "Transcript", "", nil)
-        case ("v0.6.0", 2): (.browserCalls, "Call detection", "Open meeting settings", .meetingSettings)
+        case ("v0.6.0", 2): (.browserCalls, "Call detection", "Open meetings", .meetings)
         default: nil
         }
     }

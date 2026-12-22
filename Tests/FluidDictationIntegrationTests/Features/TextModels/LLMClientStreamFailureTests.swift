@@ -73,6 +73,32 @@ final class LLMClientStreamFailureTests: XCTestCase {
         XCTAssertEqual(response.content, "Hello", "An explicit null error field carries no failure")
     }
 
+    func testFailureEventsOfAResponsesStreamDoNotReturnTheFragment() async throws {
+        for failure in [
+            #"{"type":"error","code":"rate_limit_exceeded","message":"Rate limit exceeded","param":null}"#,
+            #"{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"Rate limit exceeded"}}}"#,
+        ] {
+            StreamFailureURLProtocol.configure(.payload(
+                #"data: {"type":"response.output_text.delta","delta":"Partial"}"# + "\n\ndata: \(failure)\n\n"))
+            do {
+                let response = try await self.client().call(self.config(path: "/v1/responses"))
+                XCTFail("A failed answer returned a successful reply: \(response.content.debugDescription)")
+            } catch let LLMError.httpError(code, message) {
+                XCTAssertEqual(code, 502, "An event without a usable status reports a gateway failure")
+                XCTAssertTrue(message.contains("Rate limit exceeded"), message)
+            }
+        }
+    }
+
+    func testCompletedResponsesStreamIsUnchanged() async throws {
+        StreamFailureURLProtocol.configure(.payload(
+            #"data: {"type":"response.created","response":{"status":"in_progress","error":null}}"# + "\n\n"
+                + #"data: {"type":"response.output_text.delta","delta":"Hello"}"# + "\n\n"
+                + #"data: {"type":"response.completed","response":{"status":"completed","error":null}}"# + "\n\n"))
+        let response = try await self.client().call(self.config(path: "/v1/responses"))
+        XCTAssertEqual(response.content, "Hello")
+    }
+
     func testCancellationDuringRetryBackoffEndsTheCall() async throws {
         let firstRequest = expectation(description: "First attempt reached the transport")
         StreamFailureURLProtocol.configure(.failure(URLError(.networkConnectionLost)), onRequest: { count in
@@ -104,11 +130,11 @@ final class LLMClientStreamFailureTests: XCTestCase {
         return LLMClient(session: URLSession(configuration: configuration))
     }
 
-    private func config() -> LLMClient.Config {
+    private func config(path: String = "/v1") -> LLMClient.Config {
         var config = LLMClient.Config(
             messages: [["role": "user", "content": "Clean up this dictation"]],
             model: "fixture-model",
-            baseURL: "https://stream-failure.test/v1",
+            baseURL: "https://stream-failure.test\(path)",
             apiKey: "synthetic-key",
             streaming: true
         )

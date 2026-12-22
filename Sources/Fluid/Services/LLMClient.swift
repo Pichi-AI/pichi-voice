@@ -934,6 +934,9 @@ final nonisolated class LLMClient: @unchecked Sendable {
                     call.arguments = item["arguments"] as? String ?? call.arguments
                 }
                 toolCallsByIndex[index] = call
+            case "error", "response.failed":
+                // As in a chat stream, a failure after HTTP 200 is not a shorter answer.
+                throw LLMError.httpError(502, self.safeHTTPErrorBody(Data(jsonData.prefix(Self.maximumHTTPErrorBytes)), request: request))
             default:
                 continue
             }
