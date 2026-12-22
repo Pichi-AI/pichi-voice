@@ -14,7 +14,7 @@ source = Path('Sources/Fluid/UI/TranscriptionHistoryView.swift').read_text()
 export_start = source.index('    private func exportPair(_ entry: TranscriptionHistoryEntry)')
 export_end = source.index('    // MARK: - No Selection View', export_start)
 with (Path(sys.argv[1]) / 'HistoryPrivateProjection.swift').open('a') as output:
-    output.write('@MainActor struct HistoryExportCompileFixture {\n'
+    output.write('import UniformTypeIdentifiers\n@MainActor struct HistoryExportCompileFixture {\n'
         ' let projection: HistoryPrivateProjection\n'
         ' private func hasAudio(_ entry: TranscriptionHistoryEntry) -> Bool { false }\n'
         + source[export_start:export_end] + '}\n')
