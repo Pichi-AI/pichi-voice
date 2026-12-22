@@ -119,6 +119,8 @@ nonisolated protocol AccountTransporting: Sendable {
 /// account-owned work and finish selecting the new local profile before returning.
 @MainActor protocol AccountSessionLifecycle: AnyObject {
     var isAccountIsolationReady: Bool { get }
+    /// A recording or dictation is running or being saved. Loading a speech model does not count.
+    var isCapturing: Bool { get }
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws
     /// Startup restoration has ended, whether or not it selected an account.
     func accountSessionDidRestore()
@@ -127,6 +129,7 @@ nonisolated protocol AccountTransporting: Sendable {
 }
 
 extension AccountSessionLifecycle {
+    var isCapturing: Bool { false }
     func accountSessionDidRestore() {}
     func accountSessionWillTerminate() {}
 }

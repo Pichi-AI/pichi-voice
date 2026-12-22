@@ -218,6 +218,10 @@ final class AppServices: ObservableObject {
                 return (publicationStore != nil && self.cloudPublicationActivation?.isInstalled != true)
                     || !self.meetingSessionCoordinator.isQuiescent || !self.asr.canBeginPrivateProfileTransition
                     || self.privateProfiles.hasRetainedCaptureStopHandler
+            }, isCapturing: { [weak self] in
+                guard let self else { return false }
+                return !self.meetingSessionCoordinator.isQuiescent || self.asr.isRunningOrStarting
+                    || self.privateProfiles.hasRetainedCaptureStopHandler
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
                 self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
