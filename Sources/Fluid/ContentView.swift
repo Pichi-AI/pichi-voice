@@ -5432,6 +5432,8 @@ struct ContentView: View {
         guard !self.asr.isRunningOrStarting else { return }
 
         self.advanceOverlayLifecycle()
+        // Answer the key at once, like dictation. A failed or cancelled start hides it again.
+        if self.asr.micStatus == .authorized { self.menuBarManager.showRecordingOverlayImmediately() }
 
         // Start recording immediately for the command
         DebugLogger.shared.info(
@@ -5527,6 +5529,7 @@ struct ContentView: View {
         guard !self.asr.isRunningOrStarting else { return }
 
         self.advanceOverlayLifecycle()
+        if self.asr.micStatus == .authorized { self.menuBarManager.showRecordingOverlayImmediately() }
 
         // Start recording immediately for the edit instruction
         DebugLogger.shared.info("Starting voice recording for edit mode", source: "ContentView")
