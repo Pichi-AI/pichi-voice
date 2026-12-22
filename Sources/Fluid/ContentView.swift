@@ -333,7 +333,10 @@ struct ContentView: View {
     @State private var privateOutputOperations = PrivateProfileOperationOwner(registerForTransitions: true)
     private struct PendingAIReprocess {
         let text: String
-        let initialDictionaryRule: DictionaryReplacementRule?
+        var initialDictionaryRule: DictionaryReplacementRule?
+        /// Pichi: the key and prompt of the dictation, so that a repeat does what the first attempt was asked for.
+        var dictationSlot = SettingsStore.DictationShortcutSlot.primary
+        var systemPrompt: String?
     }
 
     @State private var pendingAIReprocess: PendingAIReprocess?
@@ -3914,7 +3917,8 @@ struct ContentView: View {
         // Submit raw fallback delivery before failure UI or notification work can
         // compete with it on the main actor. Sandbox runs never present either.
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = .init(text: spokenSendParse.shouldSend ? normalizedTranscribedText : transcribedText, initialDictionaryRule: initialDictionaryRule,
+                                            dictationSlot: activeDictationSlot ?? .primary, systemPrompt: promptOverride)
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
@@ -4413,7 +4417,7 @@ struct ContentView: View {
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
             Task { @MainActor in
-                await self.reprocessDictationText(pending.text.trimmingCharacters(in: .whitespacesAndNewlines), initialDictionaryRule: pending.initialDictionaryRule)
+                await self.reprocessDictationText(pending)
             }
             return
         }
@@ -4431,7 +4435,7 @@ struct ContentView: View {
 
         DebugLogger.shared.info("Actions: Reprocessing latest dictation history entry", source: "ContentView")
         Task { @MainActor in
-            await self.reprocessDictationText(rawText)
+            await self.reprocessDictationText(.init(text: rawText))
         }
     }
 
@@ -4697,8 +4701,8 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
-        await self.performCancellableReprocess { await self.reprocessDictationTextBound(transcribedText, initialDictionaryRule: initialDictionaryRule) }
+    private func reprocessDictationText(_ request: PendingAIReprocess) async {
+        await self.performCancellableReprocess { await self.reprocessDictationTextBound(request) }
     }
 
     /// Pichi: a dictation being redone owns the output like a stopped one, so Escape ends it and the
@@ -4726,7 +4730,8 @@ struct ContentView: View {
         _ = try? await self.performCancellableOutputAI(operation)
     }
 
-    private func reprocessDictationTextBound(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?) async {
+    private func reprocessDictationTextBound(_ request: PendingAIReprocess) async {
+        let transcribedText = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let history = TranscriptionHistoryStore.shared
         let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
         guard isOutputValid() else { return }
@@ -4750,17 +4755,18 @@ struct ContentView: View {
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
-        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: .primary, appBundleID: appInfo.bundleId)
+        let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: request.dictationSlot, appBundleID: appInfo.bundleId)
         if shouldUseAI {
             postProcessingModel = self.currentDictationAIModelInfo(
-                dictationSlot: .primary,
+                dictationSlot: request.dictationSlot,
                 appBundleID: appInfo.bundleId
             ).model
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
             do {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
-                    dictationSlot: .primary
+                    overrideSystemPrompt: request.systemPrompt,
+                    dictationSlot: request.dictationSlot
                 )
                 guard isOutputValid() else { return }
                 finalText = result.text
@@ -4794,7 +4800,7 @@ struct ContentView: View {
             : ""
         finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
-        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: initialDictionaryRule)
+        finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: request.initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
             finalText,
             appName: appInfo.name,
@@ -4869,7 +4875,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
-            self.pendingAIReprocess = .init(text: transcribedText, initialDictionaryRule: initialDictionaryRule)
+            self.pendingAIReprocess = request
             NotchContentState.shared.showAIProcessingFailure()
             self.menuBarManager.finishProcessingKeepingOverlayVisible()
             if let aiFallbackNotificationError {
