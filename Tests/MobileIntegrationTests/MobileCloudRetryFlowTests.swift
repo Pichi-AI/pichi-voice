@@ -178,6 +178,9 @@ private final class CloudRetryRowWindow {
             recordingID: id, showsActions: true, now: now))
         self.reference = UIHostingController(rootView: MobileCloudRecordingStatus(service: flow.service,
             interaction: interaction, recordingID: id, showsActions: false, now: now))
+        // Each row stands at a fixed place in the window. On a short screen the lower one reaches the
+        // safe area, which a hosting controller adds to the size it reports.
+        for child in [self.row, self.reference] { child.safeAreaRegions = [] }
         let root = UIViewController()
         for (index, child) in [self.row, self.reference].enumerated() {
             root.addChild(child)
