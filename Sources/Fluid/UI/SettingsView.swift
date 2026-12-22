@@ -476,10 +476,8 @@ struct SettingsView: View {
                         }
                     }
 
-                    FluidSettingsGroup(
-                        title: "Placement & Behavior",
-                        footnote: self.asr.isRunning ? "Settings are disabled during active recording." : nil
-                    ) {
+                    // Pichi: these settings work during a recording too, so there is no note that they are disabled.
+                    FluidSettingsGroup(title: "Placement & Behavior") {
                         FluidSettingsRow(title: "Overlay Position", description: "Where the recording indicator appears on screen.") {
                             FluidDropdownPicker("Overlay position", selectedTitle: AppLocalization.text(self.settings.overlayPosition.displayName), selection: self.$settings.overlayPosition) {
                                 ForEach(SettingsStore.OverlayPosition.allCases, id: \.self) { position in
@@ -542,9 +540,10 @@ struct SettingsView: View {
 
                         self.switchRow(
                             title: "Live Preview",
-                            description: "Show transcription text in the overlay while you speak.",
+                            description: self.livePreviewNote ?? "Show transcription text in the overlay while you speak.",
                             isOn: self.$enableStreamingPreview
                         )
+                        .disabled(self.livePreviewNote != nil)
                         .onChange(of: self.enableStreamingPreview) { _, newValue in
                             SettingsStore.shared.enableStreamingPreview = newValue
                         }
@@ -563,6 +562,7 @@ struct SettingsView: View {
                             .fluidDropdownStyle()
                             .frame(width: 170, alignment: .trailing)
                         }
+                        .settingsSearchTarget(.meetingOverlay)
                     }
 
                     FluidSettingsGroup(title: "Visualizer") {
@@ -584,7 +584,7 @@ struct SettingsView: View {
                         VStack(spacing: 0) {
                             FluidSettingsRow(
                                 title: "Transcription Preview Length",
-                                description: "How many recent characters appear in the notch or pill preview."
+                                description: self.previewLengthNote ?? "How many recent characters appear in the notch or pill preview."
                             ) {
                                 Text("\(self.settings.transcriptionPreviewCharLimit) chars")
                                     .fluidText(.label)
@@ -601,6 +601,7 @@ struct SettingsView: View {
                                     step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
                                 )
                                 .accessibilityLabel("Transcription preview length")
+                                .disabled(self.previewLengthNote != nil)
                             }
                         }
                         .settingsSearchTarget(.transcriptionPreviewLength)
@@ -664,6 +665,7 @@ struct SettingsView: View {
                         )
                         .settingsSearchTarget(.fasterLongDictation)
                         self.overlayClosingAnimationSetting
+                            .settingsSearchTarget(.overlayClosingAnimation)
                         self.switchRow(
                             title: "Show Performance in History",
                             description: "Display transcription time, cleanup time, and Fluid Intelligence speed.",
@@ -675,7 +677,7 @@ struct SettingsView: View {
                         .settingsSearchTarget(.historyPerformance)
                         self.switchRow(
                             title: "Enable Local API",
-                            description: "Let other apps on this Mac transcribe audio, read transcription history and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
+                            description: "Let other apps on this Mac transcribe audio, process text with AI, read transcription history and meetings, including one in progress, and edit the dictionary through a local HTTP endpoint at 127.0.0.1.",
                             footnote: "Changes take effect after you restart FluidVoice.",
                             isOn: Binding(
                                 get: { SettingsStore.shared.localAPIEnabled },
@@ -906,6 +908,18 @@ struct SettingsView: View {
     }
 
     // MARK: - Helper Views
+
+    private var livePreviewNote: String? {
+        OverlayPreviewSettingNote.livePreview(position: self.settings.overlayPosition, size: self.settings.overlaySize)
+    }
+
+    private var previewLengthNote: String? {
+        OverlayPreviewSettingNote.previewLength(
+            position: self.settings.overlayPosition,
+            size: self.settings.overlaySize,
+            livePreviewEnabled: self.enableStreamingPreview
+        )
+    }
 
     private func backupUtilityRow() -> some View {
         FluidSettingsRow(
@@ -1549,7 +1563,7 @@ private extension SettingsView {
         switch self.selectedSection {
         case .general:
             self.refreshRollbackState()
-            self.settings.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false)
+            await self.settings.refreshLaunchAtStartupStatusInBackground()
             await self.loadRollbackVersions()
         case .audio:
             await self.prepareAudioSettings()
@@ -2473,11 +2487,13 @@ private extension SettingsView {
                     .fluidDropdownStyle()
                     .frame(width: 170, alignment: .trailing)
                 }
+                .settingsSearchTarget(.interfaceLanguage)
             }
 
             FluidSettingsGroup {
                 FluidSettingsBlock { BrandSettingsSection() }
             }
+            .settingsSearchTarget(.appearance)
 
             self.updatesGroup
         }

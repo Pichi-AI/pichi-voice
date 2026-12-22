@@ -196,10 +196,10 @@ struct MeetingRecordingCanvas: View {
     @ViewBuilder
     private var sourceHealth: some View {
         if self.session.mode.capturesComputerAudio {
-            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", health: self.trackHealth[.applicationAudio] ?? .waiting)
+            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting)
         }
         MeetingTrackHealthRow(
-            title: AppLocalization.text("Microphone"), systemImage: "mic",
+            title: AppLocalization.text("Microphone"), systemImage: "mic", kind: .microphone,
             health: self.trackHealth[.microphone] ?? .waiting,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
@@ -209,7 +209,7 @@ struct MeetingRecordingCanvas: View {
     private var sourceSummary: String {
         let microphoneName = self.session.selectedMicrophone.displayName
         guard self.session.mode.capturesComputerAudio else { return microphoneName }
-        let applicationName = self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        let applicationName = self.session.captureSourceName
         return "\(applicationName) · \(microphoneName)"
     }
 
@@ -276,14 +276,7 @@ private struct MeetingLiveTranscriptCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var availabilityIndicator: String? {
-        switch self.snapshot.availability {
-        case .available:
-            return nil
-        case let .unavailable(reason), let .degraded(reason):
-            return MeetingUILocalization.captionAvailability(reason)
-        }
-    }
+    private var availabilityIndicator: String? { self.snapshot.availabilityNotice }
 
     private var scrollingBubbleList: some View {
         MeetingLiveTranscriptScrollList(snapshot: self.snapshot, pending: self.pendingSpeech, documentStyle: true)
@@ -406,7 +399,7 @@ struct MeetingProcessingCanvas: View {
         return AppLocalization.text("waiting")
     }
 
-    private static func title(for stage: MeetingProcessingStage) -> String {
+    static func title(for stage: MeetingProcessingStage) -> String {
         switch stage {
         case .pending: return AppLocalization.text("Waiting")
         case .saving: return AppLocalization.text("Saving")
@@ -442,6 +435,7 @@ private struct MeetingNotesPane: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             MeetingMarkdownEditor(text: self.$notes.text, documentID: self.notes.sessionID)
                 .frame(minHeight: self.minHeight, idealHeight: self.minHeight, maxHeight: self.fillsHeight ? .infinity : self.minHeight)
+                .background(DictationTextTarget())
             if let saveError = self.notes.saveError {
                 Label(saveError, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
@@ -557,6 +551,10 @@ struct MeetingResultCanvas: View {
     var canRename: Bool? = nil
     /// Transcript edits, speakers and undo wait only for work on this meeting.
     var canEdit: Bool? = nil
+    /// Transcribing again waits its turn when another meeting is being finished.
+    var canRetranscribe: Bool? = nil
+    /// A queued transcription will replace this text, so corrections wait for it.
+    var isWaiting = false
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
@@ -635,7 +633,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var canPlayAudio: Bool {
-        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent
+        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isAvailable
     }
 
     private var hasEchoSegments: Bool {
@@ -688,7 +686,7 @@ struct MeetingResultCanvas: View {
 
                 switch self.visibleDocumentSection {
                 case .summary:
-                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isAvailable)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
@@ -716,7 +714,7 @@ struct MeetingResultCanvas: View {
                                     .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
                             if let errorMessage = self.playback.errorMessage {
-                                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                                     .font(self.theme.typography.caption)
                                     .foregroundStyle(self.theme.palette.warning)
                             }
@@ -831,7 +829,7 @@ struct MeetingResultCanvas: View {
                 self.isRenamingSession = false
             }
             .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
-            .onChange(of: self.isQuiescent) { _, value in if !value { self.playback.stop() } }
+            .onChange(of: self.isAvailable) { _, value in if !value { self.playback.stop() } }
             .onChange(of: self.documentSection) { _, _ in
                 self.playback.stop()
                 self.copied = false
@@ -929,9 +927,10 @@ struct MeetingResultCanvas: View {
     }
 
     private func transcriptParagraph(_ row: MeetingResultTranscriptProjection.Row, text: String) -> some View {
-        let editing = self.isEditEnabled ? self.pendingEditedSegment.flatMap { member in
+        // An open editor keeps its draft while the meeting is briefly busy; only Save waits.
+        let editing = self.pendingEditedSegment.flatMap { member in
             row.paragraph.segments.contains { $0.id == member.id } ? member : nil
-        } : nil
+        }
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
         let audioExpanded = self.playback.activeSegmentID == row.id
         return MeetingTranscriptSegmentRow(
@@ -1123,7 +1122,7 @@ struct MeetingResultCanvas: View {
                 self.retranscriptionLanguageCode = self.session.languageCode
                 self.isChoosingRetranscriptionLanguage = true
             }
-            .disabled(self.onRetranscribe == nil || !self.isQuiescent || !self.session.hasRetryableAudio || self.isRetranscribing)
+            .disabled(self.onRetranscribe == nil || !(self.canRetranscribe ?? self.isQuiescent) || !self.session.hasRetryableAudio || self.isRetranscribing)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.onUndo() } }
                 .disabled(!self.canUndo || !self.isEditEnabled)
             if self.hasEchoSegments {
@@ -1164,7 +1163,9 @@ struct MeetingResultCanvas: View {
     }
 
     var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
-    var isEditEnabled: Bool { self.canEdit ?? self.isQuiescent }
+    /// Nothing else is working on this meeting right now.
+    private var isAvailable: Bool { self.canEdit ?? self.isQuiescent }
+    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting }
 
     private var canRegisterUndo: Bool {
         self.canUndo && self.isEditEnabled && self.documentSection == .transcript
@@ -1234,7 +1235,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var emptyTranscriptDescription: String {
@@ -1299,12 +1300,15 @@ struct MeetingFailureCanvas: View {
     let session: MeetingSession?
     let message: String
     let isRetrying: Bool
+    /// Its transcription continues by itself, so nothing here failed or needs a retry.
+    var isWaiting = false
     let onRetrySession: (MeetingSession) -> Void
     var onRestartSession: ((MeetingSession) -> Void)? = nil
     let onRevealAudio: (MeetingSession) -> Void
     let onRecordAgain: (MeetingSession) -> Void
     let onClose: (() -> Void)?
     let notes: MeetingNotesModel
+    var onRename: ((String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
 
@@ -1316,8 +1320,12 @@ struct MeetingFailureCanvas: View {
         self.session?.hasRetryableAudio == true
     }
 
+    var canRetryProcessing: Bool {
+        self.hasRecoverableAudio && !self.isWaiting
+    }
+
     var canRestartProcessing: Bool {
-        self.hasRecoverableAudio && self.session?.audioStorageMode == .retainedFiles && self.onRestartSession != nil
+        self.canRetryProcessing && self.session?.audioStorageMode == .retainedFiles && self.onRestartSession != nil
     }
 
     func restartProcessing() {
@@ -1325,7 +1333,8 @@ struct MeetingFailureCanvas: View {
         self.onRestartSession?(session)
     }
 
-    private var title: String {
+    var title: String {
+        if self.isWaiting { return AppLocalization.text("Waiting") }
         guard let session else { return AppLocalization.text("Meeting setup failed") }
         let lastFailureDomain = session.failures.last?.domain
         if lastFailureDomain == .processing ||
@@ -1346,9 +1355,9 @@ struct MeetingFailureCanvas: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             HStack(spacing: self.theme.metrics.spacing.lg) {
-                Label(self.title, systemImage: "exclamationmark.circle")
+                Label(self.title, systemImage: self.isWaiting ? "clock" : "exclamationmark.circle")
                     .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.warning)
+                    .foregroundStyle(self.isWaiting ? self.theme.palette.secondaryText : self.theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let onClose {
@@ -1358,6 +1367,13 @@ struct MeetingFailureCanvas: View {
                 }
             }
             MeetingDocumentTitle(title: self.session?.displayTitle ?? AppLocalization.text("Recording setup"))
+                .editableTitle(
+                    self.session?.displayTitle ?? "",
+                    id: String(describing: self.session?.id),
+                    enabled: self.onRename != nil,
+                    editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                    onRename: { self.onRename?($0) }
+                )
             Divider()
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 Text(AppLocalization.text(self.message))
@@ -1370,9 +1386,11 @@ struct MeetingFailureCanvas: View {
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                             Text("Your captured audio is preserved")
                                 .font(self.theme.typography.bodyStrong)
-                            Text("Retry transcription, or open the audio files on this Mac.")
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                            if self.canRetryProcessing {
+                                Text("Retry transcription, or open the audio files on this Mac.")
+                                    .font(self.theme.typography.caption)
+                                    .foregroundStyle(self.theme.palette.secondaryText)
+                            }
                         }
                     } icon: {
                         Image(systemName: "checkmark.shield")
@@ -1407,18 +1425,20 @@ struct MeetingFailureCanvas: View {
     @ViewBuilder
     private var recoveryActions: some View {
         if let session, self.hasRecoverableAudio {
-            Button(action: { self.onRetrySession(session) }) {
-                if self.isRetrying {
-                    HStack(spacing: self.theme.metrics.spacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text("Retrying…")
+            if self.canRetryProcessing {
+                Button(action: { self.onRetrySession(session) }) {
+                    if self.isRetrying {
+                        HStack(spacing: self.theme.metrics.spacing.sm) {
+                            ProgressView().controlSize(.small)
+                            Text("Retrying…")
+                        }
+                    } else {
+                        Label("Retry transcription", systemImage: "arrow.clockwise")
                     }
-                } else {
-                    Label("Retry transcription", systemImage: "arrow.clockwise")
                 }
+                .meetingGlassAction(prominent: true)
+                .disabled(self.isRetrying)
             }
-            .meetingGlassAction(prominent: true)
-            .disabled(self.isRetrying)
             if self.canRestartProcessing {
                 Button(AppLocalization.text("Start processing again"), systemImage: "arrow.counterclockwise", action: self.restartProcessing)
                     .meetingGlassAction()
@@ -1562,6 +1582,7 @@ private struct MeetingAudioTranscriptNotice: View {
 private struct MeetingTrackHealthRow: View {
     let title: String
     let systemImage: String
+    let kind: MeetingAudioTrackKind
     let health: MeetingTrackHealth
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
@@ -1622,10 +1643,12 @@ private struct MeetingTrackHealthRow: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize()
-                ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(self.health.level), 0), 1))
-                    .progressViewStyle(.linear)
-                    .frame(width: 44)
-                    .accessibilityLabel("\(self.title) level")
+                MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
+                    ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(level), 0), 1))
+                        .progressViewStyle(.linear)
+                        .frame(width: 44)
+                        .accessibilityLabel("\(self.title) level")
+                }
                 Image(systemName: self.statusIcon)
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.statusColor)
@@ -1723,7 +1746,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     if self.isUnknownSpeaker {
                         Menu {
                             ForEach(self.reassignTargets) { target in
-                                Button(target.displayName) {
+                                Button(MeetingTranscriptExporter.speakerDisplayName(target, language: AppLocalization.language)) {
                                     self.playback.stop()
                                     self.onReassign(target.id)
                                 }
@@ -1759,6 +1782,7 @@ private struct MeetingTranscriptSegmentRow: View {
                 if let editing = self.editingSegment {
                     MeetingTranscriptTextEditor(
                         text: editing.text,
+                        canSave: self.isQuiescent,
                         onSave: self.onSaveText,
                         onCancel: self.onCancelEditText
                     )
@@ -1900,6 +1924,7 @@ private struct MeetingTranscriptMemberPicker: View {
 /// Inline member editing: no recording/model work. Keep the draft on save
 /// failure; the caller holds the starting segment revision for stale-edit protection.
 struct MeetingTranscriptTextEditor: View {
+    let canSave: Bool
     let onSave: (String) async -> String?
     let onCancel: () -> Void
     @Environment(\.theme) private var theme
@@ -1908,8 +1933,9 @@ struct MeetingTranscriptTextEditor: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(text: String, onSave: @escaping (String) async -> String?, onCancel: @escaping () -> Void) {
+    init(text: String, canSave: Bool = true, onSave: @escaping (String) async -> String?, onCancel: @escaping () -> Void) {
         self._text = State(initialValue: text)
+        self.canSave = canSave
         self.onSave = onSave
         self.onCancel = onCancel
     }
@@ -1960,7 +1986,7 @@ struct MeetingTranscriptTextEditor: View {
                         Button(self.isSaving ? AppLocalization.text("Saving…") : AppLocalization.text("Save"), action: self.save)
                             .fluidGlassAction(prominent: true)
                             .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(self.isSaving || self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!self.canSave || self.isSaving || self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -1970,7 +1996,7 @@ struct MeetingTranscriptTextEditor: View {
     }
 
     private func save() {
-        guard !self.isSaving, !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard self.canSave, !self.isSaving, !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         self.isSaving = true
         Task { @MainActor in
             self.errorMessage = await self.onSave(self.text)
@@ -1980,7 +2006,7 @@ struct MeetingTranscriptTextEditor: View {
     }
 }
 
-private struct MeetingRetranscriptionLanguageSheet: View {
+struct MeetingRetranscriptionLanguageSheet: View {
     let languages: [VoiceEngineLanguage]
     let currentLanguageCode: String
     @Binding var selection: String
@@ -1998,6 +2024,11 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .fluidText(.body)
                 .foregroundStyle(self.theme.look.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("Your edits and speaker names are not kept.")
+                .fluidText(.rowTitle)
+                .foregroundStyle(self.theme.look.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.redo.losses")
             Menu {
                 Picker("Language", selection: self.$selection) {
                     ForEach(self.languages) { language in

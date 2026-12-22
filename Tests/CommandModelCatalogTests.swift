@@ -15,6 +15,7 @@ final class UserDefaults {
         self.values[key] = value
         self.writes.append(key)
     }
+    func removeObject(forKey key: String) { self.values[key] = nil }
 }
 
 enum PrivateFeatures { static let privateAIProvider = true }

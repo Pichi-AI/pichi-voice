@@ -34,7 +34,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     private var startingSessionID: MeetingSessionID?
     private var stopTask: Task<MeetingCaptureStopResult, Error>?
     private var displaySleepAssertionID: IOPMAssertionID?
-    private var terminating = false
+    private(set) var terminating = false
     private let memoryConsumerFactory: MemoryConsumerFactory?
 
     init(memoryConsumerFactory: MemoryConsumerFactory? = nil) {
@@ -69,6 +69,9 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             throw MeetingCaptureError.captureAlreadyActive
         }
         self.startingSessionID = session.id
+        // The coordinator also shuts capture down after a failed start or stop, not only at quit.
+        // That refusal belongs to the start it interrupted, never to the next recording.
+        self.terminating = false
         defer { self.startingSessionID = nil }
         try Self.preflightStorage(
             at: sessionDirectory,
@@ -182,6 +185,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         }
         let writers = startingWriters
         let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
+        Self.reportLostAudio(of: privacyGate, to: writersByKind[.microphone], eventHandler: eventHandler)
 
         let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
             configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
@@ -289,7 +293,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
 
         // The actor is reentrant across the awaits above; termination may have arrived meanwhile.
         if self.terminating {
-            throw MeetingCaptureError.captureStartFailed("The app is shutting down.")
+            throw MeetingCaptureError.captureStartFailed(AppLocalization.text("The app is shutting down."))
         }
         self.displaySleepAssertionID = Self.acquireDisplaySleepAssertion()
         self.activeCapture = ActiveCapture(
@@ -319,6 +323,17 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             firstPresentationTime: nil,
             captureScope: runtime.captureScope
         )
+    }
+
+    /// Audio that the gate has to drop while the microphone is admitted is missing from the recording too.
+    static func reportLostAudio(of gate: MeetingMicrophonePrivacyGate?, to writer: MeetingAudioChunkWriter?,
+                                eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void) {
+        gate?.onLostAudio { [weak writer] in
+            guard let writer else { return }
+            writer.recordSkippedInput()
+            eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: writer.trackID,
+                detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
+        }
     }
 
     @MainActor

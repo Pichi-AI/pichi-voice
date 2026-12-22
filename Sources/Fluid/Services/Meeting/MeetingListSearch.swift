@@ -4,7 +4,7 @@ import SwiftUI
 /// applications and names are matched as the reader types. The words said are matched off
 /// the main actor, because a long history holds far more text than its titles.
 nonisolated enum MeetingListSearch {
-    /// Meetings whose transcript matched `query`.
+    /// Meetings whose transcript or notes matched `query`.
     struct Found: Equatable, Sendable {
         var query = ""
         var sessionIDs: Set<UUID> = []
@@ -22,13 +22,15 @@ nonisolated enum MeetingListSearch {
 
     static func includes(_ session: MeetingSession, query: String, found: Found) -> Bool {
         let query = self.normalized(query)
+        let isNamed = { (speaker: MeetingSessionSpeaker) in speaker.displayName.localizedCaseInsensitiveContains(query) }
         return query.isEmpty || (self.stillApplies(found, to: query) && found.sessionIDs.contains(session.id))
             || session.displayTitle.localizedCaseInsensitiveContains(query)
             || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true
-            || session.readableSpeakers.contains { $0.displayName.localizedCaseInsensitiveContains(query) }
+            // Finding who actually spoke reads the whole transcript, so only a matching name asks for it.
+            || (session.speakers.contains(where: isNamed) && session.readableSpeakers.contains(where: isNamed))
     }
 
-    /// Only the transcript shown on screen is read: no echo, no text from before a redaction
+    /// Only the notes and the transcript shown on screen are read: no echo, no text from before a redaction
     /// or correction, and nothing from an encrypted meeting whose content is concealed.
     static func transcriptMatches(_ query: String, in sessions: [MeetingSession]) -> Set<UUID> {
         let query = self.normalized(query)
@@ -36,7 +38,8 @@ nonisolated enum MeetingListSearch {
         var matches = Set<UUID>()
         for session in sessions where !session.isLocalContentConcealed {
             guard !Task.isCancelled else { break }
-            if session.transcriptSegments.contains(where: { !$0.isEcho && $0.text.localizedStandardContains(query) }) {
+            if session.notes?.localizedStandardContains(query) == true
+                || session.transcriptSegments.contains(where: { !$0.isEcho && $0.text.localizedStandardContains(query) }) {
                 matches.insert(session.id)
             }
         }

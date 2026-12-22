@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import PichiGigaAM
@@ -255,6 +256,58 @@ final class MobileFirstUseModelTests: XCTestCase {
 
     /// Setup renders preparation errors through the catalog. The vendor text is the key,
     /// so the Russian interface must not fall back to the English GigaAM message.
+    func testACancelledActionShowsNoAlert() {
+        XCTAssertNil(MobileMeetingRoot.alertText(for: CancellationError()))
+        XCTAssertEqual(MobileMeetingRoot.alertText(for: MeetingOwnerVoiceCaptureError.interrupted),
+                       MeetingOwnerVoiceCaptureError.interrupted.localizedDescription)
+    }
+
+    func testRecordingSettingsFollowConnectedMicrophones() throws {
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.recording))
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.participants))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(.models))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(nil))
+        func note(_ reason: AVAudioSession.RouteChangeReason) -> Notification {
+            Notification(name: AVAudioSession.routeChangeNotification, userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.newDeviceAvailable)))
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.oldDeviceUnavailable)))
+        XCTAssertFalse(MobileMeetingRoot.changesMicrophones(note(.categoryChange)), "Listing microphones changes the category itself")
+
+        XCTAssertNil(MobileRecordingSettings.disconnectedMicrophone(saved: "", connected: []))
+        XCTAssertEqual(MobileRecordingSettings.disconnectedMicrophone(saved: "synthetic-headset", connected: []), "synthetic-headset")
+    }
+
+    func testWhisperDownloadErrorsAreInTheInterfaceLanguage() {
+        for code in [NSURLErrorNotConnectedToInternet, NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorBadServerResponse] {
+            let error = NSError(domain: NSURLErrorDomain, code: code)
+            XCTAssertNotEqual(WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .russian),
+                              WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .english))
+        }
+        XCTAssertEqual(WhisperProvider.downloadFailureMessage(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet),
+            modelName: "Tiny", language: .russian), "Нет подключения к интернету. Подключитесь к нему, чтобы загрузить Tiny.")
+    }
+
+    func testFirstDownloadWithoutSpaceDoesNotTalkAboutAnInstalledModel() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        do {
+            _ = try await ParakeetArchiveDownloader.ensurePresent(descriptor: ParakeetSpeechModelCatalog.mini, in: directory,
+                transport: { _, _ in XCTFail("Space is checked before the network"); throw CancellationError() },
+                capacityReader: { _ in 0 })
+            XCTFail("There is no space")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text(
+                "There is not enough free disk space to download this voice model. Free some space and try again."))
+        }
+    }
+
+    func testDataCleanupModelHasTimeToArriveOnASlowConnection() {
+        let configuration = PichiStagedModelDirectory.downloadConfiguration()
+        XCTAssertEqual(configuration.timeoutIntervalForResource, 3600)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60, "A stalled connection still ends soon")
+    }
+
     func testGigaAMMemoryErrorResolvesThroughTheInterfaceCatalog() {
         let message = GigaAMError.memoryBudgetExceeded.localizedDescription
         XCTAssertEqual(AppLocalization.text(message, language: .russian, bundle: .main),

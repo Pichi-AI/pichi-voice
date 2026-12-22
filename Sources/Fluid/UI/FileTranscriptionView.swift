@@ -216,6 +216,7 @@ struct FileTranscriptionView: View {
                 DebugLogger.shared.info("File exported successfully", source: "FileTranscriptionView")
             case let .failure(error):
                 DebugLogger.shared.error("Export failed: \(error)", source: "FileTranscriptionView")
+                self.privateProjection.exportError = error.localizedDescription
             }
             self.privateProjection.exportDocument = nil
         }
@@ -235,6 +236,7 @@ struct FileTranscriptionView: View {
                 DebugLogger.shared.error("File picker error: \(error)", source: "FileTranscriptionView")
             }
         }
+        .fileExportFailureAlert(self.privateProjection)
         .onReceive(self.fileHistoryStore.entriesPublisher) { entries in
             guard self.privateProjection.isCurrent else { return }
             self.privateProjection.rowMetadata = Dictionary(entries.map { entry in
@@ -556,6 +558,7 @@ struct FileTranscriptionView: View {
             self.privateProjection.showingExportDialog = true
         } catch {
             DebugLogger.shared.error("Export failed: \(error)", source: "FileTranscriptionView")
+            self.privateProjection.exportError = error.localizedDescription
         }
     }
 

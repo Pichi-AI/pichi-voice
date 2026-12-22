@@ -200,7 +200,7 @@ nonisolated enum PichiMeetingSummaryInput {
 
     static func fingerprint(_ session: MeetingSession) -> String {
         // Language, names, corrections, gaps and meeting times invalidate the artifact. The
-        // title does not: the model never reads it, and renaming changes none of the words.
+        // title does not: the model reads it as a heading, but renaming changes none of the words.
         self.digest(session, title: nil)
     }
 
@@ -453,24 +453,6 @@ extension PichiMeetingSummaryDocument {
                 }
                 return lines.joined(separator: "\n\n")
             }.joined(separator: "\n\n")
-        }.joined(separator: "\n\n")
-    }
-
-    /// Localize export chrome for the requested output language; all model/source data stays verbatim.
-    nonisolated func copyText(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
-        var sections: [(String, [PichiMeetingSummaryItem])] = [
-            ("Recap", self.summary), ("Decisions", self.decisions),
-            ("Action items", self.actions), ("Questions and answers", self.openQuestions),
-        ]
-        if let changes = self.changes, !changes.isEmpty { sections.append(("Corrections", changes)) }
-        if let answers = self.answers, !answers.isEmpty { sections.append(("Answers", answers)) }
-        return sections.map { key, items in
-            AppLocalization.text(key, language: language, bundle: bundle) + "\n" + items.map { item in
-                "- " + (item.superseded == true ? AppLocalization.text("[Superseded] ", language: language, bundle: bundle) : "")
-                    + (item.resolved == true ? AppLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
-                    + item.text + (item.owner.map { " (\(Self.readableName($0, language: language, bundle: bundle)))" } ?? "") + (item.deadline.map { " [\($0)]" } ?? "")
-                    + "\n" + item.evidence.map { "  > \($0.quote)" }.joined(separator: "\n")
-            }.joined(separator: "\n")
         }.joined(separator: "\n\n")
     }
 }

@@ -165,6 +165,7 @@ struct FeedbackView: View {
                     .fluidText(.body)
                     .foregroundStyle(self.theme.look.text)
                     .scrollContentBackground(.hidden)
+                    .background(DictationTextTarget())
                     .focused(self.$messageFocused)
                     .padding(self.theme.metrics.spacing.sm)
                     .frame(minHeight: 168, maxHeight: 240)

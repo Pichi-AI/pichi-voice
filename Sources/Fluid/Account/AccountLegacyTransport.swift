@@ -39,13 +39,6 @@ nonisolated enum LegacyAccountConnectivityFailure: Error, Sendable {
     case rateLimited(retryAfter: String?)
 }
 
-private nonisolated final class LegacyAccountRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 /// One ephemeral session and an origin-bound in-memory cookie jar. Shared cookie,
 /// cache and credential stores are disabled. Every redirect is refused.
 actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
@@ -67,7 +60,7 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
         policy.urlCredentialStorage = nil; policy.urlCache = nil
         policy.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         policy.timeoutIntervalForRequest = 20; policy.timeoutIntervalForResource = 30
-        session = URLSession(configuration: policy, delegate: LegacyAccountRedirectPolicy(), delegateQueue: nil)
+        session = URLSession(configuration: policy, delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
     func login(email: String, password: String, captchaToken: String?) async throws -> AccountSnapshot {
@@ -239,10 +232,10 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             } catch let error as AccountError { throw error }
             catch is CancellationError { throw CancellationError() }
             catch let error as URLError {
-                if [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
-                    throw LegacyAccountConnectivityFailure.unavailable
-                }
-                throw AccountError.networkUnavailable
+                if error.code == .cancelled { throw CancellationError() }
+                // No answer from the server is never its refusal: a Wi-Fi sign-in page, mobile data
+                // turned off for the app or a wrong clock must not sign the person out.
+                throw LegacyAccountConnectivityFailure.unavailable
             }
             catch { throw AccountError.networkUnavailable }
         }

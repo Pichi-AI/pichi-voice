@@ -1348,6 +1348,14 @@ protocol MeetingLocationResolving: AnyObject {
     func locate(startedAt: Date, languages: [PichiInterfaceLanguage]) async -> MeetingLocation?
 }
 
+nonisolated extension MeetingSessionSpeaker {
+    /// The saved owner marker in the reader's language; every other name stays as it was saved or typed.
+    func shownName(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
+        self.isLocalUser && self.usesCustomDisplayName != true
+            ? AppLocalization.text("You", language: language, bundle: bundle) : self.displayName
+    }
+}
+
 /// A speaker editor draft. Nothing is persisted until names and merges are saved together.
 nonisolated struct MeetingSpeakerEdits: Equatable {
     var names: [SessionSpeakerID: String]
@@ -1612,6 +1620,11 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         if self.mode == .inRoom { return "In-room meeting" }
         if self.effectiveApplicationAudioScope == .systemAudio { return "System audio" }
         return self.capturedApplication?.displayName ?? "Meeting audio"
+    }
+
+    /// What was recorded, ready to show: the app keeps its own name, the other sources are interface words.
+    var captureSourceName: String {
+        self.capturedApplication?.displayName ?? AppLocalization.text(self.audioSourceDisplayName)
     }
 
     var duration: TimeInterval {
@@ -1990,6 +2003,11 @@ extension MeetingSession {
     /// Shared retry/recovery predicate: ended, with at least one finalized non-empty chunk.
     nonisolated var hasRetryableAudio: Bool {
         self.retention.audioDeletedAt == nil && self.endedAt != nil && self.hasFinalizedAudio
+    }
+
+    /// The list and the meeting page both offer the saved audio first, before a new recording.
+    nonisolated var offersTranscriptionRetry: Bool {
+        self.hasRetryableAudio && (self.state == .failed || self.state == .interrupted)
     }
 }
 

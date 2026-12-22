@@ -117,7 +117,6 @@ nonisolated enum AppBrand {
     static var profile: BrandProfile { self.package.profile }
     static var appName: String { self.profile.appName }
     static var meetingName: String { self.profile.meetingName }
-    static var assistantName: String { self.profile.assistantName }
     static var filenamePrefix: String { self.filenamePrefix(for: self.appName) }
     static func filenamePrefix(for name: String) -> String {
         let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
@@ -142,7 +141,6 @@ nonisolated enum AppBrand {
     static func issueReportURL(for package: BrandPackage) -> URL {
         URL(string: package.links?.issueReport ?? package.profile.support) ?? self.supportURL
     }
-    static var websiteURL: URL { URL(string: self.profile.website)! }
     static let distribution = BrandDistribution.load(bundle: .main)
     // Update checks use trusted bundle configuration, never an imported visual package.
     static var repositoryOwner: String { self.distribution.repositoryOwner }

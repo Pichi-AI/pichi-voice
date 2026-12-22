@@ -41,16 +41,7 @@ struct PichiSurveyAnswer: Equatable {
     /// a new random ID, as a Feedback form message does, so it cannot be joined to a profile or installation.
     func analyticsItem(surveyID: String, appVersion: String) throws -> AnalyticsOutboxItem {
         guard self.isValid else { throw FeedbackClient.Failure.invalid }
-        let eventID = UUID().uuidString.lowercased()
-        var properties: [String: Any] = [
-            "distinct_id": UUID().uuidString.lowercased(),
-            "platform": "macos",
-            "$os": "macOS",
-            "app_version": appVersion,
-            "$survey_id": surveyID,
-            "$survey_submission_id": eventID,
-            "$survey_completed": true,
-        ]
+        var properties: [String: Any] = [:]
         switch self.prompt {
         case .nps:
             properties["$survey_response"] = String(self.score ?? 0)
@@ -58,8 +49,7 @@ struct PichiSurveyAnswer: Equatable {
         case .crash:
             properties["$survey_response"] = self.trimmedText
         }
-        let payload: [String: Any] = ["uuid": eventID, "event": AnalyticsEvent.surveySent.rawValue, "properties": properties]
-        return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
+        return try FeedbackDelivery.analyticsItem(properties, appVersion: appVersion, surveyID: surveyID)
     }
 
     /// Sends the answer through the Feedback form's PostHog path. Builds without analytics or without the

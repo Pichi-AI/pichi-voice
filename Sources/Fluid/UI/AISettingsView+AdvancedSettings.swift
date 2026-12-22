@@ -1109,6 +1109,7 @@ extension AIEnhancementSettingsView {
                     )
                     .id(self.viewModel.promptEditorSessionID)
                     .frame(height: 144)
+                    .background(DictationTextTarget())
                     .fluidFieldChrome(isFocused: false, padding: 0)
                     .accessibilityLabel("Instructions")
                     .onChange(of: self.viewModel.draftPromptText) { _, newValue in

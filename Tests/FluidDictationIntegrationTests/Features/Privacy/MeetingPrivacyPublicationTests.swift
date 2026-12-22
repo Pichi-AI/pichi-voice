@@ -82,7 +82,7 @@ final class MeetingPrivacyPublicationTests: XCTestCase {
         snapshot.utterances = [utterance]
         snapshot.partials = [.you: partial]
         let approvedRedactor = SyntheticPersonRedactor(approvesPreview: true)
-        let unstable = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(snapshot, using: approvedRedactor)
+        let unstable = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(snapshot, using: approvedRedactor).snapshot
         XCTAssertTrue(unstable.utterances.isEmpty)
         XCTAssertTrue(unstable.partials.isEmpty)
         let unstableInputs = approvedRedactor.inputs
@@ -90,13 +90,13 @@ final class MeetingPrivacyPublicationTests: XCTestCase {
 
         partial.stableUTF16Count = partial.text.utf16.count
         snapshot.partials[.you] = partial
-        let unapproved = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(snapshot, using: SyntheticPersonRedactor())
+        let unapproved = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(snapshot, using: SyntheticPersonRedactor()).snapshot
         XCTAssertTrue(unapproved.utterances.isEmpty)
         XCTAssertTrue(unapproved.partials.isEmpty, "Stable recognition does not itself authorize publication")
 
         // Explicit adapter approval exercises projection only. The real detector's bounded
         // lexical admission and canonical finish are covered in MeetingPrivacyContextTests.
-        let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(snapshot, using: approvedRedactor)
+        let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(snapshot, using: approvedRedactor).snapshot
         XCTAssertEqual(safe.utterances.count, 1)
         let safeUtterance = try XCTUnwrap(safe.utterances.first)
         let safePartial = try XCTUnwrap(safe.partials[.you])

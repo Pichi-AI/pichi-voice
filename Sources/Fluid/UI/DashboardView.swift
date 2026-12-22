@@ -149,11 +149,11 @@ struct DashboardView: View {
         }
         .task { if self.supportsScreenContext { await self.screenPermission.refresh() } }
         .task(id: self.settings.fluidMeetEnabled) {
-            if self.settings.fluidMeetEnabled { await self.meetingHistory.refresh() }
+            if self.settings.fluidMeetEnabled { await self.meetingHistory.refreshIfStale() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if self.settings.fluidMeetEnabled {
-                Task { await self.meetingHistory.refresh() }
+                Task { await self.meetingHistory.refreshIfStale() }
             }
             guard self.supportsScreenContext else { return }
             Task { await self.screenPermission.refresh() }

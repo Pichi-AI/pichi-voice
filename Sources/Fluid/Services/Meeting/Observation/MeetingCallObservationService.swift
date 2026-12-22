@@ -11,7 +11,7 @@ protocol MeetingCallDetectionDriving: AnyObject {
 }
 
 nonisolated protocol MeetingMicrophoneObservationPolling: AnyObject, Sendable {
-    func start(externallyDriven: Bool)
+    func start()
     func requestPoll()
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event)
     func stop() async
@@ -139,7 +139,7 @@ final class MeetingCallObservationService {
         }
         self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery)
         self.keyRouter.add(microphone, id: id)
-        microphone.start(externallyDriven: true)
+        microphone.start()
         if self.keyListener == nil {
             let router = self.keyRouter
             let listener = self.keyListenerFactory { event in router.route(event) }

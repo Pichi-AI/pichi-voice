@@ -1819,13 +1819,15 @@ final class MeetingRecoveryTests: XCTestCase {
         capture.emit(.trackHealth(trackID: UUID(), health: .waiting))
         await self.drainCaptureEvents()
         XCTAssertEqual(coordinator.trackHealth[.microphone], health)
-        XCTAssertEqual(coordinator.currentSession?.audioTracks.first?.health, health)
+        // The session takes a plain tick every five seconds, because publishing it recomputes the window.
+        let taken = try XCTUnwrap(coordinator.currentSession?.audioTracks.first?.health)
+        XCTAssertEqual(try XCTUnwrap(taken.lastSampleAt).timeIntervalSince(session.startedAt), 5.1, accuracy: 0.11)
         await store.release()
         try await checkpoint.value
         let snapshots = await store.snapshots
         XCTAssertEqual(snapshots.count, 3, "Only settled start, meaningful detail and canonical checkpoint save; transient ticks cannot prolong flush")
-        XCTAssertEqual(snapshots.last?.audioTracks.first?.health, health,
-            "The canonical checkpoint takes the latest live health after the owned persistence flush")
+        XCTAssertEqual(snapshots.last?.audioTracks.first?.health, taken,
+            "The canonical checkpoint takes the session's latest health after the owned persistence flush")
         XCTAssertEqual(snapshots.last?.transcriptSegments.map(\.id), [word.id])
         track.health = health
         capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(10))

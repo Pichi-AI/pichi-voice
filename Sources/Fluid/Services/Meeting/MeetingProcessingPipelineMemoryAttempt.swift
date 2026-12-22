@@ -71,6 +71,20 @@ final class MeetingMemoryProcessingAttempt {
         await task.value
     }
 
+    /// Call only after inference and capture consumers have joined.
+    func releaseResources() {
+        archive.clear()
+        analysisTask = nil
+        consumer = nil
+        streamingConsumers.removeAll()
+        streamingControllers.removeAll()
+        streamingTranscripts.removeAll()
+        streamingProgress.removeAll()
+        sourceTimelines.removeAll()
+        echoAdmission = nil
+        streamingFailureTask = nil
+    }
+
     init(request: MeetingBackendRequest, descriptor: MeetingBackendDescriptor, runtime: any MeetingParakeetNemotronRunning,
          archive: MeetingMemoryAudioArchive,
          redactor: (any TranscriptTextRedacting)?,
@@ -234,16 +248,22 @@ extension MeetingProcessingPipeline {
     /// opens installed resources. It creates no session, audio lease or microphone identity.
     func prepareSelectedIdleResources(
         recordingTimePolicy: MeetingRecordingTimePolicy? = nil,
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         prepareFirst: @escaping @MainActor @Sendable () async throws -> (@Sendable () async -> Void)? = { nil }
     ) async throws -> MeetingIdlePreparationToken? {
-        let modelID = settings.selectedSpeechModel.rawValue
+        // The model the meeting will record with, not a dictation-only selection.
+        let modelID = PichiMeetingProviderFactory.meetingModelID(
+            for: settings.selectedSpeechModel.rawValue,
+            savedBackendID: settings.meetingTranscriptionBackendID,
+            isInstalled: isInstalled
+        )
         guard let owner = idlePreparedResourceOwner else {
             MeetingTimelineTrace.shared?.record("idle_preparation_selection", fields: ["hasOwner": "false"])
             return nil
         }
         let speakerMode = settings.meetingSpeakerProcessingMode(for: .inRoom)
         // Speech is kept ready with or without speaker labels; the runtime decides which models that needs.
-        let nativeIdleEnabled = PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: modelID) == true
+        let nativeIdleEnabled = isInstalled(modelID) == true
             && speakerMode == .streaming && idleResourcePreparation != nil
         MeetingTimelineTrace.shared?.record("idle_preparation_selection", fields: ["hasOwner": "true",
             "nativeIdleEnabled": String(nativeIdleEnabled), "streaming": String(speakerMode == .streaming),
@@ -463,12 +483,14 @@ extension MeetingProcessingPipeline {
               attempt.descriptor.supportedTrackKinds.contains(track.kind) else {
             throw MeetingBackendError.unsupportedTrackTopology(backend: attempt.descriptor.id)
         }
+        let service = self.asrServiceProvider()
         if attempt.request.configuration.effectiveSpeakerProcessingMode == .streaming {
             guard !attempt.streamingTracks.values.contains(where: { $0.kind == track.kind }) else {
                 throw MeetingBackendError.unsupportedTrackTopology(backend: attempt.descriptor.id)
             }
+            return try await self.makeStreamingMemoryConsumer(attempt: attempt, track: track,
+                service: service, eventHandler: eventHandler)
         }
-        let service = self.asrServiceProvider()
         let runtime = attempt.runtime
         let configuration = attempt.request.configuration
         let attemptID = attempt.request.attemptID
@@ -483,13 +505,9 @@ extension MeetingProcessingPipeline {
                 var speech = speech
                 speech.sourceTrack = track
                 let partial: MeetingLivePartial?
-                let admission: String
                 if let privacyContext {
-                    partial = try await privacyContext.previewSpeech(speech,
-                        preservingPendingPreview: configuration.effectiveSpeakerProcessingMode == .streaming)
-                    admission = await privacyContext.speechAdmissionDiagnosticFields
+                    partial = try await privacyContext.previewSpeech(speech)
                 } else {
-                    admission = "privacy=false"
                     partial = speech.speechPreview(id: speechPreviewID)
                 }
                 try Task.checkCancellation()
@@ -497,14 +515,10 @@ extension MeetingProcessingPipeline {
                 DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
                     let nativeTiming = speech.speechObservationHasNativeTiming.map { String($0) } ?? "legacy"
                     let coverageEnd = partial?.end.map { String($0) } ?? "none"
-                    DebugLogger.shared.info("speech_preview visible=\(partial != nil) sourceSegments=\(speech.segments.count) nativeTiming=\(nativeTiming) sealed=\(speech.speechObservationIsFinal) coverageEnd=\(coverageEnd) \(admission)", source: "MeetingMemoryAudio")
+                    DebugLogger.shared.info("speech_preview visible=\(partial != nil) sourceSegments=\(speech.segments.count) nativeTiming=\(nativeTiming) sealed=\(speech.speechObservationIsFinal) coverageEnd=\(coverageEnd) privacy=\(privacyContext != nil)", source: "MeetingMemoryAudio")
                 }
             }
         } else { observeSpeech = nil }
-        if configuration.effectiveSpeakerProcessingMode == .streaming {
-            return try await self.makeStreamingMemoryConsumer(attempt: attempt, track: track,
-                service: service, eventHandler: eventHandler)
-        }
         DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
             DebugLogger.shared.info("strict_capture session=\(sessionID) track=\(trackID) backend=\(attempt.descriptor.id.rawValue) model=\(configuration.asrModel) speakers=\(configuration.speakerLabelsEnabled) privacy=\(privacyContext != nil)", source: "MeetingMemoryAudio")
         }
@@ -587,15 +601,7 @@ extension MeetingProcessingPipeline {
         for state in attempt.streamingTranscripts.values { await state.cancel() }
         for consumer in attempt.streamingConsumers.values { try? await consumer.finish() }
         try? await attempt.consumer?.finish()
-        attempt.streamingControllers.removeAll()
-        attempt.streamingTranscripts.removeAll()
-        attempt.streamingConsumers.removeAll()
-        attempt.streamingProgress.removeAll()
-        attempt.sourceTimelines.removeAll()
-        attempt.echoAdmission = nil
-        attempt.streamingFailureTask = nil
-        attempt.consumer = nil
-        attempt.archive.clear()
+        attempt.releaseResources()
         attempt.privacyRuleHits?.reset()
         if self.memoryAttempts[sessionID] === attempt { self.memoryAttempts.removeValue(forKey: sessionID) }
     }
@@ -629,16 +635,7 @@ extension MeetingProcessingPipeline {
         await attempt.cancelStreamingAfterFailure()
         guard self.memoryAttempts[sessionID] === attempt else { return }
         let began = MeetingPCMRuntimeDiagnostics.beginDetailed(.archiveRelease)
-        attempt.archive.clear()
-        attempt.analysisTask = nil
-        attempt.consumer = nil
-        attempt.streamingConsumers.removeAll()
-        attempt.streamingControllers.removeAll()
-        attempt.streamingTranscripts.removeAll()
-        attempt.streamingProgress.removeAll()
-        attempt.sourceTimelines.removeAll()
-        attempt.echoAdmission = nil
-        attempt.streamingFailureTask = nil
+        attempt.releaseResources()
         self.memoryAttempts.removeValue(forKey: sessionID)
         MeetingPCMRuntimeDiagnostics.completedDetailed(.archiveRelease, since: began)
     }

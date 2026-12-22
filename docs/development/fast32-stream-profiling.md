@@ -4,14 +4,6 @@ Set `PICHI_MEETING_DETAILED_PROFILE=1` before creating the diarizer. The flag is
 snapshotted per instance. The normal streaming path does not read clocks or build
 JSON rows. No model, threshold, cache, cancellation or checkpoint behavior changes.
 
-Routine detailed profiling does not load `MLComputePlan`. To run that separate
-experimental placement probe, explicitly set both `PICHI_MEETING_COMPUTE_PLAN=1`
-and `PICHI_MEETING_DETAILED_PROFILE=1`. Loading a plan can be expensive in time
-and memory, including model specialization; it should be measured separately
-from the normal three-minute profile. A plan describes anticipated placement,
-not measured GPU utilization. The test export's compute-plan overhead flags are
-false unless both switches were explicitly enabled.
-
 The existing `Nemotron3Diarizer.lastProfile` accumulates active host wall time from
 `appendAudio`, `processBufferedAudio` and `finishStream`, using monotonic system
 uptime. Gaps between these calls are excluded. `processComplete` keeps its existing

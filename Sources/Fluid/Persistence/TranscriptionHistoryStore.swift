@@ -542,7 +542,14 @@ final class TranscriptionHistoryStore: ObservableObject {
     @Published private(set) var isLoading = true
     @Published private(set) var persistenceError: String?
 
-    @Published private var visibleEntries: [TranscriptionHistoryEntry] = []
+    @Published private var visibleEntries: [TranscriptionHistoryEntry] = [] {
+        didSet { self.lastSearch = nil }
+    }
+    /// One History pass asks for the same list several times. Any change or concealment drops it.
+    private var lastSearch: (query: String, starredOnly: Bool, pinnedFirst: Bool, entries: [TranscriptionHistoryEntry])?
+    #if DEBUG
+    private(set) var searchScansForTesting = 0
+    #endif
     private(set) var entries: [TranscriptionHistoryEntry] {
         get { self.canAccess ? self.visibleEntries : [] }
         set {
@@ -1045,6 +1052,18 @@ final class TranscriptionHistoryStore: ObservableObject {
     /// Search entries by text content
     func search(query: String, starredOnly: Bool = false, pinnedFirst: Bool = false) -> [TranscriptionHistoryEntry] {
         guard self.canAccess else { return [] }
+        if let last = self.lastSearch, last.query == query, last.starredOnly == starredOnly, last.pinnedFirst == pinnedFirst {
+            return last.entries
+        }
+        let found = self.scan(query: query, starredOnly: starredOnly, pinnedFirst: pinnedFirst)
+        self.lastSearch = (query, starredOnly, pinnedFirst, found)
+        return found
+    }
+
+    private func scan(query: String, starredOnly: Bool, pinnedFirst: Bool) -> [TranscriptionHistoryEntry] {
+        #if DEBUG
+        self.searchScansForTesting += 1
+        #endif
         let entries = starredOnly ? self.entries.filter(\.isStarred) : self.entries
         let matches: [TranscriptionHistoryEntry]
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

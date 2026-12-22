@@ -37,6 +37,11 @@ final class AppServices: ObservableObject {
                     || self._fileTranscriptionService?.isTranscribing == true
                     || PrivateProfileService.shared.hasRetainedCaptureStopHandler
                     || TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0
+            }, isCapturing: { [weak self] in
+                guard let self else { return false }
+                return self._meetingSessionCoordinator?.isQuiescent == false || self._asr?.isRunningOrStarting == true
+                    || PrivateProfileService.shared.hasRetainedCaptureStopHandler
+                    || TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
                 await self._localAIModelResidency?.shutdown(); self._localAIModelResidency = nil
@@ -66,6 +71,8 @@ final class AppServices: ObservableObject {
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
                 self?.refreshLocalAIResidency()
+            }, yieldOptionalWork: { [weak self] in
+                await self?._asr?.cancelLaunchModelLoadAndWait()
             })
         } catch {
             DebugLogger.shared.warning("Private profile composition unavailable", source: "AppServices")
@@ -94,6 +101,7 @@ final class AppServices: ObservableObject {
         return owner
     }
     private var accountRestorationTask: Task<Void, Never>?
+    private var accountValidationTask: Task<Void, Never>?
     @Published private(set) var hasRestoredAccount = false
 
     func restoreAccountBeforePrivateUI() async {
@@ -106,16 +114,22 @@ final class AppServices: ObservableObject {
                     return
                 }
                 guard !Task.isCancelled, !self.isTerminating else { return }
-                await session.restore()
+                // The saved profile opens from local data. The server confirms it below, after
+                // the window has its content, so a slow network does not hold the launch.
+                await session.restore(deferringServerValidation: true)
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
                 if current.isReadable {
                     PrivateProfileStorage.select(current)
                     AnalyticsService.shared.recordInstallationMode(isGuest: current.isGuest)
                 }
-                await publication.activateAfterAccountCommand()
                 guard !Task.isCancelled, !self.isTerminating else { return }
                 self.hasRestoredAccount = true
+                self.accountValidationTask = Task { @MainActor in
+                    if session.isAwaitingLegacyServerValidation { await session.restoreAfterConnectivity() }
+                    guard !Task.isCancelled, !self.isTerminating else { return }
+                    await publication.activateAfterAccountCommand()
+                }
             }
         }
         await self.accountRestorationTask?.value
@@ -324,12 +338,14 @@ final class AppServices: ObservableObject {
 
     func meetingSummaryController(for sessionID: UUID?) -> PichiMeetingSummaryController {
         self.summaryControllers = self.summaryControllers.filter { $0.value.value != nil }
+        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.generating || $0.value.error != nil }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
         let controller = PichiMeetingSummaryController(sessionID: sessionID)
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.
-            self?.activeSummaryControllers[sessionID] = controller.generating ? controller : nil
+            // A failure stays until the next attempt or another model, so returning to the meeting shows it.
+            self?.activeSummaryControllers[sessionID] = controller.generating || controller.error != nil ? controller : nil
             self?.activeMeetingSummarySession = controller.generating ? controller.sourceSession : nil
         }
         self.summaryControllers[sessionID] = SummaryControllerReference(value: controller)
@@ -413,6 +429,7 @@ final class AppServices: ObservableObject {
             activityReporter: { report in
                 AnalyticsService.shared.recordMeetingActivity(report)
                 PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
+                NotificationService.showInterruptedMeetingIfNeeded(for: report)
             },
             detectedCallApplication: { [weak self] in
                 self?.meetingAutomaticTarget.map {
@@ -669,13 +686,17 @@ final class AppServices: ObservableObject {
         guard let target = detector.resolvedTarget(for: episodeID) else { throw startRefusal("no_target") }
         guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_not_startable") }
         let coordinator = makeCoordinator()
-        let configuration = try await coordinator.defaultConfiguration(
+        var configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
             title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
             preferredBundleIdentifier: target.bundleIdentifier,
             preferredWindowID: target.windowID,
             preferredProcessID: target.pid,
             requirePreferredApplication: true
+        )
+        // The source is known only now. Name the call after it, like a start from the window or the menu.
+        configuration.title = MeetingTranscriptionSetupDraft.defaultTitle(
+            mode: configuration.mode, applicationDisplayName: configuration.application?.displayName
         )
         try Task.checkCancellation()
         guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
@@ -778,7 +799,7 @@ final class AppServices: ObservableObject {
 
     private func setupMeetingCoordinatorForwarding() {
         guard let coordinator = self._meetingSessionCoordinator else { return }
-        coordinator.objectWillChange
+        coordinator.changesOutsideLiveText
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &self.cancellables)
     }
@@ -808,6 +829,9 @@ final class AppServices: ObservableObject {
         self.accountRestorationTask?.cancel()
         await self.accountRestorationTask?.value
         self.accountRestorationTask = nil
+        self.accountValidationTask?.cancel()
+        await self.accountValidationTask?.value
+        self.accountValidationTask = nil
         await self._cloudPublicationActivation?.shutdown()
         await self.accountSession.shutdown()
         self.privateAIStartupWarmup?.cancel()

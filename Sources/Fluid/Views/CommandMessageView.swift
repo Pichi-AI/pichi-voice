@@ -74,15 +74,15 @@ struct CommandMessageView: View {
                     if self.message.stepType == .failure, let summary = CommandFailurePresentation.summary(for: self.message.content) {
                         self.disclosure(title: AppLocalization.text(summary), symbol: "exclamationmark.circle", expanded: self.$failureExpanded, failed: true)
                         if self.failureExpanded {
-                            CommandMarkdownContent(text: self.message.content)
+                            CommandMarkdownContent(text: self.message.displayContent)
                         }
                     } else {
-                        CommandMarkdownContent(text: self.message.content)
+                        CommandMarkdownContent(text: self.message.displayContent)
                     }
                 }
                 if !self.message.content.isEmpty {
                     HStack(spacing: 8) {
-                        CommandCopyButton(text: self.message.content, label: "Copy response")
+                        CommandCopyButton(text: self.message.displayContent, label: "Copy response")
                         if self.message.stepType == .success {
                             Label("Completed", systemImage: "checkmark.circle")
                                 .font(self.theme.typography.captionSmall)

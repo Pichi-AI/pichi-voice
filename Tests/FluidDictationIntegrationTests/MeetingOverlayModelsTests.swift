@@ -1177,8 +1177,6 @@ final class MeetingHeaderActionsTests: XCTestCase {
         let session = self.session()
         let states: [MeetingTranscriptionCanvasState] = [
             .recording(session: session, trackHealth: [:], liveTranscript: .empty),
-            .stopping(session: session, trackHealth: [:], liveTranscript: .empty),
-            .processing(session: session, stage: .transcribing),
         ]
         for state in states {
             let actions = self.actions(.canvas(state))

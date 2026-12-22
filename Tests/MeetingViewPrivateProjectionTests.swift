@@ -26,7 +26,7 @@ struct PrivateProfileSnapshot: Equatable, Sendable {
     static let shared = SettingsStore()
     var meetingAudioRetentionPolicy = 7
 }
-struct MeetingSessionID: Equatable { let value: Int }
+struct MeetingSessionID: Hashable { let value: Int }
 struct MeetingSession { let id: MeetingSessionID }
 @MainActor struct MeetingTranscriptionSetupDraft {
     var title = "New meeting"
@@ -69,6 +69,7 @@ struct MeetingSession { let id: MeetingSessionID }
         check(!state.accepts(beforeConceal), "same ID with a different generation is refused")
 
         state.selectedHistorySessionID = MeetingSessionID(value: 1)
+        state.leftSessionIDs = [MeetingSessionID(value: 1), MeetingSessionID(value: 2)]
         state.resumedSummarySession = MeetingSession(id: MeetingSessionID(value: 1))
         state.pendingDeleteSession = MeetingSession(id: MeetingSessionID(value: 2))
         state.pendingDeleteAudioSession = MeetingSession(id: MeetingSessionID(value: 3))
@@ -97,6 +98,7 @@ struct MeetingSession { let id: MeetingSessionID }
         while state.selectedHistorySessionID != nil { await Task.yield() }
         check(!joined && !finished, "transition waits for cancellation-ignoring owned work")
         check(state.resumedSummarySession == nil, "resumed session cleared before join")
+        check(state.leftSessionIDs.isEmpty, "meetings left behind the page are forgotten")
         check(state.pendingDeleteSession == nil && state.pendingDeleteAudioSession == nil, "delete payloads cleared")
         check(state.renameSessionID == nil && state.renameSource == nil && state.renameDraft.isEmpty && state.searchText.isEmpty, "rename/search payloads cleared")
         check(state.actionErrorMessage == nil, "error cleared")

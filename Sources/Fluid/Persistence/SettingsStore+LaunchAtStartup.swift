@@ -1,5 +1,6 @@
 import Foundation
 #if os(macOS)
+import os
 import ServiceManagement
 #endif
 
@@ -8,10 +9,45 @@ extension SettingsStore {
         UserDefaults.standard
     }
 
+    /// Asks macOS off the main thread, where the answer can take 25 ms or more.
+    func refreshLaunchAtStartupStatusInBackground(logMismatch: Bool = false) async {
+        #if os(macOS)
+        let changes = self.launchAtStartupChanges
+        let state = await Task.detached(priority: .userInitiated) {
+            let state = Self.currentLaunchAtStartupSystemState()
+            #if DEBUG
+            Self.launchAtStartupAnswerGateForTesting.withLock { $0 }?()
+            #endif
+            return state
+        }.value
+        // The switch may have been used while macOS was answering.
+        guard !Task.isCancelled, self.launchAtStartupChanges == changes else { return }
+        self.applyLaunchAtStartupSystemState(state, clearError: true, logMismatch: logMismatch)
+        #endif
+    }
+
     func refreshLaunchAtStartupStatus(clearError: Bool = false, logMismatch: Bool = true) {
         #if os(macOS)
+        self.applyLaunchAtStartupSystemState(Self.currentLaunchAtStartupSystemState(), clearError: clearError, logMismatch: logMismatch)
+        #else
+        let unavailableMessage = "Launch at startup is only available on macOS."
+        let nextErrorMessage = clearError ? nil : self.launchAtStartupErrorMessage
+        if self.launchAtStartupEnabled ||
+            self.launchAtStartupStatusMessage != unavailableMessage ||
+            self.launchAtStartupErrorMessage != nextErrorMessage
+        {
+            self.applyLaunchAtStartupStatus(
+                enabled: false,
+                statusMessage: unavailableMessage,
+                errorMessage: nextErrorMessage
+            )
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func applyLaunchAtStartupSystemState(_ systemState: LaunchAtStartupSystemState, clearError: Bool, logMismatch: Bool) {
         let storedValue = Self.launchAtStartupDefaults.bool(forKey: LaunchAtStartupKeys.preference)
-        let systemState = self.currentLaunchAtStartupSystemState()
         let systemEnabled = systemState.isEnabled
 
         if logMismatch, storedValue != systemEnabled {
@@ -35,26 +71,14 @@ extension SettingsStore {
                 errorMessage: nextErrorMessage
             )
         }
-        #else
-        let unavailableMessage = "Launch at startup is only available on macOS."
-        let nextErrorMessage = clearError ? nil : self.launchAtStartupErrorMessage
-        if self.launchAtStartupEnabled ||
-            self.launchAtStartupStatusMessage != unavailableMessage ||
-            self.launchAtStartupErrorMessage != nextErrorMessage
-        {
-            self.applyLaunchAtStartupStatus(
-                enabled: false,
-                statusMessage: unavailableMessage,
-                errorMessage: nextErrorMessage
-            )
-        }
-        #endif
     }
+    #endif
 
     func setLaunchAtStartup(_ enabled: Bool) {
         #if os(macOS)
+        self.launchAtStartupChanges += 1
         let service = SMAppService.mainApp
-        let statusBeforeChange = self.currentLaunchAtStartupSystemState()
+        let statusBeforeChange = Self.currentLaunchAtStartupSystemState()
 
         if statusBeforeChange.isEnabled == enabled {
             if enabled == false {
@@ -101,7 +125,18 @@ extension SettingsStore {
     }
 
     #if os(macOS)
-    private func currentLaunchAtStartupSystemState() -> LaunchAtStartupSystemState {
+    #if DEBUG
+    /// One entry per question to macOS: whether the main thread waited for the answer.
+    nonisolated static let launchAtStartupReadsForTesting = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    /// Holds an answer read in the background until the test lets it arrive.
+    nonisolated static let launchAtStartupAnswerGateForTesting = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    #endif
+
+    private nonisolated static func currentLaunchAtStartupSystemState() -> LaunchAtStartupSystemState {
+        #if DEBUG
+        let isMainThread = Thread.isMainThread
+        self.launchAtStartupReadsForTesting.withLock { $0.append(isMainThread) }
+        #endif
         let service = SMAppService.mainApp
         switch service.status {
         case .enabled:

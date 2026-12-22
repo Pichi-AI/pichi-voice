@@ -517,11 +517,12 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         }
 
         var boundaryDiscontinuity: MeetingAudioDiscontinuity?
-        if previousEnd != nil, epochChanged || backwardReset {
+        if let previousEnd, epochChanged || backwardReset {
+            let gap = CMTimeGetSeconds(presentationTime - previousEnd)
             boundaryDiscontinuity = MeetingAudioDiscontinuity(
                 kind: .clockDiscontinuity,
                 presentationTime: Self.mediaTime(sourcePresentationTime),
-                gapSeconds: nil,
+                gapSeconds: gap > 1e-6 ? gap : nil,
                 detail: epochChanged
                     ? "Capture producer epoch changed."
                     : "Presentation timestamp moved backwards."

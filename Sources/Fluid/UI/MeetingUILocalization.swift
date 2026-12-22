@@ -15,3 +15,13 @@ nonisolated enum MeetingUILocalization {
         return AppLocalization.text(reason)
     }
 }
+
+extension MeetingLiveTranscriptSnapshot {
+    /// Why words are missing, in the interface language. The page and the floating window say the same.
+    nonisolated var availabilityNotice: String? {
+        switch self.availability {
+        case .available: nil
+        case let .unavailable(reason), let .degraded(reason): MeetingUILocalization.captionAvailability(reason)
+        }
+    }
+}

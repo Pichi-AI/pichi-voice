@@ -23,6 +23,8 @@ import Foundation
     private var installed = false
     private var isTerminating = false
     private var isBusy: @MainActor () -> Bool = { true }
+    private var capturing: @MainActor () -> Bool = { false }
+    private var yieldOptionalWork: (@MainActor () async -> Void)?
     private var prepareSources: @MainActor () async throws -> Void = {}
     private var concealSources: @MainActor () async throws -> Void = {}
     private var activateSources: @MainActor (PrivateProfileSnapshot) async throws -> Void = { _ in }
@@ -35,6 +37,8 @@ import Foundation
     var isAccountIsolationReady: Bool {
         installed && !isTransitioning && isPrivateDataVisible && !isBusy()
     }
+
+    var isCapturing: Bool { installed && capturing() }
 
     /// The meeting helper sees only the marker on disk. Repeat there what this launch shows,
     /// because an interrupted transition can have left the previous marker hidden.
@@ -52,14 +56,17 @@ import Foundation
 
     /// Called once by the app composition after every concrete private store hook is installed.
     func configure(isBusy: @escaping @MainActor () -> Bool,
+                   isCapturing: @escaping @MainActor () -> Bool = { false },
                    prepare: @escaping @MainActor () async throws -> Void,
                    activate: @escaping @MainActor (PrivateProfileSnapshot) async throws -> Void,
                    conceal: @escaping @MainActor () async throws -> Void = {},
-                   didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in }) throws {
+                   didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in },
+                   yieldOptionalWork: (@MainActor () async -> Void)? = nil) throws {
         guard !installed else { throw AccountError.busy }
-        self.isBusy = isBusy; self.prepareSources = prepare; self.activateSources = activate
+        self.isBusy = isBusy; self.capturing = isCapturing; self.prepareSources = prepare; self.activateSources = activate
         self.concealSources = conceal
         self.didCommitSources = didCommit
+        self.yieldOptionalWork = yieldOptionalWork
         installed = true
     }
 
@@ -102,6 +109,12 @@ import Foundation
 
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws {
         guard installed, !isTransitioning else { throw AccountError.busy }
+        if let yieldOptionalWork {
+            // Background readiness that nobody asked for ends here instead of refusing the change.
+            isTransitioning = true
+            await yieldOptionalWork()
+            isTransitioning = false
+        }
         if to != nil { try Task.checkCancellation() }
         if isBusy() {
             if to == nil {

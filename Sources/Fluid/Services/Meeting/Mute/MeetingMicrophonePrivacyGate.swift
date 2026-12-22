@@ -50,8 +50,8 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     }
 
     private struct SampleMetadata {
-        let start: UInt64
-        let end: UInt64
+        var start: UInt64
+        var end: UInt64
         let canonicalStart: UInt64
         let canonicalEnd: UInt64
         let hasAcquisitionProof: Bool
@@ -103,6 +103,8 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     private var retainedBuffers = 0
     private var deliveredBuffers = 0
     private var rejectedBuffers = 0
+    private var lossHandler: (@Sendable () -> Void)?
+    private var lastLossAt: UInt64?
     /// Only immutable, previously confirmed acquisition intervals survive a negative/ordinary
     /// stop. Retiring old intervals denies their late output rather than allowing a broad prefix.
     private var approvedIntervals: [(start: UInt64, end: UInt64)] = []
@@ -178,9 +180,16 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         }
     }
 
+    /// `report` runs when audio of an admitted microphone is dropped, on the submitting queue. Losses
+    /// within one quarantine period of each other are one report. Audio that a mute keeps out is no loss.
+    func onLostAudio(_ report: @escaping @Sendable () -> Void) {
+        self.lock.withLock { self.lossHandler = report }
+    }
+
     /// Call from the adapter's existing non-real-time sample queue. The small PCM block is copied
     /// only after a bounded reservation; retaining an arbitrary system backing allocation is avoided.
-    /// False is an intentional privacy rejection, not writer backpressure or permission to fall back.
+    /// False means a mute, audio that was already submitted, or a loss reported to `onLostAudio`. It is
+    /// never permission to fall back.
     /// `acquisitionHostTime` has no production caller (tests only); without a recording clock context
     /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
     /// canonical-clock admission path; its timestamps are never relaxed.
@@ -188,22 +197,36 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil,
                 deliveryQueue: DispatchQueue, delivery: @escaping @Sendable (CMSampleBuffer) -> Void) -> Bool {
         let now = self.hostTime()
-        guard let metadata = self.metadata(sampleBuffer, acquisitionHostTime: acquisitionHostTime) else {
-            self.lock.withLock { self.rejectedBuffers += 1 }
+        var reportLoss: (@Sendable () -> Void)?
+        defer { reportLoss?() }
+        guard var metadata = self.metadata(sampleBuffer, acquisitionHostTime: acquisitionHostTime) else {
+            self.lock.withLock {
+                self.rejectedBuffers += 1
+                if self.intakeOpenLocked { reportLoss = self.recordLossLocked(at: now) }
+            }
             return false
+        }
+        // ScreenCaptureKit stamps a microphone by counting nominal samples, so a device a few parts per
+        // million fast runs ahead of the host clock for the whole recording. Sound has ended when it
+        // arrives: against a mute such a packet counts as captured at its delivery, never earlier than it was.
+        if self.clockContext != nil, metadata.end > now, metadata.end - now <= self.quarantineTicks {
+            metadata.start -= min(metadata.start, metadata.end - now)
+            metadata.end = now
         }
         let item: Item? = self.lock.withLock {
             guard self.intakeOpenLocked, let epochStart = self.epochStart,
-                  self.startsInEpochLocked(metadata, epochStart: epochStart), metadata.end <= now,
+                  self.startsInEpochLocked(metadata, epochStart: epochStart),
                   // Independent CoreMedia scale conversions can differ by one native host tick
                   // at a contiguous 44.1 kHz boundary. This is rounding, not a reordered buffer.
                   self.lastSubmittedEnd.map({ metadata.canonicalStart >= $0 || $0 - metadata.canonicalStart <= 1 }) ?? true else {
                 self.rejectedBuffers += 1; return nil
             }
-            guard metadata.bytes <= self.configuration.maximumQueuedBytes - self.retainedBytes,
+            guard metadata.end <= now,
+                  metadata.bytes <= self.configuration.maximumQueuedBytes - self.retainedBytes,
                   self.retainedBuffers < self.configuration.maximumQueuedBuffers else {
                 self.rejectedBuffers += 1
-                // Backpressure drops this block; it must not invent a mute transition.
+                // An unproven time or backpressure drops this block; it must not invent a mute transition.
+                reportLoss = self.recordLossLocked(at: now)
                 return nil
             }
             let item = Item(metadata: metadata, generation: self.generation, queue: deliveryQueue, delivery: delivery)
@@ -222,6 +245,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
             let closedPrefix = item.approvedClosedPrefix && self.isApprovedLocked(item.metadata)
             guard item.state == .copying, current || closedPrefix, ownedSample != nil else {
                 if item.state == .copying { self.pending.removeAll { $0 === item } }
+                if current, ownedSample == nil { reportLoss = self.recordLossLocked(at: now) }
                 ownedSample = nil
                 self.releaseLocked(item, rejected: true)
                 return false
@@ -332,6 +356,13 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     }
 
     private var intakeOpenLocked: Bool { !self.stopped && self.admitted }
+
+    /// The handler to call once the lock is released, for the first loss of a run only.
+    private func recordLossLocked(at now: UInt64) -> (@Sendable () -> Void)? {
+        let startsRun = self.lastLossAt.map { now > $0 && now - $0 > self.quarantineTicks } ?? true
+        self.lastLossAt = now
+        return startsRun ? self.lossHandler : nil
+    }
 
     private func permitsLocked(_ metadata: SampleMetadata, now: UInt64) -> Bool {
         // Converted output loses attachments and is checked again on its canonical timeline.

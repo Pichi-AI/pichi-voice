@@ -165,16 +165,8 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
         var position = 0
         for token in target {
             guard position < source.count else { return false }
-            let component = self.soundKey(token.text)
-            var bestEnd = position, bestScore = -Double.infinity
-            for end in (position + 1)...source.count {
-                let score = self.editSimilarity(String(source[position..<end]), component)
-                if score > bestScore + 1e-9 || (abs(score - bestScore) <= 1e-9 && end > bestEnd) {
-                    bestEnd = end; bestScore = score
-                }
-            }
-            guard bestScore >= 2.0 / 3.0 else { return false }
-            position = bestEnd
+            guard let end = self.bestPrefixEnd(source, from: position, matching: self.soundKey(token.text)) else { return false }
+            position = end
         }
         let residual = String(source.dropFirst(position))
         guard !residual.isEmpty else { return false }
@@ -203,17 +195,22 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
             if index == components.count - 1 {
                 return self.editSimilarity(remainder, component) >= 2.0 / 3.0
             }
-            var bestEnd = position, bestScore = -Double.infinity
-            for end in (position + 1)...source.count {
-                let score = self.editSimilarity(String(source[position..<end]), component)
-                if score > bestScore + 1e-9 || (abs(score - bestScore) <= 1e-9 && end > bestEnd) {
-                    bestEnd = end; bestScore = score
-                }
-            }
-            guard bestScore >= 2.0 / 3.0, bestEnd < source.count else { return false }
-            position = bestEnd
+            guard let end = self.bestPrefixEnd(source, from: position, matching: component), end < source.count else { return false }
+            position = end
         }
         return false
+    }
+
+    /// The end of the prefix closest to the component, the longest one on a tie, or nil when none is close.
+    private static func bestPrefixEnd(_ source: [Character], from position: Int, matching component: String) -> Int? {
+        var bestEnd = position, bestScore = -Double.infinity
+        for end in (position + 1)...source.count {
+            let score = self.editSimilarity(String(source[position..<end]), component)
+            if score > bestScore + 1e-9 || (abs(score - bestScore) <= 1e-9 && end > bestEnd) {
+                bestEnd = end; bestScore = score
+            }
+        }
+        return bestScore >= 2.0 / 3.0 ? bestEnd : nil
     }
 
     private static func tokens(_ text: String) -> [Token]? {

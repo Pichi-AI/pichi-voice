@@ -76,6 +76,148 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_010])
     }
 
+    /// The system can skip a moment of input without any notification.
+    func testAHoleInTheMicrophoneTimelineKeepsTheRecordingAndItsTime() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.deliver(at: 1_000)
+        await rig.deliver(at: 1_001.1)
+        await rig.deliver(at: 1_002.1)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [], "A tenth of a second neither ends nor marks the recording")
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(track.chunks.count, 2)
+        XCTAssertEqual(try XCTUnwrap(track.chunks.first).presentationStart.seconds, 1_000, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(track.chunks.last).presentationStart.seconds, 1_001.1, accuracy: 0.001)
+        XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+    }
+
+    /// Lost sound is never presented as a complete recording, even when no packet was refused.
+    func testAHoleFromHalfASecondIsReportedOnceWithItsSize() async throws {
+        for (hole, isReported) in [(0.4, false), (0.6, true), (5, true)] {
+            let consumer = try TimelineConsumer()
+            let rig = try RuntimeRig(consumer: consumer)
+            defer { rig.remove() }
+            try await rig.runtime.start()
+            await rig.deliver(at: 1_000)
+            await rig.deliver(at: 1_001 + hole)
+            await rig.deliver(at: 1_002 + hole)
+            try await rig.runtime.stop()
+            let track = await rig.writer.stop()
+
+            XCTAssertEqual(rig.events.interruptions, isReported ? [.transcriptCoverageIncomplete] : [], "\(hole)")
+            XCTAssertEqual(track.health.droppedSampleCount, isReported ? 1 : 0, "\(hole)")
+            let boundary = try XCTUnwrap(track.chunks.flatMap(\.discontinuities).first)
+            XCTAssertEqual(try XCTUnwrap(boundary.gapSeconds), hole, accuracy: 0.001)
+            XCTAssertEqual(consumer.rejected, 0)
+            XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+        }
+    }
+
+    func testAClockThatMovesBackIsNotAHole() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.deliver(at: 1_000)
+        await rig.deliver(at: 990)
+        await rig.deliver(at: 991)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [])
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        XCTAssertEqual(track.chunks.flatMap(\.discontinuities).compactMap(\.gapSeconds), [])
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+    }
+
+    func testAnUnusablePacketIsSkippedAndCountedAndLaterAudioIsKept() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001, corrupt: true)
+        rig.input.deliver(at: 1_002)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.transcriptCoverageIncomplete])
+        XCTAssertEqual(track.health.droppedSampleCount, 1)
+        XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_002])
+        XCTAssertEqual(try rig.recordedFrames(track), 32_000)
+    }
+
+    func testMoreThanTwoSecondsOfUnusablePacketsEndCaptureAndKeepWhatWasRecorded() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        for second in 1...3 { rig.input.deliver(at: 1_000 + Double(second), corrupt: true) }
+        do {
+            try await rig.runtime.stop()
+            XCTFail("A microphone without usable audio cannot look like a normal Stop")
+        } catch { XCTAssertEqual(error as? MeetingCapturePCMError, .nonFiniteSample) }
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.transcriptCoverageIncomplete, .clockDiscontinuity, .captureStoppedUnexpectedly])
+        XCTAssertEqual(try rig.recordedFrames(track), 16_000)
+    }
+
+    /// The two seconds count a run without usable audio, not every loss of a long recording.
+    func testSeparateUnusablePacketsNeverAddUpToTheEndOfTheRecording() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        for second in 0..<9 { await rig.deliver(at: 1_000 + Double(second), corrupt: second % 2 == 1) }
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, Array(repeating: .transcriptCoverageIncomplete, count: 4))
+        XCTAssertEqual(track.health.droppedSampleCount, 4)
+        XCTAssertEqual(try rig.recordedFrames(track), 5 * 16_000)
+    }
+
+    /// While the microphone is closed, nothing it still sends is recorded, counted or ends the recording.
+    func testNothingFromAClosedMicrophoneEntersTheFile() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        for second in 2...8 { rig.input.deliver(at: 1_000 + Double(second), corrupt: second % 4 != 0) }
+        await rig.endInterruption(shouldResume: true)
+        rig.input.deliver(at: 1_010)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_010])
+        XCTAssertEqual(try rig.recordedFrames(track), 32_000)
+    }
+
+    func testVoiceEnrollmentStillEndsOnAHoleInTheTimeline() async throws {
+        let rig = try RuntimeRig(resumes: false)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001.1)
+        do {
+            try await rig.runtime.stop()
+            XCTFail("One uninterrupted sample is required")
+        } catch { XCTAssertEqual(error as? MeetingCapturePCMError, .timelineDiscontinuity) }
+        XCTAssertEqual(rig.events.interruptions, [.clockDiscontinuity, .captureStoppedUnexpectedly])
+        _ = await rig.writer.stop()
+    }
+
     func testEndWithoutShouldResumeInTheBackgroundResumesWhenTheAppIsOpened() async throws {
         let rig = try RuntimeRig()
         defer { rig.remove() }
@@ -178,10 +320,15 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         try await self.wait { rig.coordinator.activeSession?.isCapturePaused == true }
         XCTAssertEqual(rig.coordinator.state, .recordingDegraded(session.id))
         XCTAssertTrue(rig.coordinator.isRecording)
+        XCTAssertTrue(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording paused",
+            "The kiosk must not promise a recording while a call holds the microphone")
 
         rig.postInterruption(.ended, shouldResume: true)
         try await self.wait { rig.coordinator.state == .recording(session.id) }
         XCTAssertEqual(rig.coordinator.activeSession?.isCapturePaused, false)
+        XCTAssertFalse(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording")
         rig.input.deliver(at: 1_010)
         let finished = try await rig.coordinator.stopAndTranscribe()
 
@@ -189,6 +336,51 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(finished.state, .completed)
         XCTAssertEqual(finished.audioTracks.first?.chunks.count, 2)
         XCTAssertFalse(finished.stoppedRecordingByItself)
+    }
+
+    func testAFinishedRecordingWithASkippedMomentSaysSoOnItsPage() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001, corrupt: true)
+        rig.input.deliver(at: 1_002)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(finished.transcriptIsComplete, false)
+        XCTAssertTrue(finished.showsIncompleteTranscriptNotice)
+    }
+
+    func testAFinishedRecordingWithoutSpeechExplainsItsEmptyPage() async throws {
+        let rig = try CoordinatorRig()
+        rig.processing.findsSpeech = false
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertFalse(finished.hasTranscriptText, "Copy and export have nothing to offer")
+        XCTAssertEqual(finished.missingTranscriptReason, "Your captured audio is preserved")
+    }
+
+    /// The page asks before it transcribes again, because the new text takes the person's edits with it.
+    func testTranscribingAgainReplacesEditsWithoutAnUndo() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+        let spoken = try XCTUnwrap(finished.transcriptSegments.first)
+        let edited = try await rig.coordinator.editTranscriptText(sessionID: finished.id, segmentID: spoken.id, text: "Corrected words.",
+                                                                  expectedRevision: spoken.revision)
+        XCTAssertEqual(edited.transcriptSegments.map(\.text), ["Corrected words."])
+        XCTAssertTrue(rig.coordinator.canUndoCorrection(sessionID: finished.id))
+
+        let repeated = try await rig.coordinator.retryProcessing(sessionID: finished.id)
+        XCTAssertEqual(repeated.transcriptSegments.map(\.text), ["Invented words."])
+        XCTAssertFalse(rig.coordinator.canUndoCorrection(sessionID: finished.id), "Nothing brings the edit back")
     }
 
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
@@ -199,7 +391,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         rig.loseMicrophone()
         try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
         XCTAssertEqual(rig.processing.runs, 1)
-        let events = try XCTUnwrap(rig.coordinator.activeSession?.events.map(\.kind))
+        let events = try XCTUnwrap(rig.coordinator.latestCompletedSession?.events.map(\.kind))
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
     }
 
@@ -215,6 +407,36 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertTrue(stopped.stoppedRecordingByItself)
         XCTAssertTrue(stopped.hasRetryableAudio)
         XCTAssertEqual(rig.processing.runs, 0)
+    }
+
+    /// Recognition after Stop can take minutes. The window's other actions work meanwhile.
+    func testOtherRecordingsStayUsableWhileAStoppedRecordingIsTranscribed() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        let coordinator = rig.coordinator
+        _ = try await coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let first = try await coordinator.stopAndTranscribe()
+        let second = try await coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_100)
+        rig.processing.isHeld = true
+        let operations = MobileMeetingOperations()
+        let stop = try XCTUnwrap(operations.start(.recognition) { _ = try? await coordinator.stopAndTranscribe() })
+        try await self.wait { rig.processing.runs == 2 }
+        XCTAssertFalse(operations.isBusy)
+
+        var renamed: MeetingSession?
+        let rename = operations.start { renamed = try? await coordinator.renameSession(sessionID: first.id, to: "Synthetic new name") }
+        XCTAssertTrue(operations.isBusy)
+        XCTAssertNil(operations.start {}, "Short actions still run one at a time")
+        await rename?.value
+        XCTAssertEqual(renamed?.displayTitle, "Synthetic new name")
+        XCTAssertFalse(operations.isBusy)
+        XCTAssertTrue(coordinator.isProcessing)
+
+        rig.processing.isHeld = false
+        await stop.value
+        XCTAssertEqual(coordinator.state, .completed(second.id))
     }
 
     /// No files: the production recognizer's intake is the only owner of the audio.
@@ -272,6 +494,29 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(consumer.rejected, 0)
     }
 
+    /// The coordinator shuts capture down after a failed Stop too, and the app keeps running.
+    func testTheNextRecordingStartsAfterCaptureWasShutDown() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = FakeAudioInput()
+        let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter())
+        await capture.shutdownForTermination()
+
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic next meeting",
+            microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            audioStorageMode: .retainedFiles, speakerLabelsEnabled: false)
+        let session = MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        _ = try await capture.start(session: session, configuration: configuration,
+            sessionDirectory: directory, eventHandler: { _ in })
+        input.deliver(at: 1_000)
+        let result = try await capture.stop(sessionID: session.id)
+
+        XCTAssertEqual(input.starts, 1)
+        XCTAssertEqual(result.tracks.first?.chunks.count, 1)
+    }
+
     private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition() {
@@ -312,6 +557,12 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             await runtime.settleRecoveryForTesting()
         }
 
+        /// Waits for the conversion: the bounded queue holds two seconds of not yet converted audio.
+        func deliver(at seconds: Double, corrupt: Bool = false) async {
+            input.deliver(at: seconds, corrupt: corrupt)
+            await runtime.settlePCMForTesting()
+        }
+
         func interrupt() async {
             await post(AVAudioSession.interruptionNotification,
                 info: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
@@ -323,6 +574,12 @@ final class MobileCaptureInterruptionTests: XCTestCase {
                 AVAudioSessionInterruptionOptionKey: shouldResume
                     ? AVAudioSession.InterruptionOptions.shouldResume.rawValue : 0,
             ])
+        }
+
+        func recordedFrames(_ track: MeetingAudioTrack) throws -> AVAudioFramePosition {
+            try track.chunks.reduce(0) {
+                $0 + (try AVAudioFile(forReading: directory.appendingPathComponent($1.relativeFilePath)).length)
+            }
         }
 
         func remove() { try? FileManager.default.removeItem(at: directory) }
@@ -382,15 +639,19 @@ final class MobileCaptureInterruptionTests: XCTestCase {
 
     private final class Processing: MeetingProcessingControlling {
         private(set) var runs = 0
+        var isHeld = false
+        var findsSpeech = true
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
             runs += 1
             progress(.transcribing)
+            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
             let track = try XCTUnwrap(session.audioTracks.first)
-            return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
+            let speech = MeetingTranscriptSegment(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
                 end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
-                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)],
+                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            return .init(speakers: [], segments: findsSpeech ? [speech] : [],
                 attempt: .init(id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                     pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: "synthetic",
                     asrModel: "synthetic", diarizationModel: nil, lastCompletedTrackID: track.id, errorCode: nil))
@@ -459,16 +720,15 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         }
     }
 
-    func trace(_ phase: String, hasAudio: Bool, notification: Notification?) {}
-
     /// One second of invented speech-band tone stamped with the given host time.
-    func deliver(at seconds: Double) {
+    func deliver(at seconds: Double, corrupt: Bool = false) {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,
                                          interleaved: false),
               let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
               let samples = pcm.floatChannelData?[0] else { return XCTFail("No synthetic PCM") }
         pcm.frameLength = 16_000
         for index in 0..<16_000 { samples[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
+        if corrupt { samples[100] = .nan }
         let onBuffer = lock.withLock { state.onBuffer }
         onBuffer?(pcm, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
     }

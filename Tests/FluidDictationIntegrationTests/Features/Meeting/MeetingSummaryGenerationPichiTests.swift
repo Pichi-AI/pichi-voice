@@ -38,6 +38,23 @@ final class MeetingSummaryGenerationPichiTests: XCTestCase {
         XCTAssertEqual(try self.summaryFiles(in: directory), ["manual-summary-executive.json"])
     }
 
+    func testTheTemplateNamesTheNotesItSendsOnlyWhenThereAreNotes() {
+        let transcriptOnly = AppLocalization.format("Transcript sent to %@ (%@) · Audio stays on your Mac", "Cloud", "cloud.example")
+        let withNotes = AppLocalization.format("Transcript and notes sent to %@ (%@) · Audio stays on your Mac", "Cloud", "cloud.example")
+        XCTAssertNotEqual(transcriptOnly, withNotes)
+        XCTAssertEqual(MeetingSummaryView.destination(provider: "Cloud", host: "cloud.example", notes: "- budget"), withNotes)
+        for empty in [nil, "", " \n"] {
+            XCTAssertEqual(MeetingSummaryView.destination(provider: "Cloud", host: "cloud.example", notes: empty), transcriptOnly)
+        }
+    }
+
+    func testTheSummaryWithSourcesSaysThatItLeavesTheNotesOut() {
+        let source = "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+        XCTAssertEqual(PichiMeetingSummaryView.notesNotice("- budget"), AppLocalization.text(source))
+        XCTAssertNotEqual(AppLocalization.text(source, language: .russian, bundle: .main), source)
+        for empty in [nil, "", " \n"] { XCTAssertNil(PichiMeetingSummaryView.notesNotice(empty)) }
+    }
+
     func testProfileChangeCancelsTheRunningJobAndForgetsEncryptedSummaries() async throws {
         let (remote, transport) = self.remoteService()
         defer { transport.invalidateAndCancel() }

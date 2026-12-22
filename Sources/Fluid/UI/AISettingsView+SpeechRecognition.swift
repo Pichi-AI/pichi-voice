@@ -443,7 +443,9 @@ extension VoiceEngineSettingsView {
                     if !model.usesAppleLogo {
                         if isSelected {
                             Button {
-                                self.viewModel.deleteSpeechModel(model)
+                                self.pendingModelDeletion = ModelDeletionRequest(modelName: AppLocalization.text(model.humanReadableName)) {
+                                    self.viewModel.deleteSpeechModel(model)
+                                }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.fluidSystem(size: 15))

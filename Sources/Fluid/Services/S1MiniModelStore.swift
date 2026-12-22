@@ -30,7 +30,7 @@ nonisolated struct S1MiniModelStore: Sendable {
     init(
         directoryURL: URL,
         model: PrivateAIRegisteredModel = S1MiniProviderFeature.modelDescriptor,
-        download: @escaping Download = Self.downloadArtifact,
+        download: @escaping Download = { try await PichiStagedModelDirectory.download($0, maximumBytes: $1, progress: $2) },
         digest: @escaping Digest = { try ParakeetArchiveInstaller.sha256(of: $0) }
     ) {
         self.directoryURL = directoryURL.standardizedFileURL
@@ -197,16 +197,5 @@ nonisolated struct S1MiniModelStore: Sendable {
         let target = self.modelURL.deletingLastPathComponent()
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try PichiStagedModelDirectory.publish(stage, to: target)
-    }
-
-    private static func downloadArtifact(
-        _ url: URL, maximumBytes: Int64, onProgress: @escaping @Sendable (Int64, Int64) -> Void
-    ) async throws -> (URL, URLResponse) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 3600
-        return try await ProgressiveFileDownloader.download(
-            from: url, configuration: configuration, maximumBytes: maximumBytes, onProgress: onProgress
-        )
     }
 }

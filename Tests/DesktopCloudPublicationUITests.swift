@@ -52,8 +52,8 @@ import Foundation
         let review = PichiCloudPublicationStatus.acceptedNeedsReview(receipt, .receiptReview)
         check(DesktopCloudPublicationPolicy.action(for: review) == .reconcile, "Accepted work reconciles rather than reimports")
         check(DesktopCloudPublicationCopy.receipt(review) == receipt, "Review retains upload acceptance")
-        check(DesktopCloudPublicationCopy.status(review) == "Cloud upload accepted", "Acceptance is separate from analysis")
-        check(DesktopCloudPublicationCopy.analysis(.failed) == "Analysis failed. Upload retained.", "Analysis failure keeps upload")
+        check(DesktopCloudPublicationCopy.status(review) == "cloud.status.accepted", "Acceptance is separate from analysis")
+        check(DesktopCloudPublicationCopy.analysis(.failed) == "cloud.analysis.failed", "Analysis failure keeps upload")
         for reason in PichiPublicationWithholdingReason.allCases {
             check(!DesktopCloudPublicationCopy.status(.withheld(reason)).isEmpty, "Every withheld reason has copy")
             check(DesktopCloudPublicationPolicy.action(for: .withheld(reason)) == nil, "Withheld text stays local")
@@ -75,7 +75,7 @@ import Foundation
         publication.gate = nil; publication.shouldFail = true
         state.start(.setEnabled(true)); await idle(state)
         check(state.failure == .operation, "Raw service failures become a typed UI failure")
-        check(DesktopCloudPublicationCopy.failure(state.failure!) == "Cloud sync could not finish. Review its status and try again.", "Provider details are never UI copy")
+        check(DesktopCloudPublicationCopy.failure(state.failure!) == "cloud.error.operation", "Provider details are never UI copy")
 
         let stableGeneration = account.generation
         let stableProfileRevision = profiles.projectionRevision
@@ -86,7 +86,7 @@ import Foundation
         check(!DesktopCloudPublicationPolicy.canToggle(publication.snapshot, accountState: account.state), "Retained ready snapshot cannot enable consent controls")
         check(!DesktopCloudPublicationPolicy.canUseNetwork(publication.snapshot, accountState: account.state), "Retained ready snapshot cannot enable pause or resume")
         check(!DesktopCloudPublicationPolicy.canUseNetwork(snapshot(.paused, enabled: true), accountState: account.state), "Retained paused snapshot cannot enable resume")
-        check(DesktopCloudPublicationCopy.availability(publication.snapshot, accountState: account.state) == "Sign in again to resume cloud uploads", "Authentication-required copy takes precedence over retained readiness")
+        check(DesktopCloudPublicationCopy.availability(publication.snapshot, accountState: account.state) == "cloud.pause.authenticationRequired", "Authentication-required copy takes precedence over retained readiness")
         let callsBefore = publication.calls
         state.start(.pause)
         check(publication.calls == callsBefore, "Authentication loss cannot schedule an old button command")

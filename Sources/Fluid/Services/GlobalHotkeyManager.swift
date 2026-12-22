@@ -358,6 +358,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
     private var shortcutCaptureHandler: ((NSEvent) -> NSEvent?)?
     private let isSessionLockedProvider: () -> Bool
     private var cancelCallback: (() -> CancelHandlingResult)?
+    private var cancelPressWasHandled = false
     private var meetingRecordingCallback: (() -> Void)?
     private var meetingShortcutPressedKey: UInt16?
     private var pasteLastTranscriptionCallback: (() -> Void)?
@@ -1225,7 +1226,14 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             toggleIgnoredMessage: "Transcription modifier released but another key was pressed - ignoring",
             isModeKeyPressed: { self.isKeyPressed },
             setModeKeyPressed: { self.isKeyPressed = $0 },
-            onHoldStart: { self.startRecordingIfNeeded(shortcut: shortcut) },
+            onHoldStart: {
+                // As in handlePrimaryDictationTriggerDown: another mode that records switches to dictation.
+                if self.asrService.isRunning, !self.isRecordingTargetActive(for: .transcription) {
+                    self.triggerDictationMode(shortcut: shortcut)
+                } else {
+                    self.startRecordingIfNeeded(shortcut: shortcut)
+                }
+            },
             onToggleRelease: {
                 if self.asrService.isRunningOrStarting {
                     let isSameMode = self.isDictateRecordingProvider?() ?? false
@@ -1297,7 +1305,10 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
             { self.activePrimaryShortcutPress = nil }
             // The application owns cancellation output; fallback managers only discard capture.
             if SettingsStore.shared.cancelRecordingHotkeyShortcut?.matches(keyCode: keyCode, modifiers: eventModifiers) == true {
+                // Only a new press is a second Escape; a held key repeats the one already handled.
+                if isAutorepeat, self.cancelPressWasHandled { return nil }
                 let result = self.cancelCallback?() ?? .unhandled
+                self.cancelPressWasHandled = result != .unhandled
                 ClipboardAudit.recordShortcutTrace(type: type, event: event, cancelResult: String(describing: result))
                 // Closing a suggestion must preserve the held shortcut and capture.
                 if result == .dismissedOverlay {
@@ -2818,11 +2829,16 @@ extension GlobalHotkeyManager {
         return shortcuts.contains { $0.matches(keyCode: keyCode, modifiers: modifiers) }
     }
 
+    /// Every dictation key can be muted, also the one with its own prompt. Edit and Command cannot.
+    private var isDictationRecording: Bool {
+        (self.isDictateRecordingProvider?() ?? false) || (self.isPromptModeRecordingProvider?() ?? false)
+    }
+
     private var canTypeMuteTap: Bool {
         self.muteRecordingGeneration == self.asrService.dictationMuteGeneration &&
             SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
             !self.asrService.isDictionaryTrainingCaptureActive &&
-            (self.isDictateRecordingProvider?() ?? false) &&
+            self.isDictationRecording &&
             !self.isEditingShortcut
     }
 
@@ -2848,7 +2864,7 @@ extension GlobalHotkeyManager {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let canBegin = SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
                 !self.asrService.isDictionaryTrainingCaptureActive &&
-                (self.isDictateRecordingProvider?() ?? false) &&
+                self.isDictationRecording &&
                 !self.isEditingShortcut &&
                 modifiers.isDisjoint(with: HotkeyShortcut.relevantModifierMask) &&
                 !self.hasConfiguredShortcut(keyCode: 49, modifiers: [])

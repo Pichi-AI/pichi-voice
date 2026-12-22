@@ -224,7 +224,7 @@ struct MeetingAssignSpeakersSheet: View {
                 .meetingGlassAction()
                 .fixedSize()
                 .disabled(self.isSaving)
-                .accessibilityLabel("Choose a name for \(speaker.displayName) from the invite")
+                .accessibilityLabel("Choose a name for \(self.edits.label(of: speaker)) from the invite")
             }
         }
     }
@@ -238,7 +238,7 @@ struct MeetingAssignSpeakersSheet: View {
                 Circle()
                     .fill(tint)
                     .frame(width: 10, height: 10)
-                Text(speaker.displayName)
+                Text(self.edits.label(of: speaker))
                     .fluidText(.label)
                     .tracking(1.1)
                     .textCase(.uppercase)
@@ -284,10 +284,10 @@ struct MeetingAssignSpeakersSheet: View {
 
             HStack(spacing: self.theme.metrics.spacing.md) {
                 TextField(
-                    speaker.displayName,
+                    self.edits.label(of: speaker),
                     text: Binding(
-                        get: { self.edits.names[speaker.id] ?? speaker.displayName },
-                        set: { self.edits.names[speaker.id] = $0 }
+                        get: { self.edits.shownName(of: speaker) },
+                        set: { self.edits.setShownName($0, of: speaker) }
                     ),
                     prompt: Text(verbatim: "")
                 )
@@ -298,8 +298,8 @@ struct MeetingAssignSpeakersSheet: View {
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.primaryText)
                 .overlay(alignment: .leading) {
-                    if (self.edits.names[speaker.id] ?? speaker.displayName).isEmpty {
-                        Text(verbatim: speaker.displayName)
+                    if self.edits.shownName(of: speaker).isEmpty {
+                        Text(verbatim: self.edits.label(of: speaker))
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .lineLimit(1)
                             .allowsHitTesting(false)
@@ -314,7 +314,7 @@ struct MeetingAssignSpeakersSheet: View {
                         .allowsHitTesting(false)
                 }
                 .controlSize(.large)
-                .accessibilityLabel("Name for \(speaker.displayName)")
+                .accessibilityLabel("Name for \(self.edits.label(of: speaker))")
                 .focused(self.$focusedField, equals: speaker.id)
                 .disabled(self.isSaving || self.edits.merges[speaker.id] != nil)
 
@@ -367,8 +367,9 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     private func speakerName(_ id: SessionSpeakerID) -> String {
-        let name = self.edits.names[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? (self.speakers.first { $0.id == id }?.displayName ?? AppLocalization.text("Speaker")) : name
+        guard let speaker = self.speakers.first(where: { $0.id == id }) else { return AppLocalization.text("Speaker") }
+        let name = self.edits.shownName(of: speaker).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? self.edits.label(of: speaker) : name
     }
 
     private func save() async {
@@ -446,12 +447,30 @@ private struct MeetingSamplePlaybackError: View {
     var body: some View {
         if let errorMessage = self.playback.errorMessage {
             Divider()
-            Label(errorMessage, systemImage: "exclamationmark.triangle")
+            Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.warning)
                 .padding(.horizontal, self.theme.metrics.spacing.xl)
                 .padding(.vertical, self.theme.metrics.spacing.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The saved marker for the person at this Mac stays the English "You"; the sheet shows it translated, like the
+/// transcript, and never turns the translation into a name the person typed.
+extension MeetingSpeakerEdits {
+    func label(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        speaker.shownName(language: language)
+    }
+
+    func shownName(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        let name = self.names[speaker.id] ?? speaker.displayName
+        return name == speaker.displayName ? self.label(of: speaker, language: language) : name
+    }
+
+    mutating func setShownName(_ name: String, of speaker: MeetingSessionSpeaker,
+                               language: PichiInterfaceLanguage = AppLocalization.language) {
+        self.names[speaker.id] = name == self.label(of: speaker, language: language) ? speaker.displayName : name
     }
 }

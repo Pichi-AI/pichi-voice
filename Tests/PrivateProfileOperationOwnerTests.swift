@@ -36,6 +36,19 @@ extension MeetingSessionStoreCheckpointTests {
         catch { check(true, "Retired controller remains closed") }
         let fresh = PrivateProfileOperationOwner()
         check(try await fresh.perform { 11 } == 11, "A new source controller admits fresh work")
+        // Escape ends the current request only: the same owner serves the next one.
+        var requestStarted = false
+        let request = Task { @MainActor in
+            try await fresh.perform {
+                requestStarted = true
+                try await Task.sleep(for: .seconds(60))
+            }
+        }
+        while !requestStarted { await Task.yield() }
+        fresh.cancelCurrentWork()
+        do { try await request.value; check(false, "Cancelled current work must not report success") }
+        catch { check(error is CancellationError, "Escape ends the current request at once") }
+        check(try await fresh.perform { 12 } == 12, "An owner whose work was cancelled admits the next request")
         await fresh.retireAndJoin()
 
         let readerOwner = PrivateProfileOperationOwner()

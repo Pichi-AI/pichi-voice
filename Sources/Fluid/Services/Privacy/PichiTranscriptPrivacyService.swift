@@ -11,7 +11,7 @@ actor PichiTranscriptPrivacyModelStore {
     private var installation: Task<URL, Error>?
 
     init(directory: URL? = nil, download: @escaping Download = { source, maximumBytes, progress in
-        try await PichiTranscriptPrivacyModelStore.downloadArtifact(source, maximumBytes: maximumBytes, progress: progress)
+        try await PichiStagedModelDirectory.download(source, maximumBytes: maximumBytes, progress: progress)
     }) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let namespace = Bundle.main.bundleIdentifier ?? "ai.pichi.voice"
@@ -91,14 +91,6 @@ actor PichiTranscriptPrivacyModelStore {
 
     private static func validateOwned(_ directory: URL) throws {
         guard directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().standardizedFileURL.path else { throw TextPrivacyError.incompatibleModel }
-    }
-
-    private static func downloadArtifact(_ source: URL, maximumBytes: Int64,
-                                         progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 600
-        return try await ProgressiveFileDownloader.download(from: source, configuration: configuration, maximumBytes: maximumBytes, onProgress: progress)
     }
 }
 

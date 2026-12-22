@@ -13,12 +13,6 @@ nonisolated enum MeetingFast32ComputePolicy {
     static func units(hasNeuralEngine: Bool) -> MLComputeUnits {
         hasNeuralEngine ? .cpuAndNeuralEngine : .cpuAndGPU
     }
-
-    /// A diagnostic comparison never changes the normal device policy or persisted settings.
-    static func diagnosticUnits(preferred: MLComputeUnits, environment: [String: String]) -> MLComputeUnits {
-        environment["PICHI_MEETING_DETAILED_PROFILE"] == "1"
-            && environment["PICHI_MEETING_PROFILE_COMPUTE_UNITS"] == "cpuOnly" ? .cpuOnly : preferred
-    }
 }
 
 /// Adapter for the split graph's actual host projection and high-resolution output contract.
@@ -214,15 +208,11 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
             try Task.checkCancellation()
             try autoreleasepool {
                 diarizer.appendAudio(samples)
-                for chunk in try diarizer.processBufferedAudio() {
-                    try intervals.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount)
-                }
+                try intervals.append(diarizer.processBufferedAudio())
             }
         }
         try Task.checkCancellation()
-        for chunk in try autoreleasepool(invoking: { try diarizer.finishStream() }) {
-            try intervals.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount)
-        }
+        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream() }))
         try Task.checkCancellation()
         return intervals.finish(duration: Double(source.totalSampleCount) / 16_000)
     }
@@ -259,9 +249,7 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
             try Task.checkCancellation()
             try autoreleasepool {
                 diarizer.appendAudio(samples)
-                for chunk in try diarizer.processBufferedAudio() {
-                    try intervals.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount)
-                }
+                try intervals.append(diarizer.processBufferedAudio())
             }
             offset = end
             // Commit only after both model state and emitted intervals consumed the same
@@ -278,9 +266,7 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
         // The last checkpoint intentionally precedes final padding. Restoring that state
         // redoes only the tail flush and cannot duplicate already emitted intervals.
         try Task.checkCancellation()
-        for chunk in try autoreleasepool(invoking: { try diarizer.finishStream() }) {
-            try intervals.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount)
-        }
+        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream() }))
         try Task.checkCancellation()
         return intervals.finish(duration: Double(count) / 16_000)
     }
@@ -376,6 +362,10 @@ nonisolated struct MeetingFast32SpeakerIntervals: Codable, Sendable {
         self.segments = try MeetingDiarizerCheckpointDecoding.array(Segment.self, from: container,
                                                                    forKey: .segments, maximumCount: 250_000)
         self.frames = try container.decode(Int.self, forKey: .frames)
+    }
+
+    mutating func append(_ chunks: [Nemotron3ChunkResult]) throws {
+        for chunk in chunks { try self.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount) }
     }
 
     mutating func append(probabilities: [Float], frameCount: Int) throws {

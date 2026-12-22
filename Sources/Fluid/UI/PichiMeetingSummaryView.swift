@@ -34,6 +34,13 @@ struct PichiMeetingSummaryView: View {
             + self.preferences.selectionIdentity + "|" + (self.configuration?.cacheIdentity ?? "")
     }
 
+    /// The templates read the notes and this summary does not, so a meeting with notes says which one does.
+    static func notesNotice(_ notes: String?) -> String? {
+        MeetingSummaryInput.notesSection(notes).isEmpty ? nil : AppLocalization.text(
+            "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+        )
+    }
+
     private var canGenerate: Bool {
         self.isQuiescent && !self.controller.generating && !self.controller.checking && self.requestConfiguration != nil
             && self.session.map { !PichiMeetingSummaryInput.turns(for: $0).isEmpty } == true
@@ -50,6 +57,13 @@ struct PichiMeetingSummaryView: View {
                     Text("A factual recap, decisions and follow-ups with transcript sources.")
                         .font(self.theme.typography.bodySmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
+                    if let notesNotice = Self.notesNotice(self.session?.notes) {
+                        Text(notesNotice)
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("meeting.summary.notes-unused")
+                    }
                 }
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 if self.controller.generating {
@@ -79,10 +93,7 @@ struct PichiMeetingSummaryView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text(self.configurationIssue)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text(self.configurationIssue), color: self.theme.palette.warning)
             }
 
             if self.controller.generating || self.controller.checking {
@@ -93,10 +104,7 @@ struct PichiMeetingSummaryView: View {
                 }
             }
             if self.controller.generating, let config = self.requestConfiguration {
-                Text(verbatim: config.generationNotice(language: self.interfaceLanguage))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text(verbatim: config.generationNotice(language: self.interfaceLanguage)))
             }
             if let error = self.controller.error {
                 Label(error, systemImage: "exclamationmark.circle")
@@ -106,10 +114,7 @@ struct PichiMeetingSummaryView: View {
             }
             if let document = self.controller.document {
                 if self.controller.documentIsHistorical {
-                    Label("Saved summary. The local server is unavailable, so the current model version could not be checked.", systemImage: "clock.arrow.circlepath")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    self.note(Label("Saved summary. The local server is unavailable, so the current model version could not be checked.", systemImage: "clock.arrow.circlepath"))
                 }
                 if !(self.session?.transcriptCoverageGaps ?? []).isEmpty {
                     Label("The transcript has gaps. Conclusions cover only the captured speech.", systemImage: "exclamationmark.circle")
@@ -134,7 +139,7 @@ struct PichiMeetingSummaryView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
             } else if !self.controller.generating, !self.controller.checking {
-                Text(AppLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
+                Text(self.controller.savedMismatch?.text ?? AppLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
                      : "Finish the transcript, choose a model, then generate a summary. Russian is the default output language."))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -187,18 +192,12 @@ struct PichiMeetingSummaryView: View {
                     LocalTextModelLibraryMenu(providerID: providerID, installedModels: self.preferences.models,
                                               selectedModel: self.$preferences.modelID)
                 }
-                Text("Start an OpenAI-compatible local server in Ollama or LM Studio. Install models separately, refresh the list, and choose the model to use. Model availability does not confirm summary quality.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text("Start an OpenAI-compatible local server in Ollama or LM Studio. Install models separately, refresh the list, and choose the model to use. Model availability does not confirm summary quality."))
                 if let issue = self.preferences.discoveryIssue {
                     Text(issue.text(language: self.interfaceLanguage)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
                 }
             } else {
-                Text("Uses the provider and model selected in AI Enhancement settings. Choose an OpenAI-compatible API. Review the destination above before generating.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text("Uses the provider and model selected in AI Enhancement settings. Choose an OpenAI-compatible API. Review the destination above before generating."))
             }
             if self.preferences.mode == .local, let config = self.configuration,
                PichiMeetingSummaryTransport.usesNativeOllama(LLMClient.Config(messages: [], model: config.modelID,
@@ -215,20 +214,14 @@ struct PichiMeetingSummaryView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                Text("Enable only if the installed model supports thinking. This updates the model's shared reasoning setting; unsupported models may reject the request.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text("Enable only if the installed model supports thinking. This updates the model's shared reasoning setting; unsupported models may reject the request."))
             }
             Picker("Summary time budget", selection: self.$preferences.timeBudget) {
                 ForEach(PichiMeetingSummarySettings.TimeBudget.allCases) { budget in Text(budget.title).tag(budget) }
             }
             .pickerStyle(.menu)
             if let config = self.requestConfiguration {
-                Text(verbatim: config.timeBudgetNotice(language: self.interfaceLanguage))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.note(Text(verbatim: config.timeBudgetNotice(language: self.interfaceLanguage)))
             }
             Picker("Summary language", selection: self.$preferences.language) {
                 Text("Русский").tag("ru")
@@ -302,6 +295,13 @@ struct PichiMeetingSummaryView: View {
                 }
             }
         }
+    }
+
+    private func note(_ content: some View, color: Color? = nil) -> some View {
+        content
+            .font(self.theme.typography.caption)
+            .foregroundStyle(color ?? self.theme.palette.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func source(_ evidence: PichiMeetingSummaryEvidence) -> some View {

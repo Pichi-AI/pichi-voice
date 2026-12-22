@@ -43,7 +43,7 @@ struct DashboardRecommendationsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup"), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
+                    Label(AppLocalization.text(recommendation.isFeaturedSpeech ? "New speech model" : (recommendation.kind == .speech ? "Speech recognition" : "AI cleanup")), systemImage: recommendation.kind == .speech ? "waveform" : "sparkles")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                     Text(name)
@@ -103,15 +103,22 @@ struct DashboardRecommendationsView: View {
                 Button {
                     self.controller.use(recommendation)
                 } label: {
-                    Label(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use")), systemImage: installed ? "arrow.right" : "arrow.down")
+                    Label(AppLocalization.text(error != nil ? "Try again" : (recommendation.isFeaturedSpeech ? "Try it now" : (installed ? "Use model" : "Download & use"))), systemImage: installed ? "arrow.right" : "arrow.down")
                 }
                 .fluidGlassAction(prominent: recommendation.id == self.controller.recommendations.first?.id)
                 .disabled(self.controller.actionsBlocked || self.content.isProcessing || (recommendation.kind == .speech && !self.installations.canUseModelActions))
-                .accessibilityLabel(AppLocalization.format(installed ? "Use %@" : "Download and use %@", name))
-                .accessibilityHint(recommendation.kind == .speech ? "Speech recognition" : "AI cleanup")
+                .accessibilityLabel(Self.actionLabel(name: name, speech: recommendation.kind == .speech, installed: installed))
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One key per sentence: verbs and purposes cannot be joined in every language.
+    static func actionLabel(name: String, speech: Bool, installed: Bool) -> String {
+        let key = speech
+            ? (installed ? "Use %@ for speech recognition" : "Download and use %@ for speech recognition")
+            : (installed ? "Use %@ for AI cleanup" : "Download and use %@ for AI cleanup")
+        return AppLocalization.format(key, name)
     }
 }

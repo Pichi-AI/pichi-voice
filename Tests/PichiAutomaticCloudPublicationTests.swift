@@ -25,10 +25,12 @@ extension PichiPublicationOutboxTests {
         let configuration = LegacyAccountConfiguration(apiBaseURL: URL(string: "https://automatic.example")!, bundleIdentifier: "ai.synthetic.voice")
         let transport = AutomaticFixtureTransport(configuration: configuration)
         let profiles = PrivateProfileService()
-        try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in })
+        var capturing = false
+        try profiles.configure(isBusy: { false }, isCapturing: { capturing }, prepare: {}, activate: { _ in })
         let account = AccountSessionService(configuration: nil, browser: AutomaticFixtureBrowser(),
             transport: AutomaticFixtureOIDC(), credentials: AutomaticFixtureCredentials(),
-            lifecycle: profiles, legacyConfiguration: configuration, legacyTransport: transport)
+            lifecycle: profiles, legacyConfiguration: configuration, legacyTransport: transport,
+            legacyCredentials: draftsOnly ? AutomaticStoredSession() : nil)
         let sharedGuestCipher = try MeetingRecordingCipher(profileID: "guest", key: Data(repeating: 0xA7, count: 32))
         func makeMeetings() -> PrivateProfileMeetingStore {
             .init(sharedGuestCipherProvider: { sharedGuestCipher })
@@ -225,6 +227,97 @@ extension PichiPublicationOutboxTests {
             catch PichiPublicationOutboxFailure.notAdmitted {}
             try await service.send(source.id)
             check(await transport.requestPaths == ["/api/recordings/transcript-drafts"], "A saved draft never accesses a paid endpoint")
+            // Recording on the device needs no server answer, but keeps its encryption and cleanup rules.
+            await transport.setOffline(true)
+            let offline = try await createSource()
+            try await wait { try record(offline.id)?.state == .retryScheduled }
+            await transport.setOffline(false); await transport.holdValidationCalls(1)
+            let checking = Task { await service.notifySceneActive(true) }
+            try await wait { await transport.heldValidationCount() == 1 }
+            let whileChecking = try await service.prepareCapturePersistencePolicy()
+            check(whileChecking.requiresEncryptedPersistence && whileChecking.requiresPIIRedaction,
+                  "A recording can start while the server is being asked about the session again")
+            await transport.releaseValidationCall(0); await checking.value
+            try await wait { try record(offline.id)?.receipt != nil }
+            await transport.setSessionEnded(true)
+            _ = try await createSource()
+            try await wait { account.state == .reauthenticationRequired }
+            let afterEnd = try await service.prepareCapturePersistencePolicy()
+            check(afterEnd.requiresEncryptedPersistence && afterEnd.requiresPIIRedaction,
+                  "A recording can start after the server ended the session")
+            let postsBeforeEndedCapture = await transport.postCount()
+            let endedSource = try await createSource()
+            let savedAfterEnd = try await meetings.loadTranscript(id: endedSource.id)
+            let postsAfterEndedCapture = await transport.postCount()
+            check(savedAfterEnd != nil && postsAfterEndedCapture == postsBeforeEndedCapture,
+                  "It is kept on the device and nothing is sent without a session")
+            await transport.setSessionEnded(false)
+            await account.signIn(email: "a@synthetic.example", password: "synthetic-only")
+            try await service.activateCurrentProfile()
+            try await wait { try record(endedSource.id)?.receipt != nil }
+            check(true, "The same person's next sign-in delivers it")
+            // As at launch: the saved profile is open, its key is not read yet, the server is still to be asked.
+            func reopenWithoutServer() async throws {
+                await transport.setOffline(true)
+                let undelivered = try await createSource()
+                try await wait { try record(undelivered.id)?.state == .retryScheduled }
+                await service.shutdown(); meetings = makeMeetings(); cleanup.store = meetings
+                service = makeService(meetings); try await service.install()
+                check(account.isAwaitingLegacyServerValidation, "The saved profile still owes a server check")
+            }
+            try await reopenWithoutServer()
+            await transport.setOffline(false); await transport.holdValidationCalls(1)
+            keyOwner.holdNextLoad = true
+            let opening = Task { await service.openEncryptedLocalStorage() }
+            try await wait { keyOwner.isHolding }
+            let waking = Task { await service.notifySceneActive(true) }
+            try await wait { await transport.heldValidationCount() == 1 }
+            check(account.isCheckingAdmittedAccount, "The wake checks the open account in place")
+            keyOwner.releaseLoad()
+            let didOpen = await opening.value
+            check(didOpen && PrivateProfileStorage.acceptsNewWork,
+                  "Becoming active asks the server without cancelling the recording key of the open profile")
+            let recordingOwner = PrivateProfileStorage.current
+            capturing = true
+            await transport.setSessionEnded(true)
+            await transport.releaseValidationCall(0); await waking.value
+            check(account.state == .reauthenticationRequired && profiles.isPrivateDataVisible
+                && PrivateProfileStorage.current == recordingOwner, "A refused check does not hide a running recording")
+            check(try await service.prepareCapturePersistencePolicy().requiresEncryptedPersistence,
+                  "Its profile keeps protecting recordings after the session ended")
+            capturing = false
+            await transport.setSessionEnded(false)
+            await account.signIn(email: "a@synthetic.example", password: "synthetic-only")
+            try await service.activateCurrentProfile()
+            try await reopenWithoutServer()
+            let refusedOwner = PrivateProfileStorage.current
+            keyOwner.holdNextLoad = true
+            let openingRefused = Task { await service.openEncryptedLocalStorage() }
+            try await wait { keyOwner.isHolding }
+            await transport.setSessionEnded(true); await transport.setOffline(false)
+            let refusing = Task { await service.notifyServerAvailabilityChanged() }
+            try await wait { profiles.isTransitioning }
+            keyOwner.releaseLoad()
+            await refusing.value
+            let didOpenGuest = await openingRefused.value
+            let signedOut = PrivateProfileStorage.current
+            check(signedOut.isGuest && signedOut.generation == refusedOwner.generation && account.state == .reauthenticationRequired,
+                  "A refused check leaves for the guest within the generation of the refused profile")
+            check(didOpenGuest && PrivateProfileStorage.acceptsNewWork,
+                  "The profile change repeats the key restore for the guest instead of locking the app")
+            check(try await service.prepareCapturePersistencePolicy() == .init(), "The guest can record without a relaunch")
+            // A caller replaced by the next profile must not close that profile; a missing key must.
+            keyOwner.missing = true
+            await service.shutdown(); meetings = makeMeetings(); cleanup.store = meetings
+            service = makeService(meetings); try await service.install()
+            keyOwner.holdNextLoad = true
+            let replaced = Task { await service.openEncryptedLocalStorage() }
+            try await wait { keyOwner.isHolding }
+            replaced.cancel(); keyOwner.releaseLoad()
+            let didReplacedOpen = await replaced.value
+            check(!didReplacedOpen && PrivateProfileStorage.acceptsNewWork, "A cancelled restore leaves admission to its successor")
+            let didOpenWithoutKey = await service.openEncryptedLocalStorage()
+            check(!didOpenWithoutKey && !PrivateProfileStorage.acceptsNewWork, "A missing key keeps private content closed")
             await service.shutdown(); await account.shutdown()
             return checks
         }
@@ -549,6 +642,9 @@ extension PichiPublicationOutboxTests {
         let restoring = Task { await account.restoreAfterConnectivity() }
         try await wait { await transport.heldValidationCount() == 2 }
         check(!account.isCurrent(context), "Concurrent connectivity validation temporarily closes network admission without replacing the local owner")
+        let capturePolicy = try await service.prepareCapturePersistencePolicy()
+        check(capturePolicy.requiresEncryptedPersistence && capturePolicy.requiresPIIRedaction,
+              "A recording started during the server check keeps the protected delivery policy instead of being refused")
         check(try record()?.state == .sending && record()?.attemptCount == 2,
               "The retry is durably sending before its account validation collides with restoration")
         if restorationFinishesFirst {
@@ -641,7 +737,7 @@ extension PichiPublicationOutboxTests {
 
 private actor AutomaticStoredSession: LegacyAccountSessionStoring {
     var saved: LegacyAccountStoredSession?
-    init(_ saved: LegacyAccountStoredSession) { self.saved = saved }
+    init(_ saved: LegacyAccountStoredSession? = nil) { self.saved = saved }
     func load() -> LegacyAccountStoredSession? { saved }
     func save(_ value: LegacyAccountStoredSession) { saved = value }
     func clear() { saved = nil }
@@ -721,6 +817,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
     private var userID = "123", offline = false, loseNext = false, holdNext = false, holding = false
     private var accountThrottled = false
     private var workspaceAvailable = true
+    private var sessionEnded = false
     private var validationGets = 0
     private var accountRetryAfter: String?
     private var nextHTTPFailure: Int?
@@ -752,6 +849,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
             }
         }
         if offline { throw LegacyAccountConnectivityFailure.unavailable }
+        if sessionEnded { throw AccountError.reauthenticationRequired }
         if accountThrottled { throw LegacyAccountConnectivityFailure.rateLimited(retryAfter: accountRetryAfter) }
         return .init(schemaVersion: 1, account: .init(id: userID, displayName: "Synthetic", email: nil),
             identity: .init(issuer: "", subject: "", legacyOrigin: configuration.apiBaseURL.absoluteString),
@@ -759,6 +857,7 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
                 ? [.init(id: "9", name: "Synthetic", capabilities: ["recordings:import"])] : [])],
             activeOrganizationID: "17")
     }
+    func setSessionEnded(_ ended: Bool) { sessionEnded = ended }
     func setWorkspaceAvailable(_ available: Bool) { workspaceAvailable = available }
     func switchOrganization(_ organizationID: String) async throws -> AccountSnapshot { try await account() }
     func logout() async throws {}

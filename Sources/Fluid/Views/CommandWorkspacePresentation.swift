@@ -14,6 +14,12 @@ struct CommandSessionDrafts {
         self.values[sessionID] = text.isEmpty ? nil : text
     }
 
+    /// Speech continues what the person has already typed.
+    mutating func appendSpoken(_ text: String, for sessionID: String?) {
+        let typed = self.text(for: sessionID).trimmingCharacters(in: .whitespacesAndNewlines)
+        self.set(typed.isEmpty ? text : "\(typed) \(text)", for: sessionID)
+    }
+
     mutating func retain(sessionIDs: [String]) {
         let retained = Set(sessionIDs)
         self.values = self.values.filter { retained.contains($0.key) }

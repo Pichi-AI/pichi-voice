@@ -141,6 +141,18 @@ nonisolated enum PichiMeetingSummaryDiscoveryIssue: Equatable, Sendable {
     }
 }
 
+/// Why a summary that is saved for this meeting is not the one on screen.
+nonisolated enum PichiMeetingSummaryMismatch: Equatable, Sendable {
+    case meeting, settings
+
+    var text: String {
+        switch self {
+        case .meeting: AppLocalization.text("The meeting changed after this summary was written. Regenerate it if needed.")
+        case .settings: AppLocalization.text("The saved summary was made with another model or settings. Switch back to see it, or generate a new one.")
+        }
+    }
+}
+
 nonisolated struct PichiMeetingSummaryProgress: Equatable, Sendable {
     let index: Int
     let total: Int
@@ -175,6 +187,8 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     @Published private(set) var generating = false
     @Published private(set) var checking = false
     @Published private(set) var documentIsHistorical = false
+    /// Set only while `document` is nil because the saved summary no longer fits.
+    @Published private(set) var savedMismatch: PichiMeetingSummaryMismatch?
     @Published private(set) var progressState: PichiMeetingSummaryProgress?
     @Published private var failure: PichiMeetingSummaryFailure?
     // Keep source state until presentation so a language change never restarts inference.
@@ -187,6 +201,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     var sourceSession: MeetingSession? { self.activeSourceSession ?? self.documentSourceSession }
     private var activeConfiguration: PichiMeetingSummaryConfiguration?
     private var activeSourceSession: MeetingSession?
+    private var failedConfigurationIdentity: String?
     private(set) var documentConfiguration: PichiMeetingSummaryConfiguration?
     private(set) var documentSourceSession: MeetingSession?
     private var operation: Task<Void, Never>?
@@ -232,11 +247,13 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         guard !self.generating, self.sessionID == nil || session?.id == self.sessionID else { return }
         let generationID = UUID()
         self.generationID = generationID
+        // Returning to the page keeps the failure of the last attempt; another meeting or model clears it.
+        if self.failedConfigurationIdentity != configuration?.baseCacheIdentity || session == nil { self.failure = nil }
         self.documentConfiguration = configuration
         self.documentSourceSession = session
         self.document = nil
         self.documentIsHistorical = false
-        self.failure = nil
+        self.savedMismatch = nil
         self.checking = false
         guard let session, let configuration else { return }
         self.checking = true
@@ -251,16 +268,18 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         let identity = resolved.cacheIdentity
         let baseIdentity = configuration.baseCacheIdentity
         let offline = historical
-        let cached = await Task.detached(priority: .utility) { () -> PichiMeetingSummaryArtifact? in
+        let (cached, mismatch) = await Task.detached(priority: .utility) { () -> (PichiMeetingSummaryArtifact?, PichiMeetingSummaryMismatch?) in
             guard session.requiresEncryptedPersistence != true,
                   let directory = try? await MeetingSessionStore.shared.existingSessionDirectory(for: session.id),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("pichi-meeting-summary.json")),
-                  let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: data),
-                  artifact.baseConfigurationIdentity == baseIdentity,
-                  (offline || artifact.configurationIdentity == identity),
-                  let validated = try? artifact.validated(for: session)
-            else { return nil }
-            return validated
+                  let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: data)
+            else { return (nil, nil) }
+            // A file of an older format says nothing about the meeting itself.
+            guard let validated = try? artifact.validated(for: session) else { return (nil, artifact.version == 6 ? .meeting : nil) }
+            guard artifact.baseConfigurationIdentity == baseIdentity,
+                  offline || artifact.configurationIdentity == identity
+            else { return (nil, .settings) }
+            return (validated, nil)
         }.value
         guard self.generationID == generationID, !Task.isCancelled else { return }
         if let cached {
@@ -268,6 +287,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
             self.documentConfiguration = resolved
         }
         self.document = cached?.document
+        self.savedMismatch = mismatch
         self.documentIsHistorical = historical && cached != nil
     }
 
@@ -278,6 +298,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
               let lock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
         self.activeConfiguration = configuration
         self.activeSourceSession = session
+        self.failedConfigurationIdentity = configuration.baseCacheIdentity
         self.generating = true
         self.generationStateChanged?(self)
         self.failure = nil
@@ -380,7 +401,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         profileRefreshOperation = nil; operation = nil
         document = nil; documentSourceSession = nil; documentConfiguration = nil
         activeSourceSession = nil; activeConfiguration = nil
-        failure = nil; progressState = nil; checking = false
+        failure = nil; progressState = nil; checking = false; savedMismatch = nil
     }
 }
 

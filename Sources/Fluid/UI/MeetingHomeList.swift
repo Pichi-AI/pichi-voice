@@ -42,6 +42,10 @@ struct MeetingHomeList: View {
     var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
     var canMutateSession: ((MeetingSessionID) -> Bool)? = nil
     var canDeleteAudio: ((MeetingSession) -> Bool)? = nil
+    /// A retry asked for while another meeting is being finished takes its turn after it.
+    var canRetry: Bool? = nil
+    /// What a meeting still being finished is doing; nil for every other meeting.
+    var activityText: ((MeetingSessionID) -> String?)? = nil
     var titlesBeingGenerated: Set<MeetingSessionID> = []
 
     @State private var renameSessionID: MeetingSessionID?
@@ -242,6 +246,8 @@ struct MeetingHomeList: View {
             session: session,
             isQuiescent: self.isQuiescent,
             canRename: self.isRenameEnabled(session.id),
+            isActionEnabled: session.offersTranscriptionRetry ? self.canRetry ?? self.isQuiescent : self.canStartRecording,
+            activityText: self.activityText?(session.id),
             onSelect: { self.actions.openMeeting(session.id) },
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
@@ -283,15 +289,16 @@ struct MeetingHomeList: View {
             autoGenerateTitle.button
         }
         Divider()
-        if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
+        if session.offersTranscriptionRetry {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
                 self.actions.retry(session.id)
             }
-            .disabled(!self.isQuiescent)
+            .disabled(!(self.canRetry ?? self.isQuiescent) || self.activityText?(session.id) != nil)
         }
         Button("Reveal Audio", systemImage: "folder") {
             self.actions.revealAudio(session)
         }
+        .disabled(!session.hasFinalizedAudio)
         Button("Export Audio…", systemImage: "square.and.arrow.up") {
             self.actions.exportAudio(session)
         }
@@ -328,6 +335,8 @@ private struct MeetingHomeRow: View {
     let session: MeetingSession
     let isQuiescent: Bool
     var canRename: Bool? = nil
+    let isActionEnabled: Bool
+    var activityText: String? = nil
     let onSelect: () -> Void
     let onRetry: () -> Void
     let onRename: (String) -> Void
@@ -343,7 +352,7 @@ private struct MeetingHomeRow: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Button(action: self.onSelect) {
                 HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-                    FluidGlyphTile(systemImage: self.tileIcon, size: Self.tileSize)
+                    self.tile
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                         // The day heading and the time line already say when it was.
                         Text(self.text.title)
@@ -386,8 +395,9 @@ private struct MeetingHomeRow: View {
                     .meetingHoverFeedback()
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.text)
-                    .disabled(!self.isQuiescent)
+                    .disabled(!self.isActionEnabled)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
+                    .accessibilityIdentifier("meeting.history.action.\(self.session.id)")
                     .padding(.leading, Self.tileSize + self.theme.metrics.spacing.md * 2)
                     .padding(.bottom, self.theme.metrics.spacing.sm)
             }
@@ -407,6 +417,18 @@ private struct MeetingHomeRow: View {
     }
 
     private static let tileSize: CGFloat = 36
+
+    /// A meeting still being finished shows progress in place of its icon.
+    @ViewBuilder
+    private var tile: some View {
+        if self.activityText != nil {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: Self.tileSize, height: Self.tileSize)
+        } else {
+            FluidGlyphTile(systemImage: self.tileIcon, size: Self.tileSize)
+        }
+    }
 
     private var secondaryLine: some View {
         HStack(spacing: self.theme.metrics.spacing.xs) {
@@ -428,11 +450,7 @@ private struct MeetingHomeRow: View {
     }
 
     private func performAction() {
-        switch self.session.state {
-        case .interrupted: self.onRetry()
-        case .failed: self.onRecordAgain()
-        default: break
-        }
+        if self.session.offersTranscriptionRetry { self.onRetry() } else { self.onRecordAgain() }
     }
 
     private var text: MeetingHomeRowText {
@@ -444,6 +462,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var secondaryTextParts: [String] {
+        if let activityText { return [self.timeText, activityText] }
         switch self.session.state {
         case .completed:
             return [self.timeText]
@@ -459,20 +478,14 @@ private struct MeetingHomeRow: View {
     }
 
     private var actionLabel: String? {
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
+        guard self.activityText == nil else { return nil }
+        if self.session.offersTranscriptionRetry { return AppLocalization.text("Retry") }
+        return self.session.state == .failed ? AppLocalization.text("Record again") : nil
     }
 
     /// The row shows a short "Retry"; spoken output keeps the full sentence.
     private var actionAccessibilityLabel: String? {
-        switch self.session.state {
-        case .interrupted: return self.session.hasRetryableAudio ? AppLocalization.text("Retry transcription") : nil
-        case .failed: return AppLocalization.text("Record again")
-        default: return nil
-        }
+        self.session.offersTranscriptionRetry ? AppLocalization.text("Retry transcription") : nil
     }
 
     private var rowBackground: Color {
@@ -481,11 +494,12 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var statusText: String {
-        switch self.session.state {
+        if let activityText { return activityText }
+        return switch self.session.state {
         case .completed: AppLocalization.text("Completed")
         case .failed: AppLocalization.text("Failed")
         case .interrupted: AppLocalization.text("Interrupted")

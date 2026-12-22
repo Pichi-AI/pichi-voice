@@ -48,7 +48,7 @@ final class MobileKioskRecordingTests: XCTestCase {
             fixture.processing.hold = true
             let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
             defer { fixture.processing.finish() }
-            try await waitForProcessing(fixture.processing)
+            try await waitForProcessing(fixture)
             XCTAssertTrue(fixture.coordinator.isProcessing)
             try await settle()
             try capture(host, step: "0\(ordinal * 3)-processing-\(ordinal)")
@@ -79,6 +79,119 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(fixture.arbiter.acquireCount, 2)
         XCTAssertEqual(fixture.arbiter.releaseCount, 2)
         #endif
+    }
+
+    /// The owner starts the next meeting while the previous one is still transcribed: the transcription
+    /// makes room, continues after the second Stop, and keeps the title typed meanwhile.
+    func testNextRecordingStartsWhileThePreviousIsTranscribed() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+            required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        let first = try XCTUnwrap(fixture.coordinator.activeSession)
+        fixture.processing.hold = true
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        defer { fixture.processing.finish() }
+        try await waitForProcessing(fixture.processing)
+        XCTAssertFalse(fixture.coordinator.isQuiescent)
+        XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
+        XCTAssertTrue(fixture.coordinator.canStartNewRecording)
+        _ = try await fixture.coordinator.renameSession(sessionID: first.id, to: "Первая встреча")
+
+        try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+            required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        let second = try XCTUnwrap(fixture.coordinator.activeSession)
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
+        _ = try await stop.value
+        let stored = try await fixture.store.load(id: first.id)
+        let waiting = try XCTUnwrap(stored)
+        XCTAssertEqual(waiting.state, .interrupted)
+        XCTAssertEqual(MobileMeetingStatus.listed(waiting, isWaiting: true), "Waiting")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: true), "Waiting")
+        XCTAssertEqual(MobileMeetingStatus.listed(waiting, isWaiting: false), "Interrupted")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: false), "Transcription was interrupted")
+        var selfStopped = waiting
+        selfStopped.processingAttempts = []
+        selfStopped.events.append(MeetingSessionEvent(id: UUID(), occurredAt: Date(), kind: .captureStoppedUnexpectedly))
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(selfStopped, isWaiting: false), "Recording stopped")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(selfStopped, isWaiting: true), "Waiting")
+        XCTAssertFalse(fixture.coordinator.canCorrectTranscript(first.id), "Its transcript will be replaced")
+        XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
+
+        fixture.processing.finish()
+        let finished = try await fixture.coordinator.stopAndTranscribe()
+        XCTAssertEqual(finished.id, second.id)
+        XCTAssertEqual(finished.state, .completed)
+        var saved: MeetingSession?
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while saved?.state != .completed, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = try await fixture.store.load(id: first.id)
+        }
+        XCTAssertEqual(saved?.state, .completed, "The first transcription continues by itself")
+        XCTAssertEqual(saved?.title, "Первая встреча")
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), [Fixture.secret])
+    }
+
+    /// A put-aside transcription that fails behind another meeting is seen by nobody: the next Start must
+    /// not dismiss it, or retention deletes the only copy of what was said.
+    func testNextRecordingKeepsTheAudioOfAContinuedTranscriptionThatFailed() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        fixture.settings.meetingAudioRetentionPolicy = .afterTranscription
+        func start() async throws {
+            try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+                required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        }
+        try await start()
+        let first = try XCTUnwrap(fixture.coordinator.activeSession)
+        fixture.processing.hold = true
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture.processing)
+        try await start()
+        _ = try await stop.value
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
+
+        let secondStop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture.processing)
+        fixture.processing.release()
+        _ = try await secondStop.value
+        fixture.processing.failsAfterHold = true
+        try await waitForProcessing(fixture.processing)
+        fixture.processing.finish()
+        var saved: MeetingSession?
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while saved?.state != .failed || !fixture.coordinator.isQuiescent || fixture.coordinator.activeSession != nil,
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = try await fixture.store.load(id: first.id)
+        }
+        XCTAssertEqual(saved?.state, .failed)
+        XCTAssertNil(fixture.coordinator.activeSession)
+
+        try await start()
+        await fixture.coordinator.sweepExpiredAudio()
+        let kept = try await fixture.store.load(id: first.id)
+        XCTAssertNil(kept?.recoveryResolvedAt, "Nobody dismissed the failure")
+        XCTAssertNil(kept?.retention.audioDeletedAt)
+        XCTAssertEqual(kept?.hasRetryableAudio, true)
+    }
+
+    /// The kiosk user is sent to the administrator only when something is wrong, not when the next
+    /// recording puts the previous transcription aside.
+    func testStatusOfAPutAsideTranscriptionIsNotAnError() {
+        let id = UUID()
+        func status(_ state: MeetingCoordinatorState, isBusy: Bool, waiting: Bool) -> String {
+            MobileKioskRoot.status(state: state, isBusy: isBusy, isWaiting: { waiting && $0 == id })
+        }
+        XCTAssertEqual(status(.interrupted(id), isBusy: true, waiting: true), "Preparing recording…")
+        XCTAssertEqual(status(.interrupted(id), isBusy: false, waiting: true), "Finishing recording…")
+        XCTAssertEqual(status(.interrupted(id), isBusy: false, waiting: false),
+                       "Recording was interrupted. Contact your administrator.")
+        XCTAssertEqual(status(.processing(id, .transcribing), isBusy: false, waiting: false), "Finishing recording…")
+        XCTAssertEqual(status(.idle, isBusy: false, waiting: false), "Ready to record")
     }
 
     func testPreparationFailureDoesNotAcquireCaptureOrChangeAdministratorPreferences() async throws {
@@ -136,13 +249,16 @@ final class MobileKioskRecordingTests: XCTestCase {
 
     // Generous deadlines: the shared CI runner is several times slower than a Mac. The loops end as soon as
     // the condition holds, and the assertions after them are unchanged.
-    private func waitForProcessing(_ processing: SyntheticProcessing) async throws {
+    private func waitForProcessing(_ fixture: Fixture) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
-        while !processing.isWaiting, ContinuousClock.now < deadline {
+        while !fixture.processing.isWaiting, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertTrue(processing.isWaiting, "Stop must reach the injected processing boundary")
-        guard processing.isWaiting else { throw SyntheticFailure.preparation }
+        guard !fixture.processing.isWaiting else { return }
+        // Rarely seen on the CI runner only: these two values tell a slow step from a refused Stop.
+        let stopped = await fixture.capture.hasStopped
+        XCTFail("Stop must reach the injected processing boundary: state \(fixture.coordinator.state), audio files closed: \(stopped)")
+        throw SyntheticFailure.preparation
     }
 
     private func waitForMicrophoneLevel(_ coordinator: MeetingSessionCoordinator, expectedPeak: Float) async throws {
@@ -247,6 +363,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         private var writer: MeetingAudioChunkWriter?
         private var startedAt = Date()
         private(set) var measuredPeak: Float = 0
+        private(set) var hasStopped = false
 
         func preflightPermissions() async throws {}
 
@@ -254,6 +371,7 @@ final class MobileKioskRecordingTests: XCTestCase {
                    sessionDirectory: URL, eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
                    liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?) async throws -> MeetingCaptureStartResult {
             startedAt = session.startedAt
+            hasStopped = false
             let track = MeetingAudioTrack(id: UUID(), kind: .microphone,
                 sourceIdentifier: configuration.microphone.captureDeviceID,
                 sourceDisplayName: configuration.microphone.displayName,
@@ -285,7 +403,9 @@ final class MobileKioskRecordingTests: XCTestCase {
         func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
             guard let writer else { throw SyntheticFailure.preparation }
             self.writer = nil
-            return .init(tracks: [await writer.stop()], stoppedAt: startedAt.addingTimeInterval(1.5))
+            let track = await writer.stop()
+            hasStopped = true
+            return .init(tracks: [track], stoppedAt: startedAt.addingTimeInterval(1.5))
         }
 
         func shutdownForTermination() async {
@@ -295,6 +415,7 @@ final class MobileKioskRecordingTests: XCTestCase {
 
     private final class SyntheticProcessing: MeetingProcessingControlling {
         var hold = false
+        var failsAfterHold = false
         private(set) var isWaiting = false
         private var continuation: CheckedContinuation<Void, Never>?
 
@@ -303,8 +424,19 @@ final class MobileKioskRecordingTests: XCTestCase {
             progress(.transcribing)
             if hold {
                 isWaiting = true
-                await withCheckedContinuation { continuation = $0 }
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { gate in
+                        if Task.isCancelled { gate.resume() } else { continuation = gate }
+                    }
+                } onCancel: {
+                    Task { @MainActor in
+                        self.continuation?.resume()
+                        self.continuation = nil
+                    }
+                }
                 isWaiting = false
+                try Task.checkCancellation()
+                if failsAfterHold { throw SyntheticFailure.preparation }
             }
             let track = try XCTUnwrap(session.audioTracks.first)
             return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 0, timescale: 16_000),
@@ -317,6 +449,11 @@ final class MobileKioskRecordingTests: XCTestCase {
 
         func finish() {
             hold = false
+            release()
+        }
+
+        /// Lets the held transcription go on; the next one is held again.
+        func release() {
             let pending = continuation
             continuation = nil
             pending?.resume()

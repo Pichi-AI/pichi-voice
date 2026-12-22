@@ -945,13 +945,12 @@ final class ImportingDefaults: UserDefaults {
         let ownID = UUID()
         runningStore.addEntry(id: ownID, rawText: "own", processedText: "Own dictation", appName: "Test", windowTitle: "Test")
         audioStore.storedFileNames.insert("orphan.wav")
-        let automaticMeasurements = audioStore.usageMeasurements
         let automaticDeletions = audioStore.deletedFileNames.count
         runningStore.attachAudio(audio, to: ownID)
-        for _ in 0..<200 where audioStore.usageMeasurements == automaticMeasurements {
+        // The measurement comes before the database read and the prune, which a busy Mac can delay.
+        for _ in 0..<500 where audioStore.deletedFileNames.count < automaticDeletions + 2 {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        try await Task.sleep(nanoseconds: 100_000_000)
         precondition(
             audioStore.deletedFileNames.dropFirst(automaticDeletions) == ["orphan.wav", audio.fileName],
             "The automatic prune must keep another install's audio and prune this install's own recording"

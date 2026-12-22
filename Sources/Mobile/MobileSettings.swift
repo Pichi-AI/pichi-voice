@@ -285,14 +285,15 @@ struct MobileRecordingSettings: View {
         (PichiMeetingProviderFactory.registeredLanguageCodes(for: settings.selectedSpeechModel.rawValue) ?? []).sorted()
     }
 
+    static func disconnectedMicrophone(saved: String, connected: [MeetingMicrophoneIdentity]) -> String? {
+        saved.isEmpty || connected.contains { ($0.coreAudioUID ?? $0.captureDeviceID) == saved } ? nil : saved
+    }
+
     /// The saved language when the selected model supports it, otherwise the model's default.
     private static func effectiveLanguageCode(settings: SettingsStore) -> String {
         settings.meetingRecordingDefaults.languageCode.flatMap { supportedLanguages(settings: settings).contains($0) ? $0 : nil }
             ?? PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "auto"
     }
-
-    /// The next recording's language as its picker shows it.
-    static func languageTitle(settings: SettingsStore) -> String { languageName(effectiveLanguageCode(settings: settings)) }
 
     /// Language names start with a capital letter, like the interface language on the root.
     private static func languageName(_ code: String) -> String {
@@ -308,6 +309,10 @@ struct MobileRecordingSettings: View {
                     Text(AppLocalization.text("System Default")).tag("")
                     ForEach(microphones, id: \.captureDeviceID) { microphone in
                         Text(microphone.displayName).tag(microphone.coreAudioUID ?? microphone.captureDeviceID)
+                    }
+                    // The saved choice stays until the person changes it, so the row says why Start fails.
+                    if let missing = Self.disconnectedMicrophone(saved: selectedMicrophone.wrappedValue, connected: microphones) {
+                        Text(AppLocalization.text("Microphone unavailable")).tag(missing)
                     }
                 }.accessibilityIdentifier("recording.microphone")
                 Picker(AppLocalization.text("Transcript language"), selection: selectedLanguage) {
@@ -386,7 +391,8 @@ private struct MobileVoiceEngineSettings: View {
                     }
                 }
             }
-            .task { await refresh() }.accessibilityIdentifier("settings.models.detail")
+            // A download can end after its page was closed and opened again.
+            .task(id: asr.downloadingModelId) { await refresh() }.accessibilityIdentifier("settings.models.detail")
     }
 
     private func summary(of model: SettingsStore.SpeechModel) -> some View {

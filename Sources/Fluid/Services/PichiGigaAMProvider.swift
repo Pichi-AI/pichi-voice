@@ -108,9 +108,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
          preferences: UserDefaults = PrivateProfileDefaults.shared,
          environment: [String: String] = ProcessInfo.processInfo.environment,
          resourcePolicy: GigaAMResourcePolicy = .current,
-         download: @escaping Download = { source, maximumBytes, progress in
-             try await PichiGigaAMModelStore.downloadArtifact(source, maximumBytes: maximumBytes, progress: progress)
-         },
+         download: @escaping Download = { try await PichiStagedModelDirectory.download($0, maximumBytes: $1, progress: $2) },
          isCompleteBackup: @escaping @Sendable (GigaAMModelDescriptor, URL) throws -> Bool = {
              try PichiGigaAMModelStore.backupHolds($0, in: $1)
          }) {
@@ -138,9 +136,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
 
     var usesImportedModelSource: Bool {
         if self.preferences.string(forKey: Self.importedModelPreferenceKey) != nil { return true }
-        guard let selection = try? self.selectedArtifact() else {
-            return self.preferences.string(forKey: Self.importedModelPreferenceKey) != nil
-        }
+        guard let selection = try? self.selectedArtifact() else { return false }
         return selection.descriptor.id != self.downloadDescriptor.id
     }
 
@@ -307,15 +303,6 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         return (descriptor, target)
     }
 
-    private static func downloadArtifact(_ source: URL, maximumBytes: Int64,
-                                         progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 3600
-        return try await ProgressiveFileDownloader.download(from: source, configuration: configuration,
-                                                            maximumBytes: maximumBytes, onProgress: progress)
-    }
-
     private static func validateOwnedDirectory(_ directory: URL) throws {
         // Foundation drops a nonexistent directory's trailing slash when resolving it.
         // Compare filesystem paths so a new catalog target is still a valid destination.
@@ -359,9 +346,12 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
         let key = target.standardizedFileURL.path
         var failed = self.preferences.dictionary(forKey: Self.failedBackupRestoreKey) as? [String: String] ?? [:]
+        func forget() {
+            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+        }
         let files = descriptor.artifacts.map(\.path)
         guard let state = PichiStagedModelDirectory.legacyBackupState(in: root, prefix: ".backup-", to: target, files: files) else {
-            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            forget()
             return nil
         }
         let memory = "\(Self.failedBackupRestoreRules)\n\(descriptor.fingerprint)\n\(state)"
@@ -377,7 +367,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
             return complete
         }
         guard restored == nil, !Task.isCancelled, !unreadable, checkedCount > 0, completeCount != 1 else {
-            if failed.removeValue(forKey: key) != nil { self.preferences.set(failed, forKey: Self.failedBackupRestoreKey) }
+            forget()
             return restored
         }
         failed[key] = memory
@@ -765,28 +755,24 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         guard self.isReady, let runtime = self.runtime else { throw GigaAMError.notPrepared }
         let generation = self.lifecycleGeneration
         let fingerprint = self.loadedModelFingerprint
+        func validateSession() throws {
+            guard let session else { return }
+            guard session.isOpen, self.previewReuseSession === session,
+                  self.admittedSource?.leaseID == session.id else { throw CancellationError() }
+        }
         do {
             try await self.beginExecutionIfNeeded(runtime)
-            if let session {
-                guard session.isOpen, self.previewReuseSession === session,
-                      self.admittedSource?.leaseID == session.id else { throw CancellationError() }
-            }
+            try validateSession()
             let result = try await runtime.transcribe(samples, captureEncoderFeatures: captureEncoderFeatures,
                                                      reusingWindowsFor: session)
             try Task.checkCancellation()
-            if let session {
-                guard session.isOpen, self.previewReuseSession === session,
-                      self.admittedSource?.leaseID == session.id else { throw CancellationError() }
-            }
+            try validateSession()
             guard self.lifecycleGeneration == generation, self.runtime === runtime,
                   self.loadedModelFingerprint == fingerprint, self.isReady else { throw CancellationError() }
             await self.refreshExecutionStatus(from: runtime)
             guard self.lifecycleGeneration == generation, self.runtime === runtime,
                   self.loadedModelFingerprint == fingerprint, self.isReady else { throw CancellationError() }
-            if let session {
-                guard session.isOpen, self.previewReuseSession === session,
-                      self.admittedSource?.leaseID == session.id else { throw CancellationError() }
-            }
+            try validateSession()
             return result
         } catch {
             await self.refreshExecutionStatus(from: runtime)
@@ -925,15 +911,16 @@ final class PichiGigaAMProvider: TranscriptionProvider {
 
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         guard self.isReady else { throw GigaAMError.notPrepared }
+        guard self.admittedSource == nil else { return try await self.transcribeAdmittedFinal(samples) }
         // Direct callers get the same frozen read scope as executor-admitted dictation.
-        let ownedLease = self.admittedSource == nil ? UUID() : nil
-        if let ownedLease { try self.beginAdmittedTranscription(leaseID: ownedLease) }
+        let lease = UUID()
+        try self.beginAdmittedTranscription(leaseID: lease)
         do {
             let result = try await self.transcribeAdmittedFinal(samples)
-            if let ownedLease { await self.endAdmittedTranscription(leaseID: ownedLease) }
+            await self.endAdmittedTranscription(leaseID: lease)
             return result
         } catch {
-            if let ownedLease { await self.endAdmittedTranscription(leaseID: ownedLease) }
+            await self.endAdmittedTranscription(leaseID: lease)
             throw error
         }
     }

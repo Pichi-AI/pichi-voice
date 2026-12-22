@@ -15,7 +15,7 @@ final class DashboardRecommendationsController: ObservableObject {
         init(settings: SettingsStore) {
             self.speech = settings.selectedSpeechModel
             self.language = DashboardModelRecommendationPolicy.speechLanguage(settings: settings)
-            let stored = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
+            let stored = settings.defaults.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
             self.verification = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
             let selected = self.verification.selectedModelID ?? stored
             self.cleanupID = PrivateAIModelRegistry.canonicalModelID(for: selected) ?? selected
@@ -102,7 +102,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     kind: .cleanup,
                     modelID: model.id,
                     name: model.presentation?.shortName ?? model.displayName,
-                    detail: model.presentation?.useCase ?? "Polish your words privately on your Mac.",
+                    detail: AppLocalization.text(model.presentation?.useCase ?? "Polish your words privately on your Mac."),
                     downloadSize: model.artifact.byteCount.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "",
                     installed: installed
                 ))
@@ -121,9 +121,12 @@ final class DashboardRecommendationsController: ObservableObject {
         case .fluidParakeetMini:
             return AppLocalization.text("Accurate on-device dictation with a lighter memory footprint.")
         default:
-            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0) }.map { VoiceEngineLanguageCatalog.nameInSentence(forLanguageID: $0.id) }
-            let match = language.map { AppLocalization.format("The best match for %@ on your Mac.", $0) } ?? AppLocalization.text("A strong match for your language.")
-            return model.supportsStreaming ? match : match + " " + AppLocalization.text("Your words appear when you stop talking.")
+            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0) }.map {
+                AppLocalization.language == .english ? $0.displayName : $0.localizedDisplayName(locale: AppLocalization.locale)
+            }
+            let match = language.map { AppLocalization.format("The best match for %@ on your Mac.", $0) }
+                ?? AppLocalization.text("A strong match for your language.")
+            return model.supportsStreaming ? match : AppLocalization.format("%@ Your words appear when you stop talking.", match)
         }
     }
 
@@ -186,7 +189,7 @@ final class DashboardRecommendationsController: ObservableObject {
                         prepare: { try await self.asr.ensureAsrReady(source: .settings) }
                     )
                 case .cleanup:
-                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: .standard)
+                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: self.settings.defaults)
                 }
             },
             finished: {

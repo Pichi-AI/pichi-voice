@@ -2582,6 +2582,23 @@ final class HotkeyShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testHeldCancelKeyCountsAsOnePress() throws {
+        let asr = ASRService()
+        asr.isRunning = true
+        defer { asr.isRunning = false }
+        var presses = 0
+        let manager = self.makePrimaryReleaseTestManager(asr: asr, onStart: {}, isSessionLocked: { true })
+        manager.setCancelCallback { presses += 1; return .cancelled }
+        for (isRepeat, expected) in [(false, 1), (true, 1), (true, 1), (false, 2)] {
+            let event = try self.primaryReleaseTestEvent(type: .keyDown, keyCode: 53, modifiers: [])
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
+            let result = manager.handleKeyEvent(type: .keyDown, event: event)
+            withExtendedLifetime(event) { XCTAssertNil(result) }
+            XCTAssertEqual(presses, expected, "Only a new press may act as the second Escape")
+        }
+    }
+
+    @MainActor
     func testCancelClearsHeldOwnerWithoutStoppingApplicationRecovery() async throws {
         let asr = ASRService()
         defer { asr.isRunning = false }

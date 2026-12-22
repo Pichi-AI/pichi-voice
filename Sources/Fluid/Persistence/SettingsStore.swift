@@ -113,6 +113,8 @@ final class SettingsStore: ObservableObject {
     private var providerCredentialCleanupNeedsPersistence = false
     private(set) var launchAtStartupEnabled = false
     private(set) var launchAtStartupErrorMessage: String?
+    /// Pichi: tells an answer from macOS that it is older than the person's choice.
+    var launchAtStartupChanges = 0
     private(set) var launchAtStartupStatusMessage =
         "FluidVoice reflects the actual macOS login item state. Unsigned or development builds may fail to enable this."
 
@@ -133,7 +135,9 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
-        if refreshDeviceState { self.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false) }
+        Self.migrateSpokenSendImmediatelyIfNeeded(defaults: self.defaults)
+        // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
+        if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
         // canonicalization may consult ModelRepository/SettingsStore again.
         DispatchQueue.main.async { self.refreshProviderAPIKeys() }
@@ -1659,6 +1663,7 @@ final class SettingsStore: ObservableObject {
     var availableModelsByProvider: [String: [String]] {
         get { (self.defaults.dictionary(forKey: Keys.availableModelsByProvider) as? [String: [String]]) ?? [:] }
         set {
+            guard newValue != self.availableModelsByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.availableModelsByProvider)
         }
@@ -1693,6 +1698,7 @@ final class SettingsStore: ObservableObject {
     var selectedModelByProvider: [String: String] {
         get { (self.defaults.dictionary(forKey: Keys.selectedModelByProvider) as? [String: String]) ?? [:] }
         set {
+            guard newValue != self.selectedModelByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.selectedModelByProvider)
         }
@@ -3079,7 +3085,7 @@ final class SettingsStore: ObservableObject {
 
     func initializeAppSettings() {
         #if os(macOS)
-        self.refreshLaunchAtStartupStatus(clearError: true)
+        Task { await self.refreshLaunchAtStartupStatusInBackground(logMismatch: true) }
 
         // Apply dock visibility setting on app launch
         let dockVisible = self.showInDock
@@ -4134,7 +4140,8 @@ final class SettingsStore: ObservableObject {
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
             autoSendDictationShortcuts: self.autoSendDictationShortcuts,
-            providerConnectionOptions: self.providerConnectionOptions
+            providerConnectionOptions: self.providerConnectionOptions,
+            pichiPreferences: self.pichiBackupPreferences
         )
     }
 
@@ -4253,7 +4260,7 @@ final class SettingsStore: ObservableObject {
         self.copyTranscriptionToClipboard = payload.copyTranscriptionToClipboard
         self.textInsertionMode = payload.textInsertionMode
         if let spokenSendEnabled = payload.spokenSendEnabled {
-            self.spokenSendEnabled = spokenSendEnabled
+            self.spokenSendEnabled = spokenSendEnabled && payload.spokenSendImmediatelyEnabled != false
         }
         if let spokenSendPhrase = payload.spokenSendPhrase {
             self.spokenSendPhrase = spokenSendPhrase
@@ -4393,6 +4400,7 @@ final class SettingsStore: ObservableObject {
         self.purgeRetiredAppleIntelligenceState()
         self.makeEditModeIndependentIfNeeded()
         if let shortcuts = payload.autoSendDictationShortcuts { self.autoSendDictationShortcuts = shortcuts }
+        self.restorePichiPreferences(from: payload.pichiPreferences)
     }
 
     // MARK: - Private Methods

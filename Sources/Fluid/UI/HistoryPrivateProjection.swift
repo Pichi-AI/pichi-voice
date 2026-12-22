@@ -1,7 +1,5 @@
 import AppKit
 import Combine
-import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Joined history projection lifetime
 

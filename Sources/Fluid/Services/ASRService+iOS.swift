@@ -299,17 +299,17 @@ final class ASRService: ObservableObject {
     private func releaseResidentProvider() async {
         if let task = self.residentReleaseTask { await task.value; return }
         let provider = self.residentProvider
-        self.residentProvider = nil
-        self.residentModelID = nil
-        self.isAsrReady = false
-        self.executionStatus = nil
-        self.executionStatusModelID = nil
-        self.executionStatusProviderID = nil
+        self.forgetResidentProvider()
         guard let provider else { return }
         let task = Task { @MainActor in await provider.releaseResidency() }
         self.residentReleaseTask = task
         await task.value
         self.residentReleaseTask = nil
+    }
+
+    private func forgetResidentProvider() {
+        self.residentProvider = nil; self.residentModelID = nil; self.isAsrReady = false
+        self.executionStatus = nil; self.executionStatusModelID = nil; self.executionStatusProviderID = nil
     }
 
     func activateModel(_ model: SettingsStore.SpeechModel) async throws {
@@ -359,8 +359,7 @@ final class ASRService: ObservableObject {
            resident as AnyObject === target as AnyObject {
             // Retire the matching public claim before release can suspend or
             // deletion can fail. A released provider cannot remain GPU-ready.
-            self.residentProvider = nil; self.residentModelID = nil; self.isAsrReady = false
-            self.executionStatus = nil; self.executionStatusModelID = nil; self.executionStatusProviderID = nil
+            self.forgetResidentProvider()
         }
         await target.releaseResidency()
         try await target.clearCache()

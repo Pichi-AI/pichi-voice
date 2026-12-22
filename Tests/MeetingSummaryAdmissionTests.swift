@@ -386,8 +386,8 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
         try await self.localAPIAdmission()
         fputs("Admission phase: normalDictationAdmission()\n", stderr)
         try await self.normalDictationAdmission()
-        self.check(AdmissionURLProtocol.requestCount == 52 && AdmissionURLProtocol.unexpectedURLCount == 0,
-            "All 52 expected positive requests are intercepted; unknown URLs fail closed")
+        self.check(AdmissionURLProtocol.requestCount == 56 && AdmissionURLProtocol.unexpectedURLCount == 0,
+            "All 56 expected positive requests are intercepted; unknown URLs fail closed")
         if let path = ProcessInfo.processInfo.environment["PICHI_ADMISSION_REPORT_PATH"] {
             let report: [String: Any] = [
                 "status": "PASS", "admission_assertions": self.checks,
