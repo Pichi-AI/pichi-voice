@@ -87971,6 +87971,91 @@
           }
         }
       }
+    },
+    "\"Write an email asking for time off\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Write an email asking for time off\""
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Напиши письмо с просьбой об отгуле»"
+          }
+        }
+      }
+    },
+    "\"Draft a thank you note\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Draft a thank you note\""
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Набросай благодарственное письмо»"
+          }
+        }
+      }
+    },
+    "\"Make this more formal\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Make this more formal\""
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Сделай текст более официальным»"
+          }
+        }
+      }
+    },
+    "\"Fix grammar and spelling\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Fix grammar and spelling\""
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Исправь грамматику и орфографию»"
+          }
+        }
+      }
+    },
+    "\"Summarize this\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"Summarize this\""
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Изложи это кратко»"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
