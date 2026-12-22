@@ -154,7 +154,12 @@ struct InlineButtonStyle: ButtonStyle {
 
 extension View {
     func fluidSwitch() -> some View {
+        #if os(macOS)
         self.toggleStyle(FluidSwitchToggleStyle())
+        #else
+        // Pichi: the phone keeps the system switch.
+        self.toggleStyle(.switch)
+        #endif
     }
 
     func fluidSlider() -> some View {
@@ -172,6 +177,7 @@ private struct FluidSliderAppearance: ViewModifier {
 
 /// The system switch always draws a white knob, which disappears on the light track dark mode
 /// needs for "on" to stand out, so the look draws its own.
+@available(iOS 18.0, *)
 struct FluidSwitchToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         SwitchBody(configuration: configuration)

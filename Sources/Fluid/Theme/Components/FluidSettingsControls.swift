@@ -16,6 +16,7 @@ enum FluidSettingsLayout {
 /// A titled group of settings rows on one flat card. A hint can sit at the right of the title and a
 /// footnote under the card. With `separated`, rows get a hairline between them; groups that draw
 /// their own lines (like the Shortcuts table) pass `false`.
+@available(iOS 18.0, *)
 struct FluidSettingsGroup<Content: View>: View {
     @Environment(\.theme) private var theme
     var title: String?
