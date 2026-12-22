@@ -313,7 +313,7 @@ struct CommandModeView: View {
 
     private func suggestion(_ text: String, icon: String) -> some View {
         Button {
-            self.inputText.wrappedValue = text
+            self.inputText.wrappedValue = AppLocalization.text(text)
             self.composerFocused = true
         } label: {
             Label(AppLocalization.text(text), systemImage: icon)

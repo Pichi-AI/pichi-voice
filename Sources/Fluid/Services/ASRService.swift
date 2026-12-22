@@ -3679,13 +3679,13 @@ final class ASRService: ObservableObject {
                     if underlyingError.domain == AVFoundationErrorDomain || underlyingError.domain == NSOSStatusErrorDomain {
                         errorMessage = "Failed to start audio recording. The audio device may be in use by another application or unavailable. Please check your audio settings and try again."
                     } else {
-                        errorMessage = "Failed to start audio recording: \(underlyingError.localizedDescription)"
+                        errorMessage = AppLocalization.format("Failed to start audio recording: %@", underlyingError.localizedDescription)
                     }
                 } else {
                     errorMessage = "Failed to start audio recording after multiple attempts. Please check your audio device and try again."
                 }
             } else {
-                errorMessage = "Failed to start audio recording: \(error.localizedDescription)"
+                errorMessage = AppLocalization.format("Failed to start audio recording: %@", error.localizedDescription)
             }
 
             self.presentAudioCaptureFailure(
@@ -6147,7 +6147,7 @@ final class ASRService: ObservableObject {
               Task.isCancelled == false, self.isTerminating == false else { return }
         self.presentAudioCaptureFailure(
             title: "Recording Stopped",
-            message: "The microphone could not recover after the audio device changed. \(error.localizedDescription)"
+            message: AppLocalization.format("The microphone could not recover after the audio device changed. %@", error.localizedDescription)
         )
     }
 

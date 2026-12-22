@@ -633,7 +633,7 @@ struct ContentView: View {
                 )
             }
             .alert(
-                self.asr.errorTitle,
+                AppLocalization.text(self.asr.errorTitle),
                 isPresented: Binding(
                     get: { self.asr.showError },
                     set: { self.asr.showError = $0 }
@@ -641,7 +641,7 @@ struct ContentView: View {
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(self.asr.errorMessage)
+                Text(AppLocalization.text(self.asr.errorMessage))
             }
             .onChange(of: self.audioObserver.changeTick) { _, _ in
                 // Hardware change detected → refresh device lists
@@ -1073,7 +1073,7 @@ struct ContentView: View {
 
         let newShortcut = HotkeyShortcut(keyCode: keyCode, modifierFlags: eventModifiers)
         if recordingTarget != .cancel, recordingTarget != .pasteLast, newShortcut.requiresModifierForRecording {
-            self.shortcutRecordingMessage = "\(newShortcut.displayString) needs a modifier key"
+            self.shortcutRecordingMessage = AppLocalization.format("%@ needs a modifier key", newShortcut.displayString)
             self.resetPendingShortcutState()
             return nil
         }
@@ -1400,14 +1400,14 @@ struct ContentView: View {
 
     func shortcutConflictMessage(for shortcut: HotkeyShortcut, target: ShortcutRecordingTarget) -> String? {
         if target == .cancel, shortcut.isModifierOnlyShortcut {
-            return "Modifier-only keys can't cancel recording. Use Esc or include a regular key."
+            return AppLocalization.text("Modifier-only keys can't cancel recording. Use Esc or include a regular key.")
         }
         if target == .meeting, !shortcut.isMeetingRecordingShortcut {
             return AppLocalization.text("Use a keyboard key with a modifier for meeting recording")
         }
         if shortcut.isMouseShortcut {
             guard target.allowsMouseShortcut else {
-                return "Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription"
+                return AppLocalization.text("Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription")
             }
 
             if shortcut.isUnmodifiedLeftOrRightClick, let mouseButton = shortcut.mouseButton {
@@ -1418,10 +1418,10 @@ struct ContentView: View {
         let replacingPrimaryIndex = target.primaryDictationReplacementIndex
         for (index, configuredShortcut) in self.primaryDictationShortcuts.enumerated() where replacingPrimaryIndex != index {
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with Primary Dictation Shortcut"
+                return AppLocalization.text("Duplicate with Primary Dictation Shortcut")
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting) {
-                return "Overlaps Primary Dictation Shortcut — use a different modifier key"
+                return AppLocalization.text("Overlaps Primary Dictation Shortcut — use a different modifier key")
             }
         }
 
@@ -1445,19 +1445,19 @@ struct ContentView: View {
 
         for (otherTarget, configuredShortcut) in configuredShortcuts where otherTarget != target {
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with \(otherTarget.title)"
+                return AppLocalization.format("Duplicate with %@", AppLocalization.text(otherTarget.title))
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting || otherTarget == .meeting) {
-                return "Overlaps \(otherTarget.title) — use a different modifier key"
+                return AppLocalization.format("Overlaps %@ — use a different modifier key", AppLocalization.text(otherTarget.title))
             }
         }
         for (otherTarget, configuredShortcut) in optionalConfiguredShortcuts where otherTarget != target {
             guard let configuredShortcut else { continue }
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with \(otherTarget.title)"
+                return AppLocalization.format("Duplicate with %@", AppLocalization.text(otherTarget.title))
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting || otherTarget == .meeting) {
-                return "Overlaps \(otherTarget.title) — use a different modifier key"
+                return AppLocalization.format("Overlaps %@ — use a different modifier key", AppLocalization.text(otherTarget.title))
             }
         }
 
@@ -1469,10 +1469,10 @@ struct ContentView: View {
                 continue
             }
             if assignment.shortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with Prompt Shortcut"
+                return AppLocalization.text("Duplicate with Prompt Shortcut")
             }
             if shortcut.conflictsWith(assignment.shortcut, includingKeyboardModifierPrefixes: target == .meeting) {
-                return "Overlaps Prompt Shortcut — use a different modifier key"
+                return AppLocalization.text("Overlaps Prompt Shortcut — use a different modifier key")
             }
         }
 
@@ -6184,7 +6184,7 @@ extension ContentView {
             source: "ContentView"
         )
         self.asr.errorTitle = "Setup Isn't Complete"
-        self.asr.errorMessage = "Finish \(missingText) to continue."
+        self.asr.errorMessage = AppLocalization.format("Finish %@ to continue.", missingRequirements.map { AppLocalization.text($0) }.joined(separator: ", "))
         self.asr.showError = true
     }
 
