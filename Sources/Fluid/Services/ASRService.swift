@@ -6088,7 +6088,12 @@ final class ASRService: ObservableObject {
         let failedSessionID = self.benchmarkSessionID
         var expectedStartGeneration = self.audioCaptureStartGeneration
         let wasCapturing = self.isRunning || self.isStarting
-        if self.isRunning {
+        if self.isRunning, let captureID = PrivateProfileService.shared.captureStopHandlerID {
+            // The recording's owner finishes it through the ordinary Stop, so the words already
+            // said reach History and the next recording is admitted. That Stop awaits this
+            // recovery task, so it runs after this one returns.
+            Task { await PrivateProfileService.shared.requestCaptureStop(id: captureID) }
+        } else if self.isRunning {
             // This task keeps recovery ownership until its defer runs. User Stop
             // may cancel and await it, but it must never await itself here.
             await self.stopWithoutTranscription(finishingRecovery: true)

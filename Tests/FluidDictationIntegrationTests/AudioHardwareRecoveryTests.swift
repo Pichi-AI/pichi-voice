@@ -1008,6 +1008,35 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testLostMicrophoneLetsTheRecordingOwnerFinishWithTheCapturedAudio() async throws {
+        try await withASRRecoveryFixture(queryDelay: 0) { fixture in
+            let owner = UUID()
+            let profiles = PrivateProfileService.shared
+            XCTAssertNil(profiles.captureStopHandlerID, "Another test left a recording owner")
+            defer { profiles.clearCaptureStopHandler(id: owner) }
+            var samplesAtOwnerStop: [Float] = []
+            let ownerFinished = self.expectation(description: "The owner finishes its recording")
+            XCTAssertTrue(profiles.installCaptureStopHandler(id: owner) {
+                samplesAtOwnerStop = fixture.service.audioRouteRecoveryStateForTesting.samples
+                _ = await fixture.service.stop()
+                profiles.clearCaptureStopHandler(id: owner)
+                ownerFinished.fulfill()
+            })
+
+            fixture.hardware.enableNewFallback(fails: true)
+            fixture.service.triggerAudioRouteRecoveryForTesting()
+            await self.fulfillment(of: [ownerFinished], timeout: 10)
+
+            XCTAssertEqual(Array(samplesAtOwnerStop.prefix(3)), [0.125, 0.25, 0.375])
+            XCTAssertEqual(fixture.provider.transcriptionCalls, 1, "Words said before the loss must be recognized")
+            XCTAssertFalse(fixture.service.isRunning)
+            XCTAssertFalse(profiles.hasRetainedCaptureStopHandler, "The next recording must be admitted")
+            XCTAssertTrue(fixture.service.showError)
+            XCTAssertEqual(fixture.service.errorTitle, "Recording Stopped")
+        }
+    }
+
+    @MainActor
     func testFailedRecoveryCancelsWaitingRetryAndResumesMediaBeforeNativeCleanup() async throws {
         try await withASRRecoveryFixture(queryDelay: 0, builtInStartDelay: 0.8) { fixture in
             await fixture.service.stopWithoutTranscription()
