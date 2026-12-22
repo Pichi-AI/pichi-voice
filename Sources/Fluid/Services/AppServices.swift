@@ -66,6 +66,8 @@ final class AppServices: ObservableObject {
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
                 self?.refreshLocalAIResidency()
+            }, yieldOptionalWork: { [weak self] in
+                await self?._asr?.cancelLaunchModelLoadAndWait()
             })
         } catch {
             DebugLogger.shared.warning("Private profile composition unavailable", source: "AppServices")
