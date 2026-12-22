@@ -279,10 +279,15 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         try await self.wait { rig.coordinator.activeSession?.isCapturePaused == true }
         XCTAssertEqual(rig.coordinator.state, .recordingDegraded(session.id))
         XCTAssertTrue(rig.coordinator.isRecording)
+        XCTAssertTrue(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording paused",
+            "The kiosk must not promise a recording while a call holds the microphone")
 
         rig.postInterruption(.ended, shouldResume: true)
         try await self.wait { rig.coordinator.state == .recording(session.id) }
         XCTAssertEqual(rig.coordinator.activeSession?.isCapturePaused, false)
+        XCTAssertFalse(rig.coordinator.isCapturePaused)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: rig.coordinator, isBusy: false), "Recording")
         rig.input.deliver(at: 1_010)
         let finished = try await rig.coordinator.stopAndTranscribe()
 
@@ -290,6 +295,51 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(finished.state, .completed)
         XCTAssertEqual(finished.audioTracks.first?.chunks.count, 2)
         XCTAssertFalse(finished.stoppedRecordingByItself)
+    }
+
+    func testAFinishedRecordingWithASkippedMomentSaysSoOnItsPage() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001, corrupt: true)
+        rig.input.deliver(at: 1_002)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(finished.transcriptIsComplete, false)
+        XCTAssertTrue(finished.showsIncompleteTranscriptNotice)
+    }
+
+    func testAFinishedRecordingWithoutSpeechExplainsItsEmptyPage() async throws {
+        let rig = try CoordinatorRig()
+        rig.processing.findsSpeech = false
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertFalse(finished.hasTranscriptText, "Copy and export have nothing to offer")
+        XCTAssertEqual(finished.missingTranscriptReason, "Your captured audio is preserved")
+    }
+
+    /// The page asks before it transcribes again, because the new text takes the person's edits with it.
+    func testTranscribingAgainReplacesEditsWithoutAnUndo() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+        let spoken = try XCTUnwrap(finished.transcriptSegments.first)
+        let edited = try await rig.coordinator.editTranscriptText(sessionID: finished.id, segmentID: spoken.id, text: "Corrected words.",
+                                                                  expectedRevision: spoken.revision)
+        XCTAssertEqual(edited.transcriptSegments.map(\.text), ["Corrected words."])
+        XCTAssertTrue(rig.coordinator.canUndoCorrection(sessionID: finished.id))
+
+        let repeated = try await rig.coordinator.retryProcessing(sessionID: finished.id)
+        XCTAssertEqual(repeated.transcriptSegments.map(\.text), ["Invented words."])
+        XCTAssertFalse(rig.coordinator.canUndoCorrection(sessionID: finished.id), "Nothing brings the edit back")
     }
 
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
@@ -549,6 +599,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
     private final class Processing: MeetingProcessingControlling {
         private(set) var runs = 0
         var isHeld = false
+        var findsSpeech = true
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
@@ -556,9 +607,10 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             progress(.transcribing)
             while isHeld { try await Task.sleep(for: .milliseconds(10)) }
             let track = try XCTUnwrap(session.audioTracks.first)
-            return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
+            let speech = MeetingTranscriptSegment(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
                 end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
-                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)],
+                text: "Invented words.", revision: 0, status: .final, overlap: .none, completeness: .complete)
+            return .init(speakers: [], segments: findsSpeech ? [speech] : [],
                 attempt: .init(id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                     pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: "synthetic",
                     asrModel: "synthetic", diarizationModel: nil, lastCompletedTrackID: track.id, errorCode: nil))
