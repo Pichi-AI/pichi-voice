@@ -88056,6 +88056,23 @@
           }
         }
       }
+    },
+    "AI post-processing is not configured. Configure a provider/model (and API key for non-local endpoints) to test prompts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI post-processing is not configured. Configure a provider/model (and API key for non-local endpoints) to test prompts."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обработка ИИ не настроена. Чтобы проверять промпты, выберите провайдера и модель, а для внешнего сервера укажите API-ключ."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

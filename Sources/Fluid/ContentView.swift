@@ -4076,7 +4076,7 @@ struct ContentView: View {
             providerID: promptTest.draftProviderID,
             model: promptTest.draftModel
         ) else {
-            promptTest.lastError = "AI post-processing is not configured. Configure a provider/model (and API key for non-local endpoints) to test prompts."
+            promptTest.lastError = AppLocalization.text("AI post-processing is not configured. Configure a provider/model (and API key for non-local endpoints) to test prompts.")
             if self.overlayLifecycleID == lifecycleID {
                 self.menuBarManager.setProcessing(false)
             }
