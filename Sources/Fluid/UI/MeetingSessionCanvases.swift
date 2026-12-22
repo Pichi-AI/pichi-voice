@@ -930,9 +930,10 @@ struct MeetingResultCanvas: View {
     }
 
     private func transcriptParagraph(_ row: MeetingResultTranscriptProjection.Row, text: String) -> some View {
-        let editing = self.isEditEnabled ? self.pendingEditedSegment.flatMap { member in
+        // An open editor keeps its draft while the meeting is briefly busy; only Save waits.
+        let editing = self.pendingEditedSegment.flatMap { member in
             row.paragraph.segments.contains { $0.id == member.id } ? member : nil
-        } : nil
+        }
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
         let audioExpanded = self.playback.activeSegmentID == row.id
         return MeetingTranscriptSegmentRow(
@@ -1755,6 +1756,7 @@ private struct MeetingTranscriptSegmentRow: View {
                 if let editing = self.editingSegment {
                     MeetingTranscriptTextEditor(
                         text: editing.text,
+                        canSave: self.isQuiescent,
                         onSave: self.onSaveText,
                         onCancel: self.onCancelEditText
                     )
@@ -1896,6 +1898,7 @@ private struct MeetingTranscriptMemberPicker: View {
 /// Inline member editing: no recording/model work. Keep the draft on save
 /// failure; the caller holds the starting segment revision for stale-edit protection.
 struct MeetingTranscriptTextEditor: View {
+    let canSave: Bool
     let onSave: (String) async -> String?
     let onCancel: () -> Void
     @Environment(\.theme) private var theme
@@ -1904,8 +1907,9 @@ struct MeetingTranscriptTextEditor: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
 
-    init(text: String, onSave: @escaping (String) async -> String?, onCancel: @escaping () -> Void) {
+    init(text: String, canSave: Bool = true, onSave: @escaping (String) async -> String?, onCancel: @escaping () -> Void) {
         self._text = State(initialValue: text)
+        self.canSave = canSave
         self.onSave = onSave
         self.onCancel = onCancel
     }
@@ -1956,7 +1960,7 @@ struct MeetingTranscriptTextEditor: View {
                         Button(self.isSaving ? AppLocalization.text("Saving…") : AppLocalization.text("Save"), action: self.save)
                             .fluidGlassAction(prominent: true)
                             .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(self.isSaving || self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!self.canSave || self.isSaving || self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -1966,7 +1970,7 @@ struct MeetingTranscriptTextEditor: View {
     }
 
     private func save() {
-        guard !self.isSaving, !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard self.canSave, !self.isSaving, !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         self.isSaving = true
         Task { @MainActor in
             self.errorMessage = await self.onSave(self.text)
