@@ -26744,19 +26744,19 @@
         }
       }
     },
-    "Include a code for finding log entries": {
+    "Include the app code for finding the error": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Include a code for finding log entries"
+            "value": "Include the app code for finding the error"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Добавить код для поиска в журнале"
+            "value": "Добавить код приложения для поиска ошибки"
           }
         }
       }
@@ -26777,19 +26777,19 @@
         }
       }
     },
-    "With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached.": {
+    "The log itself is not sent.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached."
+            "value": "The log itself is not sent."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "По этому коду команда найдёт записи технического журнала о ваших встречах и статистику использования приложения. Сам журнал к отзыву не прикладывается."
+            "value": "Сам журнал не отправляется."
           }
         }
       }

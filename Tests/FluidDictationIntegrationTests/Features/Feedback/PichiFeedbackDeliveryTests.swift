@@ -514,7 +514,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             session: session,
             meetingPlatforms: self.meetingPlatforms,
             loadRecentMeeting: { .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall") },
-            profileCode: code,
+            loadProfileCode: code,
             composeEmail: { _, _, _ in
                 XCTFail("PostHog delivery must not open mail")
                 return false
@@ -527,21 +527,24 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         return try XCTUnwrap(batch.first?["properties"] as? [String: Any])
     }
 
-    func testFormSendsTheShownMeetingAndProfileCodeLinesByDefault() async throws {
+    func testFormSendsMeetingDetailsAndTheShownProfileCodeByDefault() async throws {
         let session = self.batchSession(status: 200)
         defer { session.invalidateAndCancel() }
         let form = self.codeForm(session: session) { FeedbackSubmission.profileCode(profileID: self.profileID, logs: self.logs) }
         await form.prefillMeetingPlatform()
         form.message = "Example"
-        let meeting = try XCTUnwrap(form.meetingDetails)
-        let code = try XCTUnwrap(form.profileCodeLine)
-        XCTAssertEqual(meeting, "Meeting platform: Zoom [zoom]\nDetected: zoom, app: zoom.us, mode: onlineCall")
-        XCTAssertEqual(code, "App profile code: F2B19E9A")
+        XCTAssertEqual(form.profileCode, "F2B19E9A")
         await form.submit()
 
         XCTAssertTrue(form.sent)
         let sent = try self.sentProperties()
-        XCTAssertEqual(sent["feedback_text"] as? String, "Example\n\n\(meeting)\n\(code)")
+        XCTAssertEqual(sent["feedback_text"] as? String, """
+        Example
+
+        Meeting platform: Zoom [zoom]
+        Detected: zoom, app: zoom.us, mode: onlineCall
+        App profile code: F2B19E9A
+        """)
         let distinctID = try XCTUnwrap(sent["distinct_id"] as? String)
         XCTAssertNotNil(UUID(uuidString: distinctID))
         XCTAssertNotEqual(distinctID.lowercased(), self.profileID.lowercased())
@@ -561,7 +564,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
             XCTAssertFalse(form.includeProfileCode)
         }
-        XCTAssertNotNil(form.profileCodeLine, "The option stays available")
+        XCTAssertNotNil(form.profileCode, "The option stays available")
     }
 
     func testFormWithoutAProfileCodeOffersAndSendsNone() async throws {
@@ -569,7 +572,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let form = self.codeForm(session: session) { nil }
         form.message = "Example"
-        XCTAssertNil(form.profileCodeLine)
+        XCTAssertNil(form.profileCode)
         await form.submit()
         XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
     }

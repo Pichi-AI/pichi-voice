@@ -200,54 +200,41 @@ struct FeedbackView: View {
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.tertiaryText)
             }
-            if let details = self.model.meetingDetails {
-                Text(verbatim: details)
-                    .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .textSelection(.enabled)
-            }
         }
     }
 
     private var detailsRow: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Toggle(isOn: self.$model.includeDetails) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Text("Include app version, macOS and models")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("No recordings or logs.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                }
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            if self.model.includeDetails {
-                Text(FeedbackSubmission.appDetails)
-                    .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .textSelection(.enabled)
+        Toggle(isOn: self.$model.includeDetails) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Text("Include app version, macOS and models")
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.primaryText)
+                Text("No recordings or logs.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
             }
         }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 
     @ViewBuilder private var profileCodeRow: some View {
-        if let line = self.model.profileCodeLine {
+        if let code = self.model.profileCode {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 Toggle(isOn: self.$model.includeProfileCode) {
-                    Text("Include a code for finding log entries")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.primaryText)
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        Text("Include the app code for finding the error")
+                            .font(self.theme.typography.bodySmall)
+                            .foregroundStyle(self.theme.palette.primaryText)
+                        Text("The log itself is not sent.")
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.tertiaryText)
+                    }
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                Text("With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                    .fixedSize(horizontal: false, vertical: true)
                 if self.model.includeProfileCode {
-                    Text(verbatim: line)
+                    Text(verbatim: code)
                         .font(self.theme.typography.codeCaption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .textSelection(.enabled)
