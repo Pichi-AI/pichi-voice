@@ -74,17 +74,24 @@ final class PichiLegacySkillRetirementTests: XCTestCase {
         XCTAssertEqual(self.status, .notInstalled)
     }
 
-    /// The settings row and the installer together: what the user reads after each press.
-    func testTheSettingsRowShowsTheFailureAndConfirmsTheNextPress() async throws {
-        final class Sharing { var value = true }
-        let sharing = Sharing()
+    private final class Sharing {
+        var value: Bool
+        init(_ value: Bool) { self.value = value }
+    }
+
+    private func settingsModel(_ sharing: Sharing) throws -> FluidServeSettingsModel {
         let tool = URL(fileURLWithPath: self.tool)
-        let home = try XCTUnwrap(self.home)
-        let model = FluidServeSettingsModel(
-            home: home, toolURL: { tool }, selfCheck: { _ in .working(meetings: 0) }, copyToClipboard: { _ in true },
+        return FluidServeSettingsModel(
+            home: try XCTUnwrap(self.home), toolURL: { tool }, selfCheck: { _ in .working(meetings: 0) }, copyToClipboard: { _ in true },
             isSharing: { sharing.value }, setSharing: { sharing.value = $0 },
             isOtherAgentsShared: { false }, setOtherAgentsShared: { _ in }
         )
+    }
+
+    /// The settings row and the installer together: what the user reads after each press.
+    func testTheSettingsRowShowsTheFailureAndConfirmsTheNextPress() async throws {
+        let sharing = Sharing(true)
+        let model = try self.settingsModel(sharing)
         await model.refresh()
         XCTAssertEqual(model.statuses[self.agent], .needsUpdate)
 
@@ -100,5 +107,40 @@ final class PichiLegacySkillRetirementTests: XCTestCase {
         XCTAssertEqual(model.statuses[self.agent], .installed)
         XCTAssertEqual(model.notices[self.agent], .updated)
         XCTAssertNil(model.issue)
+    }
+
+    /// The new skill works at once, so an agent that was just added must not be told that access is off.
+    func testAnAgentAddedBesideTheOldCopyMayReadMeetings() async throws {
+        let sharing = Sharing(false)
+        let model = try self.settingsModel(sharing)
+        self.lockLegacyFolder()
+
+        await model.install(self.agent)
+
+        XCTAssertTrue(self.currentSkillExists)
+        XCTAssertTrue(sharing.value)
+        XCTAssertEqual(model.check, .working(meetings: 0), "The page checks the command once meetings are shared")
+        XCTAssertEqual(model.issue, FluidServeSkillInstaller.InstallError.legacySkillRemains(self.legacy.path).localizedDescription)
+        XCTAssertNil(model.notices[self.agent])
+    }
+
+    func testAnUnfinishedRemovalOrAFailedWriteNeverStartsSharing() async throws {
+        let sharing = Sharing(false)
+        let model = try self.settingsModel(sharing)
+        self.lockLegacyFolder()
+        await model.remove(self.agent)
+        XCTAssertNotNil(model.issue)
+        XCTAssertFalse(sharing.value, "Asking for removal is never a reason to share")
+
+        let current = FluidServeSkillInstaller.skillFile(for: self.agent, home: self.home)
+        let folder = current.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("---\nname: pichimeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOutdated text.\n".utf8).write(to: current)
+        XCTAssertEqual(chmod(folder.path, 0o555), 0)
+        defer { _ = chmod(folder.path, 0o755) }
+        await model.install(self.agent)
+        XCTAssertEqual(model.issue, FluidServeSkillInstaller.InstallError.foreignSkill(current.path).localizedDescription)
+        XCTAssertEqual(model.statuses[self.agent], .needsUpdate)
+        XCTAssertFalse(sharing.value, "The new skill was not written, so nothing was added")
     }
 }
