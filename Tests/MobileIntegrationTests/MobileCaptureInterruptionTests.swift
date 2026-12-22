@@ -217,6 +217,61 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(rig.processing.runs, 0)
     }
 
+    /// No files: the production recognizer's intake is the only owner of the audio.
+    func testPauseWithoutFilesContinuesInTheStreamingRecognizer() async throws {
+        let timeline = try MeetingPCMSourceTimeline()
+        let recognized = RecognizedPCM()
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            sourceTimeline: timeline,
+            recognize: { window, _ in
+                while let update = try await window.next() { recognized.add(update.samples.count) }
+                return MeetingPCMTranscriptBatch(segments: [], speakers: [])
+            }, checkpoint: { _ in }, failure: { _ in recognized.fail() })
+        let rig = try RuntimeRig(consumer: consumer, keepsFiles: false)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        await rig.endInterruption(shouldResume: true)
+        rig.input.deliver(at: 1_010)
+        try await rig.runtime.stop()
+        try await consumer.finish()
+
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertNil(consumer.rejectionReason)
+        XCTAssertEqual(recognized.failures, 0)
+        XCTAssertEqual(recognized.samples, 32_000)
+        // The second second of audio keeps its own place, ten seconds after the first began.
+        XCTAssertEqual(try XCTUnwrap(timeline.mapTime(1.5)), 10.5, accuracy: 0.001)
+    }
+
+    func testWithoutFilesOrStreamingRecognitionAnInterruptionEndsTheRecording() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = FakeAudioInput(), center = NotificationCenter(), events = EventLog()
+        let consumer = try TimelineConsumer()
+        let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: center,
+                                              memoryConsumerFactory: { _, _, _, _ in consumer })
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic memory meeting",
+            microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            audioStorageMode: .memoryOnly, speakerLabelsEnabled: false)
+        let session = MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        _ = try await capture.start(session: session, configuration: configuration,
+            sessionDirectory: directory, eventHandler: { events.record($0) })
+        input.deliver(at: 1_000)
+        center.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+        ])
+        try await self.wait { events.interruptions.contains(.captureStoppedUnexpectedly) }
+        _ = try? await capture.stop(sessionID: session.id)
+
+        XCTAssertEqual(events.interruptions, [.sourceLost, .captureStoppedUnexpectedly])
+        XCTAssertEqual(input.starts, 1, "Nothing may claim to resume a recording that cannot take the gap")
+        XCTAssertEqual(consumer.rejected, 0)
+    }
+
     private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition() {
@@ -233,7 +288,8 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         let writer: MeetingAudioChunkWriter
         let runtime: IOSMeetingMicrophoneRuntime
 
-        init(resumes: Bool = true, consumer: (any MeetingMemoryAudioConsuming)? = nil) throws {
+        init(resumes: Bool = true, consumer: (any MeetingMemoryAudioConsuming)? = nil,
+             keepsFiles: Bool = true) throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-input",
                 sourceDisplayName: "Synthetic input", format: nil,
@@ -245,7 +301,8 @@ final class MobileCaptureInterruptionTests: XCTestCase {
                 eventHandler: { _ in })
             runtime = try IOSMeetingMicrophoneRuntime(trackID: track.id,
                 microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
-                writer: writer, memoryConsumer: consumer, eventHandler: { events.record($0) }, liveAudioHandler: nil,
+                writer: keepsFiles ? writer : nil, memoryConsumer: consumer,
+                eventHandler: { events.record($0) }, liveAudioHandler: nil,
                 resumesAfterInterruption: resumes, input: input, notifications: center,
                 sleep: { _ in })
         }
@@ -415,6 +472,15 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         let onBuffer = lock.withLock { state.onBuffer }
         onBuffer?(pcm, AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
     }
+}
+
+private nonisolated final class RecognizedPCM: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (samples: 0, failures: 0)
+    var samples: Int { lock.withLock { counts.samples } }
+    var failures: Int { lock.withLock { counts.failures } }
+    func add(_ samples: Int) { lock.withLock { counts.samples += samples } }
+    func fail() { lock.withLock { counts.failures += 1 } }
 }
 
 /// Live recognition's source clock: the same timeline the shipping consumer admits packets into.
