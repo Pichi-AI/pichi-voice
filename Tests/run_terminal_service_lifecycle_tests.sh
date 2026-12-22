@@ -15,7 +15,8 @@ for task_mode in swift5 swift6-mainactor; do
         set -- -swift-version 6 -default-isolation MainActor -strict-concurrency=complete -warnings-as-errors
     fi
     xcrun swiftc -parse-as-library "$@" -module-cache-path "$task_test_dir/ModuleCache" \
-        Sources/Fluid/Services/TerminalService.swift Tests/TerminalServiceLifecycleTests.swift \
+        Sources/Fluid/Services/TerminalService.swift Sources/Fluid/Services/TerminalService+Pichi.swift \
+        Tests/TerminalServiceLifecycleTests.swift \
         -o "$task_test_dir/tests" > "$task_evidence_dir/$task_mode-compile.log" 2>&1 || {
         cat "$task_evidence_dir/$task_mode-compile.log"; exit 1;
     }

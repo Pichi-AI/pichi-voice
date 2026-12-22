@@ -34,6 +34,17 @@ NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
             self.assertEqual(set(check.missing_literal_keys({}, source_root=root)), expected)
             self.assertEqual(check.missing_literal_keys(dict.fromkeys(expected, {}), source_root=root), {})
 
+    def testHelpAndAccessibilityLiteralsRequireCatalogCoverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'Hints.swift').write_text('''
+Image(systemName: "xmark").help("Dismiss").accessibilityLabel("Close")
+    .accessibilityHint("Closes the window").accessibilityValue("Active")
+    .help(device.name).accessibilityLabel(self.title).accessibilityIdentifier("close-button")
+''')
+            self.assertEqual(set(check.missing_literal_keys({}, source_root=root)),
+                             {'Dismiss', 'Close', 'Closes the window', 'Active'})
+
     def catalog(self, russian='%lld запись', forms=None):
         unit = lambda value: {'stringUnit': {'state': 'translated', 'value': value}}
         russian_node = unit(russian) if forms is None else {'variations': {'plural': {key: unit(value) for key, value in forms.items()}}}

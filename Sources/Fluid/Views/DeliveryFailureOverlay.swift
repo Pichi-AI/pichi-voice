@@ -255,8 +255,8 @@ private struct DeliveryFailureOverlayView: View {
                 .buttonStyle(.plain)
                 .contentShape(Circle())
                 .onHover { self.isCloseHovered = $0 }
-                .help(AppLocalization.text("Dismiss"))
-                .accessibilityLabel(AppLocalization.text("Dismiss"))
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
             }
 
             Text(self.transcriptPreview)
@@ -284,7 +284,7 @@ private struct DeliveryFailureOverlayView: View {
                     }
                     .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isSettingsHovered))
                     .onHover { self.isSettingsHovered = $0 }
-                    .help(AppLocalization.text("Open Accessibility settings"))
+                    .help("Open Accessibility settings")
                 }
 
                 Button(action: self.copy) {
@@ -296,7 +296,7 @@ private struct DeliveryFailureOverlayView: View {
                 }
                 .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isCopyHovered))
                 .onHover { self.isCopyHovered = $0 }
-                .help(AppLocalization.text("Copy transcript"))
+                .help("Copy transcript")
             }
         }
         .padding(.horizontal, 14)

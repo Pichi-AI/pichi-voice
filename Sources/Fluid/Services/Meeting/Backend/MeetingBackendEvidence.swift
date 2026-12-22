@@ -365,8 +365,7 @@ nonisolated extension MeetingFinalTextUnit {
         }
         guard index.trackKinds[self.trackID] != nil else { return nil }
         let referenced = self.analysisSpanIDs.compactMap { index.spansByID[$0] }
-        guard let firstSpan = referenced.first, let lastSpan = referenced.last,
-              referenced.count == self.analysisSpanIDs.count,
+        guard !referenced.isEmpty, referenced.count == self.analysisSpanIDs.count,
               referenced.allSatisfy({ $0.trackID == self.trackID && $0.analysisEpochID == self.analysisEpochID })
         else { return .analysisEpochMismatch }
 
@@ -374,19 +373,19 @@ nonisolated extension MeetingFinalTextUnit {
         // that is what proves the unit never bridges a missing or inadmissible span, since the
         // manifest removes exactly those from analysis time and breaks the epoch across them.
         guard let positions = index.positionsByEpoch[self.analysisEpochID],
-              let firstPosition = positions[firstSpan.id],
+              let firstPosition = positions[self.analysisSpanIDs[0]],
               self.analysisSpanIDs.enumerated().allSatisfy({ positions[$0.element] == firstPosition + $0.offset })
         else { return .spansNotContiguousWithinEpoch }
 
         let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard self.analysisStart >= firstSpan.analysisInterval.start - tolerance,
-              self.analysisStart < firstSpan.analysisInterval.end - tolerance,
-              self.analysisEnd <= lastSpan.analysisInterval.end + tolerance,
-              self.analysisEnd > lastSpan.analysisInterval.start + tolerance
+        guard self.analysisStart >= referenced[0].analysisInterval.start - tolerance,
+              self.analysisStart < referenced[0].analysisInterval.end - tolerance,
+              self.analysisEnd <= referenced[referenced.count - 1].analysisInterval.end + tolerance,
+              self.analysisEnd > referenced[referenced.count - 1].analysisInterval.start + tolerance
         else { return .spansDoNotCoverUnitInterval }
-        let presentationStart = firstSpan.presentationMapping
+        let presentationStart = referenced[0].presentationMapping
             .presentationTime(forAnalysisTime: self.analysisStart)
-        let presentationEnd = lastSpan.presentationMapping
+        let presentationEnd = referenced[referenced.count - 1].presentationMapping
             .presentationTime(forAnalysisTime: self.analysisEnd)
         guard MeetingEvidenceInterval.isValid(start: presentationStart, end: presentationEnd) else {
             return .presentationMappingInvalid
