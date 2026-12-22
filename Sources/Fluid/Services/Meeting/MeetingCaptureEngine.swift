@@ -185,6 +185,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         }
         let writers = startingWriters
         let writersByKind = Dictionary(uniqueKeysWithValues: zip(tracks.map(\.kind), writers))
+        Self.reportLostAudio(of: privacyGate, to: writersByKind[.microphone], eventHandler: eventHandler)
 
         let streamingTee = try await MeetingMultiTrackCaptureTee.prepare(session: session,
             configuration: configuration, tracks: tracks, consumerFactory: self.memoryConsumerFactory,
@@ -322,6 +323,17 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             firstPresentationTime: nil,
             captureScope: runtime.captureScope
         )
+    }
+
+    /// Audio that the gate has to drop while the microphone is admitted is missing from the recording too.
+    static func reportLostAudio(of gate: MeetingMicrophonePrivacyGate?, to writer: MeetingAudioChunkWriter?,
+                                eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void) {
+        gate?.onLostAudio { [weak writer] in
+            guard let writer else { return }
+            writer.recordSkippedInput()
+            eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: writer.trackID,
+                detail: AppLocalization.text("A moment of microphone audio was skipped. Recording continues.")))
+        }
     }
 
     @MainActor

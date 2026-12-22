@@ -44,6 +44,13 @@ private final class Sink: @unchecked Sendable {
     var tailValues: [Float] { self.lock.withLock { self.endings } }
 }
 
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { self.lock.withLock { self.count } }
+    func increment() { self.lock.withLock { self.count += 1 } }
+}
+
 private final class Checks {
     private(set) var count = 0
     func require(_ condition: Bool, _ detail: String) throws {
@@ -80,7 +87,8 @@ private final class Signal: @unchecked Sendable {
 private enum Fixture {
     static func sample(_ marker: Float, at seconds: Double, frames: Int = 80,
                        channels: UInt32 = 1, rate: Double = 8_000, pts: CMTime? = nil,
-                       includeData: Bool = true, planar: Bool = false, lastMarker: Float? = nil) throws -> CMSampleBuffer {
+                       includeData: Bool = true, planar: Bool = false, lastMarker: Float? = nil,
+                       hasMemory: Bool = true) throws -> CMSampleBuffer {
         let formatChannels = planar ? 1 : channels
         var asbd = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | (planar ? kAudioFormatFlagIsNonInterleaved : 0),
@@ -96,15 +104,18 @@ private enum Fixture {
         if let lastMarker { values[values.count - 1] = lastMarker }
         var block: CMBlockBuffer?
         if includeData {
-            guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-                blockLength: values.count * 4, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-                offsetToData: 0, dataLength: values.count * 4, flags: 0, blockBufferOut: &block) == noErr,
-                  let block else { throw NSError(domain: "Fixture", code: 2) }
+            var noMemory = CMBlockBufferCustomBlockSource(version: 0, AllocateBlock: { _, _ in nil }, FreeBlock: { _, _, _ in }, refCon: nil)
+            let created = withUnsafePointer(to: &noMemory) {
+                CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+                    blockLength: values.count * 4, blockAllocator: kCFAllocatorDefault, customBlockSource: hasMemory ? nil : $0,
+                    offsetToData: 0, dataLength: values.count * 4, flags: 0, blockBufferOut: &block)
+            }
+            guard created == noErr, let block else { throw NSError(domain: "Fixture", code: 2) }
             let result = values.withUnsafeBytes {
                 CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
                     offsetIntoDestination: 0, dataLength: $0.count)
             }
-            guard result == noErr else { throw NSError(domain: "Fixture", code: 3) }
+            guard (result == noErr) == hasMemory else { throw NSError(domain: "Fixture", code: 3) }
         }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(rate)),
             presentationTimeStamp: pts ?? CMClockMakeHostTimeFromSystemUnits(HostClock.ticks(seconds)),
@@ -153,8 +164,97 @@ private enum Fixture {
             try await self.supersededReleasePreservesNewerUnmute(checks)
             try await self.historicalReleaseSplitsMergedEpoch(checks)
             try await self.latchedQuotaDoesNotInventMute(checks)
+            try await self.onlyLostAudioIsReported(checks)
+            try await self.stampsAheadOfTheirDelivery(checks)
             print("MeetingMicrophonePrivacyGate: \(checks.count) assertions passed; synthetic PCM only, no hardware or files")
         } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
+    }
+
+    /// A dropped packet of an admitted microphone is missing from the recording and must not pass for a mute.
+    static func onlyLostAudioIsReported(_ checks: Checks) async throws {
+        let clock = HostClock(), sink = Sink(), reports = Counter()
+        let gate = MeetingMicrophonePrivacyGate(configuration: .init(maximumQueuedBuffers: 2),
+            hostTime: { clock.now() }, automaticWatchdog: false)
+        gate.onLostAudio { [weak gate] in // It may use the gate, so it runs outside its lock.
+            _ = gate?.statistics
+            reports.increment()
+        }
+        /// Submits 10 ms that end at `end` when the host clock shows `now`.
+        func submit(endingAt end: Double, at now: Double, includeData: Bool = true, hasMemory: Bool = true) throws -> Bool {
+            clock.set(now)
+            return try gate.submit(Fixture.sample(1, at: end - 0.01, includeData: includeData, hasMemory: hasMemory),
+                deliveryQueue: sink.queue, delivery: sink.receive)
+        }
+        func requireMutedAudioUnreported(at now: Double, reports expected: Int) throws {
+            try checks.require(!submit(endingAt: now - 0.01, at: now) && !submit(endingAt: now + 0.01, at: now)
+                && !submit(endingAt: now - 0.01, at: now, includeData: false), "muted microphone admitted PCM")
+            try checks.require(reports.value == expected, "audio kept out by a mute reported as lost")
+        }
+        try requireMutedAudioUnreported(at: 1_000.03, reports: 0)
+        gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(!submit(endingAt: 1_000.035, at: 1_000.04) && reports.value == 0, "PCM from before the unmute reported as lost")
+        for time in [1_000.05, 1_000.8, 1_001.6] {
+            try checks.require(!submit(endingAt: time + 0.005, at: time), "PCM without a proven time admitted")
+            try checks.require(reports.value == 1, "a run of losses is not one report")
+        }
+        try checks.require(submit(endingAt: 1_001.7, at: 1_001.71), "timely PCM rejected after a loss")
+        try checks.require(!submit(endingAt: 1_001.7, at: 1_001.72) && reports.value == 1, "a repeated packet reported as lost")
+        try checks.require(!submit(endingAt: 1_002.7, at: 1_002.71, includeData: false) && reports.value == 2, "malformed packet lost in silence")
+        try checks.require(!submit(endingAt: 1_003.8, at: 1_003.81, hasMemory: false) && reports.value == 3, "failed copy lost audio in silence")
+        gate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [1] && gate.statistics.retainedBuffers == 0, "a loss held back timely PCM")
+        try checks.require(submit(endingAt: 1_004.9, at: 1_004.91) && submit(endingAt: 1_004.91, at: 1_004.92), "PCM within the queue limit rejected")
+        try checks.require(!submit(endingAt: 1_004.92, at: 1_004.93) && reports.value == 4, "backpressure lost audio in silence")
+        gate.setAdmitted(false, observedAtHostTime: clock.now())
+        try requireMutedAudioUnreported(at: 1_007, reports: 4)
+        await gate.stop()
+        try requireMutedAudioUnreported(at: 1_009, reports: 4)
+    }
+
+    /// A recording clock may run ahead of the host clock. Against a mute its PCM was captured at its delivery at the latest.
+    static func stampsAheadOfTheirDelivery(_ checks: Checks) async throws {
+        let clock = HostClock(), sink = Sink(), reports = Counter()
+        let context = try MeetingRecordingClock(timebase: .init(startedHostTime: 1_000_000_000_000, machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil, recordingTimePolicy: .hostMonotonicV1)).source(UUID())
+        let gate = MeetingMicrophonePrivacyGate(clockContext: context, hostTime: { clock.now() }, automaticWatchdog: false)
+        gate.onLostAudio { reports.increment() }
+        gate.setAdmitted(true, observedAtHostTime: clock.now())
+        /// Submits 10 ms that end at `end` when the host clock shows `now`.
+        func submit(_ marker: Float, endingAt end: Double, at now: Double) throws -> Bool {
+            clock.set(now)
+            let time = { CMTime(seconds: $0, preferredTimescale: 1_000_000_000) }
+            let mapping = try context.mapping(frameCount: 80, start: time(end - 0.01), end: time(end), discontinuityBefore: false)
+            return try gate.submit(context.timedCopy(Fixture.sample(marker, at: end - 0.01), mapping: mapping, producerEpoch: 1),
+                deliveryQueue: sink.queue) { if gate.permitsReleasedSample($0) { sink.receive($0) } }
+        }
+        func received(at now: Double) -> [Float] {
+            clock.set(now); gate.checkFreshnessAndDrain(); sink.joined()
+            return sink.snapshot.0
+        }
+        try checks.require(submit(1, endingAt: 1_000.13, at: 1_000.10), "PCM stamped ahead of its delivery lost")
+        try checks.require(submit(2, endingAt: 1_000.14, at: 1_000.11), "contiguous PCM taken for repeated audio")
+        try checks.require(received(at: 1_001.129).isEmpty, "quarantine shortened by the lead")
+        try checks.require(received(at: 1_001.141) == [1, 2], "the recheck of the writer lost PCM stamped ahead")
+
+        // Key-up evidence arrives late. PCM delivered after it may have been captured after it, whatever its stamp says.
+        try checks.require(submit(3, endingAt: 1_001.96, at: 1_001.93), "PCM before the mute lost")
+        try checks.require(submit(4, endingAt: 1_002.04, at: 1_002.01), "PCM of unknown privacy refused too early")
+        clock.set(1_002.1); gate.setAdmitted(false, observedAtHostTime: clock.now(), unsafeStartHostTime: HostClock.ticks(1_002.02))
+        clock.set(1_002.2); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(!submit(5, endingAt: 1_002.235, at: 1_002.205), "PCM captured before the unmute admitted by its stamp")
+        try checks.require(submit(6, endingAt: 1_002.245, at: 1_002.215), "PCM captured after the unmute lost")
+        try checks.require(received(at: 1_003.3) == [1, 2, 3, 6], "a mute boundary moved with the stamps")
+
+        try checks.require(submit(7, endingAt: 1_004.99, at: 1_004), "a lead within the quarantine lost PCM")
+        try checks.require(reports.value == 0, "a mute reported as lost audio")
+        try checks.require(!submit(8, endingAt: 1_005.02, at: 1_004.01) && reports.value == 1, "PCM without a proven time lost in silence")
+        try checks.require(received(at: 1_006) == [1, 2, 3, 6, 7], "PCM ahead by most of the quarantine lost")
+
+        // One stamp far ahead says nothing about the PCM behind it.
+        gate.setAdmitted(false, observedAtHostTime: clock.now())
+        clock.set(1_006.1); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(submit(9, endingAt: 1_006.12, at: 1_006.13), "an earlier lead moved later PCM across an unmute")
+        await gate.stop()
     }
 
     static func closedAndFreshDelivery(_ checks: Checks) async throws {

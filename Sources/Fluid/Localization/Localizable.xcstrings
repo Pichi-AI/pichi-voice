@@ -50052,6 +50052,23 @@
         }
       }
     },
+    "Speaker labels need an Apple silicon Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker labels need an Apple silicon Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метки говорящих работают только на Mac с Apple silicon."
+          }
+        }
+      }
+    },
     "Speaker labels update during recording. A short delay is expected.": {
       "extractionState": "manual",
       "localizations": {
@@ -53011,6 +53028,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Невозможно безопасно изменить папку модели S1-mini."
+          }
+        }
+      }
+    },
+    "The saved summary was made with another model or settings. Switch back to see it, or generate a new one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved summary was made with another model or settings. Switch back to see it, or generate a new one."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые итоги подготовлены с другой моделью или настройками. Верните их, чтобы увидеть эти итоги, или подготовьте новые."
           }
         }
       }
@@ -62521,6 +62555,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ваши правки и имена участников не сохранятся."
+          }
+        }
+      }
+    },
+    "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes are not used here: every conclusion must point to the transcript. Templates and custom prompts read them too."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши заметки здесь не учитываются: каждый вывод должен ссылаться на расшифровку. Их читают шаблоны и свой запрос."
           }
         }
       }
