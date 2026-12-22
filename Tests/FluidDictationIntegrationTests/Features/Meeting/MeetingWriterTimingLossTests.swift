@@ -76,6 +76,32 @@ final class MeetingWriterTimingLossTests: XCTestCase {
         XCTAssertEqual(readBack?.audioTracks.first?.health.droppedSampleCount, 1)
     }
 
+    /// A new producer starts after a measured hole or right where the last one ended.
+    func testTheBoundaryOfANewProducerCarriesTheMeasuredHole() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        for (start, hole) in [(1.6, 0.6), (1, nil), (0.2, nil)] as [(Double, Double?)] {
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let writer = try MeetingAudioChunkWriter(track: self.makeMicrophoneTrack(chunks: []), sessionDirectory: directory,
+                                                     chunkDuration: 60, eventHandler: { _ in })
+            for (epoch, seconds) in [0, start].enumerated() {
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+                buffer.frameLength = 16_000
+                try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: 0.02, count: 16_000)
+                XCTAssertTrue(try writer.enqueue(XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(
+                    from: buffer, presentationTime: CMTime(seconds: seconds, preferredTimescale: 1_000_000_000))),
+                    producerEpoch: UInt64(epoch)))
+            }
+            let boundaries = await writer.stop().chunks.flatMap(\.discontinuities)
+            XCTAssertEqual(boundaries.map(\.kind), [.clockDiscontinuity], "\(start)")
+            if let hole {
+                XCTAssertEqual(try XCTUnwrap(boundaries.first?.gapSeconds), hole, accuracy: 0.001)
+            } else {
+                XCTAssertNil(boundaries.first?.gapSeconds, "\(start)")
+            }
+        }
+    }
+
     private func makeTempDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRecoveryTests-\(UUID().uuidString)", isDirectory: true)
