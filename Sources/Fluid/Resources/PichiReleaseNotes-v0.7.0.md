@@ -19,6 +19,7 @@ Meetings have a page of their own with search, notes and names from your calenda
 - **Dictation shortcuts your way.** Each shortcut has its own cleanup style and can send the text for you.
 - **Dictate into Pichi Voice too.** Speak into meeting notes, your own prompts, Command Mode and feedback, as you do in other apps.
 - **Escape stops AI cleanup at once.** Press Escape while AI is working on a dictation: the shortcut is free again right away, and the original text stays in History.
+- **Quicker after opening.** With many meetings, Pichi Voice does less work when it opens. Dictionary words you recorded are prepared while you speak, so the first dictation is ready sooner.
 - **It tells you why.** Transcribing a meeting again warns that your edits and speaker names are not kept. Floating captions and meeting summaries say why something is missing.
 - **A recording overlay that stays out of the way.** Drag it to another place or hide it. The recording continues.
 - **More room for the content.** Collapse the sidebar to icons. Your dictionary words are in one list with search.
@@ -51,6 +52,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 - **Сочетания для диктовки под себя.** У каждого сочетания свой стиль обработки, и оно может само отправить текст.
 - **Диктовка и внутри Pichi Voice.** Наговаривайте заметки встреч, свои промпты, вопросы в режиме команд и отзывы так же, как в других приложениях.
 - **Escape сразу останавливает обработку ИИ.** Нажмите Escape, пока ИИ обрабатывает диктовку: клавиша сразу свободна, а исходный текст остаётся в истории.
+- **Быстрее после запуска.** Когда встреч много, приложение делает при запуске меньше работы. Слова словаря, записанные вашим голосом, готовятся, пока вы говорите, поэтому первая диктовка готова раньше.
 - **Приложение объясняет почему.** Перед повторной расшифровкой встречи оно предупреждает, что ваши правки и имена участников не сохранятся. Плавающие субтитры и резюме встречи говорят, почему чего-то нет.
 - **Индикатор записи не мешает.** Перетащите его в другое место или скройте. Запись продолжится.
 - **Больше места.** Боковую панель можно свернуть до значков. Слова словаря собраны в одном списке с поиском.
