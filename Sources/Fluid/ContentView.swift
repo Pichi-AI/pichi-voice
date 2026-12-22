@@ -61,6 +61,9 @@ nonisolated enum DictationAIFailurePresentationPolicy {
     }
 }
 
+/// The person pressed Escape while the model worked. This is their choice, not an AI failure.
+nonisolated struct DictationAICancelledByPerson: Error {}
+
 nonisolated enum DictationStreamingFallbackPolicy {
     static func shouldRetryWithoutStreaming(after error: Error, baseURL: String? = nil) -> Bool {
         // Native chat explicitly supports streaming. Re-running local inference
@@ -264,6 +267,10 @@ struct ContentView: View {
             self != .historyOnly
         }
 
+        /// A recording that ends without the person's Stop is only saved. The practice phrase has no
+        /// History to go to and still belongs on the practice page.
+        var whenEndedWithoutStop: Self { self == .onboardingSandbox ? self : .historyOnly }
+
         /// Final transcription needs visible feedback even when AI enhancement is off.
         func hidesOverlayOnStop(isCancelled: Bool) -> Bool {
             self == .historyOnly || isCancelled
@@ -304,6 +311,8 @@ struct ContentView: View {
     @State private var pendingVoiceCommandLifecycleID: UInt64?
     @State private var cancelledOutputLifecycleID: UInt64?
     @State private var isSavingCancelledRecording = false
+    /// Stops only the model request of the current stop, so Escape frees the shortcuts at once.
+    @State private var cancelOutputAI: (@MainActor () -> Void)?
 
     @State private var appear = false
     @State private var accessibilityEnabled = false
@@ -543,7 +552,7 @@ struct ContentView: View {
 
         let observed = self.applyShortcutStateChanges(to: sized)
         let withToolbar = self.applyMainWindowToolbar(to: observed)
-        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet))
+        let withSurveys = withToolbar.modifier(PichiSurveyPresenter(isEligible: self.canShowAppSheet, isDictating: self.asr.isRunningOrStarting))
 
         return withSurveys
             .background(DictionaryTrainingWindowReader(reference: self.dictionaryTrainingWindow))
@@ -633,7 +642,7 @@ struct ContentView: View {
                 )
             }
             .alert(
-                self.asr.errorTitle,
+                AppLocalization.text(self.asr.errorTitle),
                 isPresented: Binding(
                     get: { self.asr.showError },
                     set: { self.asr.showError = $0 }
@@ -641,7 +650,7 @@ struct ContentView: View {
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(self.asr.errorMessage)
+                Text(AppLocalization.text(self.asr.errorMessage))
             }
             .onChange(of: self.audioObserver.changeTick) { _, _ in
                 // Hardware change detected → refresh device lists
@@ -1073,7 +1082,7 @@ struct ContentView: View {
 
         let newShortcut = HotkeyShortcut(keyCode: keyCode, modifierFlags: eventModifiers)
         if recordingTarget != .cancel, recordingTarget != .pasteLast, newShortcut.requiresModifierForRecording {
-            self.shortcutRecordingMessage = "\(newShortcut.displayString) needs a modifier key"
+            self.shortcutRecordingMessage = AppLocalization.format("%@ needs a modifier key", newShortcut.displayString)
             self.resetPendingShortcutState()
             return nil
         }
@@ -1400,14 +1409,14 @@ struct ContentView: View {
 
     func shortcutConflictMessage(for shortcut: HotkeyShortcut, target: ShortcutRecordingTarget) -> String? {
         if target == .cancel, shortcut.isModifierOnlyShortcut {
-            return "Modifier-only keys can't cancel recording. Use Esc or include a regular key."
+            return AppLocalization.text("Modifier-only keys can't cancel recording. Use Esc or include a regular key.")
         }
         if target == .meeting, !shortcut.isMeetingRecordingShortcut {
             return AppLocalization.text("Use a keyboard key with a modifier for meeting recording")
         }
         if shortcut.isMouseShortcut {
             guard target.allowsMouseShortcut else {
-                return "Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription"
+                return AppLocalization.text("Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription")
             }
 
             if shortcut.isUnmodifiedLeftOrRightClick, let mouseButton = shortcut.mouseButton {
@@ -1418,10 +1427,10 @@ struct ContentView: View {
         let replacingPrimaryIndex = target.primaryDictationReplacementIndex
         for (index, configuredShortcut) in self.primaryDictationShortcuts.enumerated() where replacingPrimaryIndex != index {
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with Primary Dictation Shortcut"
+                return AppLocalization.text("Duplicate with Primary Dictation Shortcut")
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting) {
-                return "Overlaps Primary Dictation Shortcut — use a different modifier key"
+                return AppLocalization.text("Overlaps Primary Dictation Shortcut — use a different modifier key")
             }
         }
 
@@ -1445,19 +1454,19 @@ struct ContentView: View {
 
         for (otherTarget, configuredShortcut) in configuredShortcuts where otherTarget != target {
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with \(otherTarget.title)"
+                return AppLocalization.format("Duplicate with %@", AppLocalization.text(otherTarget.title))
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting || otherTarget == .meeting) {
-                return "Overlaps \(otherTarget.title) — use a different modifier key"
+                return AppLocalization.format("Overlaps %@ — use a different modifier key", AppLocalization.text(otherTarget.title))
             }
         }
         for (otherTarget, configuredShortcut) in optionalConfiguredShortcuts where otherTarget != target {
             guard let configuredShortcut else { continue }
             if configuredShortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with \(otherTarget.title)"
+                return AppLocalization.format("Duplicate with %@", AppLocalization.text(otherTarget.title))
             }
             if shortcut.conflictsWith(configuredShortcut, includingKeyboardModifierPrefixes: target == .meeting || otherTarget == .meeting) {
-                return "Overlaps \(otherTarget.title) — use a different modifier key"
+                return AppLocalization.format("Overlaps %@ — use a different modifier key", AppLocalization.text(otherTarget.title))
             }
         }
 
@@ -1469,10 +1478,10 @@ struct ContentView: View {
                 continue
             }
             if assignment.shortcut.hasSameTrigger(as: shortcut) {
-                return "Duplicate with Prompt Shortcut"
+                return AppLocalization.text("Duplicate with Prompt Shortcut")
             }
             if shortcut.conflictsWith(assignment.shortcut, includingKeyboardModifierPrefixes: target == .meeting) {
-                return "Overlaps Prompt Shortcut — use a different modifier key"
+                return AppLocalization.text("Overlaps Prompt Shortcut — use a different modifier key")
             }
         }
 
@@ -2598,8 +2607,8 @@ struct ContentView: View {
             source: "ContentView"
         )
         let message = outcome.didInsert
-            ? "Text inserted — send skipped"
-            : sendsExistingDraft ? "Couldn't send" : "Couldn't insert or send"
+            ? AppLocalization.text("Text inserted — send skipped")
+            : AppLocalization.text(sendsExistingDraft ? "Couldn't send" : "Couldn't insert or send")
         NotchOverlayManager.shared.updateTranscriptionText(message)
         try? await Task.sleep(nanoseconds: 650_000_000)
         return outcome
@@ -2670,7 +2679,7 @@ struct ContentView: View {
             transcriptionModel: self.currentTranscriptionModelInfo().model
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
-            await self.stopAndProcessTranscription(route: .historyOnly)
+            await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
         }
         guard installed else {
             Task { await output.finish() }
@@ -3459,6 +3468,8 @@ struct ContentView: View {
                 descriptor: self.settings.selectedSpeechModel.analyticsDescriptor
             )
             let appInfo = self.recordingAppInfo ?? self.getCurrentAppInfo()
+            self.cancelOutputAI = { self.rewriteModeService.cancelActiveRequest() }
+            defer { self.cancelOutputAI = nil }
             await self.processRewriteWithVoiceInstruction(transcribedText, appInfo: appInfo, lifecycleID: expectedOverlayLifecycleID)
             return
         }
@@ -3472,6 +3483,8 @@ struct ContentView: View {
                 mode: .command,
                 descriptor: self.settings.selectedSpeechModel.analyticsDescriptor
             )
+            self.cancelOutputAI = { self.commandModeService.cancelActiveRequest() }
+            defer { self.cancelOutputAI = nil }
             await self.processCommandWithVoice(transcribedText, lifecycleID: expectedOverlayLifecycleID)
             return
         }
@@ -3513,7 +3526,9 @@ struct ContentView: View {
 
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
-        let shouldUseAI = !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
+        // Escape during recognition: the text goes to History as it is, without waiting for the model.
+        let cancelledBeforeAI = !cancelledAtASRStop && self.cancelledOutputLifecycleID == expectedOverlayLifecycleID
+        let shouldUseAI = !cancelledBeforeAI && !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
         )))
@@ -3530,9 +3545,12 @@ struct ContentView: View {
             postProcessingModel = postProcessingModelInfo.model
             let postProcessingInputChars = normalizedTranscribedText.count
             let postProcessingStart = ProcessInfo.processInfo.systemUptime
-            let processingFeedback = self.makeAIProcessingFeedback(lifecycleID: expectedOverlayLifecycleID)
+            let processingFeedback = self.makeAIProcessingFeedback(
+                lifecycleID: expectedOverlayLifecycleID, overlayIsHidden: stopOverlay.didRequestHide
+            )
             let refiningStatusTask = processingFeedback.statusTask
             defer { refiningStatusTask.cancel() }
+            var cancelledAI = false
 
             let streamPreview = processingFeedback.streamPreview
             let streamHandler: PrivateAIStreamHandler = { chunk in
@@ -3541,7 +3559,7 @@ struct ContentView: View {
 
             do {
                 self.logAIProcessCall(pipelineID, postProcessingModelInfo, postProcessingInputChars)
-                let result = try await self.privateOutputOperations.perform {
+                let result = try await self.performCancellableOutputAI {
                     try await self.processTextWithAIMetrics(
                         normalizedTranscribedText,
                         overrideSystemPrompt: promptOverride,
@@ -3559,6 +3577,12 @@ struct ContentView: View {
                 aiTokensPerSecond = result.tokensPerSecond
                 streamPreview.flush()
                 self.appBench("ai_preview_flushed id=\(pipelineID)")
+            } catch is DictationAICancelledByPerson {
+                refiningStatusTask.cancel()
+                self.appBench("ai_process_cancelled id=\(pipelineID)")
+                cancelledAI = true
+                postProcessingModel = nil
+                finalText = normalizedTranscribedText
             } catch {
                 refiningStatusTask.cancel()
                 self.appBench("ai_process_fail id=\(pipelineID)")
@@ -3575,13 +3599,13 @@ struct ContentView: View {
             let postProcessingLatencyMs = Int(
                 ((ProcessInfo.processInfo.systemUptime - postProcessingStart) * 1000).rounded()
             )
-            aiProcessingDurationMilliseconds = postProcessingLatencyMs
+            if !cancelledAI { aiProcessingDurationMilliseconds = postProcessingLatencyMs }
             let postProcessingProviderName = postProcessingModelInfo.provider ?? "unknown"
             let postProcessingModelName = postProcessingModelInfo.model ?? "unknown"
             DebugLogger.shared.info(
                 "Dictation AI post-processing finished in \(postProcessingLatencyMs)ms "
                     + "provider=\(postProcessingProviderName) model=\(postProcessingModelName) "
-                    + "inputChars=\(postProcessingInputChars) fallback=\(aiFallbackReason != nil)",
+                    + "inputChars=\(postProcessingInputChars) fallback=\(aiFallbackReason != nil) cancelled=\(cancelledAI)",
                 source: "ContentView"
             )
         } else {
@@ -3845,7 +3869,7 @@ struct ContentView: View {
                     source: "ContentView"
                 )
                 if aiFallbackReason == nil {
-                    NotchOverlayManager.shared.updateTranscriptionText("Text inserted — send skipped")
+                    NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Text inserted — send skipped"))
                     try? await Task.sleep(nanoseconds: 650_000_000)
                 }
             }
@@ -3942,13 +3966,15 @@ struct ContentView: View {
             let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
             let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: transcribedText)
             let preparedText = textNormalizer.normalize(transcribedText, phase: .beforeCleanup)
-            let result = try await self.processTextWithAI(
-                preparedText,
-                overrideSystemPrompt: promptTest.usesBuiltInPrompt ? nil : promptTest.draftPromptText,
-                overrideProviderID: promptTest.draftProviderID,
-                overrideModel: promptTest.draftModel,
-                dictationSlot: promptTest.usesBuiltInPrompt ? .primary : nil
-            )
+            let result = try await self.performCancellableOutputAI {
+                try await self.processTextWithAI(
+                    preparedText,
+                    overrideSystemPrompt: promptTest.usesBuiltInPrompt ? nil : promptTest.draftPromptText,
+                    overrideProviderID: promptTest.draftProviderID,
+                    overrideModel: promptTest.draftModel,
+                    dictationSlot: promptTest.usesBuiltInPrompt ? .primary : nil
+                )
+            }
             let appInfo = self.recordingAppInfo ?? self.getCurrentAppInfo()
             let literalFormattedResult = ASRService.applyDictationLiteralFormatting(
                 textNormalizer.normalize(textNormalizer.preservingLiteralCommands(in: result, from: preparedText), phase: .afterCleanup),
@@ -3976,8 +4002,24 @@ struct ContentView: View {
         return true
     }
 
+    /// Runs one model request of a stopped dictation so that Escape can end it without waiting for the answer.
+    private func performCancellableOutputAI<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        var cancelledByPerson = false
+        let request = Task { try await self.privateOutputOperations.perform(operation) }
+        self.cancelOutputAI = {
+            cancelledByPerson = true
+            request.cancel()
+        }
+        defer { self.cancelOutputAI = nil }
+        do {
+            return try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
+        } catch {
+            throw cancelledByPerson ? DictationAICancelledByPerson() : error
+        }
+    }
+
     private func makeAIProcessingFeedback(
-        lifecycleID: UInt64
+        lifecycleID: UInt64, overlayIsHidden: Bool = false
     ) -> (statusTask: Task<Void, Never>, streamPreview: DictationAIStreamPreviewBuffer) {
         // Queued preview/status work keeps the source owner that admitted it.
         let privateOperations = self.privateOutputOperations
@@ -3986,7 +4028,7 @@ struct ContentView: View {
         let statusTask = scheduleDeferredMainActorOperation(
             afterNanoseconds: Self.aiProcessingStatusDelayNanoseconds
         ) {
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else {
                 self.appBench("processing_ui_skipped status=Refining reason=stale_lifecycle")
                 return
@@ -3998,7 +4040,7 @@ struct ContentView: View {
             self.appBench("processing_ui_requested status=Refining trigger=delayed_status")
         }
         let streamPreview = DictationAIStreamPreviewBuffer { text in
-            guard privateOperations.isCurrent,
+            guard privateOperations.isCurrent, !overlayIsHidden,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else { return }
             NotchOverlayManager.shared.updateTranscriptionText(text)
         }
@@ -4493,7 +4535,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
 
         self.menuBarManager.setProcessing(true)
-        NotchOverlayManager.shared.updateTranscriptionText("Inserting")
+        NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Inserting"))
         let typingTarget = self.resolveTypingTargetPID(returnToStartingField: true, context: targetContext, fallbackOriginalPID: fallbackTargetPID)
         let focusTarget = targetContext.flatMap { context -> TypingService.CapturedFocusTarget? in
             guard context.pid == typingTarget.pid, let element = context.element else { return nil }
@@ -4678,7 +4720,7 @@ struct ContentView: View {
 
         self.setActiveRecordingMode(.dictate)
         self.menuBarManager.setProcessing(true)
-        NotchOverlayManager.shared.updateTranscriptionText("Reprocessing...")
+        NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Reprocessing..."))
 
         var aiFallbackReason: String?
         var postProcessingModel: String?
@@ -5172,10 +5214,8 @@ struct ContentView: View {
 
     private func presentExclusiveActivityBlockIfNeeded() -> Bool {
         guard let activity = self.asr.activeExclusiveActivity else { return false }
-        let message = "Wait for the active \(activity.displayName) to finish."
-        self.asr.errorTitle = "Dictation Unavailable"
-        self.asr.errorMessage = message
-        self.asr.showError = true
+        let message = ASRActivityError.activityInProgress(activity).localizedDescription
+        self.asr.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
         AccessibilityNotification.Announcement("Dictation unavailable. \(message)").post()
         DebugLogger.shared.info(
             "ContentView: dictation start blocked by \(activity.rawValue)",
@@ -5660,6 +5700,8 @@ struct ContentView: View {
     }
 
     private func handleCancelShortcutResult() -> GlobalHotkeyManager.CancelHandlingResult {
+        // A second Escape also ends the cleanup of a recording that the first one sent to History.
+        if self.isSavingCancelledRecording { self.cancelOutputAI?() }
         if self.isSavingCancelledRecording { return .cancelled }
         var handled = false
 
@@ -5683,6 +5725,7 @@ struct ContentView: View {
             self.cancelDictationContextCapture()
             // A stop already owns the audio; suppress its pending output without stopping again.
             self.cancelledOutputLifecycleID = lifecycleID
+            self.cancelOutputAI?()
             handled = true
         } else if self.privateCaptureStopID == nil,
                   let captureID = PrivateProfileService.shared.captureStopHandlerID {
@@ -5940,7 +5983,7 @@ extension ContentView {
 
     private func clearOwnCaptureBlockErrorIfNeeded() {
         if self.asr.showError, self.asr.errorTitle == "Dictation Unavailable",
-           self.asr.errorMessage == "Wait for the active dictation to finish."
+           self.asr.errorMessage == ASRActivityError.activityInProgress(.dictation).localizedDescription
         { self.asr.showError = false }
     }
 
@@ -6187,7 +6230,7 @@ extension ContentView {
             source: "ContentView"
         )
         self.asr.errorTitle = "Setup Isn't Complete"
-        self.asr.errorMessage = "Finish \(missingText) to continue."
+        self.asr.errorMessage = AppLocalization.format("Finish %@ to continue.", missingRequirements.map { AppLocalization.text($0) }.joined(separator: ", "))
         self.asr.showError = true
     }
 

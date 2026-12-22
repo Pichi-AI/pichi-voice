@@ -124,6 +124,17 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             self.timestamp = Date()
             self.image = image
         }
+
+        static let stepLimitText = "Reached maximum steps limit. Please review the progress and continue if needed."
+
+        /// Failures are stored and sent to the model in English; only the shown text follows the interface language.
+        var displayContent: String {
+            guard self.role == .assistant, self.stepType == .failure else { return self.content }
+            if self.content == Self.stepLimitText { return AppLocalization.text(self.content) }
+            let prefix = "Error: "
+            guard self.content.hasPrefix(prefix) else { return self.content }
+            return AppLocalization.format("Error: %@", String(self.content.dropFirst(prefix.count)))
+        }
     }
 
     struct PendingCommand {
@@ -381,7 +392,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             // Skip tool outputs in notch (they're verbose)
             if msg.role == .tool { continue }
 
-            NotchContentState.shared.addCommandMessage(role: role, content: msg.content)
+            NotchContentState.shared.addCommandMessage(role: role, content: msg.displayContent)
         }
     }
 
@@ -400,6 +411,12 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
                 isOutputValid: { self.privateOperations.isCurrent && (isOutputValid?() ?? true) }
             )
         }
+    }
+
+    /// Escape: stop waiting for the model. A terminal command that already runs keeps its real result.
+    func cancelActiveRequest() {
+        if case .executing = self.currentStep { return }
+        self.privateOperations.cancelCurrentWork()
     }
 
     private func processUserCommandBound(
@@ -481,6 +498,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             aiModel: SettingsStore.shared.analyticsAIModelDescriptor(for: .command)
         )
 
+        // The step limit bounds one request, not the whole conversation.
+        self.currentTurnCount = 0
         // Add to both histories
         self.conversationHistory.append(Message(role: .user, content: text))
         if self.shouldSyncCommandNotchState {
@@ -594,12 +613,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
     private func processNextTurn(notifyInvalidRequest: Bool = false, isOutputValid: @escaping @MainActor () -> Bool = { true }) async {
         guard isOutputValid() else { return }
         if self.currentTurnCount >= self.maxTurns {
-            let errorMsg = "Reached maximum steps limit. Please review the progress and continue if needed."
-            self.conversationHistory.append(Message(
-                role: .assistant,
-                content: errorMsg,
-                stepType: .failure
-            ))
+            let failure = Message(role: .assistant, content: Message.stepLimitText, stepType: .failure)
+            self.conversationHistory.append(failure)
             self.isProcessing = false
             self.currentStep = .completed(false)
 
@@ -608,7 +623,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
             // Push to notch
             if self.shouldSyncCommandNotchState {
-                NotchContentState.shared.addCommandMessage(role: .assistant, content: errorMsg)
+                NotchContentState.shared.addCommandMessage(role: .assistant, content: failure.displayContent)
                 NotchContentState.shared.setCommandProcessing(false)
                 self.showExpandedNotchIfNeeded()
             }
@@ -620,7 +635,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
         // Push status to notch
         if self.shouldSyncCommandNotchState {
-            NotchContentState.shared.addCommandMessage(role: .status, content: "Thinking...")
+            NotchContentState.shared.addCommandMessage(role: .status, content: AppLocalization.text("Thinking..."))
         }
 
         do {
@@ -669,7 +684,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
                     // Push confirmation needed to notch
                     if self.shouldSyncCommandNotchState {
-                        NotchContentState.shared.addCommandMessage(role: .status, content: "⚠️ Confirmation needed in Command Mode window")
+                        NotchContentState.shared.addCommandMessage(role: .status, content: AppLocalization.text("⚠️ Confirmation needed in Command Mode window"))
                         NotchContentState.shared.setCommandProcessing(false)
                     }
                     return
@@ -725,11 +740,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             if notifyInvalidRequest, case LLMError.invalidRequest = error {
                 NotificationService.showCommandModeFailure(error: errorMsg)
             }
-            self.conversationHistory.append(Message(
-                role: .assistant,
-                content: errorMsg,
-                stepType: .failure
-            ))
+            let failure = Message(role: .assistant, content: errorMsg, stepType: .failure)
+            self.conversationHistory.append(failure)
             self.isProcessing = false
             self.currentStep = .completed(false)
 
@@ -738,7 +750,7 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
 
             // Push error to notch
             if self.shouldSyncCommandNotchState {
-                NotchContentState.shared.addCommandMessage(role: .assistant, content: errorMsg)
+                NotchContentState.shared.addCommandMessage(role: .assistant, content: failure.displayContent)
                 NotchContentState.shared.setCommandProcessing(false)
                 self.showExpandedNotchIfNeeded()
             }

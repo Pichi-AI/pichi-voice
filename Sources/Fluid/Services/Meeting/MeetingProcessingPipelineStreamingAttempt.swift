@@ -121,37 +121,40 @@ extension MeetingProcessingPipeline {
                         DebugLogger.shared.info("streaming_scope_finished elapsedMs=\(elapsed)", source: "MeetingMemoryAudio")
                     }
                     try await attempt.preparePrivacy()
-                    try await service.withMeetingModelResidency(attemptID: attemptID, idleResourceIdentity: idleResourceIdentity,
-                        acceptsCompletedCancellation: { _ in false }) { prepared in
-                        try await runtime.preparePCMResources(attemptID: attemptID, configuration: configuration)
-                        if let prepared {
-                            do {
-                                guard let bound = try await prepared.resource() as? MeetingBackendIdlePreparedResource,
-                                      bound.backendID == attempt.descriptor.id, bound.configuration == configuration else {
-                                    throw MeetingModelResidencyError.staleGrant
+                    // Stop waits for this scope; models unloaded for it load again after the result.
+                    try await MeetingModelContext.$deliversResultFirst.withValue(true) {
+                        try await service.withMeetingModelResidency(attemptID: attemptID, idleResourceIdentity: idleResourceIdentity,
+                            acceptsCompletedCancellation: { _ in false }) { prepared in
+                            try await runtime.preparePCMResources(attemptID: attemptID, configuration: configuration)
+                            if let prepared {
+                                do {
+                                    guard let bound = try await prepared.resource() as? MeetingBackendIdlePreparedResource,
+                                          bound.backendID == attempt.descriptor.id, bound.configuration == configuration else {
+                                        throw MeetingModelResidencyError.staleGrant
+                                    }
+                                    try await runtime.adoptIdleResources(bound.resource, configuration: configuration)
+                                } catch {
+                                    await prepared.cleanup()
+                                    try Task.checkCancellation()
+                                    // Optional readiness never changes the actual recording contract.
+                                    // The normal pinned runtime still owns the cold preparation path.
+                                    DebugLogger.shared.info("idle_preparation=fallback captureAdmitted=true", source: "MeetingMemoryAudio")
                                 }
-                                try await runtime.adoptIdleResources(bound.resource, configuration: configuration)
-                            } catch {
-                                await prepared.cleanup()
-                                try Task.checkCancellation()
-                                // Optional readiness never changes the actual recording contract.
-                                // The normal pinned runtime still owns the cold preparation path.
-                                DebugLogger.shared.info("idle_preparation=fallback captureAdmitted=true", source: "MeetingMemoryAudio")
                             }
-                        }
-                        if tracks.count == 1, let only = tracks.values.first {
-                            try await runtime.withPreparedStreamingPCM(trackID: only.id, attemptID: attemptID,
-                                configuration: configuration, onProgress: { observation in
-                                    try await progress[only.id]?(observation)
-                                }, body: { session in
-                                    try await body([only.id: session])
-                                })
-                        } else {
-                            try await runtime.withPreparedStreamingPCMTracks(trackIDs: Array(tracks.keys), attemptID: attemptID,
-                                configuration: configuration, onProgress: { trackID, observation in
-                                    guard let publish = progress[trackID] else { throw MeetingStreamingPCMControllerError.invalidScope }
-                                    try await publish(observation)
-                                }, body: body)
+                            if tracks.count == 1, let only = tracks.values.first {
+                                try await runtime.withPreparedStreamingPCM(trackID: only.id, attemptID: attemptID,
+                                    configuration: configuration, onProgress: { observation in
+                                        try await progress[only.id]?(observation)
+                                    }, body: { session in
+                                        try await body([only.id: session])
+                                    })
+                            } else {
+                                try await runtime.withPreparedStreamingPCMTracks(trackIDs: Array(tracks.keys), attemptID: attemptID,
+                                    configuration: configuration, onProgress: { trackID, observation in
+                                        guard let publish = progress[trackID] else { throw MeetingStreamingPCMControllerError.invalidScope }
+                                        try await publish(observation)
+                                    }, body: body)
+                            }
                         }
                     }
                 }

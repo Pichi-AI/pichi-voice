@@ -230,7 +230,7 @@ if command_baseline:
     command = command.replace('LLMClient.shared.call(config)', 'self.llmClient.call(config)')
 assert 'self.llmClient.call(config)' in command
 client = Path('Sources/Fluid/Services/LLMClient.swift').read_text()
-injected = client[client.index('    init(session: URLSession,'):client.index('    // MARK: - Response Types')]
+injected = client[client.index('    init(\n        session: URLSession,'):client.index('    // MARK: - Response Types')]
 for assignment in ['self.session = session', 'self.localSession = session',
                    'self.cloudSession = URLSession(configuration: session.configuration,',
                    'delegate: session.delegate, delegateQueue: session.delegateQueue)',
@@ -317,6 +317,8 @@ wrapper = '''
         let appInfo = snapshot?.appInfo ?? self.getCurrentAppInfo()
         let sendsExistingDraft = false
         let expectedOverlayLifecycleID: UInt64 = 1
+        let cancelledAtASRStop = false
+        let stopOverlay = (didRequestHide: false, isSynthetic: true)
         let pipelineID = "synthetic-normal-dictation"
         let promptOverride: String? = nil
         func preserveConcealedCapture() -> Bool { !self.privateOutputOperations.isCurrent }
@@ -328,9 +330,14 @@ wrapper = '''
         var aiFallbackNotificationError: String?
         var aiProcessingDurationMilliseconds: Int?
 '''
-policies = declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
+# Escape ends the model request itself; older negative sources have no such step.
+cancellable = '    private func performCancellableOutputAI<'
+escape = declaration(normal, cancellable).replace('private ', '', 1) if cancellable in normal else ''
+cancelled = 'nonisolated struct DictationAICancelledByPerson: Error {}'
+policies = (cancelled + '\n' if cancelled in normal else '') + declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
 (out / 'AdmissionNormalProcessor.swift').write_text('import Foundation\n' + policies + '\n@MainActor extension NormalDictationAdmissionOwner {\n'
-    + processor + '\n' + plain_processor + '\n' + manual + '\n' + wrapper + post_asr + '\n        return finalText\n    }\n'
+    + processor + '\n' + plain_processor + '\n' + manual + '\n' + escape + '\n' + wrapper + post_asr
+    + '\n        self.finishedModel = postProcessingModel\n        self.finishedFailure = aiFallbackReason ?? aiFallbackNotificationError\n        return finalText\n    }\n'
     + reprocess_wrapper + reprocess + '\n        return finalText\n    }\n}\n')
 context_source = Path('Sources/Fluid/Services/DictationContextCapture.swift').read_text()
 context = declaration(context_source, 'nonisolated struct DictationTypingContext:')
@@ -391,7 +398,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Services/ModelImageSupport+Pichi.swift \
     Sources/Fluid/Services/ModelTemperatureSupport.swift \
     Sources/Fluid/Services/OllamaChatAdapter.swift \
-    Sources/Fluid/Services/LLMClient.swift \
+    Sources/Fluid/Services/LLMClient.swift Sources/Fluid/Services/LLMClient+Pichi.swift \
     Sources/Fluid/Services/ThinkingParsers.swift \
     Sources/Fluid/UI/ModelDisplayName.swift Sources/Fluid/Views/CommandModelCatalog.swift \
     Tests/MeetingSummaryAdmissionTests.swift Tests/NormalDictationCredentialTests.swift -o "$task_test_dir/admission-tests"

@@ -122,6 +122,145 @@ final class AppLocalizationTests: XCTestCase {
         }
     }
 
+    /// Alerts, notifications and shortcut conflicts used to reach the Russian interface in English.
+    func testDictationAlertsNotificationsAndShortcutConflictsHaveRussianText() {
+        let sources = [
+            "Dictation Unavailable", "Microphone Unavailable", "Recording Error", "Recording Stopped", "Download Failed",
+            "The microphone could not recover after the audio device changed. %@", "Failed to start audio recording: %@",
+            "No usable microphone is available. Open your MacBook or connect a microphone, then try again.",
+            "Speech recognition needs recovery", "Command Awaiting Approval", "Setup Isn't Complete", "Finish %@ to continue.",
+            "Model Activation Failed", "Language Change Failed", "Model Download Failed", "Model Deletion Failed", "Summary in Progress",
+            "Typed raw transcription instead.", "Command Mode needs setup",
+            "Some tracks are missing, but captured audio was preserved.", "No finalized audio survived.",
+            "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
+            "Duplicate with %@", "Overlaps %@ — use a different modifier key", "Primary Dictation Shortcut",
+            "Secondary Dictation Shortcut", "Edit Mode", "Cancel Recording", "Paste Last Transcription", "Prompt Shortcut",
+        ]
+        for source in sources {
+            let russian = AppLocalization.text(source, language: .russian, bundle: .main)
+            XCTAssertNotNil(russian.range(of: "[А-Яа-яЁё]", options: .regularExpression), source)
+            XCTAssertEqual(AppLocalization.text(source, language: .english, bundle: .main), source)
+        }
+        let analytics = AppLocalization.text("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.",
+                                             language: .russian, bundle: .main)
+        let control = AppLocalization.text("Share Detailed Anonymous Analytics", language: .russian, bundle: .main)
+        XCTAssertTrue(analytics.contains(control), "The page must name the switch as Settings does")
+    }
+
+    @MainActor
+    func testFormerlyEnglishMacTextsHaveRussianText() {
+        let sources = [
+            "Speech recognition",
+            "Use model",
+            "Download & use",
+            "Use %@ for speech recognition",
+            "Download and use %@ for speech recognition",
+            "Use %@ for AI cleanup",
+            "Download and use %@ for AI cleanup",
+            "Activating…",
+            "Downloading…",
+            "The model could not be activated. Please try again.",
+            "Our most accurate speech model, running privately on your Mac.",
+            "Accurate on-device dictation with a lighter memory footprint.",
+            "The best match for %@ on your Mac.",
+            "A strong match for your language.",
+            "%@ Your words appear when you stop talking.",
+            "Polish your words privately on your Mac.",
+            "Smallest & fastest",
+            "Everyday dictation with basic cleanup and formatting.",
+            "Better structure, formatting and corrections.",
+            "Multilingual",
+            "The original Fluid model",
+            "Will be deprecated soon. Cleanup and formatting across languages.",
+            "On-device cleanup",
+            "On-device",
+            "English only",
+            "English, German, Spanish, French, Portuguese",
+            "Multilingual. Faster, smarter, smaller Fluid 1",
+            "API key missing",
+            "Choose a model",
+            "These spellings are already covered. No new spelling corrections were saved.",
+            "Reached maximum steps limit. Please review the progress and continue if needed.",
+            "⚠️ Confirmation needed in Command Mode window",
+            "Reprocessing...",
+            "Inserting",
+            "Text inserted — send skipped",
+            "Couldn't send",
+            "Couldn't insert or send",
+            "%@ did not report ready.",
+            "Could not save API key to Keychain. Grant access and try again.",
+            "Base URL is required for %@",
+            "API key is required for %@. Enter your API key above.",
+            "Select a model before verifying. You may need to add a model manually for %@.",
+            "Invalid Base URL format: '%@' could not be parsed as a URL",
+            "Internal error: Failed to create test request payload",
+            "Unexpected response type from server",
+            "Connection to %@ timed out. Check if the base URL is correct and the service is available.",
+            "Cannot connect. Is the %@ server running? Check that the local server is started.",
+            "Cannot connect to %@. Check your internet connection and base URL.",
+            "Network connection lost while connecting to %@. Check your internet connection.",
+            "No internet connection. Connect to the internet to verify %@.",
+            "SSL/TLS error connecting to %@. The server's certificate may be invalid.",
+            "Cannot find host. Check if the base URL for %@ is spelled correctly.",
+            "No models returned from API",
+            "Download URL is not configured yet.",
+            "Model downloaded, but verification failed.",
+            "Model did not report ready.",
+            "The new model failed verification. The previous model is still active. %@",
+            "Update failed. The previous model is still active. %@",
+            "Generated by AI on your Mac. May contain mistakes.",
+            "Generated by AI. May contain mistakes.",
+            "Meeting transcription backend \"%@\" is not available.",
+            "Meeting backend \"%@\" resolved to a backend identifying itself as \"%@\".",
+            "Meeting backend \"%@\" asked to process a different recording than the one this attempt was given.",
+            "Meeting backend \"%@\" asked for a runtime against a different recording than the one this attempt was given.",
+            "Meeting backend \"%@\" has no runtime available in this context.",
+            "Meeting backend \"%@\" returned a plan that disagrees with this attempt (%@).",
+            "Meeting backend \"%@\" cannot transcribe language %@.",
+            "Meeting backend \"%@\" cannot process this session's audio tracks.",
+            "Meeting backend \"%@\" returned an outcome that does not match its declared %@ result contract.",
+            "Couldn't read an image at %@.",
+            "Preparing…",
+            "Cancelling…",
+            "Checking model…",
+            "Compact on-device cleanup",
+            "Clean up dictation locally on your Mac.",
+            "Network error: %@",
+            "Error: %@",
+            "Thinking...",
+            "Model verification failed.",
+            "Model files are missing. Download again to repair.",
+            "AI cleanup",
+            "Try again",
+            "Verification failed",
+            "Not available yet",
+        ]
+        for source in sources {
+            XCTAssertNotEqual(AppLocalization.text(source, language: .russian, bundle: .main), source, source)
+            XCTAssertEqual(AppLocalization.text(source, language: .english, bundle: .main), source)
+        }
+
+        let russian = AppLocalization.language == .russian
+        XCTAssertEqual(DashboardRecommendationsView.actionLabel(name: "Model %@", speech: true, installed: true),
+                       russian ? "Использовать Model %@ для распознавания речи" : "Use Model %@ for speech recognition")
+        XCTAssertEqual(DashboardRecommendationsController.speechDetail(for: .fluidParakeetPro, languageID: nil),
+                       russian ? "Наша самая точная модель распознавания речи, работает только на вашем Mac."
+                       : "Our most accurate speech model, running privately on your Mac.")
+
+        let limit = CommandModeService.Message(role: .assistant, content: CommandModeService.Message.stepLimitText, stepType: .failure)
+        XCTAssertEqual(limit.content, CommandModeService.Message.stepLimitText, "The stored text stays English")
+        XCTAssertEqual(limit.displayContent, AppLocalization.text(CommandModeService.Message.stepLimitText))
+        XCTAssertEqual(CommandModeService.Message(role: .assistant, content: "Error: %@ raw", stepType: .failure).displayContent,
+                       russian ? "Ошибка: %@ raw" : "Error: %@ raw")
+        XCTAssertEqual(CommandModeService.Message(role: .assistant, content: "Error: model reply").displayContent, "Error: model reply")
+
+        XCTAssertEqual(MeetingBackendError.runtimeUnavailable(backend: MeetingBackendID(rawValue: "fixture")).errorDescription,
+                       russian ? "Для обработчика встречи «fixture» здесь нет доступной среды выполнения."
+                       : "Meeting backend \"fixture\" has no runtime available in this context.")
+        XCTAssertEqual(CommandImageAttachment.LoadError.unreadable("/tmp/a.png").errorDescription,
+                       russian ? "Не удалось прочитать изображение: /tmp/a.png." : "Couldn't read an image at /tmp/a.png.")
+    }
+
     func testMissingAndUnknownPreferencesDefaultToRussianIndependentlyOfSpeechLanguage() throws {
         let suite = "AppLocalizationTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

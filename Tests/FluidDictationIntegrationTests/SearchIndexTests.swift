@@ -455,7 +455,7 @@ final class SearchIndexCoordinatorTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let files = FileTranscriptionHistoryStore(defaults: defaults)
-            func add(_ name: String) throws -> UUID {
+            @MainActor func add(_ name: String) throws -> UUID {
                 files.addEntry(TranscriptionResult(text: "Interview \(name)", confidence: 1, duration: 1,
                                                    processingTime: 1, fileName: name))
                 return try XCTUnwrap(files.selectedEntryID)

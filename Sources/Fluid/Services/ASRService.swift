@@ -523,6 +523,7 @@ final class ASRService: ObservableObject {
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
+                self.announceCaptureFailureAfterStop()
             }
         }
     }
@@ -1073,12 +1074,25 @@ final class ASRService: ObservableObject {
     @Published var errorMessage: String = ""
     @Published var showError: Bool = false
     let audioCaptureFailurePresented = PassthroughSubject<Void, Never>()
+    private var announcesCaptureFailureAfterStop = false
 
-    private func presentAudioCaptureFailure(title: String, message: String) {
+    func presentAudioCaptureFailure(title: String, message: String) {
         self.errorTitle = title
         self.errorMessage = message
         self.showError = true
+        // The menu bar opens the main window only for a recording that has ended. An owner's Stop
+        // ends it a little later, so the announcement waits for that moment.
+        guard self.isRunning == false else {
+            self.announcesCaptureFailureAfterStop = true
+            return
+        }
         self.audioCaptureFailurePresented.send()
+    }
+
+    private func announceCaptureFailureAfterStop() {
+        guard self.announcesCaptureFailureAfterStop else { return }
+        self.announcesCaptureFailureAfterStop = false
+        if self.showError { self.audioCaptureFailurePresented.send() }
     }
 
     #if DEBUG
@@ -2319,7 +2333,7 @@ final class ASRService: ObservableObject {
             let report = await self.directAudioLifecycleController.stop(
                 retainPrepared: retainDirectPreparedCapture,
                 reason: reason,
-                recoveringRoute: self.isRecoveringAudioRoute
+                recoveringRoute: self.isRecoveringAudioRoute || self.lostMicrophoneSessionID == self.benchmarkSessionID
             )
             DebugLogger.shared.debug(
                 "CLOSE_DETAIL audioCallerResumed uptime=\(ProcessInfo.processInfo.systemUptime) awaitMs=\((ProcessInfo.processInfo.systemUptime - captureAwaitStartedAt) * 1000)",
@@ -2428,6 +2442,9 @@ final class ASRService: ObservableObject {
     private let audioEngineStandbyNanoseconds: UInt64 = 8_000_000_000
     private var isEngineTapInstalled = false
     private var isRecoveringAudioRoute = false
+    /// The recording whose microphone could not be recovered. Its Stop runs after recovery has returned,
+    /// so it keeps the recovery deadline: Core Audio may never answer for a microphone that is gone.
+    private var lostMicrophoneSessionID: Int?
 
     private var audioLevelSubject = PassthroughSubject<CGFloat, Never>()
     var audioLevelPublisher: AnyPublisher<CGFloat, Never> {
@@ -3326,9 +3343,7 @@ final class ASRService: ObservableObject {
             }
         } catch {
             let message = error.localizedDescription
-            self.errorTitle = "Dictation Unavailable"
-            self.errorMessage = message
-            self.showError = true
+            self.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }
@@ -3715,13 +3730,13 @@ final class ASRService: ObservableObject {
                     if underlyingError.domain == AVFoundationErrorDomain || underlyingError.domain == NSOSStatusErrorDomain {
                         errorMessage = "Failed to start audio recording. The audio device may be in use by another application or unavailable. Please check your audio settings and try again."
                     } else {
-                        errorMessage = "Failed to start audio recording: \(underlyingError.localizedDescription)"
+                        errorMessage = AppLocalization.format("Failed to start audio recording: %@", underlyingError.localizedDescription)
                     }
                 } else {
                     errorMessage = "Failed to start audio recording after multiple attempts. Please check your audio device and try again."
                 }
             } else {
-                errorMessage = "Failed to start audio recording: \(error.localizedDescription)"
+                errorMessage = AppLocalization.format("Failed to start audio recording: %@", error.localizedDescription)
             }
 
             self.presentAudioCaptureFailure(
@@ -6163,6 +6178,7 @@ final class ASRService: ObservableObject {
             // The recording's owner finishes it through the ordinary Stop, so the words already
             // said reach History and the next recording is admitted. That Stop awaits this
             // recovery task, so it runs after this one returns.
+            self.lostMicrophoneSessionID = failedSessionID
             Task { await PrivateProfileService.shared.requestCaptureStop(id: captureID) }
         } else if self.isRunning {
             // This task keeps recovery ownership until its defer runs. User Stop
@@ -6183,7 +6199,7 @@ final class ASRService: ObservableObject {
               Task.isCancelled == false, self.isTerminating == false else { return }
         self.presentAudioCaptureFailure(
             title: "Recording Stopped",
-            message: "The microphone could not recover after the audio device changed. \(error.localizedDescription)"
+            message: AppLocalization.format("The microphone could not recover after the audio device changed. %@", error.localizedDescription)
         )
     }
 
@@ -7633,6 +7649,8 @@ final class ASRService: ObservableObject {
             if Task.isCancelled || Self.isModelPreparationCancellation(error) {
                 throw CancellationError()
             }
+            // Free memory can change independently of the model. Deleting its files cannot fix it.
+            if error is WhisperProvider.InsufficientMemoryError { throw error }
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
                 // checkpoint. Explicit Update/Delete owns that choice instead.

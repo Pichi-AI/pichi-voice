@@ -53,6 +53,15 @@ coalesced and yield to canonical checkpoints. If the text mailbox saturates,
 it drains the accepted checkpoints and defers the remaining inference. The PCM
 files are still authoritative.
 
+Every track reports its level four times a second for the whole recording. A
+plain level tick changes only `MeetingSessionCoordinator.trackLevels`, which the
+level bars observe through `MeetingTrackLevel`; the meeting takes one tick per
+five seconds. The app window follows `changesOutsideLiveText`, so words in
+progress redraw the meeting page and captions but no other page. Status, detail,
+loss and state changes reach everything at once. FluidVoice publishes each tick to
+the whole window, which kept a core busy for the length of a meeting. A new view of
+the level reads `trackLevels`, and a view that shows time keeps its own clock.
+
 ## Observable outcomes
 
 | Failure | Capture | Transcript and recovery |
@@ -68,6 +77,7 @@ files are still authoritative.
 | On iPhone or iPad a call, Siri, an alarm, an audio-services reset or a changed audio device silences the microphone | Pause: close admission, finalize the chunk and show the pause on the recording screen and Live Activity. Restart the same microphone when the interruption ends, when the app is opened again, or right after the change, with about eight seconds of bounded retries; the next samples start a new chunk and writer epoch at their own host time. End the recording only when a restart definitely due in the foreground keeps failing; a background app keeps waiting. Stop during a pause succeeds. Voice enrollment needs one uninterrupted sample and still ends. A memory-only recording without streaming recognition also ends: its only audio owner cannot take a jump in time | The recording continues as one session with its gap. After a final failure transcribe the captured audio without waiting for Retry and say that the recording stopped, not that transcription was interrupted |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
 | User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
+| A new recording starts while an earlier meeting is transcribed | Start as soon as the earlier capture is closed and the microphone is handed back; transcription never holds the microphone. Refuse only when the earlier audio cannot be transcribed again (no saved files) | Put the transcription aside with its saved audio and steps, show it as waiting, and continue it without a request after the new meeting is processed. Title and notes edits are written at once, not with the result. The queue lives in memory: after a relaunch the meeting offers Retry |
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,

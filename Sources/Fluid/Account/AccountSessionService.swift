@@ -439,18 +439,19 @@ import Foundation
     }
 
     func isCurrent(_ context: AccountContext) -> Bool {
-        ownedOperation == nil && admitsLocalCapture(context)
+        ownedOperation == nil && state == .signedIn && admitsLocalCapture(context)
     }
 
     /// The server is confirming the admitted owner now, which is not the same as being offline.
     var isCheckingAdmittedAccount: Bool { ownedOperation?.kind == .validation }
 
-    /// Starting a recording saves only local data for the admitted owner, so an in-place server
-    /// check, which can wait for a slow network, does not refuse it. Requests use `isCurrent`.
+    /// Recording on the device needs the admitted owner's own profile and key, not the server. So an
+    /// in-place server check, which can wait for a slow network, and a session the server ended do not
+    /// refuse it, until the profile itself changes. Requests use `isCurrent`.
     func admitsLocalCapture(_ context: AccountContext) -> Bool {
-        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress
-            && !cleanupRequired && (ownedOperation == nil || ownedOperation?.kind == .validation)
-            && state == .signedIn && self.context == context
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress && !cleanupRequired
+            && (ownedOperation == nil || ownedOperation?.kind == .validation)
+            && (state == .signedIn || state == .reauthenticationRequired) && self.context == context
     }
 
     private func failedAdmission(_ error: Error, generation captured: UUID) async {

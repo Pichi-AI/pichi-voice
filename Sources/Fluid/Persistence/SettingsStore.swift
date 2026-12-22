@@ -133,6 +133,7 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
+        Self.migrateSpokenSendImmediatelyIfNeeded(defaults: self.defaults)
         // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
         if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
@@ -4231,7 +4232,7 @@ final class SettingsStore: ObservableObject {
         self.copyTranscriptionToClipboard = payload.copyTranscriptionToClipboard
         self.textInsertionMode = payload.textInsertionMode
         if let spokenSendEnabled = payload.spokenSendEnabled {
-            self.spokenSendEnabled = spokenSendEnabled
+            self.spokenSendEnabled = spokenSendEnabled && payload.spokenSendImmediatelyEnabled != false
         }
         if let spokenSendPhrase = payload.spokenSendPhrase {
             self.spokenSendPhrase = spokenSendPhrase

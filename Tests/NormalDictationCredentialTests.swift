@@ -153,7 +153,37 @@ import Foundation
         }
         try await self.normalProfileAndPrivateAdmission()
         try await self.normalWarmAdmission()
+        await self.normalEscapeDuringAI()
         self.resetNormalMetadata()
+    }
+    /// Escape must end the request itself: nobody releases the held answer until the stop has finished.
+    private static func normalEscapeDuringAI() async {
+        self.resetNormalMetadata()
+        let key = "synthetic-escape-key"
+        let backend = AdmissionBackend(["custom:normal-escape": key])
+        let (settings, service, _) = self.fixture(backend, provider: "normal-escape", endpoint: "https://alias.example/v1", key: key)
+        await self.load(service)
+        SettingsStore.shared = settings
+        let owner = NormalDictationAdmissionOwner(client: self.commandClient)
+        let snapshot = self.normalSnapshot(settings: settings)
+        AdmissionURLProtocol.holdNextResponse()
+        var output: String?
+        let stop = Task { output = await owner.finish(self.normalInput, snapshot: snapshot) }
+        await self.waitUntil { AdmissionURLProtocol.hasDeferredResponse }
+        self.check(output == nil && owner.cancelOutputAI != nil, "The stop waits for the model and Escape can reach the request")
+        owner.cancelledOutputLifecycleID = 1
+        owner.cancelOutputAI?()
+        await self.waitUntil { output != nil }
+        await stop.value
+        self.check(output == self.normalInput, "Escape finishes the stop at once with the recognized text")
+        self.check(owner.finishedFailure == nil && owner.finishedModel == nil, "A step cancelled by the person is neither an AI failure nor an AI result")
+        self.check(owner.cancelOutputAI == nil && MeetingSummaryActivityCoordinator.shared.activeCount == 0, "The cancelled request leaves nothing that blocks the next dictation")
+        AdmissionURLProtocol.releaseResponse()
+        let requests = AdmissionURLProtocol.requestCount
+        self.check(await owner.finish(self.normalInput, snapshot: snapshot) == self.normalInput && AdmissionURLProtocol.requestCount == requests,
+            "Escape before the AI step sends no request")
+        owner.cancelledOutputLifecycleID = nil
+        self.check(await owner.finish(self.normalInput, snapshot: snapshot) == "Synthetic summary" && owner.finishedModel != nil, "The next dictation is processed as usual")
     }
     private static func normalProfileAndPrivateAdmission() async throws {
         self.resetNormalMetadata()

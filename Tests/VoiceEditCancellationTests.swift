@@ -10,6 +10,43 @@ import Foundation
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
     var copyTranscriptionToClipboard = true
+    enum Mode { case edit }
+    func analyticsAIModelDescriptor(for _: Mode) -> String { "synthetic" }
+}
+
+@MainActor final class AnalyticsService {
+    static let shared = AnalyticsService()
+    func recordUsage(mode _: SettingsStore.Mode, aiModel _: String) {}
+}
+
+@MainActor final class MeetingSummaryActivityCoordinator {
+    static let shared = MeetingSummaryActivityCoordinator()
+    var active = 0
+    func beginProcessing() -> UUID? { self.active += 1; return UUID() }
+    func endProcessing(_: UUID) { self.active -= 1 }
+    static func presentBusyError() {}
+}
+
+/// The production request path of the edit service above a model that answers only when it is cancelled.
+@MainActor final class RewriteRequestOwner {
+    enum Role { case user, assistant }
+    struct Message { let role: Role; let content: String }
+    let privateOperations = PrivateProfileOperationOwner()
+    var originalText = "original"
+    var selectedContextText = "original"
+    var rewrittenText = ""
+    var isProcessing = false
+    var isWriteMode = false
+    var conversationHistory: [Message] = []
+    var lastErrorMessage: String?
+    var answers = false
+    var requests = 0
+    func appendDiagnosticLog(_: String) {}
+    func callLLM(messages _: [Message], isWriteMode _: Bool, instruction _: String) async throws -> String {
+        self.requests += 1
+        if !self.answers { try await Task.sleep(for: .seconds(60)) }
+        return "rewrite"
+    }
 }
 
 enum DeliveryFailure { case targetRestoreFailed }
@@ -197,6 +234,22 @@ enum TextDeliveryResult { case delivered, cancelled, recoverableFailure(Delivery
             precondition(owner.rewriteModeService.rewrittenText=="newer pending draft" && owner.rewriteModeService.clears==0)
             precondition(fails ? owner.failedTranscript=="rewrite" : owner.menuBarManager.finishes==1)
         }
-        print("Voice Edit cancellation: 14 production-path scenarios passed, including profile concealment and closed admission")
+        // Escape ends the model request itself, and the Edit page accepts the next one.
+        let service = RewriteRequestOwner()
+        var finished = false
+        let request = Task { await service.processRewriteRequest("rewrite"); finished = true }
+        await self.waitUntil { service.requests == 1 }
+        precondition(service.isProcessing && !finished)
+        service.cancelActiveRequest()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !finished, ContinuousClock.now < deadline { await Task.yield() }
+        precondition(finished, "Escape still waits for the model")
+        await request.value
+        precondition(!service.isProcessing && service.rewrittenText.isEmpty && service.lastErrorMessage == nil)
+        precondition(MeetingSummaryActivityCoordinator.shared.active == 0)
+        service.answers = true
+        await service.processRewriteRequest("rewrite again")
+        precondition(service.rewrittenText == "rewrite" && !service.isProcessing)
+        print("Voice Edit cancellation: 15 production-path scenarios passed, including profile concealment and closed admission")
     }
 }

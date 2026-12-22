@@ -2631,7 +2631,7 @@ private extension SettingsView {
     var microphoneQualityGuidance: some View {
         if self.selectedInputDevice?.isBluetooth == true {
             self.microphoneQualityGuidanceRow(
-                message: "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
+                message: AppLocalization.text("Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available."),
                 systemImage: "exclamationmark.triangle.fill",
                 color: self.theme.palette.warning
             )

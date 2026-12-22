@@ -17,7 +17,7 @@ final class MeetingMeterTicksTests: XCTestCase {
         timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
         health: .waiting, chunks: []
     )
-    private let firstSample = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private var firstSample = Date()
 
     func testPlainTicksReachOnlyTheMeters() async throws {
         let coordinator = try await self.startRecording()
@@ -147,6 +147,7 @@ final class MeetingMeterTicksTests: XCTestCase {
         defaults.set(SettingsStore.SpeechModel.whisperTiny.rawValue, forKey: SettingsStore.Keys.selectedSpeechModel)
         defaults.set(MeetingBackendID.productionDefault.rawValue, forKey: SettingsStore.Keys.meetingTranscriptionBackendID)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        self.firstSample = Date()
         var track = self.track
         track.health = self.health(atTick: 0)
         self.capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
@@ -195,12 +196,14 @@ final class MeetingMeterTicksTests: XCTestCase {
 /// The production recording page the way the window shows it: recomputed whenever the coordinator changes.
 private struct RecordingPage: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
+    let notes = MeetingNotesModel { _, _ in throw CancellationError() }
     let drawn: () -> Void
 
     var body: some View {
         let _ = self.drawn()
         if let session = self.coordinator.activeSession {
-            MeetingRecordingCanvas(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: .empty, isStopping: false, onStop: {})
+            MeetingRecordingCanvas(session: session, trackHealth: self.coordinator.trackHealth, liveTranscript: .empty, isStopping: false,
+                                   notes: self.notes, onStop: {})
                 .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
         }
     }
