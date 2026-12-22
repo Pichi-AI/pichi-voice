@@ -199,11 +199,21 @@ nonisolated enum PichiMeetingSummaryInput {
     }
 
     static func fingerprint(_ session: MeetingSession) -> String {
-        // Language, names, corrections, gaps and meeting metadata invalidate the artifact.
+        // Language, names, corrections, gaps and meeting times invalidate the artifact. The
+        // title does not: the model never reads it, and renaming changes none of the words.
+        self.digest(session, title: nil)
+    }
+
+    /// The fingerprint in files written while it still included the title.
+    static func titledFingerprint(_ session: MeetingSession) -> String {
+        self.digest(session, title: session.title)
+    }
+
+    private static func digest(_ session: MeetingSession, title: String?) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         struct Snapshot: Encodable {
-            let title: String
+            let title: String?
             let language: String
             let startedAt: Date
             let endedAt: Date?
@@ -211,7 +221,7 @@ nonisolated enum PichiMeetingSummaryInput {
             let gaps: [MeetingTranscriptCoverageGap]?
             let attribution: [MeetingTranscriptSpeakerAttribution]?
         }
-        let data = (try? encoder.encode(Snapshot(title: session.title, language: session.languageCode,
+        let data = (try? encoder.encode(Snapshot(title: title, language: session.languageCode,
                                                 startedAt: session.startedAt, endedAt: session.endedAt,
                                                 turns: turns(for: session), gaps: session.transcriptCoverageGaps,
                                                 attribution: session.transcriptSegments.contains { $0.speakerAttribution != nil }
@@ -348,7 +358,7 @@ nonisolated enum PichiMeetingSummaryError: LocalizedError {
 
 nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
     let version: Int
-    let transcriptHash: String
+    var transcriptHash: String
     let configurationIdentity: String
     let generatedAt: Date
     let document: PichiMeetingSummaryDocument
@@ -359,13 +369,28 @@ nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
     /// live model discovery are not needed to check source/currentness validity.
     func validated(for session: MeetingSession) throws -> Self {
         try session.validateTranscriptStructure()
-        guard self.version == 6, self.transcriptHash == PichiMeetingSummaryInput.fingerprint(session) else {
+        guard self.version == 6,
+              self.transcriptHash == PichiMeetingSummaryInput.fingerprint(session)
+              || self.transcriptHash == PichiMeetingSummaryInput.titledFingerprint(session)
+        else {
             throw PichiMeetingSummaryError.invalidOutput
         }
         return Self(version: self.version, transcriptHash: self.transcriptHash,
                     configurationIdentity: self.configurationIdentity, generatedAt: self.generatedAt,
                     document: try self.document.validated(against: PichiMeetingSummaryInput.turns(for: session)),
                     baseConfigurationIdentity: self.baseConfigurationIdentity, modelArtifactID: self.modelArtifactID)
+    }
+
+    /// Restamp an older file before a rename, while the old title can still verify it.
+    /// A file that no longer matches the meeting is left as it is.
+    static func migrateTitledFingerprint(in directory: URL, for session: MeetingSession) throws {
+        let url = directory.appendingPathComponent("pichi-meeting-summary.json")
+        guard var artifact = try? JSONDecoder().decode(Self.self, from: Data(contentsOf: url)),
+              artifact.version == 6,
+              artifact.transcriptHash == PichiMeetingSummaryInput.titledFingerprint(session)
+        else { return }
+        artifact.transcriptHash = PichiMeetingSummaryInput.fingerprint(session)
+        try JSONEncoder().encode(artifact).write(to: url, options: .atomic)
     }
 }
 

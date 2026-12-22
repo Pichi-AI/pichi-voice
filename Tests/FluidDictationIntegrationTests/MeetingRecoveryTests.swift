@@ -7931,6 +7931,49 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(retitled.transcriptSegments, session.transcriptSegments)
     }
 
+    func testSummaryWithSourcesStaysOnScreenAfterRenamingTheMeeting() async throws {
+        // The summary panel reads through the shared store, so a unique synthetic
+        // session is created there and removed again.
+        let store = MeetingSessionStore.shared
+        let fixture = self.makeCorrectionSession(state: .completed)
+        try await store.create(fixture.session)
+        do {
+            let loaded = try await store.load(id: fixture.session.id)
+            let session = try XCTUnwrap(loaded)
+            let existing = try await store.existingSessionDirectory(for: session.id)
+            let url = try XCTUnwrap(existing).appendingPathComponent("pichi-meeting-summary.json")
+            let configuration = PichiMeetingSummaryConfiguration(providerID: "fixture", modelID: "fixture-model",
+                baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru")
+            let segment = session.transcriptSegments[0]
+            let document = PichiMeetingSummaryDocument(summary: [.init(text: "Synthetic summary.",
+                evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
+            // An older build's file: its fingerprint still includes the title.
+            try JSONEncoder().encode(PichiMeetingSummaryArtifact(version: 6,
+                transcriptHash: PichiMeetingSummaryInput.titledFingerprint(session),
+                configurationIdentity: configuration.cacheIdentity, generatedAt: Date(), document: document,
+                baseConfigurationIdentity: configuration.baseCacheIdentity)).write(to: url, options: .atomic)
+            let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+                processing: StubProcessingController(), audioArbiter: StubArbiter(), redactorProvider: { nil })
+            let controller = PichiMeetingSummaryController(generator: .init { _ in
+                XCTFail("Opening a saved summary cannot call a model")
+                throw CancellationError()
+            })
+
+            let renamed = try await coordinator.renameSession(sessionID: session.id, to: "Встреча: Иван Тестов")
+            await controller.refresh(session: renamed, configuration: configuration)
+            XCTAssertEqual(controller.document, document)
+
+            var corrected = renamed
+            corrected.transcriptSegments[0].text = "Совсем другие слова."
+            await controller.refresh(session: corrected, configuration: configuration)
+            XCTAssertNil(controller.document, "Changed words still outdate the summary")
+        } catch {
+            try await store.delete(id: fixture.session.id)
+            throw error
+        }
+        try await store.delete(id: fixture.session.id)
+    }
+
     func testRenameSpeakersAppliesEveryChangedNameInOneCall() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

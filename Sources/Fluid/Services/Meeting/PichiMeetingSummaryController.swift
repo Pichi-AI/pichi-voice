@@ -241,7 +241,6 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         guard let session, let configuration else { return }
         self.checking = true
         defer { if self.generationID == generationID { self.checking = false } }
-        let hash = PichiMeetingSummaryInput.fingerprint(session)
         var resolved = configuration
         var historical = false
         do { resolved.modelArtifactID = try await self.generator.resolveArtifact(configuration) }
@@ -257,7 +256,6 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                   let directory = try? await MeetingSessionStore.shared.existingSessionDirectory(for: session.id),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("pichi-meeting-summary.json")),
                   let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: data),
-                  artifact.transcriptHash == hash,
                   artifact.baseConfigurationIdentity == baseIdentity,
                   (offline || artifact.configurationIdentity == identity),
                   let validated = try? artifact.validated(for: session)
