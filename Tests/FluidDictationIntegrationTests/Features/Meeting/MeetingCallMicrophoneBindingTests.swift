@@ -45,7 +45,7 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
         } else { completion([]) }
         self.onRead?(pid)
     }
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool { false }
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool { false }
 }
 
 private final nonisolated class BindingStates: @unchecked Sendable {

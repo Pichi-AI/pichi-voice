@@ -854,8 +854,9 @@ private final nonisolated class ModuleObserverTestProbe: MeetingCommunicationObs
         default: "Leave call"
         }
     }
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool {
-        self.lock.withLock { self.focusDocuments.append(boundDocument); return self.focused }
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {
+        guard documentVersion == nil else { return false }
+        return self.lock.withLock { self.focusDocuments.append(boundDocument); return self.focused }
     }
     var documents: [String?] { self.lock.withLock { self.focusDocuments } }
     var bounds: [UInt32?] { self.lock.withLock { self.requestedBounds } }
