@@ -12,6 +12,25 @@ enum MobileMeetingDeletionActions {
     }
 }
 
+/// One short action of the window at a time. Recognition can run for minutes after Stop and belongs
+/// to the coordinator, which refuses only work on the same meeting, so it never holds the window.
+@MainActor
+final class MobileMeetingOperations: ObservableObject {
+    enum Kind { case window, recognition }
+    @Published private(set) var isBusy = false
+
+    @discardableResult
+    func start(_ kind: Kind = .window, _ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard !isBusy else { return nil }
+        guard kind == .window else { return Task { await operation() } }
+        isBusy = true
+        return Task { @MainActor in
+            defer { isBusy = false }
+            await operation()
+        }
+    }
+}
+
 /// Platform navigation and transient view state only. The shared coordinator owns every meeting.
 struct MobileMeetingRoot: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
@@ -66,7 +85,8 @@ struct MobileMeetingRoot: View {
         nonmutating set { privatePresentation.search = newValue }
     }
     @State private var transcriptSearch = MeetingListSearch.Found()
-    @State private var isDomainBusy = false
+    @StateObject private var operations = MobileMeetingOperations()
+    private var isDomainBusy: Bool { operations.isBusy }
     private var isBusy: Bool { isDomainBusy || privatePresentation.publications.busyCount > 0 }
     private var error: String? {
         get { privatePresentation.error }
@@ -209,7 +229,8 @@ struct MobileMeetingRoot: View {
             Button(AppLocalization.text("OK"), role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
         .sheet(item: $privatePresentation.edit) { draft in
-            MeetingEditSheet(draft: draft, cancel: { edit = nil }) { kind, updated in
+            MeetingEditSheet(draft: draft, isBusy: isBusy, cancel: { edit = nil }) { kind, updated in
+                guard !isBusy else { return }
                 edit = nil
                 run(session: draft.session) {
                     let result: MeetingSession
@@ -489,7 +510,7 @@ struct MobileMeetingRoot: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.recording")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button { run(requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
+            Button { run(.recognition, requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
                 Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
                     .foregroundStyle(theme.palette.foreground(on: .red))
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -598,7 +619,7 @@ struct MobileMeetingRoot: View {
                     if session.hasRetryableAudio {
                         Button(AppLocalization.text("Retry transcription")) {
                             playback.stop()
-                            run(session: session) {
+                            run(.recognition, session: session) {
                                 _ = try await coordinator.retryProcessing(sessionID: session.id)
                                 if canPresent(session) { destination = .meetings }
                             }
@@ -606,7 +627,7 @@ struct MobileMeetingRoot: View {
                         if session.audioStorageMode == .retainedFiles {
                             Button(AppLocalization.text("Start processing again")) {
                                 playback.stop()
-                                run(session: session) {
+                                run(.recognition, session: session) {
                                     _ = try await coordinator.restartProcessing(sessionID: session.id)
                                     if canPresent(session) { destination = .meetings }
                                 }
@@ -814,7 +835,7 @@ struct MobileMeetingRoot: View {
                                 if session.hasRetryableAudio {
                                     Button(AppLocalization.text("Retry transcription")) {
                                         playback.stop()
-                                        run(session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
+                                        run(.recognition, session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
                                     }.disabled(!coordinator.isQuiescent)
                                 }
                                 Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
@@ -1066,22 +1087,20 @@ struct MobileMeetingRoot: View {
         }
     }
 
-    private func run(session: MeetingSession? = nil, requiresVisibleProfile: Bool = true,
+    private func run(_ kind: MobileMeetingOperations.Kind = .window, session: MeetingSession? = nil, requiresVisibleProfile: Bool = true,
                      _ operation: @escaping @MainActor () async throws -> Void) {
         guard (requiresVisibleProfile ? !isBusy : !isDomainBusy) else { return }
         let admission = privatePresentation.publications.admit()
         guard !requiresVisibleProfile || admission != nil else { return }
         if let session, !canPresent(session) { return }
-        isDomainBusy = true
-        Task { @MainActor in
-            defer { isDomainBusy = false }
+        operations.start(kind) {
             if requiresVisibleProfile {
                 guard let admission, privatePresentation.publications.canPublish(admission) else { return }
                 if let session, !canPresent(session) { return }
             }
             do { try await operation() }
             catch {
-                guard let admission, privatePresentation.publications.canPublish(admission) else { return }
+                guard let admission, privatePresentation.publications.canPublish(admission), !(error is CancellationError) else { return }
                 report(error)
             }
         }
@@ -1410,6 +1429,7 @@ struct MeetingEditDraft: Identifiable {
 
 private struct MeetingEditSheet: View {
     let draft: MeetingEditDraft
+    let isBusy: Bool
     let cancel: () -> Void
     let save: (MeetingEditDraft.Kind, String) -> Void
     var body: some View {
@@ -1417,13 +1437,13 @@ private struct MeetingEditSheet: View {
             if case .paragraph(let segments) = draft.kind {
                 List {
                     MeetingTranscriptMemberLinks(segments: segments, identifierPrefix: "transcript.edit.fragment") { segment in
-                        MeetingEditTextForm(kind: .segment(segment), text: segment.text, cancel: cancel, save: save)
+                        MeetingEditTextForm(kind: .segment(segment), text: segment.text, isBusy: isBusy, cancel: cancel, save: save)
                     }
                 }.navigationTitle(AppLocalization.text("Transcript text"))
                     .accessibilityIdentifier("transcript.edit.fragments")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button(AppLocalization.text("Cancel"), action: cancel) } }
             } else {
-                MeetingEditTextForm(kind: draft.kind, text: draft.text, cancel: cancel, save: save)
+                MeetingEditTextForm(kind: draft.kind, text: draft.text, isBusy: isBusy, cancel: cancel, save: save)
             }
         }
     }
@@ -1529,14 +1549,16 @@ private struct MeetingSpeakerAssignmentSheet: View {
 
 private struct MeetingEditTextForm: View {
     let kind: MeetingEditDraft.Kind
+    /// Another action still runs: Save waits, so the typed text is never dropped.
+    let isBusy: Bool
     let cancel: () -> Void
     let save: (MeetingEditDraft.Kind, String) -> Void
     @Environment(\.theme) private var theme
     @State private var text: String
     private let original: String
-    init(kind: MeetingEditDraft.Kind, text: String, cancel: @escaping () -> Void,
+    init(kind: MeetingEditDraft.Kind, text: String, isBusy: Bool, cancel: @escaping () -> Void,
          save: @escaping (MeetingEditDraft.Kind, String) -> Void) {
-        self.kind = kind; self.cancel = cancel; self.save = save; self._text = State(initialValue: text)
+        self.kind = kind; self.isBusy = isBusy; self.cancel = cancel; self.save = save; self._text = State(initialValue: text)
         self.original = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     /// Saving an unchanged default name would store it as a fixed title without the start.
@@ -1551,7 +1573,7 @@ private struct MeetingEditTextForm: View {
                 ToolbarItem(placement: .cancellationAction) { Button(AppLocalization.text("Cancel"), action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(AppLocalization.text("Save")) { save(kind, text) }
-                        .disabled(!canSave)
+                        .disabled(!canSave || isBusy)
                 }
             }
     }

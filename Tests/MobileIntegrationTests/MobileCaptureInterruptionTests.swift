@@ -283,6 +283,36 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(rig.processing.runs, 0)
     }
 
+    /// Recognition after Stop can take minutes. The window's other actions work meanwhile.
+    func testOtherRecordingsStayUsableWhileAStoppedRecordingIsTranscribed() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        let coordinator = rig.coordinator
+        _ = try await coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let first = try await coordinator.stopAndTranscribe()
+        let second = try await coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_100)
+        rig.processing.isHeld = true
+        let operations = MobileMeetingOperations()
+        let stop = try XCTUnwrap(operations.start(.recognition) { _ = try? await coordinator.stopAndTranscribe() })
+        try await self.wait { rig.processing.runs == 2 }
+        XCTAssertFalse(operations.isBusy)
+
+        var renamed: MeetingSession?
+        let rename = operations.start { renamed = try? await coordinator.renameSession(sessionID: first.id, to: "Synthetic new name") }
+        XCTAssertTrue(operations.isBusy)
+        XCTAssertNil(operations.start {}, "Short actions still run one at a time")
+        await rename?.value
+        XCTAssertEqual(renamed?.displayTitle, "Synthetic new name")
+        XCTAssertFalse(operations.isBusy)
+        XCTAssertTrue(coordinator.isProcessing)
+
+        rig.processing.isHeld = false
+        await stop.value
+        XCTAssertEqual(coordinator.state, .completed(second.id))
+    }
+
     /// No files: the production recognizer's intake is the only owner of the audio.
     func testPauseWithoutFilesContinuesInTheStreamingRecognizer() async throws {
         let timeline = try MeetingPCMSourceTimeline()
@@ -454,11 +484,13 @@ final class MobileCaptureInterruptionTests: XCTestCase {
 
     private final class Processing: MeetingProcessingControlling {
         private(set) var runs = 0
+        var isHeld = false
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
             runs += 1
             progress(.transcribing)
+            while isHeld { try await Task.sleep(for: .milliseconds(10)) }
             let track = try XCTUnwrap(session.audioTracks.first)
             return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
                 end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
