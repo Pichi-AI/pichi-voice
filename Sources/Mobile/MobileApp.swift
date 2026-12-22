@@ -340,10 +340,11 @@ final class AppServices: ObservableObject {
         await meetingSessionCoordinator.ensureRestored()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
-        await cloudPublicationActivation?.activateAfterAccountCommand()
+        // A recording started meanwhile appears on the Lock Screen without waiting for the server.
+        await recordingActivity?.resumeAfterProfileCommit()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
-        await recordingActivity?.resumeAfterProfileCommit()
+        await cloudPublicationActivation?.activateAfterAccountCommand()
     }
 
     func setSceneActive(_ active: Bool) async {
