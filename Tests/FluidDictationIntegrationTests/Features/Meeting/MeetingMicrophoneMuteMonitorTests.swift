@@ -516,7 +516,6 @@ private actor CallObservationBarrier {
 private final nonisolated class CallObservationTestMicrophone: MeetingMicrophoneObservationPolling, @unchecked Sendable {
     private let lock = NSLock()
     private var counts = (starts: 0, polls: 0, keys: 0, stops: 0)
-    private var managed = false
     let handler: MeetingMicrophoneMuteMonitor.Handler
     let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
     let stopBarrier: CallObservationBarrier?
@@ -524,7 +523,7 @@ private final nonisolated class CallObservationTestMicrophone: MeetingMicrophone
          stopBarrier: CallObservationBarrier? = nil) {
         self.handler = handler; self.onStatus = onStatus; self.stopBarrier = stopBarrier
     }
-    func start(externallyDriven: Bool) { self.lock.withLock { self.counts.starts += 1; self.managed = externallyDriven } }
+    func start() { self.lock.withLock { self.counts.starts += 1 } }
     func requestPoll() { self.lock.withLock { self.counts.polls += 1 } }
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event) { self.lock.withLock { self.counts.keys += 1 } }
     func stop() async {
@@ -534,8 +533,8 @@ private final nonisolated class CallObservationTestMicrophone: MeetingMicrophone
     func emit(_ state: MeetingMicrophoneMuteState) {
         self.handler(.init(state: state, observedAtHostTime: 100, generation: 1))
     }
-    var snapshot: (Int, Int, Int, Int, Bool) {
-        self.lock.withLock { (self.counts.starts, self.counts.polls, self.counts.keys, self.counts.stops, self.managed) }
+    var snapshot: (Int, Int, Int, Int) {
+        self.lock.withLock { (self.counts.starts, self.counts.polls, self.counts.keys, self.counts.stops) }
     }
 }
 
@@ -595,7 +594,7 @@ final class MeetingCallObservationServiceTests: XCTestCase {
         XCTAssertEqual(service.activeMicrophoneObservationCount, 2)
         XCTAssertEqual(service.pollingIntervalNanoseconds, 250_000_000)
         XCTAssertEqual(keys.snapshot.0, 1)
-        XCTAssertTrue(store.drivers.allSatisfy { $0.snapshot.0 == 1 && $0.snapshot.4 })
+        XCTAssertTrue(store.drivers.allSatisfy { $0.snapshot.0 == 1 })
         service.pollOnce(at: 10)
         keys.handler?(.disabled)
         XCTAssertTrue(store.drivers.allSatisfy { $0.snapshot.1 == 1 && $0.snapshot.2 == 1 })
@@ -887,7 +886,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe()
         let observer = MeetingModuleMicrophoneObserver(application: .init(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser"),
             snapshot: snapshot, probe: probe) { capture.append($0) }
-        observer.start(externallyDriven: true)
+        observer.start()
         await fulfillment(of: [arrivals[0]], timeout: 2)
         observer.requestPoll()
         await fulfillment(of: [arrivals[1]], timeout: 2)
@@ -923,7 +922,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe()
         let observer = MeetingModuleMicrophoneObserver(application: .init(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser"),
             snapshot: snapshot, probe: probe) { capture.append($0) }
-        observer.start(externallyDriven: true)
+        observer.start()
         await self.fulfillment(of: [arrivals[0]], timeout: 2)
         let preview = self.expectation(description: "preview inspected")
         probe.configure(microphone: .unmuted, callState: .prejoin, windowID: 77, onRequest: { preview.fulfill() })
@@ -955,7 +954,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let probe = ModuleObserverTestProbe()
         let observer = MeetingModuleMicrophoneObserver(application: .init(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Synthetic browser"),
             snapshot: snapshot, probe: probe) { capture.append($0) }
-        observer.start(externallyDriven: true)
+        observer.start()
         await self.fulfillment(of: [arrivals[0]], timeout: 2)
         observer.requestPoll()
         await self.fulfillment(of: [arrivals[1]], timeout: 2)
@@ -1000,7 +999,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let bindings = ModuleObserverTestLog()
         let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: probe,
             logger: { log.append($0) }, onStatus: { bindings.append("\($0)") }) { capture.append($0) }
-        observer.start(externallyDriven: true)
+        observer.start()
         await self.fulfillment(of: [arrivals[0]], timeout: 2)
         observer.requestPoll()
         await self.fulfillment(of: [arrivals[1]], timeout: 2)
@@ -1016,7 +1015,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         emptyProbe.configure(microphone: nil, onRequest: { inspected.fulfill() })
         let unbound = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: emptyProbe,
             logger: { emptyLog.append($0) }, onStatus: { noBindings.append("\($0)") }) { _ in }
-        unbound.start(externallyDriven: true)
+        unbound.start()
         unbound.requestPoll()
         await self.fulfillment(of: [inspected], timeout: 2)
         await unbound.stop()
@@ -1039,7 +1038,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let capture = ModuleObserverTestCapture(arrivals), probe = ModuleObserverTestProbe(), statuses = ModuleObserverTestLog()
         let observer = MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, probe: probe,
             logger: { _ in }, onStatus: { statuses.append("\($0)") }) { capture.append($0) }
-        observer.start(externallyDriven: true)
+        observer.start()
         await self.fulfillment(of: [arrivals[0]], timeout: 2)
         probe.configure(microphone: .unmuted, callState: .onHold)
         observer.requestPoll()
@@ -1088,7 +1087,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
             onStatus: { statuses.append("\($0)") }
         ) { _ in }
 
-        observer.start(externallyDriven: true)
+        observer.start()
         observer.requestPoll()
         await self.fulfillment(of: [created], timeout: 2)
         try XCTUnwrap(rendered.value).onStatus(.microphoneMuted)
@@ -1100,10 +1099,9 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         XCTAssertFalse(log.lines.contains { $0.contains("method=accessibility") })
         XCTAssertTrue(log.lines.last?.hasPrefix("Meeting mute_observation summary bound=true module=test.rendered-call ") == true,
                       "\(log.lines)")
-        let (starts, _, _, stops, managed) = try XCTUnwrap(rendered.value).snapshot
+        let (starts, _, _, stops) = try XCTUnwrap(rendered.value).snapshot
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(stops, 1)
-        XCTAssertTrue(managed)
     }
 }
 
