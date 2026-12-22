@@ -338,7 +338,7 @@ extension SettingsStore {
     var cleanupModes: [CleanupMode] {
         get {
             // The starting level is only worked out when a tab is created, never on an ordinary read.
-            guard let data = UserDefaults.standard.data(forKey: Self.cleanupModesKey),
+            guard let data = self.defaults.data(forKey: Self.cleanupModesKey),
                   let modes = try? JSONDecoder().decode([CleanupMode].self, from: data)
             else {
                 let level = self.legacyCleanupLevel
@@ -350,15 +350,15 @@ extension SettingsStore {
             self.objectWillChange.send()
             let modes = CleanupMode.repaired(newValue, level: self.legacyCleanupLevel)
             if let data = try? JSONEncoder().encode(modes) {
-                UserDefaults.standard.set(data, forKey: Self.cleanupModesKey)
+                self.defaults.set(data, forKey: Self.cleanupModesKey)
             }
-            UserDefaults.standard.removeObject(forKey: Self.legacyFluidIntelligenceStyleKey)
+            self.defaults.removeObject(forKey: Self.legacyFluidIntelligenceStyleKey)
         }
     }
 
     /// Preserve the starting preference even if the cleanup model is installed later.
     private var legacyCleanupLevel: CleanupLevel {
-        let legacyStyle = UserDefaults.standard.string(forKey: Self.legacyFluidIntelligenceStyleKey)
+        let legacyStyle = self.defaults.string(forKey: Self.legacyFluidIntelligenceStyleKey)
         return CleanupLevel.allCases.first { legacyStyle != nil && $0.fluidIntelligenceStyle == legacyStyle } ?? .balanced
     }
 
@@ -470,7 +470,7 @@ extension SettingsStore {
     /// Adds default sites that have never been placed. Each is offered once, so a site someone moved or removed
     /// stays where they put it.
     func addDefaultWebsites() {
-        var seeded = Set(UserDefaults.standard.stringArray(forKey: Self.cleanupModeSeededWebsitesKey) ?? [])
+        var seeded = Set(self.defaults.stringArray(forKey: Self.cleanupModeSeededWebsitesKey) ?? [])
         var modes = self.cleanupModes
         var placed = Set(modes.flatMap(\.websites))
         for entry in CleanupMode.defaultWebsites where !seeded.contains(entry.site) {
@@ -480,15 +480,15 @@ extension SettingsStore {
             placed.insert(entry.site)
         }
         self.cleanupModes = modes
-        UserDefaults.standard.set(seeded.sorted(), forKey: Self.cleanupModeSeededWebsitesKey)
+        self.defaults.set(seeded.sorted(), forKey: Self.cleanupModeSeededWebsitesKey)
     }
 
     private func markDefaultWebsitesSeeded(_ sites: [String]) {
         let defaults = Set(CleanupMode.defaultWebsites.map(\.site))
         let newlySeeded = sites.filter(defaults.contains)
         guard !newlySeeded.isEmpty else { return }
-        let seeded = Set(UserDefaults.standard.stringArray(forKey: Self.cleanupModeSeededWebsitesKey) ?? []).union(newlySeeded)
-        UserDefaults.standard.set(seeded.sorted(), forKey: Self.cleanupModeSeededWebsitesKey)
+        let seeded = Set(self.defaults.stringArray(forKey: Self.cleanupModeSeededWebsitesKey) ?? []).union(newlySeeded)
+        self.defaults.set(seeded.sorted(), forKey: Self.cleanupModeSeededWebsitesKey)
     }
 
     /// A new mode with Everything else's level; nil when the name is empty or another mode already has it.
@@ -530,7 +530,7 @@ extension SettingsStore {
     /// Adds installed default apps that have never been placed. Each app is offered once, so an app someone moved or
     /// removed stays where they put it, and one installed later still joins its mode.
     func addInstalledDefaultApps(installed: Set<String>) {
-        var seeded = Set(UserDefaults.standard.stringArray(forKey: Self.cleanupModeSeededAppsKey) ?? [])
+        var seeded = Set(self.defaults.stringArray(forKey: Self.cleanupModeSeededAppsKey) ?? [])
         var modes = self.cleanupModes
         let bound = Set(self.appPromptBindings(for: .dictate).map(\.appBundleID))
         var placed = Set(modes.flatMap { $0.apps.map(\.bundleID) }).union(bound)
@@ -543,15 +543,15 @@ extension SettingsStore {
             placed.insert(entry.app.bundleID)
         }
         self.cleanupModes = modes
-        UserDefaults.standard.set(seeded.sorted(), forKey: Self.cleanupModeSeededAppsKey)
+        self.defaults.set(seeded.sorted(), forKey: Self.cleanupModeSeededAppsKey)
     }
 
     private func markDefaultAppsSeeded(_ bundleIDs: [String]) {
         let defaults = Set(CleanupMode.defaultApps.map(\.app.bundleID))
         let newlySeeded = bundleIDs.filter(defaults.contains)
         guard !newlySeeded.isEmpty else { return }
-        let seeded = Set(UserDefaults.standard.stringArray(forKey: Self.cleanupModeSeededAppsKey) ?? []).union(newlySeeded)
-        UserDefaults.standard.set(seeded.sorted(), forKey: Self.cleanupModeSeededAppsKey)
+        let seeded = Set(self.defaults.stringArray(forKey: Self.cleanupModeSeededAppsKey) ?? []).union(newlySeeded)
+        self.defaults.set(seeded.sorted(), forKey: Self.cleanupModeSeededAppsKey)
     }
 
     private func updateCleanupMode(_ id: String, _ change: (inout CleanupMode) -> Void) {

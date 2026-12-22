@@ -71,6 +71,7 @@ final class AppServices: ObservableObject {
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
                 self?.refreshLocalAIResidency()
+                SettingsStore.placeDefaultCleanupTargets(in: profile)
             }, yieldOptionalWork: { [weak self] in
                 await self?._asr?.cancelLaunchModelLoadAndWait()
             })
