@@ -54,16 +54,6 @@ nonisolated enum MeetingSpeakerVoiceModelArtifacts {
             guard digest == proof.digest else { throw MeetingModelResidencyError.unsupportedProvider }
         }
     }
-    static func ensureInstalled(progress: @escaping @Sendable (Double) -> Void) async throws {
-        try self.validateRootContainment()
-        try await self.ensureInstalled(at: self.packageURL(), progress: progress)
-    }
-    /// Explicit trusted destinations let native tests and imports use isolated model storage.
-    /// The model revision, integrity checks and installation operation stay unchanged.
-    /// The caller holds the model admission around the whole run, as before the staged form existed.
-    static func ensureInstalled(at destination: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try await self.ensureInstalledStaged(at: destination, progress: progress, publication: .alreadyAdmitted)
-    }
     static func ensureInstalledStaged(progress: @escaping @Sendable (Double) -> Void,
                                       publication: MeetingModelPublicationGate) async throws {
         try self.validateRootContainment()
@@ -72,6 +62,7 @@ nonisolated enum MeetingSpeakerVoiceModelArtifacts {
     /// The transfer and the check of the staged package hold no model admission. Only the move into
     /// the installed location runs under the gate; a refused publication keeps the validated stage.
     /// `publication` is required: a caller that mutates installed storage states its admission policy.
+    /// Explicit trusted destinations let native tests use isolated model storage.
     static func ensureInstalledStaged(at destination: URL, progress: @escaping @Sendable (Double) -> Void,
                                       publication: MeetingModelPublicationGate) async throws {
         guard destination.isFileURL else { throw MeetingModelResidencyError.unsupportedProvider }
@@ -142,35 +133,25 @@ extension MeetingNemotronModelProfile {
     /// Only exact compiled recipes are admitted. Anonymous and owner-v1 checkpoints keep
     /// their original evidence selection and decision; no arbitrary suffix can change either.
     nonisolated func acceptsStreamingImplementationFingerprint(_ value: String) -> Bool {
-        value == self.implementationFingerprint || value == self.legacyOwnerStreamingImplementationFingerprint
-            || value == self.ownerV2StreamingImplementationFingerprint || value == self.ownerV3StreamingImplementationFingerprint
-            || value == self.ownerV4StreamingImplementationFingerprint || value == self.ownerCadenceStreamingImplementationFingerprint
-            || value == self.ownerV4CadenceStreamingImplementationFingerprint
-            || value == self.streamingImplementationFingerprint
+        value == self.implementationFingerprint || self.verifiesStreamingOwner(implementationFingerprint: value)
     }
 
     nonisolated func verifiesStreamingOwner(implementationFingerprint value: String) -> Bool {
         self.supportsOwnerVoiceVerification
             && (value == self.legacyOwnerStreamingImplementationFingerprint
-                || value == self.ownerV2StreamingImplementationFingerprint || value == self.ownerV3StreamingImplementationFingerprint
-                || value == self.ownerV4StreamingImplementationFingerprint || value == self.ownerCadenceStreamingImplementationFingerprint
-                || value == self.ownerV4CadenceStreamingImplementationFingerprint
-                || value == self.streamingImplementationFingerprint)
+                || self.usesAdaptiveStreamingOwnerEvidence(implementationFingerprint: value))
     }
 
     nonisolated func usesAdaptiveStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool {
         self.supportsOwnerVoiceVerification
-            && (value == self.ownerV2StreamingImplementationFingerprint || value == self.ownerV3StreamingImplementationFingerprint
-                || value == self.ownerV4StreamingImplementationFingerprint || value == self.ownerCadenceStreamingImplementationFingerprint
-                || value == self.ownerV4CadenceStreamingImplementationFingerprint
-                || value == self.streamingImplementationFingerprint)
+            && (value == self.ownerV2StreamingImplementationFingerprint
+                || self.verifiesLiveStreamingOwner(implementationFingerprint: value))
     }
 
     nonisolated func verifiesLiveStreamingOwner(implementationFingerprint value: String) -> Bool {
         self.supportsOwnerVoiceVerification
-            && (value == self.ownerV3StreamingImplementationFingerprint || value == self.ownerV4StreamingImplementationFingerprint
-                || value == self.ownerCadenceStreamingImplementationFingerprint || value == self.ownerV4CadenceStreamingImplementationFingerprint
-                || value == self.streamingImplementationFingerprint)
+            && (value == self.ownerV3StreamingImplementationFingerprint || value == self.ownerCadenceStreamingImplementationFingerprint
+                || self.requiresFullStreamingOwnerEvidence(implementationFingerprint: value))
     }
 
     nonisolated func requiresFullStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool {
