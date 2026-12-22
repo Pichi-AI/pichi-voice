@@ -32,6 +32,9 @@ final class PichiInterfaceBundleTests: XCTestCase {
                 }
             }
         }
+        // Equal characters do not prove the plural rules, which the system attaches to the object.
+        let counted = self.answer(PichiInterfaceBundle.stringLookup, "%lld words", language: "ru") as? NSString
+        XCTAssertEqual(counted.map { String(format: $0 as String, locale: Locale(identifier: "ru"), 3) }, "3 слова")
         let title = self.answer(PichiInterfaceBundle.attributedLookup, "Rename Meeting", language: "ru") as? NSAttributedString
         XCTAssertEqual(title?.string, "Переименовать встречу")
         XCTAssertEqual(title?.attribute(.languageIdentifier, at: 0, effectiveRange: nil) as? String, "ru",

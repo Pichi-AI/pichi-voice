@@ -46,6 +46,29 @@ final class MeetingCaptureStorageAdmissionTests: XCTestCase {
         }
     }
 
+    /// A failed start or stop also shuts capture down. That must not refuse every later recording.
+    func testShutdownAfterFailureDoesNotRefuseTheNextRecording() async throws {
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic restart", languageCode: "en",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic microphone"),
+            audioStorageMode: .retainedFiles)
+        let session = MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        let engine = MeetingCaptureEngine()
+        await engine.shutdownForTermination()
+        let refusesInFlightStart = await engine.terminating
+        XCTAssertTrue(refusesInFlightStart)
+        // A missing directory ends this start before any permission, device or file work.
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("missing")
+        do {
+            _ = try await engine.start(session: session, configuration: configuration, sessionDirectory: missing,
+                                       eventHandler: { _ in }, liveAudioHandler: nil)
+            XCTFail("A missing session directory must not start capture")
+        } catch {}
+        let refusesNextStart = await engine.terminating
+        XCTAssertFalse(refusesNextStart, "A new recording must not inherit an earlier shutdown")
+    }
+
     func testDesktopRefusesMemoryOnlyBeforeAnyAudioFilesOrDirectoriesAreCreated() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
