@@ -125,7 +125,7 @@ struct MobileMeetingRoot: View {
     private func canCorrect(_ session: MeetingSession) -> Bool { !isBusy && coordinator.canCorrectTranscript(session.id) }
     /// The sheet stays open with its text while the meeting cannot take the edit.
     private func canSave(_ draft: MeetingEditDraft) -> Bool {
-        if case .title = draft.kind { return !isBusy && coordinator.canRenameSession(draft.session.id) }
+        if case .title = draft.kind { return !isBusy && (historySnapshot.isRenaming || coordinator.canRenameSession(draft.session.id)) }
         return canCorrect(draft.session)
     }
     private var error: String? {
@@ -272,16 +272,15 @@ struct MobileMeetingRoot: View {
             MeetingEditSheet(draft: draft, isBusy: !canSave(draft), cancel: { edit = nil }) { kind, updated in
                 guard canSave(draft) else { return }
                 edit = nil
+                if case .title = kind { return rename(draft.session, to: updated) }
                 run(session: draft.session) {
                     let result: MeetingSession
                     switch kind {
                     case .segment(let segment):
                         result = try await coordinator.editTranscriptText(sessionID: draft.session.id, segmentID: segment.id, text: updated,
                             expectedRevision: segment.revision, expectedOwnership: draft.session.profileOwnership ?? .guest)
-                    case .title:
-                        result = try await coordinator.renameSession(sessionID: draft.session.id, to: updated, expectedOwnership: draft.session.profileOwnership ?? .guest)
-                    case .paragraph:
-                        // The picker opens a revision-checked member editor before saving.
+                    case .title, .paragraph:
+                        // A title has its own way to be saved, and the picker opens a revision-checked member editor.
                         throw MeetingDomainError.segmentNotFound
                     }
                     acceptCommittedSession(result)
@@ -813,7 +812,7 @@ struct MobileMeetingRoot: View {
     /// A meeting's own page: its progress while processing, then its transcript or recovery.
     @ViewBuilder private func meetingPage(_ id: MeetingSessionID) -> some View {
         // The coordinator's own meeting is newer than the list, which may not have read it yet.
-        if let session = coordinator.currentSession.flatMap({ $0.id == id ? $0 : nil })
+        if let session = coordinator.currentSession.flatMap({ $0.id == id ? historySnapshot.titled($0) : nil })
             ?? sessions.first(where: { $0.id == id }) {
             Group {
                 if case .processing(id, let stage) = coordinator.state { processing(session, stage: stage) }
@@ -1195,6 +1194,26 @@ struct MobileMeetingRoot: View {
                 report(error)
             }
         }
+    }
+
+    /// The new title is on screen at once; saving it neither holds the window nor waits for it.
+    private func rename(_ session: MeetingSession, to title: String) {
+        guard let admission = privatePresentation.publications.admit(), canPresent(session),
+              let typed = historySnapshot.showTitle(title, for: session.id) else { return }
+        let started = operations.start(.recognition) {
+            do {
+                try await historySnapshot.saveTitle(typed) {
+                    guard privatePresentation.publications.canPublish(admission), canPresent(session) else { throw CancellationError() }
+                    let saved = try await coordinator.renameSession(sessionID: session.id, to: title, expectedOwnership: session.profileOwnership ?? .guest)
+                    guard canPresent(saved) else { throw CancellationError() }
+                    return saved
+                }
+            } catch {
+                guard privatePresentation.publications.canPublish(admission) else { return }
+                report(error)
+            }
+        }
+        if started == nil { historySnapshot.dropTitle(typed) }
     }
 
     private func deleteMeeting(_ session: MeetingSession) async throws {
