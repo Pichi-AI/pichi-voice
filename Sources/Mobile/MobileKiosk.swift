@@ -64,11 +64,26 @@ struct MobileKioskRoot: View {
             return "Administrator access is unavailable. Try again after unlocking the device."
         }
         if recordingError { return "Recording could not be completed. Contact your administrator." }
-        switch coordinator.state {
+        return Self.recordingStatus(of: coordinator, isBusy: isBusy)
+    }
+
+    /// While a call or another app holds the microphone the operator reads the same words as on
+    /// the ordinary recording screen and the Lock Screen.
+    static func recordingStatus(of coordinator: MeetingSessionCoordinator, isBusy: Bool) -> String {
+        if coordinator.isRecording, coordinator.isCapturePaused { return "Recording paused" }
+        return status(state: coordinator.state, isBusy: isBusy,
+                      isWaiting: { coordinator.waitingProcessing.contains($0) })
+    }
+
+    /// A transcription put aside for the next recording leaves its meeting interrupted, but nothing is
+    /// wrong with it: the next recording is being prepared, or the meeting waits to be finished.
+    static func status(state: MeetingCoordinatorState, isBusy: Bool, isWaiting: (MeetingSessionID) -> Bool) -> String {
+        switch state {
         case .recording, .recordingDegraded: return "Recording"
         case .preparing: return "Preparing recording…"
         case .stopping, .processing: return "Finishing recording…"
         case .completed: return "Recording saved"
+        case let .interrupted(id) where isWaiting(id): return isBusy ? "Preparing recording…" : "Finishing recording…"
         case .failed, .interrupted: return "Recording was interrupted. Contact your administrator."
         case .idle: return isBusy ? "Preparing recording…" : "Ready to record"
         }
@@ -181,7 +196,8 @@ struct MobileKioskRoot: View {
                 VStack(spacing: theme.metrics.spacing.xxl) {
                     HStack {
                         Label(AppLocalization.text(status),
-                              systemImage: coordinator.isRecording ? "record.circle.fill" : "mic")
+                              systemImage: coordinator.isCapturePaused ? "pause.circle.fill"
+                                  : coordinator.isRecording ? "record.circle.fill" : "mic")
                             .font(theme.typography.bodyStrong)
                             .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.primaryText)
                             .accessibilityIdentifier("kiosk.status")
@@ -200,7 +216,7 @@ struct MobileKioskRoot: View {
                         barSpacing: horizontalSizeClass == .regular ? 14 : 10, minHeight: 8,
                         maxHeight: compactHeight ? 64 : horizontalSizeClass == .regular ? 216 : 144,
                         level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) },
-                        noiseThreshold: 0.02, isAnimating: coordinator.isRecording,
+                        noiseThreshold: 0.02, isAnimating: coordinator.isRecording && !coordinator.isCapturePaused,
                         isIdleWaveEnabled: false)
                         .foregroundStyle(coordinator.isRecording ? theme.palette.readableText(.red) : theme.palette.accent)
                         .frame(maxWidth: .infinity, minHeight: compactHeight ? 80 : horizontalSizeClass == .regular ? 248 : 176)

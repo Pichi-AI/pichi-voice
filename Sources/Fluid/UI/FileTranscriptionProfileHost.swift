@@ -14,6 +14,7 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
     @Published var showingFilePicker = false
     @Published var showingExportDialog = false
     @Published var exportDocument: TranscriptionDocument?
+    @Published var exportError: String?
     @Published var showingCopyConfirmation = false
     @Published var isDropTargeted = false
     @Published var dropErrorMessage: String?
@@ -73,6 +74,7 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
         self.showingFilePicker = false
         self.showingExportDialog = false
         self.exportDocument = nil
+        self.exportError = nil
         self.showingCopyConfirmation = false
         self.isDropTargeted = false
         self.dropErrorMessage = nil
@@ -116,5 +118,19 @@ struct FileTranscriptionProfileHost: View {
         FileTranscriptionView(asrService: self.asrService, transcriptionService: self.transcriptionService,
                               revealTarget: self.$revealTarget)
             .id(self.profiles.sourceRevision)
+    }
+}
+
+extension View {
+    /// A transcript that could not be saved says so, like the other exports of the app.
+    func fileExportFailureAlert(_ projection: FileTranscriptionPrivateProjection) -> some View {
+        self.alert("Transcript Export Failed", isPresented: Binding(
+            get: { projection.exportError != nil },
+            set: { if !$0 { projection.exportError = nil } }
+        )) {
+            Button("OK", role: .cancel) { projection.exportError = nil }
+        } message: {
+            Text(projection.exportError ?? "")
+        }
     }
 }

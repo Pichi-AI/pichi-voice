@@ -15,7 +15,7 @@ final class DashboardRecommendationsController: ObservableObject {
         init(settings: SettingsStore) {
             self.speech = settings.selectedSpeechModel
             self.language = DashboardModelRecommendationPolicy.speechLanguage(settings: settings)
-            let stored = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
+            let stored = settings.defaults.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
             self.verification = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
             let selected = self.verification.selectedModelID ?? stored
             self.cleanupID = PrivateAIModelRegistry.canonicalModelID(for: selected) ?? selected
@@ -177,7 +177,7 @@ final class DashboardRecommendationsController: ObservableObject {
                         prepare: { try await self.asr.ensureAsrReady(source: .settings) }
                     )
                 case .cleanup:
-                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: .standard)
+                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: self.settings.defaults)
                 }
             },
             finished: {

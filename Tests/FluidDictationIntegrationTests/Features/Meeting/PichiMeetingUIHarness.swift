@@ -548,17 +548,20 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
 final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
     /// While true, transcription waits in its first stage until `finish()` or cancellation.
     var isHeld = false
+    /// These meetings wait too, also after `finish(holding:)` released another one.
+    private var heldSessionIDs: Set<MeetingSessionID> = []
     var failure: Error?
     private var held: CheckedContinuation<Void, Never>?
 
-    func finish() {
+    func finish(holding sessionIDs: Set<MeetingSessionID> = []) {
         self.isHeld = false
+        self.heldSessionIDs = sessionIDs
         self.held?.resume()
         self.held = nil
     }
 
-    private func waitWhileHeld() async throws {
-        guard self.isHeld else { return }
+    private func waitWhileHeld(_ sessionID: MeetingSessionID) async throws {
+        guard self.isHeld || self.heldSessionIDs.contains(sessionID) else { return }
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if Task.isCancelled { continuation.resume() } else { self.held = continuation }
@@ -578,7 +581,7 @@ final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
         progress(.transcribing)
-        try await self.waitWhileHeld()
+        try await self.waitWhileHeld(session.id)
         if let failure = self.failure { throw failure }
         return MeetingProcessingResult(
             speakers: [],

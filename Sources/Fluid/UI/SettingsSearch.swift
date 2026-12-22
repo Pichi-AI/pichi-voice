@@ -16,6 +16,8 @@ enum SettingsSearchTarget: Hashable {
     case launchAtStartup
     case showWindowAtLogin
     case dockVisibility
+    case interfaceLanguage
+    case appearance
     case accentColor
     case transcriptionSounds
     case automaticUpdates
@@ -63,6 +65,7 @@ enum SettingsSearchTarget: Hashable {
     case overlayStyle
     case livePreview
     case bottomOffset
+    case meetingOverlay
 
     case dataAndDiagnostics
     case backupAndRestore
@@ -71,6 +74,7 @@ enum SettingsSearchTarget: Hashable {
     case experimental
     case returnToStartingField
     case fasterLongDictation
+    case overlayClosingAnimation
     case dictionaryMatcherExperiments
     case historyPerformance
     case dictationScreenContext
@@ -85,6 +89,8 @@ enum SettingsSearchTarget: Hashable {
              .launchAtStartup,
              .showWindowAtLogin,
              .dockVisibility,
+             .interfaceLanguage,
+             .appearance,
              .accentColor,
              .automaticUpdates:
             return .general
@@ -128,13 +134,14 @@ enum SettingsSearchTarget: Hashable {
              .transcriptionPreviewLength,
              .overlayStyle,
              .livePreview,
-             .bottomOffset:
+             .bottomOffset,
+             .meetingOverlay:
             return .overlay
 
         case .dataAndDiagnostics, .backupAndRestore, .debugLogs:
             return .dataAndDiagnostics
 
-        case .experimental, .returnToStartingField, .fasterLongDictation, .dictionaryMatcherExperiments, .historyPerformance, .dictationScreenContext, .localAPI:
+        case .experimental, .returnToStartingField, .fasterLongDictation, .overlayClosingAnimation, .dictionaryMatcherExperiments, .historyPerformance, .dictationScreenContext, .localAPI:
             return .experimental
         }
     }
@@ -203,6 +210,8 @@ struct SettingsSearchAvailability {
              .pasteLastTranscriptionShortcut,
              .meetingRecordingShortcut,
              .activationMode,
+             .holdSpaceToMute,
+             .transcriptionSounds,
              .copyToClipboard,
              .textInsertionMode,
              .spokenSend,
@@ -260,6 +269,8 @@ enum SettingsSearchIndex {
             title: "Hide from Dock & App Switcher",
             terms: ["menu bar only", "dock icon command tab cmd tab app switcher"]
         ),
+        .init(target: .interfaceLanguage, title: "Interface language", terms: ["Russian English locale translation"]),
+        .init(target: .appearance, title: "Appearance", terms: ["Theme", "Light", "Dark", "Brand package", "Import logo"]),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
         .init(
             target: .transcriptionSounds,
@@ -422,6 +433,7 @@ enum SettingsSearchIndex {
             terms: ["streaming transcription text while speak overlay"]
         ),
         .init(target: .bottomOffset, title: "Bottom Offset", terms: ["distance from bottom screen pixels position"]),
+        .init(target: .meetingOverlay, title: "Meeting Overlay", terms: ["FluidMeet pill captions recording indicator", AppBrand.text("FluidMeet"), "Pill", "Captions"]),
 
         .init(
             target: .dataAndDiagnostics,
@@ -453,6 +465,7 @@ enum SettingsSearchIndex {
             title: "Faster Long Dictation",
             terms: ["experimental Parakeet reuse live windows remaining tail transcription"]
         ),
+        .init(target: .overlayClosingAnimation, title: "Animate overlay closing", terms: ["transition motion dismiss recording indicator"]),
         .init(
             target: .experimental,
             title: "Experimental",

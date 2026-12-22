@@ -666,13 +666,17 @@ final class AppServices: ObservableObject {
         guard let target = detector.resolvedTarget(for: episodeID) else { throw startRefusal("no_target") }
         guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_not_startable") }
         let coordinator = makeCoordinator()
-        let configuration = try await coordinator.defaultConfiguration(
+        var configuration = try await coordinator.defaultConfiguration(
             mode: .onlineCall,
             title: MeetingTranscriptionSetupDraft.defaultTitle(mode: .onlineCall, applicationDisplayName: nil),
             preferredBundleIdentifier: target.bundleIdentifier,
             preferredWindowID: target.windowID,
             preferredProcessID: target.pid,
             requirePreferredApplication: true
+        )
+        // The source is known only now. Name the call after it, like a start from the window or the menu.
+        configuration.title = MeetingTranscriptionSetupDraft.defaultTitle(
+            mode: configuration.mode, applicationDisplayName: configuration.application?.displayName
         )
         try Task.checkCancellation()
         guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
