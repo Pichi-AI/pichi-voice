@@ -54,8 +54,7 @@ nonisolated enum MeetingTranscriptExporter {
     static func speakerDisplayName(_ speaker: MeetingSessionSpeaker,
                                    language: PichiInterfaceLanguage = .english,
                                    bundle: Bundle = .main) -> String {
-        speaker.isLocalUser && speaker.usesCustomDisplayName != true
-            ? AppLocalization.text("You", language: language, bundle: bundle) : speaker.displayName
+        speaker.shownName(language: language, bundle: bundle)
     }
 
     /// Copy and export from the screen pass the interface language; the Local API, the

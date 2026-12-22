@@ -580,11 +580,11 @@ Path(sys.argv[1]).with_name('NativeInputPresentationProductionSource.json').writ
 participant_path = 'Sources/Fluid/UI/MeetingAssignSpeakersSheet.swift'
 participant_revision = os.environ.get('PICHI_PARTICIPANT_INPUT_LEGACY_REVISION')
 participant_source = historical_source(participant_revision, participant_path) if participant_revision else Path(participant_path).read_text()
-participant_match = re.search(r'(?m)^(?P<indent>[ \t]*)TextField\(\n(?P=indent)    speaker\.displayName,', participant_source)
+participant_match = re.search(r'(?m)^(?P<indent>[ \t]*)TextField\(\n(?P=indent)    (?:speaker\.displayName|self\.edits\.label\(of: speaker\)),', participant_source)
 assert participant_match is not None, 'Expected the exact production participant-name field'
 participant_first = participant_match.start()
 participant_indent = participant_match.group('indent')
-uses_edits = 'self.edits.names[speaker.id]' in participant_source
+uses_edits = 'self.edits.' in participant_source
 participant_disabled = '.disabled(self.isSaving || self.edits.merges[speaker.id] != nil)' if uses_edits else '.disabled(self.isSaving)'
 participant_last_marker = participant_indent + participant_disabled
 assert participant_source.count(participant_last_marker) == 1

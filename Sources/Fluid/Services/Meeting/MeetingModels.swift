@@ -1348,6 +1348,14 @@ protocol MeetingLocationResolving: AnyObject {
     func locate(startedAt: Date, languages: [PichiInterfaceLanguage]) async -> MeetingLocation?
 }
 
+nonisolated extension MeetingSessionSpeaker {
+    /// The saved owner marker in the reader's language; every other name stays as it was saved or typed.
+    func shownName(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
+        self.isLocalUser && self.usesCustomDisplayName != true
+            ? AppLocalization.text("You", language: language, bundle: bundle) : self.displayName
+    }
+}
+
 /// A speaker editor draft. Nothing is persisted until names and merges are saved together.
 nonisolated struct MeetingSpeakerEdits: Equatable {
     var names: [SessionSpeakerID: String]
