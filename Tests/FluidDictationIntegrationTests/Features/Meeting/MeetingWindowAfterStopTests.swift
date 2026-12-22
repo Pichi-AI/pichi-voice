@@ -984,6 +984,44 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
 
+    /// A recording that starts while the finished result is being saved puts the meeting aside with its old
+    /// transcript. A completed attempt left in it would show the meeting as done after a restart.
+    func testMeetingPutAsideDuringTheSaveOfItsResultIsNotRecordedAsTranscribed() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: inner)
+        let first = try await self.storeRetryable(in: inner, title: "First")
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        await store.holdCompletedSaves()
+        processing.openGate()
+        try await self.waitUntil("The result must be inside its save") { await store.isHolding }
+        let start = Task { try await coordinator.startRecording(configuration: self.makeRecordingConfiguration()) }
+        try await self.waitUntil("Start must put the meeting aside") { coordinator.waitingProcessing.contains(first.id) }
+        await store.openGate()
+        _ = try await start.value
+        _ = try await retry.value
+
+        let putAside = try await inner.load(id: first.id)
+        XCTAssertEqual(putAside?.state, .interrupted)
+        XCTAssertEqual(putAside?.processingAttempts.isEmpty, false)
+        XCTAssertEqual(putAside?.processingAttempts.contains { $0.completedAt != nil && $0.errorCode == nil }, false,
+                       "No attempt may claim a transcript that was not kept")
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The meeting must be transcribed after the recording") {
+            (try? await inner.load(id: first.id))?.state == .completed
+        }
+    }
+
     /// The result is saved and only the microphone is being returned: transcribing the same meeting again
     /// takes its turn instead of being refused.
     func testTheFinishedMeetingCanBeAskedForAgainDuringHandback() async throws {

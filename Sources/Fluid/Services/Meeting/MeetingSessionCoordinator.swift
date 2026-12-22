@@ -3779,6 +3779,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             if error is CancellationError {
                 self.restoreStoredTranscript(&session, from: inputSession)
+                // A cancel noticed while the result was being saved drops that result, so its completed
+                // attempt goes too: a restart would show the old text as the finished transcript.
+                session.processingAttempts = inputSession.processingAttempts
                 if requestedLanguageCode != nil, let lastIndex = session.processingAttempts.indices.last {
                     session.processingAttempts[lastIndex].errorCode = "cancelled"
                     session.processingAttempts[lastIndex].completedAt = Date()
