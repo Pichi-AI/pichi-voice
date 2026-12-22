@@ -483,7 +483,7 @@ struct MeetingSummaryView: View {
                 .help("Copy summary")
             }
             CommandMarkdownContent(text: self.controller.output)
-            Text(self.controller.outputNotice)
+            Text(AppLocalization.text(self.controller.outputNotice))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

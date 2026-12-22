@@ -248,16 +248,22 @@ extension MeetingProcessingPipeline {
     /// opens installed resources. It creates no session, audio lease or microphone identity.
     func prepareSelectedIdleResources(
         recordingTimePolicy: MeetingRecordingTimePolicy? = nil,
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
         prepareFirst: @escaping @MainActor @Sendable () async throws -> (@Sendable () async -> Void)? = { nil }
     ) async throws -> MeetingIdlePreparationToken? {
-        let modelID = settings.selectedSpeechModel.rawValue
+        // The model the meeting will record with, not a dictation-only selection.
+        let modelID = PichiMeetingProviderFactory.meetingModelID(
+            for: settings.selectedSpeechModel.rawValue,
+            savedBackendID: settings.meetingTranscriptionBackendID,
+            isInstalled: isInstalled
+        )
         guard let owner = idlePreparedResourceOwner else {
             MeetingTimelineTrace.shared?.record("idle_preparation_selection", fields: ["hasOwner": "false"])
             return nil
         }
         let speakerMode = settings.meetingSpeakerProcessingMode(for: .inRoom)
         // Speech is kept ready with or without speaker labels; the runtime decides which models that needs.
-        let nativeIdleEnabled = PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: modelID) == true
+        let nativeIdleEnabled = isInstalled(modelID) == true
             && speakerMode == .streaming && idleResourcePreparation != nil
         MeetingTimelineTrace.shared?.record("idle_preparation_selection", fields: ["hasOwner": "true",
             "nativeIdleEnabled": String(nativeIdleEnabled), "streaming": String(speakerMode == .streaming),

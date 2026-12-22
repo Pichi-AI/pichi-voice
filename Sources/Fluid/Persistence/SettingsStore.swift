@@ -113,6 +113,8 @@ final class SettingsStore: ObservableObject {
     private var providerCredentialCleanupNeedsPersistence = false
     private(set) var launchAtStartupEnabled = false
     private(set) var launchAtStartupErrorMessage: String?
+    /// Pichi: tells an answer from macOS that it is older than the person's choice.
+    var launchAtStartupChanges = 0
     private(set) var launchAtStartupStatusMessage =
         "FluidVoice reflects the actual macOS login item state. Unsigned or development builds may fail to enable this."
 
