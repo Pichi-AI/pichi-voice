@@ -56,6 +56,8 @@ final nonisolated class DebugLogger: @unchecked Sendable {
     @TaskLocal static var pipelineID: String?
 
     private let queue = DispatchQueue(label: "debug.logger", qos: .utility)
+    /// Read and replaced only on `queue`.
+    private var observer: (@Sendable (LogLevel, String, PrivateProfileSnapshot) -> Void)?
 
     private static let logFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -101,6 +103,11 @@ final nonisolated class DebugLogger: @unchecked Sendable {
         }
     }
 
+    /// Receives every message after it is handed to the local log.
+    func setObserver(_ observer: (@Sendable (LogLevel, String, PrivateProfileSnapshot) -> Void)?) {
+        self.queue.async { self.observer = observer }
+    }
+
     /// A queue barrier joins lazy message construction before FileLogger changes its descriptor.
     func joinForProfileTransition() async {
         await withCheckedContinuation { continuation in
@@ -120,6 +127,7 @@ final nonisolated class DebugLogger: @unchecked Sendable {
 
         // Retain ordinary support logs in production; verbose diagnostics are gated before enqueueing.
         FileLogger.shared.append(line: formattedLine, profile: profile)
+        self.observer?(level, message, profile)
         #if DEBUG || FLUIDVOICE_DIAGNOSTICS
         print(formattedLine)
         #endif

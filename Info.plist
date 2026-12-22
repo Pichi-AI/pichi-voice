@@ -48,6 +48,12 @@
 	<string>$(PICHI_POSTHOG_PROJECT_TOKEN)</string>
 	<key>PICHI_POSTHOG_HOST</key>
 	<string>$(PICHI_POSTHOG_HOST)</string>
+	<key>PICHI_GRAFANA_LOKI_URL</key>
+	<string>$(PICHI_GRAFANA_LOKI_URL)</string>
+	<key>PICHI_GRAFANA_LOKI_USER</key>
+	<string>$(PICHI_GRAFANA_LOKI_USER)</string>
+	<key>PICHI_GRAFANA_LOKI_TOKEN</key>
+	<string>$(PICHI_GRAFANA_LOKI_TOKEN)</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>$(PICHI_PRODUCT_NAME) uses on-device speech recognition to transcribe your voice commands and text quickly and privately.</string>
 </dict>

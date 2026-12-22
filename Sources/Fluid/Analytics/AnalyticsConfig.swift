@@ -40,7 +40,7 @@ nonisolated struct AnalyticsConfig: Equatable, Sendable {
             }
     }
 
-    private nonisolated static func validatedHost(_ value: String) -> URL? {
+    fileprivate nonisolated static func validatedHost(_ value: String) -> URL? {
         guard let components = URLComponents(string: value), components.scheme == "https",
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
@@ -52,4 +52,42 @@ nonisolated struct AnalyticsConfig: Equatable, Sendable {
         // a self-hosted HTTPS instance. No cloud region or upstream token fallback.
         return components.url
     }
+}
+
+/// Write-only destination of approved meeting log lines. It works only next to configured
+/// analytics, so the privacy panel and the detailed analytics switch always cover it.
+nonisolated struct AnalyticsLogConfig: Equatable, Sendable {
+    let host: String
+    let user: String
+    let token: String
+
+    static func fromBundle() -> AnalyticsLogConfig {
+        self.from(info: Bundle.main.infoDictionary ?? [:])
+    }
+
+    static func from(info: [String: Any]) -> AnalyticsLogConfig {
+        guard AnalyticsConfig.from(info: info).isConfigured else { return AnalyticsLogConfig(host: "", user: "", token: "") }
+        return AnalyticsLogConfig(
+            host: info["PICHI_GRAFANA_LOKI_URL"] as? String ?? "",
+            user: info["PICHI_GRAFANA_LOKI_USER"] as? String ?? "",
+            token: info["PICHI_GRAFANA_LOKI_TOKEN"] as? String ?? ""
+        )
+    }
+
+    var isConfigured: Bool {
+        AnalyticsConfig.validatedHost(self.host) != nil
+            && (1...32).contains(self.user.count) && self.user.utf8.allSatisfy { (48...57).contains($0) }
+            && self.token.hasPrefix("glc_") && (8...1024).contains(self.token.count)
+            && self.token.utf8.allSatisfy { byte in
+                (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+                    || [43, 45, 47, 61, 95].contains(byte)
+            }
+    }
+
+    var pushURL: URL? {
+        guard self.isConfigured else { return nil }
+        return AnalyticsConfig.validatedHost(self.host)?.appendingPathComponent("loki/api/v1/push")
+    }
+
+    var authorization: String { "Basic " + Data("\(self.user):\(self.token)".utf8).base64EncodedString() }
 }

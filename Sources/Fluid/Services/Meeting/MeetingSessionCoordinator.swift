@@ -1301,7 +1301,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     do {
                         try await self.store.save(source)
                     } catch {
-                        DebugLogger.shared.log("Record Again source resolution failed; previous audio remains recoverable: \(error)")
+                        DebugLogger.shared.log("Record Again source resolution failed; previous audio remains recoverable: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                     }
                 }
             }
@@ -2254,7 +2254,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
         } catch {
             DebugLogger.shared.warning(
-                "Failed to remove audio files for \(target.id) after save; sweep will heal it later: \(error)",
+                "Failed to remove audio files for \(target.id) after save; sweep will heal it later: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
         }
@@ -2291,7 +2291,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         } catch {
             self.finishRetentionRead()
             DebugLogger.shared.warning(
-                "Retention sweep could not load sessions; leaving the current timer as-is: \(error)",
+                "Retention sweep could not load sessions; leaving the current timer as-is: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
             return
@@ -2374,7 +2374,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 deletedAudio = true
             } catch {
                 DebugLogger.shared.warning(
-                    "Retention sweep failed for \(session.id): \(error)",
+                    "Retention sweep failed for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionCoordinator"
                 )
             }
@@ -2624,7 +2624,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         do {
             recoverable = try await self.store.loadRecoverable()
         } catch {
-            DebugLogger.shared.log("Meeting recovery scan failed; will retry next ensureRestored: \(error)")
+            DebugLogger.shared.log("Meeting recovery scan failed; will retry next ensureRestored: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             self.restoreTask = nil
             return
         }
@@ -2635,7 +2635,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if let restored = Self.restoringCompletedResult(session) {
                 do { try await self.store.save(restored) } catch {
                     self.restoreTask = nil
-                    DebugLogger.shared.log("Failed to persist retained meeting result for \(session.id): \(error)")
+                    DebugLogger.shared.log("Failed to persist retained meeting result for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                 }
                 if self.latestCompletedSession.map({ $0.startedAt < restored.startedAt }) ?? true {
                     self.latestCompletedSession = restored
@@ -2677,7 +2677,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             failedSession.updatedAt = Date()
             do { try await self.store.save(failedSession) } catch {
-                DebugLogger.shared.log("Failed to persist non-viable recovery classification for \(session.id): \(error)")
+                DebugLogger.shared.log("Failed to persist non-viable recovery classification for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             }
         }
         self.processingLogger("Meeting recovery_scan recoverable=\(recoverable.count) viable=\(viable.count)")
@@ -2697,7 +2697,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard session.state != .interrupted, session.state != .failed else { continue }
                 let updated = Self.markRecoverableInterrupted(session)
                 do { try await self.store.save(updated) } catch {
-                    DebugLogger.shared.log("Failed to persist deferred recovery for \(session.id): \(error)")
+                    DebugLogger.shared.log("Failed to persist deferred recovery for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                 }
                 continue
             }
@@ -3360,7 +3360,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
         var diagnosticOutcome = MeetingProcessingOutcome.failed
-        var diagnosticFailure: MeetingSessionFailure?
+        var diagnosticFailureCode: String?
         var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
@@ -3370,11 +3370,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
                 line += " handbackMs=\(handbackMs)"
             }
-            if let failure = diagnosticFailure, inputSession.piiRedactionEnabled != true {
+            if let code = diagnosticFailureCode, inputSession.piiRedactionEnabled != true {
                 // One bounded line; never add meeting titles, transcripts or audio contents.
-                let detail = String(failure.message.prefix(512)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                let code = String(failure.code.prefix(128)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                line += " errorCode=\(code) detail=\(detail)"
+                line += " errorCode=\(code)"
                 self.processingFailureCodesLogged &+= 1
             }
             self.processingLogger(line)
@@ -3610,7 +3608,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             let failure = Self.failure(from: error, domain: .processing,
                 recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
-            diagnosticFailure = failure
+            diagnosticFailureCode = MeetingSessionFailure.diagnosticCode(for: error)
             self.failureReporter(.processing, error)
             self.processingFailuresReported &+= 1
             // A failed completed-session save must not durably publish a sidecar or overwrite the
@@ -4162,7 +4160,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             try FileManager.default.removeItem(at: url)
         } catch {
             DebugLogger.shared.warning(
-                "Failed to remove meeting checkpoint after completion: \(error)",
+                "Failed to remove meeting checkpoint after completion: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
         }

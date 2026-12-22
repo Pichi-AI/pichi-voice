@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum AnalyticsFailureLog {
-    enum Queue: String { case profile, installation }
+    enum Queue: String { case profile, installation, meetingLogs = "meeting_logs" }
 
     static let write: @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "Analytics") }
 

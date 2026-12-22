@@ -570,6 +570,36 @@ nonisolated final class AnalyticsDatabase {
         }
     }
 
+    /// Approved meeting log lines use this outbox in a database of their own.
+    func recordMeetingLog(_ payload: Data, isFailure: Bool, at date: Date, limit: Int) throws {
+        try self.transaction {
+            try self.run(
+                "INSERT INTO outbox (event_id, event_name, payload, created_at) VALUES (?, ?, ?, ?)",
+                bindings: [
+                    .text(UUID().uuidString.lowercased()),
+                    .text(isFailure ? "meeting_log_failure" : Self.meetingLogDetail),
+                    .blob(payload), .double(date.timeIntervalSince1970),
+                ]
+            )
+            try self.run(
+                "DELETE FROM outbox WHERE event_id IN (SELECT event_id FROM outbox ORDER BY created_at, rowid " +
+                    "LIMIT MAX(0, (SELECT COUNT(*) FROM outbox) - ?))",
+                bindings: [.integer(limit)]
+            )
+        }
+    }
+
+    func discardMeetingLogs(before date: Date) throws {
+        try self.run("DELETE FROM outbox WHERE created_at < ?", bindings: [.double(date.timeIntervalSince1970)])
+    }
+
+    func purgeMeetingLogDetails() throws {
+        guard try self.run("DELETE FROM outbox WHERE event_name = ?", bindings: [.text(Self.meetingLogDetail)]) > 0 else { return }
+        try self.purgeDeletedPages()
+    }
+
+    private static let meetingLogDetail = "meeting_log_detail"
+
     func finalizeDays(before date: Date) throws {
         let today = self.dayString(date)
         let usageRows = try self.query(

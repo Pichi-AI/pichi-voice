@@ -42,6 +42,58 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("Private") })
     }
 
+    func testStartFailureReachesTheLogQueueWhileDeliveryFails() async throws {
+        let dir = self.makeTempDirectory()
+        let previous = PrivateProfileStorage.current
+        let previousAdmitted = PrivateProfileStorage.acceptsNewWork
+        defer {
+            PrivateProfileStorage.select(previous)
+            if !previousAdmitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: dir)
+        PrivateProfileStorage.select(profile)
+        let attempted = self.expectation(description: "The queued line was offered to the server")
+        let exporter = MeetingLogExporter(
+            config: AnalyticsLogConfig(host: "https://logs.synthetic.invalid", user: "1", token: "glc_fixture"),
+            appVersion: "0.6.0",
+            appBuild: "90",
+            profileID: { "profile-id" },
+            detailedEnabled: { false },
+            send: { items, _, _ in
+                XCTAssertEqual(items.count, 1)
+                XCTAssertTrue(items.allSatisfy { String(bytes: $0.payload, encoding: .utf8)?.contains("event=start outcome=failed mode=inRoom") == true })
+                attempted.fulfill()
+                throw URLError(.notConnectedToInternet)
+            },
+            log: { _ in }
+        )
+        let capture = ReportingCapture()
+        capture.preflightError = NSError(domain: "MeetingProbe", code: 7)
+        capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
+        var lines: [String] = []
+        let coordinator = self.makeCoordinator(
+            store: MeetingSessionStore(rootDirectory: dir.appendingPathComponent("meetings")),
+            capture: capture,
+            logger: { lines.append($0) }
+        )
+        do {
+            _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
+            XCTFail("Expected the permission preflight to fail")
+        } catch {
+            XCTAssertEqual((error as NSError).code, 7)
+        }
+        for line in lines where line.hasPrefix("Meeting start outcome=") {
+            await exporter.record(MeetingLogEntry(date: Date(), level: "INFO", message: line, profile: PrivateProfileStorage.current))
+        }
+        await exporter.flush()
+        await self.fulfillment(of: [attempted], timeout: 5)
+
+        capture.preflightError = nil
+        _ = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        XCTAssertEqual(capture.startCount, 1, "An undelivered log must not affect the next recording")
+    }
+
     func testDefaultConfigurationFailureLogsCodeButNotCancellation() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -669,6 +721,194 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .interrupted(session.id))
     }
 
+    func testProcessingFailureLineCarriesTheCodeWithoutTheErrorDescription() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let session = self.makeRecordedSession()
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let error = MeetingProcessingError.providerDoesNotSupportLanguage("Private /Users/someone/path")
+        var lines: [String] = []
+        let coordinator = self.makeCoordinator(
+            store: store,
+            processing: ReportingFailingProcessing(error: error),
+            logger: { lines.append($0) }
+        )
+        await coordinator.ensureRestored()
+        do {
+            _ = try await coordinator.retryProcessing(sessionID: session.id)
+            XCTFail("Expected the processing error")
+        } catch {}
+        let failures = lines.filter { $0.hasPrefix("Meeting processing outcome=failed") }
+        XCTAssertEqual(failures.count, 1)
+        XCTAssertTrue(failures.first?.hasSuffix(".MeetingProcessingError.providerDoesNotSupportLanguage") == true, "\(failures)")
+        XCTAssertFalse(lines.contains { $0.contains("Private") || $0.contains("detail=") })
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.failures.last?.message, error.localizedDescription, "The recording keeps the text the interface shows")
+    }
+
+    func testRecoveryScanReadFailureIsLoggedWithCodeOnly() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let domain = "MeetingProbe-\(UUID().uuidString)"
+        let store = ReportingSaveFailingStore(inner: MeetingSessionStore(rootDirectory: dir))
+        await store.failReads(self.makePrivateError(domain: domain))
+        let coordinator = self.makeCoordinator(store: store, logger: { _ in })
+
+        await coordinator.ensureRestored()
+
+        await self.assertSingleLine(
+            containing: domain,
+            endsWith: "Meeting recovery scan failed; will retry next ensureRestored: errorCode=\(domain).5"
+        )
+    }
+
+    func testRecoverySaveFailuresAreLoggedWithCodeOnly() async throws {
+        var completed = self.makeRecordedSession()
+        completed.processingAttempts = [MeetingProcessingAttempt(
+            id: UUID(),
+            startedAt: completed.startedAt,
+            completedAt: completed.startedAt,
+            stage: .completed,
+            pipelineVersion: MeetingProcessingPipeline.pipelineVersion,
+            asrProvider: nil,
+            asrModel: nil,
+            languageCode: "en",
+            diarizationModel: nil,
+            lastCompletedTrackID: nil,
+            errorCode: nil
+        )]
+        let empty = self.makeSession(state: .interrupted, endedAt: Date())
+        var deferred = self.makeRecordedSession()
+        deferred.state = .processing
+        deferred.startedAt = deferred.startedAt.addingTimeInterval(-3600)
+        let scenarios: [(recoverable: [MeetingSession], failing: MeetingSession, message: String)] = [
+            ([completed], completed, "Failed to persist retained meeting result for"),
+            ([empty], empty, "Failed to persist non-viable recovery classification for"),
+            ([deferred, self.makeRecordedSession()], deferred, "Failed to persist deferred recovery for"),
+        ]
+        for scenario in scenarios {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = ReportingSaveFailingStore(inner: MeetingSessionStore(rootDirectory: dir), recoverable: scenario.recoverable)
+            await store.failSaving(scenario.failing.id)
+            let coordinator = self.makeCoordinator(store: store, logger: { _ in })
+
+            await coordinator.ensureRestored()
+
+            await self.assertSingleLine(
+                containing: "\(scenario.message) \(scenario.failing.id)",
+                endsWith: ": errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"
+            )
+        }
+    }
+
+    func testRetentionSweepFailuresAreLoggedWithCodeOnly() async throws {
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        let domain = "MeetingProbe-\(UUID().uuidString)"
+        let error = self.makePrivateError(domain: domain)
+        for failure in ["read", "save", "delete"] {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let inner = MeetingSessionStore(rootDirectory: dir)
+            var session = self.makeRecordedSession()
+            session.state = .completed
+            try await inner.create(session)
+            try await self.writeFinalizedChunkFiles(of: session, in: inner)
+            let store = ReportingSaveFailingStore(inner: inner)
+            let coordinator = self.makeCoordinator(store: store, logger: { _ in })
+            switch failure {
+            case "read":
+                await store.failReads(error)
+                await coordinator.sweepExpiredAudio()
+                await self.assertSingleLine(
+                    containing: "leaving the current timer as-is: errorCode=\(domain)",
+                    endsWith: "Retention sweep could not load sessions; leaving the current timer as-is: errorCode=\(domain).5"
+                )
+            case "save":
+                await store.failSaving(session.id)
+                await coordinator.sweepExpiredAudio()
+                await self.assertSingleLine(
+                    containing: "Retention sweep failed for \(session.id)",
+                    endsWith: ": errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)"
+                )
+            default:
+                await store.failAudioDeletion(error)
+                await coordinator.sweepExpiredAudio()
+                await self.assertSingleLine(
+                    containing: "Failed to remove audio files for \(session.id)",
+                    endsWith: " after save; sweep will heal it later: errorCode=\(domain).5"
+                )
+            }
+            await coordinator.shutdownForTermination()
+        }
+    }
+
+    func testFailedRecordAgainResolutionIsLoggedWithCodeOnly() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let session = self.makeRecordedSession()
+        try await inner.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: inner)
+        let store = ReportingSaveFailingStore(inner: inner)
+        let capture = ReportingCapture()
+        capture.startResult = MeetingCaptureStartResult(tracks: [self.makeMicrophoneTrack(chunks: [])], firstPresentationTime: nil)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, logger: { _ in })
+        await coordinator.ensureRestored()
+        await store.failSaving(session.id)
+        let message = "Record Again source resolution failed; previous audio remains recoverable: "
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+
+        let recording = try await coordinator.recordAgain(from: session.id, configuration: self.makeConfiguration())
+
+        XCTAssertNotEqual(recording.id, session.id)
+        let lines = await MeetingDiagnosticsLog.lines(containing: message)
+        XCTAssertNotEqual(lines.last, before, "A new line is logged")
+        XCTAssertTrue(lines.last?.hasSuffix(message + "errorCode=\(NSCocoaErrorDomain).\(CocoaError.fileWriteUnknown.rawValue)") == true, "\(lines.suffix(1))")
+        await coordinator.shutdownForTermination()
+    }
+
+    func testFailedCheckpointRemovalIsLoggedWithoutThePath() async throws {
+        let dir = self.makeTempDirectory()
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = self.makeRecordedSession()
+        session.speakers = []
+        session.transcriptSegments = []
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let checkpoint = try await store.sessionDirectory(for: session.id).appendingPathComponent("checkpoint.json")
+        try Data("{}".utf8).write(to: checkpoint)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: checkpoint.path)
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: checkpoint.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let coordinator = self.makeCoordinator(store: store, logger: { _ in })
+        await coordinator.ensureRestored()
+        let message = "Failed to remove meeting checkpoint after completion: "
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+
+        let result = try await coordinator.retryProcessing(sessionID: session.id)
+
+        XCTAssertEqual(result.state, .completed)
+        let lines = await MeetingDiagnosticsLog.lines(containing: message)
+        XCTAssertNotEqual(lines.last, before, "A new line is logged")
+        XCTAssertTrue(lines.last?.contains(message + "errorCode=\(NSCocoaErrorDomain).") == true, "\(lines.suffix(1))")
+        XCTAssertFalse(lines.last?.contains("checkpoint.json") == true, "The path must stay out of the log")
+    }
+
+    private func makePrivateError(domain: String) -> NSError {
+        NSError(domain: domain, code: 5, userInfo: [NSLocalizedDescriptionKey: "Private /Users/someone/path"])
+    }
+
+    private func assertSingleLine(containing marker: String, endsWith suffix: String, file: StaticString = #filePath, line: UInt = #line) async {
+        let lines = await MeetingDiagnosticsLog.lines(containing: marker)
+        XCTAssertEqual(lines.count, 1, "\(lines)", file: file, line: line)
+        XCTAssertTrue(lines.first?.hasSuffix(suffix) == true, "\(lines)", file: file, line: line)
+    }
+
     private func makeCoordinator(
         store: any MeetingSessionStoring,
         capture: ReportingCapture? = nil,
@@ -921,6 +1161,9 @@ private actor ReportingSaveFailingStore: MeetingSessionStoring {
     private let rejectsCompleted: Bool
     private let recoverable: [MeetingSession]?
     private var failsNextSave = false
+    private var failsSavingID: MeetingSessionID?
+    private var readError: Error?
+    private var audioDeletionError: Error?
 
     init(inner: MeetingSessionStore, rejectsCompleted: Bool = false, recoverable: [MeetingSession]? = nil) {
         self.inner = inner
@@ -929,23 +1172,33 @@ private actor ReportingSaveFailingStore: MeetingSessionStoring {
     }
 
     func failNextSave() { self.failsNextSave = true }
+    func failSaving(_ id: MeetingSessionID) { self.failsSavingID = id }
+    func failReads(_ error: Error) { self.readError = error }
+    func failAudioDeletion(_ error: Error) { self.audioDeletionError = error }
 
     func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
     func save(_ session: MeetingSession) async throws {
-        if self.failsNextSave || (self.rejectsCompleted && session.state == .completed) {
+        if self.failsNextSave || self.failsSavingID == session.id || (self.rejectsCompleted && session.state == .completed) {
             self.failsNextSave = false
             throw CocoaError(.fileWriteUnknown)
         }
         try await self.inner.save(session)
     }
     func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
-    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
+    func loadAll() async throws -> [MeetingSession] {
+        if let readError { throw readError }
+        return try await self.inner.loadAll()
+    }
     func loadRecoverable() async throws -> [MeetingSession] {
+        if let readError { throw readError }
         if let recoverable { return recoverable }
         return try await self.inner.loadRecoverable()
     }
     func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? { try await self.inner.existingSessionDirectory(for: id) }
     func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
-    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws {
+        if let audioDeletionError { throw audioDeletionError }
+        try await self.inner.deleteAudioFiles(for: id)
+    }
 }

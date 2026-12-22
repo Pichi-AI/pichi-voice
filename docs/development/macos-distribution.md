@@ -159,6 +159,7 @@ using [Distribution analytics](analytics.md) before this archive. Include
 command. Check the built app's `PICHI_POSTHOG_ENABLED` and
 `PICHI_POSTHOG_HOST` in its signed `Info.plist`, and validate that the
 project ingestion token is present and well-formed without printing it.
+If the release sends meeting logs, check `PICHI_GRAFANA_LOKI_URL` the same way.
 Confirm the published privacy disclosure matches the enabled collection.
 Use an isolated test build and read the synthetic event back from PostHog
 before distributing an enabled release.

@@ -218,7 +218,7 @@ final class MeetingDiarizationModelStore: ObservableObject {
             return installed
         } catch {
             DebugLogger.shared.error(
-                "Speaker model download failed: \(error.localizedDescription)",
+                "Speaker model download failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingDiarizationModelStore"
             )
             let message = Self.userMessage(for: error)

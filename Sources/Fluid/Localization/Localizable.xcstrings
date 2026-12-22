@@ -6302,6 +6302,57 @@
         }
       }
     },
+    "Meeting log destination: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting log destination: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервис технического журнала встреч: %@"
+          }
+        }
+      }
+    },
+    "Technical log entries when a meeting recording, its processing or summary fails, and after a crash: the step, error codes, app version and build, the app profile ID and a short meeting ID. No error text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Technical log entries when a meeting recording, its processing or summary fails, and after a crash: the step, error codes, app version and build, the app profile ID and a short meeting ID. No error text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи технического журнала, если не удалось записать или обработать встречу либо подготовить её итоги, а также после падения приложения: этап, коды ошибок, версия и сборка, ID профиля приложения и короткий ID встречи. Текст ошибки не отправляется."
+          }
+        }
+      }
+    },
+    "Technical log entries about meetings: call detection and recording suggestions, including calls you do not record, capture, microphone and processing states, durations, the app profile ID and a short meeting ID.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Technical log entries about meetings: call detection and recording suggestions, including calls you do not record, capture, microphone and processing states, durations, the app profile ID and a short meeting ID."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи технического журнала о встречах: обнаружение звонков и предложения записать встречу, в том числе для звонков, которые вы не записываете, состояние захвата звука, микрофона и обработки, длительность этапов, ID профиля приложения и короткий ID встречи."
+          }
+        }
+      }
+    },
     "Analyzing audio file...": {
       "extractionState": "manual",
       "localizations": {
@@ -18363,19 +18414,19 @@
         }
       }
     },
-    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled.": {
+    "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports, meeting failure log entries and beta timing summaries remain enabled.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports and beta timing summaries remain enabled."
+            "value": "Disabling detailed analytics removes its queued and aggregated data from this Mac. Installation signals, daily activity, error and crash reports, meeting failure log entries and beta timing summaries remain enabled."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность, отчёты об ошибках и падениях и сводки времени бета-версий остаются включёнными."
+            "value": "Отключение подробной аналитики удаляет её накопленные и сводные данные с Mac. Сигналы установки, ежедневная активность, отчёты об ошибках и падениях, записи технического журнала о сбоях встреч и сводки времени бета-версий остаются включёнными."
           }
         }
       }
@@ -24975,19 +25026,19 @@
         }
       }
     },
-    "Hardware serial numbers, other unique device identifiers, target-app identity, or individual transcription and insertion timings/events.": {
+    "Hardware serial numbers, other unique device identifiers, target-app identity, or individual dictation and insertion timings/events.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hardware serial numbers, other unique device identifiers, target-app identity, or individual transcription and insertion timings/events."
+            "value": "Hardware serial numbers, other unique device identifiers, target-app identity, or individual dictation and insertion timings/events."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Серийные номера оборудования, другие уникальные ID устройств, целевые приложения или отдельные измерения и события распознавания и вставки."
+            "value": "Серийные номера оборудования, другие уникальные ID устройств, целевые приложения или отдельные измерения и события диктовки и вставки."
           }
         }
       }
