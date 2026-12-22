@@ -188,8 +188,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
 
     /// Call from the adapter's existing non-real-time sample queue. The small PCM block is copied
     /// only after a bounded reservation; retaining an arbitrary system backing allocation is avoided.
-    /// False means a mute, audio that was already submitted, or a loss reported to `onLostAudio`. It is
-    /// never permission to fall back.
+    /// False means a mute, a loss reported to `onLostAudio`, or a stamp before the end of audio already
+    /// submitted: a repeat, or a clock that stepped back, which is not reported. It is never permission to
+    /// fall back.
     /// `acquisitionHostTime` has no production caller (tests only); without a recording clock context
     /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
     /// canonical-clock admission path; its timestamps are never relaxed.

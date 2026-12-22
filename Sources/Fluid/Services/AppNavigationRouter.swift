@@ -8,6 +8,8 @@ enum AppNavigationDestination {
     case history
     case dictationShortcuts
     case meetingTranscription
+    /// The meeting list, or the meeting the coordinator holds, instead of one opened from the list earlier.
+    case meetingHome
     case feedback
 }
 

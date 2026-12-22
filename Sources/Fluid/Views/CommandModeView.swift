@@ -663,7 +663,8 @@ struct CommandModeView: View {
                     if self.isPresentationActive, self.service.currentChatID == sessionID,
                        !self.service.isProcessing, self.service.pendingCommand == nil,
                        self.settings.commandModeReadinessIssue == nil,
-                       image == nil || self.selectedModelDoesAcceptImages != false {
+                       image == nil || self.selectedModelDoesAcceptImages != false,
+                       !self.isRefusedByMeetingSummary() {
                         let message = self.drafts.text(for: sessionID)
                         self.drafts.set("", for: sessionID)
                         self.attachments[sessionID] = nil
@@ -701,6 +702,13 @@ struct CommandModeView: View {
         }
     }
 
+    /// Pichi: the service refuses commands during a summary on this Mac, so the draft and its image stay here.
+    private func isRefusedByMeetingSummary() -> Bool {
+        guard MeetingSummaryActivityCoordinator.shared.isSummarizing else { return false }
+        MeetingSummaryActivityCoordinator.presentBusyError()
+        return true
+    }
+
     private func submitCommand() {
         guard self.canSubmitCommand else { return }
         let sessionID = self.service.currentChatID
@@ -712,7 +720,7 @@ struct CommandModeView: View {
             defer { self.isSubmissionPending = false }
             guard self.isPresentationActive, self.service.currentChatID == sessionID,
                   !self.service.isProcessing, self.service.pendingCommand == nil,
-                  self.settings.commandModeReadinessIssue == nil else { return }
+                  self.settings.commandModeReadinessIssue == nil, !self.isRefusedByMeetingSummary() else { return }
             if self.drafts.text(for: sessionID) == draft { self.drafts.set("", for: sessionID) }
             if let sessionID, self.attachments[sessionID] == image { self.attachments[sessionID] = nil }
             self.attachmentError = nil

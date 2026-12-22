@@ -523,6 +523,8 @@ struct PichiDefaultsSnapshot {
 final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sendable {
     var startResult = MeetingCaptureStartResult(tracks: [], firstPresentationTime: nil)
     var stopResult: MeetingCaptureStopResult?
+    /// Delivers a capture event to the recording started last.
+    private(set) var emit: (@Sendable (MeetingCaptureEvent) -> Void)?
 
     func preflightPermissions() async throws {}
 
@@ -533,7 +535,8 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
         eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult {
-        self.startResult
+        self.emit = eventHandler
+        return self.startResult
     }
 
     /// Capture stops when asked, after the recording started, whenever the test prepared the tracks.

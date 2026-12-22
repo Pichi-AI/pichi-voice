@@ -1336,6 +1336,7 @@ struct MeetingFailureCanvas: View {
     var title: String {
         if self.isWaiting { return AppLocalization.text("Waiting") }
         guard let session else { return AppLocalization.text("Meeting setup failed") }
+        if session.stoppedRecordingByItself { return AppLocalization.text("Meeting recording was interrupted") }
         let lastFailureDomain = session.failures.last?.domain
         if lastFailureDomain == .processing ||
             (session.state == .interrupted && !session.processingAttempts.isEmpty)
