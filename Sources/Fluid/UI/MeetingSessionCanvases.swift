@@ -1293,6 +1293,8 @@ struct MeetingFailureCanvas: View {
     let session: MeetingSession?
     let message: String
     let isRetrying: Bool
+    /// Its transcription continues by itself, so nothing here failed or needs a retry.
+    var isWaiting = false
     let onRetrySession: (MeetingSession) -> Void
     var onRestartSession: ((MeetingSession) -> Void)? = nil
     let onRevealAudio: (MeetingSession) -> Void
@@ -1310,8 +1312,12 @@ struct MeetingFailureCanvas: View {
         self.session?.hasRetryableAudio == true
     }
 
+    var canRetryProcessing: Bool {
+        self.hasRecoverableAudio && !self.isWaiting
+    }
+
     var canRestartProcessing: Bool {
-        self.hasRecoverableAudio && self.session?.audioStorageMode == .retainedFiles && self.onRestartSession != nil
+        self.canRetryProcessing && self.session?.audioStorageMode == .retainedFiles && self.onRestartSession != nil
     }
 
     func restartProcessing() {
@@ -1319,7 +1325,8 @@ struct MeetingFailureCanvas: View {
         self.onRestartSession?(session)
     }
 
-    private var title: String {
+    var title: String {
+        if self.isWaiting { return AppLocalization.text("Waiting") }
         guard let session else { return AppLocalization.text("Meeting setup failed") }
         let lastFailureDomain = session.failures.last?.domain
         if lastFailureDomain == .processing ||
@@ -1340,9 +1347,9 @@ struct MeetingFailureCanvas: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             HStack(spacing: self.theme.metrics.spacing.lg) {
-                Label(self.title, systemImage: "exclamationmark.circle")
+                Label(self.title, systemImage: self.isWaiting ? "clock" : "exclamationmark.circle")
                     .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.warning)
+                    .foregroundStyle(self.isWaiting ? self.theme.palette.secondaryText : self.theme.palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let onClose {
@@ -1364,9 +1371,11 @@ struct MeetingFailureCanvas: View {
                         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                             Text("Your captured audio is preserved")
                                 .font(self.theme.typography.bodyStrong)
-                            Text("Retry transcription, or open the audio files on this Mac.")
-                                .font(self.theme.typography.caption)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                            if self.canRetryProcessing {
+                                Text("Retry transcription, or open the audio files on this Mac.")
+                                    .font(self.theme.typography.caption)
+                                    .foregroundStyle(self.theme.palette.secondaryText)
+                            }
                         }
                     } icon: {
                         Image(systemName: "checkmark.shield")
@@ -1401,18 +1410,20 @@ struct MeetingFailureCanvas: View {
     @ViewBuilder
     private var recoveryActions: some View {
         if let session, self.hasRecoverableAudio {
-            Button(action: { self.onRetrySession(session) }) {
-                if self.isRetrying {
-                    HStack(spacing: self.theme.metrics.spacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text("Retrying…")
+            if self.canRetryProcessing {
+                Button(action: { self.onRetrySession(session) }) {
+                    if self.isRetrying {
+                        HStack(spacing: self.theme.metrics.spacing.sm) {
+                            ProgressView().controlSize(.small)
+                            Text("Retrying…")
+                        }
+                    } else {
+                        Label("Retry transcription", systemImage: "arrow.clockwise")
                     }
-                } else {
-                    Label("Retry transcription", systemImage: "arrow.clockwise")
                 }
+                .meetingGlassAction(prominent: true)
+                .disabled(self.isRetrying)
             }
-            .meetingGlassAction(prominent: true)
-            .disabled(self.isRetrying)
             if self.canRestartProcessing {
                 Button(AppLocalization.text("Start processing again"), systemImage: "arrow.counterclockwise", action: self.restartProcessing)
                     .meetingGlassAction()

@@ -2389,10 +2389,12 @@ struct MeetingTranscriptionCanvas: View {
                         )
                     }
                 case let .failed(session, message):
+                    let isWaiting = session.map { self.isWaitingForProcessing($0.id) } ?? false
                     MeetingFailureCanvas(
                         session: session,
-                        message: self.errorMessage ?? message,
+                        message: self.errorMessage ?? (isWaiting ? "Your recording is waiting to be processed." : message),
                         isRetrying: self.isRetrying,
+                        isWaiting: isWaiting,
                         onRetrySession: self.onRetrySession,
                         onRestartSession: self.onRestartSession,
                         onRevealAudio: self.onRevealAudio,

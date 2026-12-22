@@ -333,6 +333,28 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         }
     }
 
+    /// Nothing failed on a meeting that waits its turn, so its page offers no retry.
+    func testFailurePageOfAWaitingMeetingSaysItWaits() {
+        var session = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        session.audioStorageMode = .retainedFiles
+        var restarts = 0
+        func canvas(isWaiting: Bool) -> MeetingFailureCanvas {
+            MeetingFailureCanvas(session: session, message: "Synthetic", isRetrying: false, isWaiting: isWaiting,
+                onRetrySession: { _ in }, onRestartSession: { _ in restarts += 1 }, onRevealAudio: { _ in },
+                onRecordAgain: { _ in }, onClose: nil, notes: self.makeUnsavedNotesModel())
+        }
+        XCTAssertEqual(canvas(isWaiting: true).title, MeetingProcessingCanvas.title(for: .pending))
+        XCTAssertFalse(canvas(isWaiting: true).canRetryProcessing)
+        XCTAssertFalse(canvas(isWaiting: true).canRestartProcessing)
+        canvas(isWaiting: true).restartProcessing()
+        XCTAssertEqual(restarts, 0)
+        XCTAssertNotEqual(canvas(isWaiting: false).title, canvas(isWaiting: true).title)
+        XCTAssertTrue(canvas(isWaiting: false).canRetryProcessing)
+        canvas(isWaiting: false).restartProcessing()
+        XCTAssertEqual(restarts, 1)
+    }
+
     /// Processing one meeting holds only that meeting: another saved meeting can be renamed,
     /// corrected, undone and deleted meanwhile, while the processed one stays refused.
     func testProcessingOneMeetingLeavesOtherMeetingsEditable() async throws {
