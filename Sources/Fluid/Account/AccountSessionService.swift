@@ -439,6 +439,15 @@ import Foundation
             && !cleanupRequired && ownedOperation == nil && state == .signedIn && self.context == context
     }
 
+    /// Recording on the device needs the signed-in person's own profile and key, not the server.
+    /// So local work continues while the session is being checked again and after the server ended
+    /// it, until the profile itself changes. Requests still require `isCurrent`.
+    func ownsLocalCapture(_ context: AccountContext) -> Bool {
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress && !cleanupRequired
+            && self.context == context && (state == .signedIn || state == .reauthenticationRequired)
+            && (ownedOperation == nil || ownedOperation?.kind == .restoration)
+    }
+
     private func failedAdmission(_ error: Error, generation captured: UUID) async {
         let failure = sanitized(error)
         legacyValidationRetryNotBefore = nil
