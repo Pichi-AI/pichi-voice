@@ -42,7 +42,7 @@ final class PichiDictionaryPageTests: XCTestCase {
     private func pichi(_ recorder: Recorder, canRecord: Bool) -> PichiDictionaryRowActions {
         let learnedID = Self.learned.id
         return PichiDictionaryRowActions(
-            audioSummary: { $0.id == learnedID ? DictionarySavedAudioSummary(count: 2, latestCapture: nil, heardVariants: []) : nil },
+            audioSummary: { $0.id == learnedID ? DictionarySavedAudioSummary(count: 2, heardVariants: []) : nil },
             isTestDisabled: true, canRecordPronunciation: canRecord, test: { _ in },
             recordPronunciation: { recorder.recorded.append($0.id) }, openRecordings: { recorder.opened.append($0.id) }
         )
