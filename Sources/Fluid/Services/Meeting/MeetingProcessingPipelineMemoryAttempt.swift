@@ -71,6 +71,20 @@ final class MeetingMemoryProcessingAttempt {
         await task.value
     }
 
+    /// Call only after inference and capture consumers have joined.
+    func releaseResources() {
+        archive.clear()
+        analysisTask = nil
+        consumer = nil
+        streamingConsumers.removeAll()
+        streamingControllers.removeAll()
+        streamingTranscripts.removeAll()
+        streamingProgress.removeAll()
+        sourceTimelines.removeAll()
+        echoAdmission = nil
+        streamingFailureTask = nil
+    }
+
     init(request: MeetingBackendRequest, descriptor: MeetingBackendDescriptor, runtime: any MeetingParakeetNemotronRunning,
          archive: MeetingMemoryAudioArchive,
          redactor: (any TranscriptTextRedacting)?,
@@ -463,12 +477,14 @@ extension MeetingProcessingPipeline {
               attempt.descriptor.supportedTrackKinds.contains(track.kind) else {
             throw MeetingBackendError.unsupportedTrackTopology(backend: attempt.descriptor.id)
         }
+        let service = self.asrServiceProvider()
         if attempt.request.configuration.effectiveSpeakerProcessingMode == .streaming {
             guard !attempt.streamingTracks.values.contains(where: { $0.kind == track.kind }) else {
                 throw MeetingBackendError.unsupportedTrackTopology(backend: attempt.descriptor.id)
             }
+            return try await self.makeStreamingMemoryConsumer(attempt: attempt, track: track,
+                service: service, eventHandler: eventHandler)
         }
-        let service = self.asrServiceProvider()
         let runtime = attempt.runtime
         let configuration = attempt.request.configuration
         let attemptID = attempt.request.attemptID
@@ -485,8 +501,7 @@ extension MeetingProcessingPipeline {
                 let partial: MeetingLivePartial?
                 let admission: String
                 if let privacyContext {
-                    partial = try await privacyContext.previewSpeech(speech,
-                        preservingPendingPreview: configuration.effectiveSpeakerProcessingMode == .streaming)
+                    partial = try await privacyContext.previewSpeech(speech)
                     admission = await privacyContext.speechAdmissionDiagnosticFields
                 } else {
                     admission = "privacy=false"
@@ -501,10 +516,6 @@ extension MeetingProcessingPipeline {
                 }
             }
         } else { observeSpeech = nil }
-        if configuration.effectiveSpeakerProcessingMode == .streaming {
-            return try await self.makeStreamingMemoryConsumer(attempt: attempt, track: track,
-                service: service, eventHandler: eventHandler)
-        }
         DebugLogger.$pipelineID.withValue(attemptID.uuidString) {
             DebugLogger.shared.info("strict_capture session=\(sessionID) track=\(trackID) backend=\(attempt.descriptor.id.rawValue) model=\(configuration.asrModel) speakers=\(configuration.speakerLabelsEnabled) privacy=\(privacyContext != nil)", source: "MeetingMemoryAudio")
         }
@@ -587,15 +598,7 @@ extension MeetingProcessingPipeline {
         for state in attempt.streamingTranscripts.values { await state.cancel() }
         for consumer in attempt.streamingConsumers.values { try? await consumer.finish() }
         try? await attempt.consumer?.finish()
-        attempt.streamingControllers.removeAll()
-        attempt.streamingTranscripts.removeAll()
-        attempt.streamingConsumers.removeAll()
-        attempt.streamingProgress.removeAll()
-        attempt.sourceTimelines.removeAll()
-        attempt.echoAdmission = nil
-        attempt.streamingFailureTask = nil
-        attempt.consumer = nil
-        attempt.archive.clear()
+        attempt.releaseResources()
         attempt.privacyRuleHits?.reset()
         if self.memoryAttempts[sessionID] === attempt { self.memoryAttempts.removeValue(forKey: sessionID) }
     }
@@ -629,16 +632,7 @@ extension MeetingProcessingPipeline {
         await attempt.cancelStreamingAfterFailure()
         guard self.memoryAttempts[sessionID] === attempt else { return }
         let began = MeetingPCMRuntimeDiagnostics.beginDetailed(.archiveRelease)
-        attempt.archive.clear()
-        attempt.analysisTask = nil
-        attempt.consumer = nil
-        attempt.streamingConsumers.removeAll()
-        attempt.streamingControllers.removeAll()
-        attempt.streamingTranscripts.removeAll()
-        attempt.streamingProgress.removeAll()
-        attempt.sourceTimelines.removeAll()
-        attempt.echoAdmission = nil
-        attempt.streamingFailureTask = nil
+        attempt.releaseResources()
         self.memoryAttempts.removeValue(forKey: sessionID)
         MeetingPCMRuntimeDiagnostics.completedDetailed(.archiveRelease, since: began)
     }

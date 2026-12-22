@@ -39,24 +39,13 @@ extension MeetingProcessingPipeline {
         if let query = attempt.trackConfidentlyNonSpeech {
             nonSpeech = { start, end in await query(track.kind, start, end) }
         } else { nonSpeech = attempt.request.session.mode == .inRoom ? attempt.confidentlyNonSpeech : nil }
-        let sourceTimeline: MeetingPCMSourceTimeline
-        if attempt.request.session.mode.capturesComputerAudio {
-            let timebase = attempt.request.session.timebase
-            let origin = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
-                / Double(timebase.machTimebaseDenominator) / 1_000_000_000
-            let timeline = try MeetingPCMSourceTimeline(originSeconds: origin,
-                recordingTimePolicy: timebase.recordingTimePolicy)
-            attempt.sourceTimelines[track.id] = timeline
-            sourceTimeline = timeline
-        } else {
-            let timebase = attempt.request.session.timebase
-            let origin = timebase.recordingTimePolicy == .hostMonotonicV1
-                ? Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
-                    / Double(timebase.machTimebaseDenominator) / 1_000_000_000 : nil
-            sourceTimeline = try MeetingPCMSourceTimeline(originSeconds: origin,
-                recordingTimePolicy: timebase.recordingTimePolicy)
-            attempt.sourceTimelines[track.id] = sourceTimeline
-        }
+        let timebase = attempt.request.session.timebase
+        let origin = attempt.request.session.mode.capturesComputerAudio || timebase.recordingTimePolicy == .hostMonotonicV1
+            ? Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
+                / Double(timebase.machTimebaseDenominator) / 1_000_000_000 : nil
+        let sourceTimeline = try MeetingPCMSourceTimeline(originSeconds: origin,
+            recordingTimePolicy: timebase.recordingTimePolicy)
+        attempt.sourceTimelines[track.id] = sourceTimeline
         let state = try MeetingStreamingTranscriptState(attemptID: attemptID, track: track,
             configuration: configuration, privacyContext: attempt.request.session.mode.capturesComputerAudio
                 ? attempt.redactor.map { MeetingTranscriptPrivacyContext(redactor: $0, ruleHits: attempt.privacyRuleHits) }
@@ -166,8 +155,6 @@ extension MeetingProcessingPipeline {
             } else {
                 attempt.streamingControllers = try MeetingStreamingPCMController.deferredTracks(trackIDs: Array(tracks.keys), using: scope)
             }
-        }
-        if attempt.streamingTracks.count == expectedTrackCount {
             await publication.configure(controllers: attempt.streamingControllers,
                 timelines: attempt.sourceTimelines, echo: attempt.echoAdmission)
         }
