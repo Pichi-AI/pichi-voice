@@ -38,11 +38,14 @@ struct PichiReleaseFeaturePreview: View {
                 self.symbol("person.2")
                 Text(self.text("Interview")).font(.fluidSystem(size: 11, weight: .semibold))
                 Spacer(minLength: 0)
-                Label(self.text("Rename"), systemImage: "pencil")
-                    .font(.fluidSystem(size: 9, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.accentText)
-                    .padding(.vertical, 4).padding(.horizontal, 8)
-                    .background(self.theme.palette.cardBackground, in: Capsule())
+                HStack(spacing: 4) {
+                    Image(systemName: "pencil")
+                    Text(self.text("Rename")).fixedSize()
+                }
+                .font(.fluidSystem(size: 9, weight: .semibold))
+                .foregroundStyle(self.theme.palette.accentText)
+                .padding(.vertical, 4).padding(.horizontal, 8)
+                .background(self.theme.palette.cardBackground, in: Capsule())
             }
         }
     }

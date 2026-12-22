@@ -8,9 +8,10 @@
 
 Meetings no longer wait for the speech model after a recording, long transcripts open in pages, and calls in the browser are noticed without extra setup.
 
-- **Less waiting after you stop.** Rename a meeting while it is still being processed, and rename or delete the others in the list. Once the transcript is ready, you can edit it at once: the window no longer waits for the speech model to load.
+- **Less waiting after you stop.** Rename a meeting while it is still being processed, and rename or delete the others in the list. Edit the transcript as soon as it is ready.
 - **Long transcripts in pages.** A long meeting opens in pages with Back and Next, so the window stays responsive. Copy and export still use the full text.
-- **Browser calls noticed.** Pichi Voice now suggests recording Google Meet, Zoom, Teams and other calls in your browser, unless you turned this off. To notice a call it checks the address of the active tab and, on meeting pages, the names of buttons and headings. None of this is sent anywhere. The switch **Include browser meetings** is in the settings on the Meetings page, under **Automation & storage**.
+- **Browser calls noticed.** Pichi Voice now suggests recording Google Meet, Zoom, Teams and other calls in your browser. You can turn this off in the settings on the Meetings page.
+- **What call detection reads.** To notice a call, Pichi Voice checks the address of the active tab and, on meeting pages, the names of buttons and headings. None of this is sent anywhere. The switch is **Include browser meetings** under **Automation & storage**. If you turned it off before, it stays off.
 - **Command Mode protects secrets.** With **Ask before risky commands** on, a command that reads a usual place for keys, passwords, tokens or shell history also asks first, even if it changes nothing.
 - **Dictation during cloud summaries.** While a cloud provider writes a meeting summary, the speech model stays loaded on your Mac.
 - **Lighter during meetings.** Pages open faster, and the window needs less processor time while a meeting is recorded.
@@ -33,9 +34,10 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 После записи встречи больше не ждут загрузки модели речи, длинные расшифровки открываются по страницам, а звонки в браузере определяются без дополнительной настройки.
 
-- **Меньше ожидания после записи.** Встречу можно переименовать, пока она обрабатывается, а остальные переименовать или удалить прямо в списке. Готовую расшифровку можно исправлять сразу: окно больше не ждёт загрузки модели речи.
+- **Меньше ожидания после записи.** Встречу можно переименовать, пока она обрабатывается, а остальные переименовать или удалить в списке. Готовую расшифровку можно исправлять сразу.
 - **Расшифровка по страницам.** Длинная встреча открывается по страницам с кнопками «Назад» и «Далее», и окно не зависает. Копирование и экспорт по-прежнему берут весь текст.
-- **Звонки в браузере.** Теперь Pichi Voice предлагает записать звонок в Google Meet, Zoom, Teams и других сервисах в браузере, если вы это не выключали. Чтобы заметить звонок, приложение проверяет адрес активной вкладки, а на страницах встреч также названия кнопок и заголовков. Эти данные никуда не отправляются. Переключатель **Учитывать встречи в браузере** находится в настройках на странице встреч, раздел **Автоматизация и хранение**.
+- **Звонки в браузере.** Теперь Pichi Voice предлагает записать звонок в Google Meet, Zoom, Teams и других сервисах в браузере. Выключить это можно в настройках на странице встреч.
+- **Что читает определение звонков.** Чтобы заметить звонок, приложение проверяет адрес активной вкладки, а на страницах встреч также названия кнопок и заголовков. Эти данные никуда не отправляются. Переключатель **Учитывать встречи в браузере** находится в разделе **Автоматизация и хранение**. Если вы выключили его раньше, он останется выключенным.
 - **Command Mode бережёт секреты.** Если включено **Спрашивать перед рискованными командами**, разрешение теперь нужно и команде, которая читает обычные места хранения ключей, паролей, токенов или историю терминала, даже когда она ничего не меняет.
 - **Диктовка во время облачной сводки.** Пока сводку встречи пишет облачный сервис, модель речи остаётся загруженной на вашем Mac.
 - **Легче во время встречи.** Страницы открываются быстрее, а окно меньше нагружает процессор, пока идёт запись.
