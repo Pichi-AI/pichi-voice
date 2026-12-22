@@ -419,21 +419,18 @@ final class FileTranscriptionHistoryStore: ObservableObject {
         self.entries.filter { !$0.isSessionOnly }
     }
 
+    /// A transcript that is not saved exists only in this list, so a backup never replaces it.
     func restore(from payload: [FileTranscriptionEntry]) {
         let indexed = Dictionary(self.entries.map { ($0.id, $0.searchRevision ?? 1) }) { first, _ in first }
-        self.entries = Array(
-            payload
-                .map { entry in
-                    var entry = entry
-                    entry.searchRevision = HistorySearchRevision.afterRestore(
-                        restored: entry.searchRevision,
-                        indexed: indexed[entry.id]
-                    )
-                    return entry
-                }
-                .sorted { $0.timestamp > $1.timestamp }
-                .prefix(self.maxEntries)
-        )
+        let restored = payload.map { entry in
+            var entry = entry
+            entry.searchRevision = HistorySearchRevision.afterRestore(
+                restored: entry.searchRevision,
+                indexed: indexed[entry.id]
+            )
+            return entry
+        }
+        self.entries = self.capped((self.entries.filter(\.isSessionOnly) + restored).sorted { $0.timestamp > $1.timestamp })
         self.selectedEntryID = self.entries.first?.id
         self.saveEntries()
     }

@@ -98,6 +98,26 @@ final class FileTranscriptionHistorySettingTests: XCTestCase {
         }
     }
 
+    /// Nothing else holds an unsaved result, so restoring a backup keeps it, and keeps it off the disk.
+    func testRestoringABackupKeepsResultsThatAreNotSaved() throws {
+        try self.withStore { store, backing, _ in
+            let saved = try self.transcribe("saved.wav", into: store)
+            let backup = store.makeBackupPayload()
+            try self.transcribe("later.wav", into: store)
+            backing.set(false, forKey: self.settingKey)
+            let unsaved = try self.transcribe("private.wav", into: store)
+
+            store.restore(from: backup)
+            XCTAssertEqual(store.entries.map(\.id), [unsaved, saved], "Newest first, and the saved list is the backup's")
+            XCTAssertEqual(store.entries.map(\.isSessionOnly), [true, false])
+            XCTAssertEqual(try self.written(backing), ["saved.wav"])
+
+            store.restore(from: [])
+            XCTAssertEqual(store.entries.map(\.id), [unsaved])
+            XCTAssertEqual(try self.written(backing), [])
+        }
+    }
+
     /// The store reads the setting by key; this fails if the switch ever writes another one.
     func testTheSettingsSwitchIsTheValueTheStoreReads() {
         let original = SettingsStore.shared.saveTranscriptionHistory

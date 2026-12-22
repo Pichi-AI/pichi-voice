@@ -68,7 +68,7 @@ checkpoint = Path('Sources/Fluid/Services/Meeting/Backend/MeetingResumableNemotr
 checkpoint_decoding = checkpoint[checkpoint.index('nonisolated enum MeetingDiarizerCheckpointDecoding {'):]
 factory = Path('Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift').read_text()
 start_preflight = factory.index('    static func prepareSpeakerResources(')
-end_preflight = factory.index('    static func registerBackends', start_preflight)
+end_preflight = factory.index('    // MARK: - The model and language a meeting really uses', start_preflight)
 preflight = '@MainActor enum PichiMeetingProviderFactory {\n' + factory[start_preflight:end_preflight] + '''
     static func modelLocator(for configuration: MeetingFinalProcessingConfiguration) throws -> StreamingSpeakerLocatorWitness {
         .init()

@@ -151,7 +151,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
                             let configured = settings.applyingMeetingRecordingPreferences(to: selected)
                             XCTAssertEqual(configured.audioStorageMode, saveAudio ? .retainedFiles : .memoryOnly)
                             XCTAssertEqual(configured.speakerLabelsEnabled, labels)
-                            XCTAssertEqual(configured.speakerProcessingMode, labels ? .streaming : nil)
+                            XCTAssertEqual(configured.speakerProcessingMode, .streaming)
                             XCTAssertEqual(configured.piiRedactionEnabled, privacy)
                             var identity = configured
                             identity.audioStorageMode = selected.audioStorageMode
@@ -167,7 +167,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
                             XCTAssertEqual(configured.audioStorageMode, saveAudio ? .retainedFiles : .memoryOnly)
                             XCTAssertEqual(configured.speakerLabelsEnabled, labels)
                             XCTAssertEqual(configured.piiRedactionEnabled, privacy)
-                            XCTAssertEqual(configured.speakerProcessingMode, labels ? .streaming : nil)
+                            XCTAssertEqual(configured.speakerProcessingMode, .streaming)
                         }
                     }
                 }

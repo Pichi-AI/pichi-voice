@@ -36,6 +36,7 @@ nonisolated struct MeetingSession: Sendable {
     let startedAt: Date
     let mode: MeetingCaptureMode
     let profileOwnership: MeetingProfileOwnership?
+    var isCapturePaused = false
 }
 @MainActor final class MeetingSessionCoordinator {
     @Published var state: MeetingCoordinatorState = .idle
@@ -54,7 +55,10 @@ nonisolated enum DebugLogger {
 }
 nonisolated protocol InertActivityAttributes: Sendable { associatedtype ContentState: Sendable }
 nonisolated struct MobileRecordingActivityAttributes: InertActivityAttributes {
-    nonisolated struct ContentState: Sendable { let startedAt: Date }
+    nonisolated struct ContentState: Sendable {
+        let startedAt: Date
+        var isPaused: Bool?
+    }
     let sessionID: UUID
 }
 nonisolated struct ActivityContent<State: Sendable>: Sendable {
@@ -106,6 +110,9 @@ nonisolated final class Activity<Attributes: InertActivityAttributes>: @unchecke
         OSState.record("update-start:\(id)")
         await OSState.updateGate?.wait()
         OSState.record("update-end:\(id)")
+        if let state = content.state as? MobileRecordingActivityAttributes.ContentState {
+            OSState.record("shows-pause:\(state.isPaused == true)")
+        }
     }
     func end(_ content: ActivityContent<Attributes.ContentState>?, dismissalPolicy: ActivityUIDismissalPolicy) async {
         OSState.record("end-start:\(id)")
@@ -208,6 +215,18 @@ nonisolated final class Activity<Attributes: InertActivityAttributes>: @unchecke
         await generationGate.release(); for _ in 0..<20 { await Task.yield() }
         expect(requests(stale.sessionID) == 0, "Late start cannot cross a generation boundary")
         await late.shutdown()
+
+        // A pause and a resume each update the same activity once; neither asks for a new one.
+        OSState.reset(); _ = freshProfile(); let pausing = MobileRecordingActivityOwner(); await pausing.resumeAfterProfileCommit()
+        var call = recording(); pausing.apply(call); await eventually { requests(call.sessionID) == 1 }
+        for (count, isPaused) in [(1, true), (2, false)] {
+            call.isPaused = isPaused; pausing.apply(call); pausing.apply(call)
+            await eventually { OSState.events.filter { $0.hasPrefix("shows-pause:") }.count == count }
+        }
+        for _ in 0..<10 { await Task.yield() }
+        expect(OSState.events.filter { $0.hasPrefix("shows-pause:") } == ["shows-pause:true", "shows-pause:false"], "Every pause and resume reaches the activity once")
+        expect(requests(call.sessionID) == 1, "A pause never requests another activity")
+        await pausing.shutdown()
 
         // Termination waits the same background cleanup chain while the main actor is blocked.
         OSState.reset(); _ = freshProfile(); let exitOwner = MobileRecordingActivityOwner(); await exitOwner.resumeAfterProfileCommit()

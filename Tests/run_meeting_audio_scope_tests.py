@@ -162,7 +162,7 @@ for mode in MeetingCaptureMode.allCases {
                     let configured = settings.applyingMeetingRecordingPreferences(to: selected)
                     check(configured.audioStorageMode == (saveAudio ? .retainedFiles : .memoryOnly), "Configured retention must reach the resolved source")
                     check(configured.speakerLabelsEnabled == labels, "Configured speaker label policy must reach the resolved source")
-                    check(configured.speakerProcessingMode == (labels ? .streaming : nil), "Legacy timing preference cannot defer new recordings; disabled labels stay explicit")
+                    check(configured.speakerProcessingMode == .streaming, "Neither the legacy timing preference nor disabled labels defer new recordings")
                     check(configured.piiRedactionEnabled == privacy, "Configured privacy policy must reach the resolved source")
                     var identity = configured
                     identity.audioStorageMode = selected.audioStorageMode
@@ -176,7 +176,7 @@ for mode in MeetingCaptureMode.allCases {
                     settings.meetingPIIRedactionEnabled = !privacy
                     check(configured.audioStorageMode == (saveAudio ? .retainedFiles : .memoryOnly)
                         && configured.speakerLabelsEnabled == labels && configured.piiRedactionEnabled == privacy
-                        && configured.speakerProcessingMode == (labels ? .streaming : nil),
+                        && configured.speakerProcessingMode == .streaming,
                         "A returned capture value cannot follow later preference changes")
                 }
             }

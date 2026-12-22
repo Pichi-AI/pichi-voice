@@ -122,18 +122,21 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
             isStopping: false, speakerLabelsEnabled: true, processingMode: .afterRecording))
     }
 
-    /// The refusal of a later attempt names the model that was chosen: no model knows this language,
-    /// so nothing takes the recording over.
+    /// The recording names a backend that no registry knows and nothing replaces, so an attempt that
+    /// keeps the recording's own model is refused by that name.
     func testLaterAttemptWithoutLabelsFollowsAStreamingSelectionAndOtherwiseKeepsItsModel() async throws {
-        let refusedByRecordingModel = MeetingBackendError.unsupportedLanguage(backend: .gigaam, languageCode: "xx")
+        let keptRecordingModel = MeetingBackendError.unknownBackend(Self.recordedElsewhere)
         let followed = try await self.laterAttemptError(selected: .parakeetTDT, labels: false)
-        XCTAssertEqual(followed as? MeetingBackendError, .unsupportedLanguage(backend: .parakeetV3, languageCode: "xx"),
-                       "Another attempt may use the newly selected model")
+        XCTAssertNotNil(followed, "The synthetic runtime never finishes an attempt")
+        XCTAssertNotEqual(followed as? MeetingBackendError, keptRecordingModel,
+                          "Another attempt may use the newly selected model")
         let labelled = try await self.laterAttemptError(selected: .parakeetTDT, labels: true)
-        XCTAssertEqual(labelled as? MeetingBackendError, refusedByRecordingModel)
+        XCTAssertEqual(labelled as? MeetingBackendError, keptRecordingModel)
         let cannotStream = try await self.laterAttemptError(selected: .appleSpeech, labels: false)
-        XCTAssertEqual(cannotStream as? MeetingBackendError, refusedByRecordingModel)
+        XCTAssertEqual(cannotStream as? MeetingBackendError, keptRecordingModel)
     }
+
+    private static let recordedElsewhere = MeetingBackendID(rawValue: "recorded-elsewhere")
 
     private func laterAttemptError(selected: SettingsStore.SpeechModel, labels: Bool) async throws -> Error? {
         let suite = "TranscriptOnlyRetry.\(UUID().uuidString)"
@@ -145,13 +148,13 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: { service }, managesModelResidency: false,
             settings: settings, serializationGate: MeetingProcessingSerializationGate(),
             meetingRuntimeFactory: { _ in throw SyntheticFailure.unexpected })
-        var configuration = self.configuration(mode: .inRoom, language: "xx")
+        var configuration = self.configuration(mode: .inRoom, language: "en")
         configuration.speakerLabelsEnabled = labels
         configuration.piiRedactionEnabled = false
         var session = MeetingSession(configuration: configuration,
             timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
                             firstPresentationTime: nil))
-        session.recordingBackendID = MeetingBackendID.gigaam.rawValue
+        session.recordingBackendID = Self.recordedElsewhere.rawValue
         session.processingAttempts = [.init(id: UUID(), startedAt: Date(), completedAt: Date(),
                                             stage: .completed, pipelineVersion: 1)]
         var track = self.track(kind: .microphone)
