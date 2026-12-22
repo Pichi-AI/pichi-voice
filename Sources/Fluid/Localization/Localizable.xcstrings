@@ -27529,6 +27529,23 @@
         }
       }
     },
+    "Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст из файла остаётся таким, как распознан: слова-паразиты не удаляются, замены из словаря и пунктуация голосом не применяются."
+          }
+        }
+      }
+    },
     "Language": {
       "extractionState": "manual",
       "localizations": {
@@ -43101,19 +43118,19 @@
         }
       }
     },
-    "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.": {
+    "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from dictation and Local API transcripts. Transcribed files and meetings keep every word.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions."
+            "value": "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from dictation and Local API transcripts. Transcribed files and meetings keep every word."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Убирать из расшифровок слова-паразиты, указанные в списке."
+            "value": "Убирать слова-паразиты из списка при диктовке и в расшифровках через Local API. Расшифрованные файлы и встречи сохраняют все слова."
           }
         }
       }

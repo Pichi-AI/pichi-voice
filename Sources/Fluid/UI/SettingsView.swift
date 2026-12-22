@@ -1043,7 +1043,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             self.settingsToggleRow(
                                 title: "Remove Filler Words",
-                                description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.",
+                                description: "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from dictation and Local API transcripts. Transcribed files and meetings keep every word.",
                                 isOn: Binding(
                                     get: { self.settings.removeFillerWordsEnabled },
                                     set: { self.settings.removeFillerWordsEnabled = $0 }

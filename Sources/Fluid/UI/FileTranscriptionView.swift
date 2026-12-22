@@ -464,6 +464,11 @@ struct FileTranscriptionProfileView: View {
                         )
                 )
 
+                Text("Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 // Speaker labeling options (unavailable on Intel Macs)
                 if SpeakerDiarizationService.isSupported {
                     VStack(spacing: 10) {
