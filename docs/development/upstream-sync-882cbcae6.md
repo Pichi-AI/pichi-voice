@@ -62,6 +62,7 @@ Commits on the branch, first parent order:
 | `ae9e4d2d5`, `16543268a` | The launch offer of Fast mode is the parent's again; a test of the folder import in the model picker |
 | `ee00bfda6` | The Russian page test opens every page and keeps a light and a dark picture of each |
 | `596be3127`, `3cbb54821` | Layout of four places the merge touched, one of them the parent's text again; the common branch at `5e028d769` |
+| `fcac66d11` | The retry of a failed Nemotron load clears only Pichi's own compiled models (section 9) |
 
 ## 3. Owner decisions
 
@@ -165,7 +166,7 @@ Five places had no conflict and still needed work:
 | Cleanup styles | New page with tone levels and email writing. They depend on the parent's own models; Pichi's S1 Mini does not declare them, so Pichi shows the basic choices. The built-in style for Messages, WhatsApp, Telegram and Discord drops the final full stop |
 | Stop to paste (#1550, #1555, `e2299cc9c`) | The overlay leaves at once, recognition and the reading of the window run side by side, History is written right after the paste instead of before it. With paste alerts off, the paste is no longer checked and leaves no diagnostics |
 | #1548 | Meeting detection no longer lists every app and audio process every two seconds while no meeting app runs |
-| #1466 | Insert Last from the overlay menu during a dictation discards that recording and inserts the last text. From the shortcut it does nothing while recording. A recording that belongs to another feature is left alone |
+| #1466 | Insert Last from the overlay menu during a dictation discards that recording, like Escape, and inserts the last text. From the shortcut it does nothing while recording. A recording that belongs to another feature is left alone |
 | Shortcut listener | After five failed attempts it stops trying and Settings offer "Try again". It checks itself every 30 seconds |
 | #1639 | Turning a report off deletes its ID and unsent data. Section 11 lists the consequences for the owner |
 | #1545, #1581 | Cohere v2 and its Fast mode on Mac, offered in the model picker. The parent's one-time offer at launch is for people who used Cohere v2 before its 1.6.15. In Pichi both arrive in one release, so the parent's condition is left as it is and never applies |
@@ -235,6 +236,7 @@ Kept on purpose:
 | The waiting shimmer | `Features/Dictation/WaitingShimmerVisibilityTests.swift` |
 | Cleanup styles of each private profile, the shortcut listener after a change of profile | `Features/Settings/CleanupModesProfileTests.swift`, `Features/Dictation/HotkeyProfileSwitchTests.swift` |
 | The end of a preview stream without a final pass, the heading of a failed connection in Command Mode | `Features/Dictation/PreviewStreamEndTests.swift`, `Features/CommandMode/CommandFailureHeadingTests.swift` |
+| The retry of a failed Nemotron load keeps the compiled models of other apps; the library's folder name | `Features/Models/NemotronCompiledCacheTests.swift` |
 | The call microphone switch, Cancel in the meeting settings | `Features/Meeting/MeetingCallMicrophoneSwitchTests.swift`, `MeetingModelLanguageTests.swift` |
 
 ### Interface tests of other branches need the same changes
@@ -260,7 +262,10 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `16543268a` | Project settings, mobile project, localization (5036 keys, 20 plural entries) | Passed |
 | `0dd3576b2` | L0 | Passed in 164 s |
 | `3cbb54821` | Type check of the macOS app, its module and all 359 test files; project settings; localization | Passed |
-| `0dd3576b2` and later | L1 XCTest, iOS and probes | Waiting for the shared Mac when this line was written |
+| `0dd3576b2` | L1 XCTest through the gate, stopped after 8 minutes to free the shared Mac for the release before this step | 2705 passed, 40 skipped, none failed: the classes from `ASRServiceFolderImportTests` to `MeetingParakeetNemotronBackendTests`. The later classes did not run, among them most of the interface tests |
+| `fcac66d11` | Type check of the macOS app, its module and all 360 test files; setup of all 121 probes; project settings; mobile project | Passed |
+| `fcac66d11` | Compiled entry names of Nemotron against the library's own code, 30 paths | Equal |
+| `fcac66d11` and later | L1 XCTest from start to end, iOS and probes | Not run yet: the shared Mac is kept for the release before this step |
 
 ## 9. Independent review
 
@@ -279,7 +284,13 @@ Eight findings, all fixed on the branch, each with a test except the last:
 | 7 | In Russian a failed connection in Command Mode had the general heading instead of its own, because the parent looks for its English text | The merge | The opening is recognised in every interface language (`CommandFailureHeadingTests`) |
 | 8 | "Cancel" in the question about going back to an earlier version was not translated | The merge | Translated |
 
-Findings 4 and 6 are worth reporting to the parent.
+A later comparison of each of the 19 commits with the merged code found one more:
+
+| # | Finding | Came from | Fix |
+| --- | --- | --- | --- |
+| 9 | After a failed Neural Engine load the parent's retry (#456) removed the folder where the FluidAudio library keeps the compiled Nemotron models of every app of the user, so Pichi would have thrown away FluidVoice's copies too | The merge: for the parent it is the only app in that folder | Only the entries of Pichi's model go (`NemotronProvider+Pichi.swift`, `NemotronCompiledCacheTests`) |
+
+Findings 4, 6 and 9 are worth reporting to the parent: its retry clears Pichi's copies in the same way.
 
 ## 10. Not verified
 
@@ -295,7 +306,7 @@ Findings 4 and 6 are worth reporting to the parent.
 | --- | --- |
 | Two parent tests of the Fluid Intelligence models skip for Pichi's own provider (section 7) | Approve; the checks are unchanged |
 | The new look | See it in a test build before the release |
-| Analytics (#1639): a person who had turned detailed analytics off will also stop sending the daily activity, error and crash reports, because one switch became two and both take the old answer | Accept, off then means off. The charts of active profiles move from `daily_summary` to `active_user`, whose random ID is a new one (`analytics.md` describes the counting across the update) |
+| Analytics (#1639): a person who had turned detailed analytics off will also stop sending the daily activity, error and crash reports, because one switch became two and both take the old answer. The page about privacy promised so far that these reports stay on. A person who never answered keeps both on, as before | Accept, off then means off. The other way is to leave the daily switch on for them, one condition in `AnalyticsIdentityStore`. The charts of active profiles move from `daily_summary` to `active_user`, whose random ID is a new one (`analytics.md` describes the counting across the update) |
 | The casual style drops the final full stop in Telegram, WhatsApp, Messages and Discord when on-device cleanup is on | Accept as the parent's default, or set the built-in "Personal" style to a neutral tone for Pichi |
 | Should the default meeting summary read the meeting notes? Today only templates and the person's own prompt do | Separate product change |
 
@@ -303,7 +314,8 @@ Findings 4 and 6 are worth reporting to the parent.
 
 - Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
 - Generated meeting titles on iPhone and iPad are not switched on.
-- Tell the parent about findings 4 and 6 of the review.
+- Tell the parent about findings 4, 6 and 9 of section 9.
+- Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
 - The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
 - Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».
 
