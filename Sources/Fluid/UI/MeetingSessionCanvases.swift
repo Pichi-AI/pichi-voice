@@ -1875,6 +1875,7 @@ private struct MeetingTranscriptMemberPicker: View {
             TextField(AppLocalization.text("Search transcript text"), text: self.$query)
                 .textFieldStyle(.roundedBorder)
                 .font(self.theme.typography.body)
+                .background(DictationTextTarget())
                 .accessibilityIdentifier("transcript.memberSearch")
             List(self.selection.members(matching: self.query)) { member in
                 Button {
@@ -1936,6 +1937,7 @@ struct MeetingTranscriptTextEditor: View {
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineSpacing(5)
                 .lineLimit(1...20)
+                .background(DictationTextTarget())
                 .padding(self.theme.metrics.spacing.sm)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
                 .overlay {

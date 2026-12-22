@@ -33,6 +33,7 @@ extension EnvironmentValues {
 
 /// Reopens a title field with the text typed so far after the app itself closed it, by replacing the page or by
 /// locking the title for a moment. Enter, Escape, a lost focus and another document end the edit for good.
+/// The open field also takes dictated text, as a name field of any other app does.
 struct EditableTitleDraftKeeper: ViewModifier {
     let id: String
     let enabled: Bool
@@ -45,6 +46,7 @@ struct EditableTitleDraftKeeper: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background { if self.editing { DictationTextTarget() } }
             .onChange(of: self.editing ? self.draft : nil) { _, text in
                 if let text {
                     self.kept?.keep(text, for: self.id)

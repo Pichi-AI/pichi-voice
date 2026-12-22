@@ -561,6 +561,7 @@ Path(sys.argv[1]).with_name('ProductionNativeInputPresentations.swift').write_te
     + transcript_root + dictionary_root + dictionary_chrome + dictionary_preview + dictionary_triggers + dictionary_parser + meeting_actions
     + '\n// Service delivery and physical-input monitoring are excluded; no appearance logic is adapted.\n'
       'extension View { func dictionaryDictationInput(focused: Bool) -> some View { self } }\n'
+      'struct DictationTextTarget: View { var body: some View { EmptyView() } }\n'
       'private struct DictionaryFocusDismissMonitor: View { var body: some View { EmptyView() } }\n'
       'private struct DictionaryWordPlayground: View {\n'
       ' let word: String; let onPracticeMore: (() -> Void)?; @Binding var busy: Bool\n'

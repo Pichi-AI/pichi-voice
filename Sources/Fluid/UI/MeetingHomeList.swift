@@ -174,6 +174,7 @@ struct MeetingHomeList: View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search meetings", text: self.$searchText).textFieldStyle(.plain)
+                .background(DictationTextTarget())
             if !self.searchText.isEmpty {
                 Button { self.searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
