@@ -108,6 +108,8 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
         let sharedActivityLease = self.sharedActivityLease
         let asrService = self.activeASRService
         let releaseTask = Task { @MainActor in
+            // Pichi: models unloaded for the meeting load again after its result, before dictation.
+            await (asrService as? any MeetingASRServicing)?.idleModelResidency?.joinRestoration()
             if let sharedActivityLease {
                 await asrService?.completeMeetingAudioHandback(sharedActivityLease)
             }
@@ -3539,13 +3541,15 @@ final class MeetingSessionCoordinator: ObservableObject {
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
-            var result = try await self.processing.process(
-                session: processingSession,
-                sessionDirectory: sessionDirectory
-            ) { [weak self] stage in
-                guard self?.operationGeneration == generation else { return }
-                diagnosticStage = stage
-                self?.updateProcessingStage(stage, generation: generation)
+            var result = try await MeetingModelContext.$deliversResultFirst.withValue(true) {
+                try await self.processing.process(
+                    session: processingSession,
+                    sessionDirectory: sessionDirectory
+                ) { [weak self] stage in
+                    guard self?.operationGeneration == generation else { return }
+                    diagnosticStage = stage
+                    self?.updateProcessingStage(stage, generation: generation)
+                }
             }
             guard self.operationGeneration == generation,
                   !Task.isCancelled || result.postProcessing != nil
