@@ -65,8 +65,9 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             try? await pause(.seconds(wait))
             guard !Task.isCancelled, let self else { return }
             self.postponedRefresh = nil
-            // A load during the wait already read everything stored before it.
-            if self.loadedAt == loadedAt { await self.refresh() }
+            // A load during the wait covers only the requests before it, so later ones get the rest
+            // of its own 30 seconds.
+            await self.refreshIfStale()
         }
     }
 

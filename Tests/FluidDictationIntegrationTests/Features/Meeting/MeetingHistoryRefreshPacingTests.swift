@@ -51,9 +51,37 @@ final class MeetingHistoryRefreshPacingTests: XCTestCase {
         var count = await self.loads.count
         XCTAssertEqual(count, 2, "Try again and committed changes load at once")
         await self.pause.finish()
-        await self.settle { false }
+        await self.pause.started(2)
         count = await self.loads.count
-        XCTAssertEqual(count, 2, "The postponed refresh has nothing newer to read")
+        XCTAssertEqual(count, 2, "The postponed refresh waits for the rest of the newer 30 seconds")
+        try? await snapshot.prepareForPrivateProfileTransition()
+        await self.pause.finish()
+    }
+
+    func testARequestAfterAnExplicitRefreshIsNotLostWithThePostponedOne() async {
+        let snapshot = self.makeSnapshot()
+        await snapshot.refreshIfStale()
+        self.time += 5
+        await snapshot.refreshIfStale()
+        await self.pause.started(1)
+        self.time += 5
+        await snapshot.refresh()
+        // A meeting finishes now, and Home asks for it while the first wait is still running.
+        self.time += 5
+        await snapshot.refreshIfStale()
+
+        self.time += 15
+        await self.pause.finish()
+        await self.pause.started(2)
+        var count = await self.loads.count
+        XCTAssertEqual(count, 2, "The explicit load is 20 seconds old, so nothing is decoded yet")
+        let waits = await self.pause.waits
+        XCTAssertEqual(waits, [.seconds(25), .seconds(10)], "The request waits for the rest of the newer 30 seconds")
+        self.time += 10
+        await self.pause.finish()
+        await self.settle { await self.loads.count == 3 }
+        count = await self.loads.count
+        XCTAssertEqual(count, 3, "The meeting appears without another visit")
     }
 
     func testFailedLoadAndProfileSwitchDoNotCountAsFresh() async throws {
