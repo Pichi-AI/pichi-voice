@@ -465,8 +465,8 @@ nonisolated struct PichiPublicationRequest: Sendable {
     }
 }
 
-/// Legacy imports select an employee and assessment before the first POST. These IDs
-/// are server data, never inferred from a display name or a local speaker flag.
+/// The employee and assessment an earlier build let a person choose before the first POST.
+/// No screen creates one now; the queue still delivers a record that already holds it.
 nonisolated struct LegacyPublicationSelection: Codable, Equatable, Sendable {
     let userID: String
     let participantID: UUID
@@ -480,16 +480,6 @@ nonisolated struct LegacyPublicationSelection: Codable, Equatable, Sendable {
             throw PichiPublicationWireFailure.invalidRequest
         }
     }
-}
-
-nonisolated struct LegacyPublicationOptions: Equatable, Sendable {
-    struct Employee: Equatable, Sendable { let id: String; let name: String }
-    struct Criterion: Equatable, Sendable { let id: String; let name: String }
-    struct Participant: Equatable, Sendable { let id: UUID; let displayName: String }
-    let employees: [Employee]
-    let criteria: [Criterion]
-    let participants: [Participant]
-    let title: String
 }
 
 nonisolated enum PichiPublicationBillingState: String, Codable, Sendable {

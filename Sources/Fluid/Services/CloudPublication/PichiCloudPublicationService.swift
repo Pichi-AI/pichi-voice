@@ -244,25 +244,6 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     func refresh() async throws { try await self.command { try await self.refreshBody() } }
     func status(for id: MeetingSessionID) async throws -> PichiCloudPublicationStatus { try await self.command { try await self.statusBody(id) } }
     func send(_ id: MeetingSessionID) async throws { try await self.command { try await self.sendBody(id) } }
-    func legacyAssessmentOptions(for id: MeetingSessionID) async throws -> LegacyPublicationOptions {
-        try await self.command { try await self.legacyAssessmentOptionsBody(id) }
-    }
-    func sendLegacy(_ id: MeetingSessionID, userID: String, participantID: UUID, criteriaIDs: [String]) async throws {
-        try await self.command {
-            let (profile, context, store, _) = try self.currentScope()
-            guard !self.savesDraftsOnly, self.account.isLegacySession else { throw AccountError.invalidConfiguration }
-            let selection = LegacyPublicationSelection(userID: userID, participantID: participantID, criteriaIDs: criteriaIDs.sorted())
-            if try await store.record(id: id)?.legacySelection == nil {
-                let options = try await self.legacyAssessmentOptionsBody(id)
-                guard options.employees.contains(where: { $0.id == userID }),
-                      Set(criteriaIDs).isSubset(of: Set(options.criteria.map(\.id))) else { throw AccountError.permissionDenied }
-            }
-            try self.check(profile, context: context)
-            _ = try await store.freezeLegacySelection(id: id, selection: selection)
-            try self.check(profile, context: context)
-            try await self.sendBody(id)
-        }
-    }
     func retry(_ id: MeetingSessionID) async throws { try await self.command { try await self.sendBody(id, retrying: true) } }
     func resume() async throws { try await self.command { try await self.resumeBody() } }
     func activateCurrentProfile() async throws { try await self.command { try await self.activateBody(resumeUserPauses: false) } }
@@ -593,62 +574,6 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             self.project(updated, profile: profile)
             throw error
         }
-    }
-
-    private func legacyAssessmentOptionsBody(_ id: MeetingSessionID) async throws -> LegacyPublicationOptions {
-        guard !savesDraftsOnly else { throw PichiPublicationOutboxFailure.notAdmitted }
-        let (profile, context, store, _) = try self.currentScope()
-        guard case .legacy(let configuration) = self.account.publicationConfiguration,
-              let record = try await store.record(id: id), record.automaticConsent,
-              let workspaceID = context.workspaceID, PichiLegacyPublicationRequest.databaseID(workspaceID) != nil else {
-            throw PichiPublicationOutboxFailure.notAdmitted
-        }
-        if record.transcriptBytes == nil { await self.prepareSource(id: id, admission: .init(profile: profile), store: store) }
-        try self.check(profile, context: context)
-        guard let bytes = try await store.record(id: id)?.transcriptBytes,
-              let source = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let sourceSpeakers = source["speakers"] as? [[String: Any]], let title = source["title"] as? String else {
-            throw PichiPublicationOutboxFailure.invalidSource
-        }
-        let represented = try PichiProtectedPublicationPayload.validate(bytes)
-        let usersRequest = try PichiLegacyPublicationRequest.endpoint(origin: configuration.apiBaseURL,
-            path: "/api/workspaces/" + workspaceID + "/users")
-        let criteriaRequest = try PichiLegacyPublicationRequest.endpoint(origin: configuration.apiBaseURL,
-            path: "/api/evaluation-criteria/names")
-        let usersResponse = try await self.performLegacyResponse(usersRequest, context: context, profile: profile)
-        guard let users = try PichiLegacyPublicationRequest.checkedJSON(usersResponse) as? [[String: Any]], users.count <= 1000 else {
-            throw PichiPublicationWireFailure.invalidResponse
-        }
-        let criteriaResponse = try await self.performLegacyResponse(criteriaRequest, context: context, profile: profile)
-        guard let criteria = try PichiLegacyPublicationRequest.checkedJSON(criteriaResponse) as? [[String: Any]], criteria.count <= 1000 else {
-            throw PichiPublicationWireFailure.invalidResponse
-        }
-        var employees: [LegacyPublicationOptions.Employee] = []
-        for user in users {
-            guard let id = PichiLegacyPublicationRequest.jsonID(user["id"]), let active = user["isActive"] as? Bool else {
-                throw PichiPublicationWireFailure.invalidResponse
-            }
-            guard active else { continue }
-            let name = (user["fullName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? user["email"] as? String
-            guard let name, !name.isEmpty, name.utf8.count <= 2048 else { throw PichiPublicationWireFailure.invalidResponse }
-            employees.append(.init(id: id, name: name))
-        }
-        var choices: [LegacyPublicationOptions.Criterion] = []
-        for criterion in criteria {
-            guard let id = PichiLegacyPublicationRequest.jsonID(criterion["id"]), let name = criterion["name"] as? String,
-                  !name.isEmpty, name.utf8.count <= 2048 else { throw PichiPublicationWireFailure.invalidResponse }
-            choices.append(.init(id: id, name: name))
-        }
-        guard Set(employees.map(\.id)).count == employees.count, Set(choices.map(\.id)).count == choices.count else {
-            throw PichiPublicationWireFailure.invalidResponse
-        }
-        let participants = sourceSpeakers.compactMap { value -> LegacyPublicationOptions.Participant? in
-            guard let raw = value["id"] as? String, let id = UUID(uuidString: raw), represented.contains(id),
-                  let name = value["displayName"] as? String else { return nil }
-            return .init(id: id, displayName: name)
-        }
-        try self.check(profile, context: context)
-        return LegacyPublicationOptions(employees: employees, criteria: choices, participants: participants, title: title)
     }
 
     private func performLegacyResponse(_ request: URLRequest, context: AccountContext,

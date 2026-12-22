@@ -61,13 +61,6 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         await assertNotAdmitted {
             try await fixture.service.resolveAssessment(retained.id, participantID: UUID(), criteriaIDs: ["31"])
         }
-        await assertNotAdmitted { _ = try await fixture.service.legacyAssessmentOptions(for: retained.id) }
-        do {
-            try await fixture.service.sendLegacy(retained.id, userID: "123", participantID: UUID(), criteriaIDs: ["31"])
-            XCTFail("A drafts-only build must not offer the paid employee selection")
-        } catch {
-            XCTAssertEqual(error as? AccountError, .invalidConfiguration)
-        }
         let afterCommands = await fixture.transport.requestPaths
         XCTAssertEqual(afterCommands, [DraftFixtureTransport.draftPath], "Only one free draft request was sent")
 

@@ -873,7 +873,7 @@ extension AccountSessionService {
         responseFailure: (@Sendable (Int, String?) -> (any Error)?)? = nil) async throws -> LegacyAccountHTTPResponse {
         guard let legacyTransport, let configuration = legacyConfiguration, isCurrent(expected),
               let workspace = expected.workspaceID, let organization = expected.organizationID else { throw AccountError.staleOperation }
-        guard Self.isLegacyPublicationRequest(request, workspace: workspace, origin: configuration.apiBaseURL) else {
+        guard Self.isLegacyPublicationRequest(request, origin: configuration.apiBaseURL) else {
             throw AccountError.invalidConfiguration
         }
         do {
@@ -929,7 +929,7 @@ extension AccountSessionService {
         catch { cleanupRequired = true; presentationError = .credentialsUnavailable }
     }
 
-    private static func isLegacyPublicationRequest(_ request: URLRequest, workspace: String, origin: URL) -> Bool {
+    private static func isLegacyPublicationRequest(_ request: URLRequest, origin: URL) -> Bool {
         guard let url = request.url, url.scheme == "https", url.host == origin.host, url.port == origin.port,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               request.value(forHTTPHeaderField: "Authorization") == nil, request.value(forHTTPHeaderField: "Cookie") == nil,
@@ -937,7 +937,6 @@ extension AccountSessionService {
         let method = request.httpMethod ?? "GET", path = url.path
         if method == "POST" { return path == "/api/recordings/transcript" || path == "/api/recordings/transcript-drafts" }
         guard method == "GET", request.httpBody == nil else { return false }
-        if path == "/api/workspaces/" + workspace + "/users" || path == "/api/evaluation-criteria/names" { return true }
         let prefix = "/api/recordings/"
         guard path.hasPrefix(prefix), let id = Int(path.dropFirst(prefix.count)), id > 0, id <= 2_147_483_647 else { return false }
         return path == prefix + String(id)
