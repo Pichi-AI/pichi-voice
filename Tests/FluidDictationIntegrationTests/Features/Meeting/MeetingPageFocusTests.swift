@@ -19,19 +19,40 @@ final class MeetingPageFocusTests: XCTestCase {
         for state in [MeetingCoordinatorState.preparing(id), .recording(id), .recordingDegraded(id)] {
             XCTAssertFalse(MeetingPageFocus(state: state).canNavigate, "\(state)")
             XCTAssertNil(MeetingPageFocus(state: state).busySessionID)
-            XCTAssertFalse(MeetingPageFocus(state: state, leftSessionID: id).isLeft, "Capture shows even if its page was left before")
+            XCTAssertFalse(MeetingPageFocus(state: state, leftSessionIDs: [id]).isLeft, "Capture shows even if its page was left before")
         }
     }
 
     func testALeftMeetingStaysBehindThePageThroughItsResult() {
         let id = self.busy.id
         for state in self.finishing(id) + [.completed(id), .interrupted(id)] {
-            XCTAssertTrue(MeetingPageFocus(state: state, leftSessionID: id).isLeft, "\(state)")
-            XCTAssertFalse(MeetingPageFocus(state: state, leftSessionID: UUID()).isLeft, "\(state)")
+            XCTAssertTrue(MeetingPageFocus(state: state, leftSessionIDs: [id]).isLeft, "\(state)")
+            XCTAssertFalse(MeetingPageFocus(state: state, leftSessionIDs: [UUID()]).isLeft, "\(state)")
             XCTAssertFalse(MeetingPageFocus(state: state).isLeft, "\(state)")
             XCTAssertTrue(MeetingPageFocus(state: state, isWaiting: { $0 == id }).isLeft, "\(state)")
         }
-        XCTAssertFalse(MeetingPageFocus(state: .idle, leftSessionID: id).isLeft)
+        XCTAssertFalse(MeetingPageFocus(state: .idle, leftSessionIDs: [id]).isLeft)
+    }
+
+    /// The person left one meeting, and another one continued by itself: neither may come back to the page.
+    func testSeveralMeetingsStayBehindThePage() {
+        let first = UUID(), second = UUID()
+        for id in [first, second] {
+            XCTAssertTrue(MeetingPageFocus(state: .processing(id, .transcribing), leftSessionIDs: [first, second]).isLeft)
+            XCTAssertTrue(MeetingPageFocus(state: .completed(id), leftSessionIDs: [first, second]).isLeft)
+        }
+    }
+
+    func testFinishingMeetingIsKnownWhateverItsOutcome() {
+        let id = self.busy.id
+        let failure = MeetingSessionFailure(id: UUID(), occurredAt: Date(), domain: .processing, code: "MeetingProbe.1",
+                                            message: "Synthetic", recoverable: true)
+        for state in self.finishing(id) + [.completed(id), .interrupted(id), .failed(id, failure)] {
+            XCTAssertEqual(MeetingPageFocus(state: state).finishingSessionID, id, "\(state)")
+        }
+        for state in [MeetingCoordinatorState.idle, .preparing(id), .recording(id)] {
+            XCTAssertNil(MeetingPageFocus(state: state).finishingSessionID, "\(state)")
+        }
     }
 
     func testListShowsWhatEachUnfinishedMeetingIsDoing() {

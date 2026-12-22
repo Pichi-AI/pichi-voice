@@ -88,11 +88,52 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         try await rig.runtime.stop()
         let track = await rig.writer.stop()
 
-        XCTAssertEqual(rig.events.interruptions, [], "No recorded packet was lost and nothing ended the recording")
+        XCTAssertEqual(rig.events.interruptions, [], "A tenth of a second neither ends nor marks the recording")
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
         XCTAssertEqual(consumer.rejected, 0)
         XCTAssertEqual(track.chunks.count, 2)
         XCTAssertEqual(try XCTUnwrap(track.chunks.first).presentationStart.seconds, 1_000, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(track.chunks.last).presentationStart.seconds, 1_001.1, accuracy: 0.001)
+        XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+    }
+
+    /// Lost sound is never presented as a complete recording, even when no packet was refused.
+    func testAHoleFromHalfASecondIsReportedOnceWithItsSize() async throws {
+        for (hole, isReported) in [(0.4, false), (0.6, true), (5, true)] {
+            let consumer = try TimelineConsumer()
+            let rig = try RuntimeRig(consumer: consumer)
+            defer { rig.remove() }
+            try await rig.runtime.start()
+            await rig.deliver(at: 1_000)
+            await rig.deliver(at: 1_001 + hole)
+            await rig.deliver(at: 1_002 + hole)
+            try await rig.runtime.stop()
+            let track = await rig.writer.stop()
+
+            XCTAssertEqual(rig.events.interruptions, isReported ? [.transcriptCoverageIncomplete] : [], "\(hole)")
+            XCTAssertEqual(track.health.droppedSampleCount, isReported ? 1 : 0, "\(hole)")
+            let boundary = try XCTUnwrap(track.chunks.flatMap(\.discontinuities).first)
+            XCTAssertEqual(try XCTUnwrap(boundary.gapSeconds), hole, accuracy: 0.001)
+            XCTAssertEqual(consumer.rejected, 0)
+            XCTAssertEqual(try rig.recordedFrames(track), 48_000)
+        }
+    }
+
+    func testAClockThatMovesBackIsNotAHole() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        await rig.deliver(at: 1_000)
+        await rig.deliver(at: 990)
+        await rig.deliver(at: 991)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [])
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        XCTAssertEqual(track.chunks.flatMap(\.discontinuities).compactMap(\.gapSeconds), [])
+        XCTAssertEqual(consumer.rejected, 0)
         XCTAssertEqual(try rig.recordedFrames(track), 48_000)
     }
 

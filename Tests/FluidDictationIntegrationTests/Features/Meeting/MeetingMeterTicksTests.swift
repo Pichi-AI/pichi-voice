@@ -64,6 +64,55 @@ final class MeetingMeterTicksTests: XCTestCase {
         guard case .recordingDegraded = coordinator.state else { return XCTFail("\(coordinator.state)") }
     }
 
+    /// On iPhone the file writer and the microphone report the same track, and only the writer counts a loss.
+    /// Every other report used to look like a new loss: the whole meeting was saved again until Stop.
+    func testOneLossReportedByOneOfTwoSourcesIsSavedAndAnnouncedOnce() async throws {
+        var savedMeetings: SnapshotStore?
+        let coordinator = try await self.startRecording { inner in
+            let store = SnapshotStore(inner: inner)
+            savedMeetings = store
+            return store
+        }
+        let store = try XCTUnwrap(savedMeetings)
+        let sessionID = try XCTUnwrap(coordinator.activeSession?.id)
+        func fromWriter(_ tick: Int) -> MeetingTrackHealth {
+            var health = self.health(atTick: tick)
+            health.droppedSampleCount = 1
+            return health
+        }
+        func savedLosses() async -> Int {
+            await store.snapshots.filter { $0.audioTracks.first?.health.droppedSampleCount == 1 }.count
+        }
+
+        self.emit(fromWriter(1))
+        await self.drain()
+        for _ in 0..<5_000 {
+            if await savedLosses() > 0 { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let savedAfterLoss = await savedLosses()
+        XCTAssertEqual(savedAfterLoss, 1, "The loss itself is stored at once")
+
+        var announced = 0
+        let observer = coordinator.$activeSession.dropFirst().sink { _ in announced += 1 }
+        for tick in 1...19 {
+            self.emit(self.health(atTick: tick))
+            self.emit(fromWriter(tick))
+            await self.drain()
+        }
+        observer.cancel()
+        XCTAssertEqual(announced, 0, "Plain reports after a loss must not recompute the window")
+        XCTAssertEqual(coordinator.activeSession?.audioTracks.first?.health.droppedSampleCount, 1)
+        XCTAssertEqual(coordinator.trackHealth[.microphone]?.droppedSampleCount, 1)
+
+        // A title edit waits for every save queued before it.
+        _ = try await coordinator.renameSession(sessionID: sessionID, to: "Планёрка")
+        let savedBeforeTitle = await store.snapshots.filter {
+            $0.audioTracks.first?.health.droppedSampleCount == 1 && $0.displayTitle != "Планёрка"
+        }.count
+        XCTAssertEqual(savedBeforeTitle, 1, "Plain reports after a loss must not save the meeting again")
+    }
+
     func testWordsInProgressReachOnlyThePageAndTheCaptions() async throws {
         let coordinator = try await self.startRecording()
         var page = 0, window = 0
@@ -165,7 +214,9 @@ final class MeetingMeterTicksTests: XCTestCase {
         XCTAssertEqual(times(), closed, "A closed menu does no work")
     }
 
-    private func startRecording() async throws -> MeetingSessionCoordinator {
+    private func startRecording(
+        wrapping store: (MeetingSessionStore) -> any MeetingSessionStoring = { $0 }
+    ) async throws -> MeetingSessionCoordinator {
         let suite = "MeetingMeterTicksTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set(SettingsStore.SpeechModel.whisperTiny.rawValue, forKey: SettingsStore.Keys.selectedSpeechModel)
@@ -176,7 +227,7 @@ final class MeetingMeterTicksTests: XCTestCase {
         track.health = self.health(atTick: 0)
         self.capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
         let coordinator = MeetingSessionCoordinator(
-            store: MeetingSessionStore(rootDirectory: directory), capture: self.capture, processing: self.processing,
+            store: store(MeetingSessionStore(rootDirectory: directory)), capture: self.capture, processing: self.processing,
             audioArbiter: StubArbiter(), settings: SettingsStore(defaults: defaults, initializeDesktop: false)
         )
         self.addTeardownBlock { @MainActor in
@@ -231,6 +282,28 @@ private struct RecordingPage: View {
                 .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
         }
     }
+}
+
+/// The disk store, with a record of every save.
+private actor SnapshotStore: MeetingSessionStoring {
+    private let inner: MeetingSessionStore
+    private(set) var snapshots: [MeetingSession] = []
+
+    init(inner: MeetingSessionStore) { self.inner = inner }
+
+    func save(_ session: MeetingSession) async throws {
+        try await self.inner.save(session)
+        self.snapshots.append(session)
+    }
+
+    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
+    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
+    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
+    func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? { try await self.inner.existingSessionDirectory(for: id) }
+    func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
 }
 
 private final class EmittingCaptureController: MeetingCaptureControlling, @unchecked Sendable {

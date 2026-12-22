@@ -1395,7 +1395,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             else {
                 throw CancellationError()
             }
-            if let resolvingSourceID {
+            // A meeting waiting for its transcription is not replaced by the new one: resolving it would
+            // let retention delete the audio it is waiting with.
+            if let resolvingSourceID, !self.waitingProcessing.contains(resolvingSourceID) {
                 // Keep the start reservation held while serializing the explicit
                 // Record Again resolution against queued corrections/deletes.
                 await self.flushQueuedPersistence()
@@ -1696,7 +1698,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard offer.state == .interrupted || offer.state == .failed else {
                 throw MeetingCoordinatorError.activityInProgress
             }
-            offer.recoveryResolvedAt = Date()
+            if !self.waitingProcessing.contains(offer.id) { offer.recoveryResolvedAt = Date() }
             offer.updatedAt = Date()
             await self.save(offer, logging: "retry_resolve_offer")
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
@@ -1930,6 +1932,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         else { throw MeetingCoordinatorError.activityInProgress }
     }
 
+    /// A queued transcription replaces the text and its speakers, so a correction made now would be lost.
+    /// The title, notes and calendar link are kept and stay editable.
+    private func assertSafeToCorrect(sessionID: MeetingSessionID) throws {
+        try self.assertSafeToMutate(sessionID: sessionID)
+        guard !self.waitingProcessing.contains(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+    }
+
     /// Starting a recording, interruption and termination may rewrite any meeting's state.
     private var ownsEverySession: Bool {
         self.startReservation != nil || self.interruptionTask != nil || self.terminationTask != nil
@@ -1962,7 +1971,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         var target = try await self.resolveSession(sessionID)
 
         // Re-check after the awaits above: another operation may have started while we waited.
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Task.checkCancellation()
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
 
@@ -1976,7 +1985,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             target = try await self.redactedTranscriptCorrection(target)
         }
         try Task.checkCancellation()
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
         try await self.store.save(target)
 
@@ -2236,7 +2245,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var target = try await self.resolveSession(sessionID)
 
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Task.checkCancellation()
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
         guard Self.correctionOwnership(target) == entry.ownership else { throw AccountError.staleOperation }
@@ -2256,7 +2265,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 target = try await self.redactedTranscriptCorrection(target)
             }
             try Task.checkCancellation()
-            try self.assertSafeToMutate(sessionID: sessionID)
+            try self.assertSafeToCorrect(sessionID: sessionID)
             guard Self.correctionOwnership(target) == entry.ownership else { throw AccountError.staleOperation }
             try await self.store.save(target)
         } catch {
@@ -2559,7 +2568,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// A quiescent active slot (resolved offer, parked completed session) is safe to sweep.
+    /// A meeting waiting for its transcription still needs its audio, whatever its age.
     private func isSafeToSweep(sessionID: MeetingSessionID) -> Bool {
+        guard !self.waitingProcessing.contains(sessionID) else { return false }
         guard self.activeSession?.id == sessionID else { return true }
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
@@ -2726,7 +2737,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         if var session = self.activeSession,
            session.state == .interrupted || session.state == .failed
         {
-            session.recoveryResolvedAt = Date()
+            if !self.waitingProcessing.contains(session.id) { session.recoveryResolvedAt = Date() }
             session.updatedAt = Date()
             self.enqueuePersistence(session)
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
@@ -3873,6 +3884,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             let previousHealth = session.audioTracks[index].health
             let previousState = session.state
             var health = health
+            // On iPhone the file writer and the microphone both report this track, and only the writer counts losses.
+            health.droppedSampleCount = max(health.droppedSampleCount, previousHealth.droppedSampleCount)
             let kind = session.audioTracks[index].kind
             let microphoneMayBeActive: Bool
             #if os(macOS)
@@ -4730,6 +4743,11 @@ extension MeetingSessionCoordinator {
         !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
     }
 
+    /// Transcript text and speaker names, unlike the title and notes, also wait for a queued transcription.
+    func canCorrectTranscript(_ sessionID: MeetingSessionID) -> Bool {
+        self.canMutateSession(sessionID) && !self.waitingProcessing.contains(sessionID)
+    }
+
     @discardableResult
     private func applyPipelineTitleEdit(to session: inout MeetingSession) -> Bool {
         guard let edit = self.pipelineTitleEdit, edit.sessionID == session.id,
@@ -4868,8 +4886,9 @@ extension MeetingSessionCoordinator {
     }
 
     /// Returns false when nothing is being finished and the retry can start at once.
+    /// A meeting whose result is already saved can be asked for again while its microphone is returned.
     func queueProcessing(sessionID: MeetingSessionID, languageCode: String? = nil) -> Bool {
-        guard self.canQueueProcessing, !self.isPipelineSession(sessionID) else { return false }
+        guard self.canQueueProcessing, !self.isPipelineSession(sessionID) || self.isFinishingHandback else { return false }
         self.waitingProcessing.add(.init(sessionID: sessionID, languageCode: languageCode))
         return true
     }
