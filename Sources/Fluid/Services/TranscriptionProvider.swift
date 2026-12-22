@@ -190,6 +190,9 @@ protocol TranscriptionProvider {
     /// Release only the matching operation's immutable private options after its work joins.
     @MainActor func endAdmittedTranscription(leaseID: UUID) async
 
+    /// End a preview stream that no final pass followed, as after a silent recording. The next one starts its own.
+    func cancelStreamingSession() async
+
     /// Transcribe audio samples
     /// - Parameter samples: 16kHz mono PCM float samples
     /// - Returns: Transcription result with text and confidence

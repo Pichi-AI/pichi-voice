@@ -65,6 +65,7 @@ extension TranscriptionProvider {
     var executionStatus: TranscriptionExecutionStatus? { nil }
     @MainActor func beginAdmittedTranscription(leaseID: UUID) throws {}
     @MainActor func endAdmittedTranscription(leaseID: UUID) async {}
+    func cancelStreamingSession() async {}
     /// Legacy providers with no pooled runtime retain their existing reference-owned teardown.
     func releaseResidency() async {}
     func importModel(from directory: URL) async throws {

@@ -977,6 +977,7 @@ final class ASRService: ObservableObject {
     /// Call before releasing the matching exclusive activity lease.
     func endAdmittedTranscription(lease: ASRActivityLease) async {
         guard let admission = self.admittedTranscription, admission.lease == lease else { return }
+        await admission.provider.cancelStreamingSession()
         await admission.provider.endAdmittedTranscription(leaseID: lease.id)
         guard self.admittedTranscription?.lease == lease else { return }
         self.admittedTranscription = nil

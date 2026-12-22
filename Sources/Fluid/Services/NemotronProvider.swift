@@ -125,6 +125,7 @@ final class NemotronProvider: TranscriptionProvider {
 
     #if DEBUG
     private var cacheDirectoryForTesting: URL?
+    var streamedSampleCountForTesting: Int { self.streamedSampleCount }
 
     /// Install an unprepared native actor for ownership tests without loading model weights.
     func installManagerForTesting(_ manager: NemotronStreamingAsrManager, cacheDirectory: URL) {
@@ -402,6 +403,13 @@ final class NemotronProvider: TranscriptionProvider {
 
         let text = transcriptions.joined(separator: " ")
         return ASRTranscriptionResult(text: text, confidence: text.isEmpty ? 0 : 1)
+    }
+
+    func cancelStreamingSession() async {
+        guard self.streamedSampleCount > 0, let manager = self.manager else { return }
+        await self.stopComponentProfilingIfNeeded(on: manager)
+        await manager.reset()
+        self.streamedSampleCount = 0
     }
 
     func releaseResidency() async {

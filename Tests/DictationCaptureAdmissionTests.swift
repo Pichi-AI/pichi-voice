@@ -45,13 +45,18 @@ nonisolated enum AppBrand {
     var ends = 0
     var rejectAdmission = false
     var endGate: Gate?
+    /// A preview stream that no final pass has closed, as after a silent recording.
+    var streams = false
+    var endedWithOpenStream = false
     init(_ name: String) { self.name = name }
+    func cancelStreamingSession() async { streams = false }
     func beginAdmittedTranscription(leaseID: UUID) throws {
         begins += 1
         if rejectAdmission { throw CancellationError() }
         lease = leaseID
     }
     func endAdmittedTranscription(leaseID: UUID) async {
+        endedWithOpenStream = streams
         if let endGate { await endGate.hold() }
         ends += 1
         if lease == leaseID { lease = nil }
@@ -150,6 +155,7 @@ actor Gate {
         service.activeActivityLease = leaseA; service.dictationActivityLease = leaseA
         try service.admitDictationTranscription(leaseA)
         check(a.begins == 1 && b.begins == 0, "admission uses original provider")
+        a.streams = true
         check((service.transcriptionProvider as AnyObject) === a, "admitted provider is A")
         check(service.selectedTranscriptionModel == .gigaam, "admitted model is A")
         check(service.admittedTranscription?.retainHistoryAudio == true, "audio choice freezes at admission")
@@ -188,6 +194,7 @@ actor Gate {
         await gate.waitUntilEntered()
         service.releaseDictationActivityIfNeeded()
         check(a.ends == 0 && service.activeActivityLease == leaseA, "second stop cannot release held finalization")
+        check(a.streams, "a second stop cannot close the stream the final pass still reads")
         check(!joined, "termination waits for active finalization")
         check(service.beginDictationFinalization(leaseA) == nil, "second stop cannot replace held finalization")
         check(service.beginDictationFinalization(leaseA) == nil, "stopWithoutTranscription cannot replace held finalization")
@@ -213,14 +220,18 @@ actor Gate {
         await shutdownJoin.value
         check(joined, "termination finishes after exact provider cleanup")
         check(a.ends == 1 && a.lease == nil, "joined original lease ends provider options once")
+        check(!a.streams && !a.endedWithOpenStream, "a recording without a final pass closes its preview stream before its options end")
         check(service.activeActivityLease == nil && service.admittedTranscription == nil, "joined original admission clears")
         check((service.transcriptionProvider as AnyObject) === b, "new admission can use B only after A ends")
 
         let leaseB = ASRActivityLease(id: UUID(), activity: .dictation)
         service.activeActivityLease = leaseB; service.dictationActivityLease = leaseB
         try service.admitDictationTranscription(leaseB)
+        b.streams = true
         service.releaseDictationActivityIfNeeded(leaseA)
+        await service.endAdmittedTranscription(lease: leaseA)
         check(service.activeActivityLease == leaseB && b.ends == 0, "stale A cleanup cannot release B")
+        check(b.streams, "stale A cleanup cannot close the preview stream of B")
         check(service.admittedTranscription?.retainHistoryAudio == false, "B owns its own output choices")
         service.lastCompletedAudioSnapshot = nil
         PrivateProfileStorage.conceal(generation: UUID())
@@ -236,6 +247,7 @@ actor Gate {
         service.releaseDictationActivityIfNeeded(leaseB)
         await service.dictationReleaseTask?.task.value
         check(b.ends == 1 && service.released == [leaseA, leaseB], "matching cleanup releases each exclusive lease once")
+        check(!b.streams && !b.endedWithOpenStream, "every recording closes its own preview stream")
 
         let rejected = ASRActivityLease(id: UUID(), activity: .dictation)
         service.activeActivityLease = rejected; service.dictationActivityLease = rejected
