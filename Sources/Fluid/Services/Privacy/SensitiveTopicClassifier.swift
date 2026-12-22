@@ -67,7 +67,6 @@ nonisolated struct SensitiveTopicClassifierSnapshot: Sendable {
     let artifactSHA256: String
     let selectedTopicIDs: Set<String>
     let availableTopicIDs: Set<String>
-    let trainingDigest: String
     private let dimensions: Int
     private let topics: [CompiledTopic]
     var identity: String {
@@ -144,7 +143,6 @@ nonisolated struct SensitiveTopicClassifierSnapshot: Sendable {
         self.artifactSHA256 = digest
         self.selectedTopicIDs = selectedTopicIDs
         self.availableTopicIDs = Set(artifact.topics.map(\.id))
-        self.trainingDigest = artifact.trainingDigest
         self.dimensions = artifact.dimensions
         self.topics = compiled.sorted { $0.id < $1.id }
     }
