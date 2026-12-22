@@ -605,16 +605,6 @@ struct MobileMeetingRoot: View {
         }.padding(24).frame(maxWidth: session.transcriptSegments.isEmpty ? 840 : 1000, alignment: .leading).frame(maxWidth: .infinity)
     }
 
-    private func sessionStatus(_ state: MeetingSessionState) -> String {
-        switch state {
-        case .completed: return "Completed"
-        case .failed: return "Failed"
-        case .interrupted: return "Interrupted"
-        case .processing: return "Processing"
-        case .preparing, .recording, .recordingDegraded, .stopping: return "Recording"
-        }
-    }
-
     private func stageTitle(_ stage: MeetingProcessingStage) -> String {
         switch stage {
         case .pending, .saving: return "Saving"
@@ -625,20 +615,22 @@ struct MobileMeetingRoot: View {
     }
 
     private func recovery(_ session: MeetingSession) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let isWaiting = coordinator.waitingProcessing.contains(session.id)
+        return VStack(alignment: .leading, spacing: 16) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     // Without transcript text the title belongs here; otherwise the transcript shows it.
                     if session.transcriptSegments.isEmpty {
                         Text(session.mobileTitle).font(theme.typography.title)
                     }
-                    Text(AppLocalization.text(session.stoppedRecordingByItself ? "Recording stopped"
-                        : session.state == .interrupted ? "Transcription was interrupted" : "Transcription failed"))
+                    Text(AppLocalization.text(MobileMeetingStatus.recoveryTitle(session, isWaiting: isWaiting)))
                         .font(theme.typography.sectionTitle)
                         .accessibilityIdentifier("meeting.recovery.title")
                     if session.stoppedRecordingByItself {
                         Text(AppLocalization.text("The recording ended before Stop was pressed. What was captured until then is kept."))
                             .foregroundStyle(theme.palette.warning)
+                    } else if isWaiting {
+                        Text(AppLocalization.text("Your recording is waiting to be processed.")).foregroundStyle(theme.palette.secondaryText)
                     } else if let failure = session.failures.last {
                         Text(AppLocalization.text(failure.message)).foregroundStyle(theme.palette.warning)
                     }
@@ -647,7 +639,7 @@ struct MobileMeetingRoot: View {
                             : "There is no transcript text or saved audio available for this recording."))
                             .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                     }
-                    if session.hasRetryableAudio {
+                    if session.hasRetryableAudio, !isWaiting {
                         Button(AppLocalization.text("Retry transcription")) {
                             playback.stop()
                             run(.recognition, session: session) {
@@ -803,7 +795,9 @@ struct MobileMeetingRoot: View {
         }
         if case .processing(session.id, let stage) = coordinator.state {
             parts.append(AppLocalization.text(stageTitle(stage)))
-        } else if session.state != .completed { parts.append(AppLocalization.text(sessionStatus(session.state))) }
+        } else if let status = MobileMeetingStatus.listed(session, isWaiting: coordinator.waitingProcessing.contains(session.id)) {
+            parts.append(AppLocalization.text(status))
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -1633,4 +1627,25 @@ extension MeetingSession {
 
     /// Mobile capture and rename views share the canonical date-free title renderer.
     var mobileTitle: String { displayTitle }
+}
+
+/// What the list and the recovery page say about a meeting that has no result yet. A meeting whose
+/// transcription waits its turn is saved as interrupted, but it continues by itself.
+enum MobileMeetingStatus {
+    static func listed(_ session: MeetingSession, isWaiting: Bool) -> String? {
+        if isWaiting { return "Waiting" }
+        switch session.state {
+        case .completed: return nil
+        case .failed: return "Failed"
+        case .interrupted: return "Interrupted"
+        case .processing: return "Processing"
+        case .preparing, .recording, .recordingDegraded, .stopping: return "Recording"
+        }
+    }
+
+    static func recoveryTitle(_ session: MeetingSession, isWaiting: Bool) -> String {
+        if session.stoppedRecordingByItself { return "Recording stopped" }
+        if isWaiting { return "Waiting" }
+        return session.state == .interrupted ? "Transcription was interrupted" : "Transcription failed"
+    }
 }

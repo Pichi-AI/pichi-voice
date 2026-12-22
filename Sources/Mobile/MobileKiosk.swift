@@ -64,11 +64,19 @@ struct MobileKioskRoot: View {
             return "Administrator access is unavailable. Try again after unlocking the device."
         }
         if recordingError { return "Recording could not be completed. Contact your administrator." }
-        switch coordinator.state {
+        return Self.status(state: coordinator.state, isBusy: isBusy,
+                           isWaiting: { coordinator.waitingProcessing.contains($0) })
+    }
+
+    /// A transcription put aside for the next recording leaves its meeting interrupted, but nothing is
+    /// wrong with it: the next recording is being prepared, or the meeting waits to be finished.
+    static func status(state: MeetingCoordinatorState, isBusy: Bool, isWaiting: (MeetingSessionID) -> Bool) -> String {
+        switch state {
         case .recording, .recordingDegraded: return "Recording"
         case .preparing: return "Preparing recording…"
         case .stopping, .processing: return "Finishing recording…"
         case .completed: return "Recording saved"
+        case let .interrupted(id) where isWaiting(id): return isBusy ? "Preparing recording…" : "Finishing recording…"
         case .failed, .interrupted: return "Recording was interrupted. Contact your administrator."
         case .idle: return isBusy ? "Preparing recording…" : "Ready to record"
         }

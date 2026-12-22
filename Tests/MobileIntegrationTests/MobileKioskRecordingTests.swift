@@ -105,6 +105,15 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertNotEqual(second.id, first.id)
         XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
         _ = try await stop.value
+        let stored = try await fixture.store.load(id: first.id)
+        let waiting = try XCTUnwrap(stored)
+        XCTAssertEqual(waiting.state, .interrupted)
+        XCTAssertEqual(MobileMeetingStatus.listed(waiting, isWaiting: true), "Waiting")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: true), "Waiting")
+        XCTAssertEqual(MobileMeetingStatus.listed(waiting, isWaiting: false), "Interrupted")
+        XCTAssertEqual(MobileMeetingStatus.recoveryTitle(waiting, isWaiting: false), "Transcription was interrupted")
+        XCTAssertFalse(fixture.coordinator.canCorrectTranscript(first.id), "Its transcript will be replaced")
+        XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
 
         fixture.processing.finish()
         let finished = try await fixture.coordinator.stopAndTranscribe()
@@ -119,6 +128,21 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(saved?.state, .completed, "The first transcription continues by itself")
         XCTAssertEqual(saved?.title, "Первая встреча")
         XCTAssertEqual(saved?.transcriptSegments.map(\.text), [Fixture.secret])
+    }
+
+    /// The kiosk user is sent to the administrator only when something is wrong, not when the next
+    /// recording puts the previous transcription aside.
+    func testStatusOfAPutAsideTranscriptionIsNotAnError() {
+        let id = UUID()
+        func status(_ state: MeetingCoordinatorState, isBusy: Bool, waiting: Bool) -> String {
+            MobileKioskRoot.status(state: state, isBusy: isBusy, isWaiting: { waiting && $0 == id })
+        }
+        XCTAssertEqual(status(.interrupted(id), isBusy: true, waiting: true), "Preparing recording…")
+        XCTAssertEqual(status(.interrupted(id), isBusy: false, waiting: true), "Finishing recording…")
+        XCTAssertEqual(status(.interrupted(id), isBusy: false, waiting: false),
+                       "Recording was interrupted. Contact your administrator.")
+        XCTAssertEqual(status(.processing(id, .transcribing), isBusy: false, waiting: false), "Finishing recording…")
+        XCTAssertEqual(status(.idle, isBusy: false, waiting: false), "Ready to record")
     }
 
     func testPreparationFailureDoesNotAcquireCaptureOrChangeAdministratorPreferences() async throws {
