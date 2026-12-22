@@ -317,6 +317,7 @@ wrapper = '''
         let appInfo = snapshot?.appInfo ?? self.getCurrentAppInfo()
         let sendsExistingDraft = false
         let expectedOverlayLifecycleID: UInt64 = 1
+        let cancelledAtASRStop = false
         let pipelineID = "synthetic-normal-dictation"
         let promptOverride: String? = nil
         func preserveConcealedCapture() -> Bool { !self.privateOutputOperations.isCurrent }
@@ -328,9 +329,14 @@ wrapper = '''
         var aiFallbackNotificationError: String?
         var aiProcessingDurationMilliseconds: Int?
 '''
-policies = declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
+# Escape ends the model request itself; older negative sources have no such step.
+cancellable = '    private func performCancellableOutputAI<'
+escape = declaration(normal, cancellable).replace('private ', '', 1) if cancellable in normal else ''
+cancelled = 'nonisolated struct DictationAICancelledByPerson: Error {}'
+policies = (cancelled + '\n' if cancelled in normal else '') + declaration(normal, 'nonisolated enum DictationAIFailurePresentationPolicy {') + '\n' + declaration(normal, 'nonisolated enum DictationStreamingFallbackPolicy {')
 (out / 'AdmissionNormalProcessor.swift').write_text('import Foundation\n' + policies + '\n@MainActor extension NormalDictationAdmissionOwner {\n'
-    + processor + '\n' + plain_processor + '\n' + manual + '\n' + wrapper + post_asr + '\n        return finalText\n    }\n'
+    + processor + '\n' + plain_processor + '\n' + manual + '\n' + escape + '\n' + wrapper + post_asr
+    + '\n        self.finishedModel = postProcessingModel\n        self.finishedFailure = aiFallbackReason ?? aiFallbackNotificationError\n        return finalText\n    }\n'
     + reprocess_wrapper + reprocess + '\n        return finalText\n    }\n}\n')
 context_source = Path('Sources/Fluid/Services/DictationContextCapture.swift').read_text()
 context = declaration(context_source, 'nonisolated struct DictationTypingContext:')
