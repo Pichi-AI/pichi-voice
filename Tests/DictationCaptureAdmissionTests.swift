@@ -6,7 +6,7 @@ import Foundation
     static let shared = SettingsStore()
     enum SpeechModel: Hashable {
         case gigaam, appleSpeechAnalyzer, appleSpeech, parakeetTDT, parakeetTDTv2
-        case fluidParakeetMini, fluidParakeetPico, fluidParakeetPro, parakeetRealtime, cohereTranscribeSixBit
+        case fluidParakeetMini, fluidParakeetPico, fluidParakeetPro, parakeetRealtime, cohereTranscribeSixBit, cohereV2, cohereV2Nano
         case nemotronOffline, nemotronStreaming, nemotronStreaming320, qwen3Asr, whisper
         var nemotronProviderMode: Int { 0 }
     }
@@ -114,6 +114,7 @@ nonisolated enum AppBrand {
     func getExternalCoreMLProvider() -> TranscriptionProvider { fatalError("missing injected provider") }
     func getNemotronProvider(mode: Int) -> TranscriptionProvider { fatalError("missing injected provider") }
     func getWhisperProvider() -> TranscriptionProvider { fatalError("missing injected provider") }
+    func getCohereV2Provider(for _: SettingsStore.SpeechModel) -> TranscriptionProvider { fatalError("missing injected provider") }
 
 // ACTUAL_ASR_ADMISSION_SOURCE
 }
