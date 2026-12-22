@@ -435,8 +435,16 @@ import Foundation
     }
 
     func isCurrent(_ context: AccountContext) -> Bool {
-        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress
-            && !cleanupRequired && ownedOperation == nil && state == .signedIn && self.context == context
+        ownedOperation == nil && state == .signedIn && admitsLocalCapture(context)
+    }
+
+    /// Recording on the device needs the admitted owner's own profile and key, not the server. So an
+    /// in-place server check, which can wait for a slow network, and a session the server ended do not
+    /// refuse it, until the profile itself changes. Requests use `isCurrent`.
+    func admitsLocalCapture(_ context: AccountContext) -> Bool {
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress && !cleanupRequired
+            && (ownedOperation == nil || ownedOperation?.kind == .restoration)
+            && (state == .signedIn || state == .reauthenticationRequired) && self.context == context
     }
 
     private func failedAdmission(_ error: Error, generation captured: UUID) async {
