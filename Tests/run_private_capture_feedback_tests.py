@@ -324,6 +324,9 @@ enum MeetingCoordinatorError: Error { case featureDisabled }
         func updateTranscription(_ text: String) { self.text = text }
     }
 }
+nonisolated enum AppLocalization {
+    static func format(_ source: String, _ arguments: CVarArg...) -> String { String(format: source, arguments: arguments) }
+}
 @MainActor enum AccessibilityNotification {
     struct Announcement {
         let text: String
