@@ -1790,13 +1790,14 @@ struct ContentView: View {
                         self.selectSettingsSection(section)
                     } label: {
                         HStack(spacing: self.theme.metrics.spacing.sm) {
+                            // Pichi: the selected row has the accent fill, so its ink is the accent's own.
                             Image(systemName: section.systemImage)
                                 .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
+                                .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.look.secondaryText)
                                 .frame(width: 18)
 
                             Text(section.title)
-                                .foregroundStyle(self.theme.look.text)
+                                .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.look.text)
                         }
                         .fluidText(.rowTitle)
                         .sidebarOptionHover(

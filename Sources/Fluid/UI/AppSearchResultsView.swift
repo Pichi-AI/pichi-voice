@@ -132,13 +132,14 @@ struct AppSearchResultsView: View {
             self.open(hit)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
+                // Pichi: the selected row has the accent fill, so its ink is the accent's own.
                 Text(hit.title)
                     .font(self.theme.typography.sidebarItem)
-                    .foregroundStyle(self.theme.look.text)
+                    .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.look.text)
                     .lineLimit(1)
                 Text(hit.snippet)
                     .font(.fluidSystem(.caption))
-                    .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
+                    .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.look.secondaryText)
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

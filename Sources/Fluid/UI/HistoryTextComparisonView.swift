@@ -525,9 +525,9 @@ private struct HistoryDictionaryCorrectionSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction).fluidAction()
                 Button("Continue in dictionary", action: self.continueToDictionary)
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction).fluidAction(.primary)
                     .disabled(!DictionaryCorrectionEditPolicy.isTerm(self.spelling) || self.spelling == self.selection.heardText)
             }
         }

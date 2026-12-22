@@ -53,8 +53,7 @@ struct DesktopAccountView: View {
 
             self.actions(generation: generation, projectionRevision: projectionRevision)
                 .font(self.theme.typography.bodySmallStrong)
-                .buttonStyle(.bordered)
-                .tint(self.theme.palette.accent)
+                .fluidAction()
 
             Text(AppLocalization.text("account.history.local", defaultValue: "Signing in does not upload existing recordings."))
                 .font(self.theme.typography.caption)

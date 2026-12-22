@@ -55,7 +55,7 @@ private struct DesktopCloudPublicationPanel: View {
                 }
             }
         }
-        .buttonStyle(.bordered)
+        .fluidAction()
         .tint(self.theme.palette.accent)
         .task { await self.state.activateAndStart(.refresh) }
         .onChange(of: self.state.isWorking) { _, value in self.onActivityChanged(value) }
@@ -188,7 +188,7 @@ private struct DesktopCloudRecordingPanel: View {
                 }
                 if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status, now: self.now()) {
                     Button(DesktopCloudPublicationCopy.action(action)) { self.perform(action) }
-                        .buttonStyle(.bordered)
+                        .fluidAction()
                         .disabled(!self.state.isCurrent || self.state.isWorking ||
                                   !DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state))
                         .accessibilityIdentifier("cloud.recording.action")
@@ -198,7 +198,7 @@ private struct DesktopCloudRecordingPanel: View {
                     Button(AppLocalization.text("cloud.assessment.open", defaultValue: "Choose participant and criteria")) {
                         self.state.beginAssessment(for: self.sessionID, status: status)
                     }
-                    .buttonStyle(.bordered)
+                    .fluidAction()
                     .disabled(!self.state.isCurrent || self.state.isWorking ||
                               !DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state))
                     .accessibilityIdentifier("cloud.assessment.open")

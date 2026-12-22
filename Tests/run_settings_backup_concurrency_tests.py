@@ -51,6 +51,7 @@ nonisolated final class PrivateProfileDefaults: UserDefaults, @unchecked Sendabl
         fatalError("Unexpected profile facade binding")
     }
 }
+typealias CleanupMode = String
 SCHEMA
 ERRORS
 struct SettingsBackupPayload: Codable, Equatable {
@@ -210,6 +211,7 @@ MEMBERS
     expect(redacted.promptProfiles == original.promptProfiles && redacted.appPromptBindings == original.appPromptBindings, "prompt profiles and bindings preserved")
     expect(redacted.transcriptionHistory == original.transcriptionHistory && redacted.pronunciationProfiles == original.pronunciationProfiles, "history and pronunciation payload preserved")
     expect(redacted.fileTranscriptionHistory == original.fileTranscriptionHistory, "file transcript payload preserved")
+    expect(redacted.cleanupModes == original.cleanupModes, "cleanup modes preserved")
     expect(redacted.settings.savedProviders.count == original.settings.savedProviders.count, "provider order and count preserved")
     for (before, after) in zip(original.settings.savedProviders, redacted.settings.savedProviders) {
         expect(after.apiKey.isEmpty, "every saved-provider key redacted")
@@ -228,7 +230,7 @@ MEMBERS
             exportedAt: Date(timeIntervalSince1970: 1_700_000_000), settings: .init(savedProviders: providers),
             promptProfiles: ["Keep user prompt: ёж"], appPromptBindings: ["fixture.app"],
             transcriptionHistory: ["User transcript: Do not translate 42"], pronunciationProfiles: ["synthetic voice metadata"],
-            fileTranscriptionHistory: ["File transcript: ёж 42"])
+            fileTranscriptionHistory: ["File transcript: ёж 42"], cleanupModes: ["Synthetic mode: ёж"])
         let originalProfile = PrivateProfileStorage.current
         let syntheticRoot = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("SyntheticBackup-" + UUID().uuidString)
         let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: syntheticRoot)

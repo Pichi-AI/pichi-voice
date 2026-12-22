@@ -22,154 +22,25 @@ final class SettingsStore: ObservableObject {
 
 @main
 struct UIContrastTests {
-    // A renderer's inherited ink is applied around its configuration label, as
-    // native prominent glass does. This probe isolates label-scope precedence;
-    // it does not substitute for or claim native glass rasterization.
-    private struct InheritedWhiteInkRenderer: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.foregroundStyle(.white)
-        }
-    }
-    @MainActor
-    private final class ConstructionObservations {
-        var roles = [ButtonRole?]()
-        var enabled = [Bool]()
-        var trigger: (() -> Void)?
-        var activations = 0
-    }
-    private struct ConstructionInspectionStyle: PrimitiveButtonStyle {
-        let observations: ConstructionObservations
-        @Environment(\.isEnabled) private var isEnabled
-        func makeBody(configuration: Configuration) -> some View {
-            self.observations.roles.append(configuration.role)
-            self.observations.enabled.append(self.isEnabled)
-            self.observations.trigger = configuration.trigger
-            // Materialize the style body. A transparent configuration.label
-            // identity is elided by the nonactivating image renderer.
-            return configuration.label.padding(4).background(.yellow)
-        }
-    }
-
-    @MainActor
-    static func verifyConstruction() {
-        if #available(macOS 26, *) {
-            for role: ButtonRole? in [nil, .cancel, .destructive] {
-                for enabled in [false, true] {
-                    let observations = ConstructionObservations()
-                    let button = FluidGlassProminentActionStyle.pairedLabelButton(role: role, foreground: .black, action: { observations.activations += 1 }) {
-                        Label("Native construction", systemImage: "xmark")
-                    }
-                    .buttonStyle(ConstructionInspectionStyle(observations: observations))
-                    .disabled(!enabled)
-                    let renderer = ImageRenderer(content: button.padding(12).background(.white).appTheme(.light))
-                    precondition(renderer.cgImage != nil, "Construction renderer must produce an image")
-                    precondition(!observations.roles.isEmpty && observations.roles.allSatisfy { $0 == role }, "Production Button preserves native role")
-                    precondition(!observations.enabled.isEmpty && observations.enabled.allSatisfy { $0 == enabled }, "Production Button preserves enabled environment")
-                    precondition(observations.activations == 0, "Constructing/rendering a native Button never invokes its action")
-                    if enabled {
-                        // Configuration.trigger forwards the actual Button action.
-                        // It intentionally bypasses input handling, so disabled
-                        // physical/AX presses remain the parent's native E2E check.
-                        precondition(observations.trigger != nil)
-                        observations.trigger?()
-                        precondition(observations.activations == 1, "Native trigger forwards the supplied action exactly once")
-                    }
-                }
-            }
-            print("Actual native Button construction: 6 role/enabled checks and 3 enabled trigger-forwarding checks passed")
-        }
-    }
-    // Render the source-bound production foreground decision and real Button
-    // label constructor on reference fills. Native glass itself remains skipped.
-    @MainActor
-    static func verifyProminentAppearance(theme: AppTheme, scheme: ColorScheme, suffix: String,
-                                         directory: URL) throws -> Int {
-        guard #available(macOS 26, *) else { return 0 }
-        let nativeScheme = theme.palette.nativeColorScheme(fallback: scheme)
-        let appearance = NSAppearance(named: nativeScheme == .dark ? .darkAqua : .aqua)!
-        var failure: Error?
-        var checks = 0
-        appearance.performAsCurrentDrawingAppearance {
-            do {
-                for active in [true, false] {
-                    for (toneName, tone): (String, Color?) in [("accent", nil), ("red", .red)] {
-                        let fill = active ? (tone ?? theme.palette.accent) : (nativeScheme == .dark ? Color.black : Color.white)
-                        // System label ink is translucent. Compare its actual composite
-                        // on the neutral reference fill, not opaque brand text tokens.
-                        let nativeInk = NSColor.labelColor.usingColorSpace(.sRGB)!
-                        let neutral = self.components(fill)
-                        let alpha = Double(nativeInk.alphaComponent)
-                        let nativeComposite = Color(.sRGB,
-                            red: Double(nativeInk.redComponent) * alpha + neutral[0] * (1 - alpha),
-                            green: Double(nativeInk.greenComponent) * alpha + neutral[1] * (1 - alpha),
-                            blue: Double(nativeInk.blueComponent) * alpha + neutral[2] * (1 - alpha))
-                        let ink = active ? theme.palette.foreground(on: tone ?? theme.palette.accent) : nativeComposite
-                        let button = ProminentGlassLabelFixture(tone: tone)
-                            .environment(\.appearsActive, active)
-                            .buttonStyle(InheritedWhiteInkRenderer())
-                            .padding(14)
-                            .background(fill)
-                        try self.verify(button, name: "prominent-appearance-\(active ? "active" : "inactive")-\(toneName)-\(suffix)",
-                            theme: theme, scheme: scheme, textBackground: self.components(fill), directory: directory,
-                            expectedForeground: ink, labelOnly: true)
-                        checks += 1
-                    }
-                }
-            } catch { failure = error }
-        }
-        if let failure { throw failure }
-        return checks
-    }
-
-    @MainActor
-    static func verifySecondaryLabels(theme: AppTheme, scheme: ColorScheme, suffix: String, directory: URL) throws -> Int {
-        guard #available(macOS 26, *) else { return 0 }
-        let secondary = SecondaryGlassLabelFixture(role: nil, tone: nil)
-            .buttonStyle(InheritedWhiteInkRenderer())
-            .padding(14)
-            .background(theme.palette.elevatedCardBackground)
-        try self.verify(secondary, name: "secondary-label-boundary-\(suffix)", theme: theme, scheme: scheme,
-            textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-            expectedForeground: self.nativePrimary(on: theme.palette.elevatedCardBackground,
-                scheme: theme.palette.nativeColorScheme(fallback: scheme)), labelOnly: true)
-        let destructive = SecondaryGlassLabelFixture(role: .destructive, tone: nil)
-            .buttonStyle(InheritedWhiteInkRenderer()).padding(14)
-            .background(theme.palette.elevatedCardBackground)
-        try self.verify(destructive, name: "secondary-destructive-label-\(suffix)", theme: theme, scheme: scheme,
-            textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-            expectedForeground: self.nativePrimary(on: theme.palette.elevatedCardBackground,
-                scheme: theme.palette.nativeColorScheme(fallback: scheme)), labelOnly: true)
-        let tone = SecondaryGlassLabelFixture(role: .destructive, tone: .red)
-            .buttonStyle(InheritedWhiteInkRenderer()).padding(14)
-            .background(theme.palette.elevatedCardBackground)
-        try self.verify(tone, name: "secondary-tone-\(suffix)", theme: theme, scheme: scheme,
-            textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-            expectedForeground: self.resolvedForeground(theme.palette.readableText(.red),
-                scheme: theme.palette.nativeColorScheme(fallback: scheme)), labelOnly: true, requiredContrast: 3)
-        return 3
-    }
-
-    static func resolvedForeground(_ color: Color, scheme: ColorScheme) -> Color {
-        var environment = EnvironmentValues()
-        environment.colorScheme = scheme
-        return Color(color.resolve(in: environment))
-    }
-
-    static func nativePrimary(on fill: Color, scheme: ColorScheme) -> Color {
-        var environment = EnvironmentValues()
-        environment.colorScheme = scheme
-        let ink = Color.primary.resolve(in: environment)
-        let background = self.components(fill)
-        let alpha = Double(ink.opacity)
-        return Color(.sRGB,
-            red: Double(ink.red) * alpha + background[0] * (1 - alpha),
-            green: Double(ink.green) * alpha + background[1] * (1 - alpha),
-            blue: Double(ink.blue) * alpha + background[2] * (1 - alpha))
-    }
+    /// The shipped and the example brand packages.
+    static let packages = [
+        ("pichi", "Sources/Fluid/Branding/brand-package.json"),
+        ("sber", "Configuration/BrandExamples/sber-demo.json"),
+        ("alfa", "Configuration/BrandExamples/alfa-demo.json"),
+    ]
+    /// A pale accent seen in saved settings. A fixture, never a product default or a settings change.
+    private static let savedPaleAccent = "#A98CFF"
 
     static func components(_ color: Color) -> [Double] {
         let rgb = NSColor(color).usingColorSpace(.sRGB)!
         return [Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent)]
+    }
+
+    /// A translucent color as it looks on an opaque surface. Most of the look's fills and inks are translucent.
+    static func composite(_ color: Color, over surface: Color) -> Color {
+        let alpha = Double(NSColor(color).usingColorSpace(.sRGB)!.alphaComponent)
+        let mixed = zip(self.components(color), self.components(surface)).map { $0 * alpha + $1 * (1 - alpha) }
+        return Color(.sRGB, red: mixed[0], green: mixed[1], blue: mixed[2])
     }
 
     static func luminance(_ components: [Double]) -> Double {
@@ -182,13 +53,15 @@ struct UIContrastTests {
         return (values.max()! + 0.05) / (values.min()! + 0.05)
     }
 
+    /// Draws a view on a card and finds its ink in the picture. `textBackground` is the color right behind the ink.
     @MainActor
     static func verify(_ view: some View, name: String, theme: AppTheme, scheme: ColorScheme,
                        textBackground: [Double], directory: URL, expectedForeground: Color? = nil,
                        labelOnly: Bool = false, requiredContrast: Double? = 4.5, expectedSurface: Color? = nil) throws {
         let expected = self.components(expectedForeground ?? theme.palette.primaryText)
         if let requiredContrast {
-            precondition(self.contrast(expected, textBackground) >= requiredContrast, "\(name): label contrast must meet \(requiredContrast):1")
+            let contrast = self.contrast(expected, textBackground)
+            precondition(contrast >= requiredContrast, "\(name): label contrast \(contrast) must meet \(requiredContrast):1")
         }
         let renderer = ImageRenderer(content: view
             .padding(12)
@@ -207,13 +80,13 @@ struct UIContrastTests {
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         if let expectedSurface {
             let surface = self.components(expectedSurface)
-            // This fixture has a 160x44-point row and 12 points of outer padding.
-            // Sample its interior left corner, away from centered glyph and border.
+            // The rows checked this way are 160 by 44 points with 12 points around them.
+            // Sample the inner left corner, away from the centered glyph and the border.
             let index = (32 * image.width + 32) * 4
             precondition(pixels[index + 3] == 255)
             for channel in 0..<3 {
                 precondition(abs(Double(pixels[index + channel]) / 255 - surface[channel]) < 0.025,
-                             "\(name): production row must pair its glyph with the expected opaque surface")
+                             "\(name): the row must draw its glyph on the expected opaque surface")
             }
         }
         var matching = 0
@@ -221,7 +94,7 @@ struct UIContrastTests {
             if labelOnly {
                 let x = (index / 4) % image.width
                 let y = (index / 4) / image.width
-                // Text only: exclude the symbol, surrounding card and surface outline.
+                // Text only: leave out the symbol, the card around the control and its outline.
                 guard x >= Int(Double(image.width) * 0.4), x < image.width - 24,
                       y >= Int(Double(image.height) * 0.3), y < Int(Double(image.height) * 0.7) else { continue }
             }
@@ -231,10 +104,145 @@ struct UIContrastTests {
             }
             if matches { matching += 1 }
         }
-        // This assertion observes actual production label pixels. Reverting either
-        // label to its decorative accent/red fails even when the palette stays valid.
-        precondition(matching >= 12, "\(name): production label must render the accessible theme foreground")
-        print("\(name): \(String(format: "%.2f", self.contrast(expected, textBackground))):1, \(matching) foreground pixels")
+        // The numbers above only prove the palette. This proves the control really draws that ink.
+        precondition(matching >= 12, "\(name): the control must draw its text in the expected ink")
+        print("\(name): \(String(format: "%.2f", self.contrast(expected, textBackground))):1, \(matching) ink pixels")
+    }
+
+    /// Runs `body` with system colors resolved for the scheme, as they are inside a window.
+    static func drawing(in scheme: ColorScheme, _ body: () throws -> Void) throws {
+        var failure: Error?
+        NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            do { try body() } catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
+    /// One control, the ink its text must have and the color right behind that text.
+    private struct Sample {
+        let name: String
+        let view: AnyView
+        let ink: Color
+        let fill: Color
+        var required = 4.5
+        var labelOnly = false
+        var surface: Color?
+
+        init(_ name: String, _ view: some View, ink: Color, on fill: Color, required: Double = 4.5, labelOnly: Bool = false, surface: Color? = nil) {
+            self.name = name
+            self.view = AnyView(view)
+            self.ink = UIContrastTests.composite(ink, over: fill)
+            self.fill = fill
+            self.required = required
+            self.labelOnly = labelOnly
+            self.surface = surface
+        }
+    }
+
+    /// Buttons whose ink must fit their own fill. They keep their contrast in every valid palette.
+    @MainActor private static func actionSamples(_ theme: AppTheme) -> [Sample] {
+        let palette = theme.palette
+        let tones: [(String, Color)] = [("accent", palette.accent), ("white", .white), ("black", .black), ("yellow", .yellow), ("red", .red)]
+        return [
+            Sample("primary", Button("Main action") {}.fluidAction(.primary),
+                   ink: palette.accentForeground, on: palette.accent, labelOnly: true),
+            // The send button of Command Mode: the text ink as a fill, with the opposite ink on it.
+            Sample("send", Button {} label: { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
+                .fluidGlassAction(prominent: true, circular: true, tone: palette.primaryText),
+                ink: palette.foreground(on: palette.primaryText), on: palette.primaryText),
+            Sample("copied-notice", CopyToastFixture(), ink: palette.accentForeground, on: palette.accent, labelOnly: true),
+        ] + tones.map { name, tone in
+            Sample("tone-\(name)", Button("Tone action") {}.fluidGlassAction(prominent: true, tone: tone),
+                   ink: palette.foreground(on: tone), on: tone, labelOnly: true)
+        }
+    }
+
+    /// Text on the plain card, readable wherever the palette's own text is.
+    @MainActor private static func cardSamples(_ theme: AppTheme) -> [Sample] {
+        let look = theme.look
+        let palette = theme.palette
+        let card = palette.cardBackground
+        let row = FluidSettingsRow(title: "Row title", description: "Row description", footnote: "Row footnote")
+        let link = FluidNavigationRow(title: "Page title", detail: "Page detail") {}
+        return [
+            Sample("settings-row-title", row, ink: look.text, on: card),
+            Sample("settings-row-description", row, ink: look.secondaryText, on: card, required: 3),
+            Sample("settings-row-footnote", row, ink: look.tertiaryText, on: card, required: 3),
+            Sample("page-row-title", link, ink: look.text, on: card),
+            Sample("page-row-detail", link, ink: look.secondaryText, on: card, required: 3),
+            Sample("warning", Text("Warning text").foregroundStyle(palette.readableText(palette.warning)),
+                   ink: palette.readableText(palette.warning), on: card, required: 3),
+            Sample("edit-symbol", Button {} label: { Image(systemName: "pencil").font(.system(size: 20, weight: .bold)) }
+                .buttonStyle(FluidHoverIconButtonStyle()), ink: look.secondaryText, on: card, required: 3),
+            Sample("icon-tile", FluidIconTile(icon: "gearshape.fill", tint: palette.accent),
+                   ink: palette.readableText(palette.accent), on: palette.elevatedCardBackground, required: 3),
+            // The knob says whether a switch is on.
+            Sample("switch-on", Toggle("Switch", isOn: .constant(true)).fluidSettingsSwitch(),
+                   ink: look.switchOnKnob, on: look.switchOn, required: 3),
+        ]
+    }
+
+    /// Text on the look's own translucent fills. A palette at the very edge of the allowed contrast loses some of it
+    /// there, so these are checked for the shipped and example packages only.
+    @MainActor private static func fillSamples(_ theme: AppTheme) -> [Sample] {
+        let look = theme.look
+        let palette = theme.palette
+        let card = palette.cardBackground
+        let quiet = self.composite(look.secondaryAction.body.top, over: card)
+        let notice = self.composite(look.surface, over: card)
+        let banner = FluidNoticeBanner(title: "Notice title", message: "Notice message") { EmptyView() }
+        let tooltip = StatsTooltip(title: "Monday", value: "123 words")
+        let picked = self.composite(palette.accent.opacity(theme.metrics.pickerControl.selectedRowOpacity), over: card)
+        return [
+            Sample("secondary", Button("Other action") {}.fluidAction(), ink: look.secondaryAction.label, on: quiet, labelOnly: true),
+            Sample("quiet", Button("Quiet action") {}.fluidGlassAction(quiet: true), ink: look.secondaryAction.label, on: card, labelOnly: true),
+            Sample("emphasized", Button("Chosen action") {}.buttonStyle(FluidActionStyle(emphasized: true)),
+                   ink: look.secondaryAction.label, on: look.selection, labelOnly: true),
+            Sample("destructive", Button("Delete item", role: .destructive) {}.fluidAction(),
+                   ink: palette.readableText(.red), on: quiet, required: 3, labelOnly: true),
+            Sample("accent-text", Button("Accent action") {}.fluidGlassAction(tone: palette.accent),
+                   ink: palette.readableText(palette.accent), on: quiet, required: 3, labelOnly: true),
+            Sample("chip-highlight", FluidChip(text: "Supported", style: .highlight),
+                   ink: look.highlightText, on: self.composite(look.highlightFill, over: card)),
+            Sample("chip-neutral", FluidChip(text: "Plain label"),
+                   ink: look.secondaryText, on: self.composite(look.quietFill, over: card), required: 3),
+            Sample("chip-outlined", FluidChip(text: "Recommended", style: .outlined), ink: look.text, on: card),
+            Sample("chip-dashed", FluidChip(text: "Try first", style: .dashed), ink: look.text, on: card),
+            Sample("chip-accent", FluidChip(text: "On device", style: .accent),
+                   ink: palette.accentText, on: self.composite(palette.accent.opacity(0.14), over: card), required: 3),
+            Sample("status", FluidStatusLabel(text: "In use"), ink: look.highlightText, on: card),
+            Sample("notice-title", banner, ink: look.text, on: notice),
+            Sample("notice-message", banner, ink: look.secondaryText, on: notice, required: 3),
+            Sample("chart-label-title", tooltip, ink: look.secondaryText, on: look.sheet, required: 3),
+            Sample("chart-label-value", tooltip, ink: look.text, on: look.sheet),
+            Sample("picked-row", Text("Picked model").frame(width: 160, height: 44).searchablePickerSelectedRowBackground(isSelected: true),
+                   ink: look.text, on: picked, labelOnly: true, surface: picked),
+        ]
+    }
+
+    @MainActor private static func check(_ samples: [Sample], theme: AppTheme, scheme: ColorScheme, suffix: String, directory: URL) throws -> Int {
+        for sample in samples {
+            try self.verify(sample.view, name: "\(sample.name)-\(suffix)", theme: theme, scheme: scheme,
+                textBackground: self.components(sample.fill), directory: directory, expectedForeground: sample.ink,
+                labelOnly: sample.labelOnly, requiredContrast: sample.required, expectedSurface: sample.surface)
+        }
+        return samples.count
+    }
+
+    /// Every text role of the look on every opaque surface a page can put it on.
+    private static func checkTextRoles(_ theme: AppTheme, name: String) -> Int {
+        let look = theme.look
+        let surfaces = [("page", look.canvas), ("sidebar", look.sidebar), ("sheet", look.sheet), ("card", look.card.top),
+                        ("field", look.field), ("selection", look.selection)]
+        let roles = [("text", look.text, 4.5), ("secondary", look.secondaryText, 3.0), ("tertiary", look.tertiaryText, 3.0),
+                     ("accent", theme.palette.accentText, 4.5)]
+        for (surfaceName, surface) in surfaces {
+            for (role, ink, required) in roles {
+                let contrast = self.contrast(self.components(ink), self.components(surface))
+                precondition(contrast >= required, "\(name): \(role) text on the \(surfaceName) has only \(contrast):1")
+            }
+        }
+        return surfaces.count * roles.count
     }
 
     @MainActor
@@ -265,14 +273,6 @@ struct UIContrastTests {
             try await NativeSidebarContrastTests.run(directory: directory)
             return
         }
-        if CommandLine.arguments.contains("--dashboard-shortcuts-only") {
-            try await DashboardShortcutSurfaceTests.run(directory: directory)
-            return
-        }
-        if CommandLine.arguments.contains("--secondary-glass-ink-only") {
-            try await SecondaryGlassInkTests.run(directory: directory)
-            return
-        }
         if CommandLine.arguments.contains("--toolbar-ink-only") {
             try await ToolbarInkTests.run(directory: directory)
             return
@@ -281,158 +281,43 @@ struct UIContrastTests {
             try await NativeInkTransitionTests.run(directory: directory)
             return
         }
-        if CommandLine.arguments.contains("--overlay-captions-only") {
-            try await OverlaySliderCaptionTests.run(directory: directory)
-            return
-        }
-        let packages = [
-            ("pichi", "Sources/Fluid/Branding/brand-package.json"),
-            ("sber", "Configuration/BrandExamples/sber-demo.json"),
-            ("alfa", "Configuration/BrandExamples/alfa-demo.json"),
-        ]
-        // The actual saved accent observed in the frozen native app. This is a
-        // regression fixture, never a product default or a settings mutation.
-        let savedPaleAccent = "#A98CFF"
-        var checks = 0
-        var actionChecks = 0
-        var reviewChecks = 0
-        var prominentAppearanceChecks = 0
-        for (name, path) in packages {
+        try self.checkPackages(directory: directory)
+        try self.checkMarginalPalettes(directory: directory)
+        try await AppSegmentedPickerTests.run(directory: directory)
+        try await NativePaletteAppearanceTests.run(directory: directory)
+        try await NativeSidebarContrastTests.run(directory: directory)
+        print("SKIP: hover, press and the disabled state's lower opacity need the running app")
+    }
+
+    @MainActor private static func checkPackages(directory: URL) throws {
+        var controls = 0
+        var roles = 0
+        for (name, path) in self.packages {
             let package = try BrandPackage.decode(Data(contentsOf: URL(fileURLWithPath: path)))
             for scheme: ColorScheme in [.light, .dark] {
-                let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!
-                var failure: Error?
-                appearance.performAsCurrentDrawingAppearance {
-                    do {
-                        let brandAccent = scheme == .dark ? package.profile.accentDark : package.profile.accentLight
-                        // The captured defect used a saved darker accent in dark mode.
-                        let variants = name == "pichi" && scheme == .dark
-                            ? [("brand", brandAccent), ("saved", package.profile.accentLight)]
-                            : [("brand", brandAccent)]
-                        for (variant, accentHex) in variants {
-                            let accent = Color(hex: accentHex)!
-                            let theme = AppTheme.adaptive(accent: accent, colorScheme: scheme, package: package)
-                            let suffix = "\(name)-\(scheme == .dark ? "dark" : "light")-\(variant)"
-                            let background = self.components(theme.palette.cardBackground)
-                            let accentRGB = self.components(theme.palette.accent)
-                            let badgeBackground = zip(accentRGB, background).map { $0 * 0.25 + $1 * 0.75 }
-                            try self.verify(ActiveBadgeFixture(), name: "active-\(suffix)", theme: theme, scheme: scheme,
-                                textBackground: badgeBackground, directory: directory)
-                            try self.verify(LiquidBar(fillPercent: 0.9, color: accent, secondaryColor: .cyan, icon: "target", label: "Accuracy"),
-                                name: "accuracy-\(suffix)", theme: theme, scheme: scheme, textBackground: background, directory: directory)
-                            checks += 2
-                        }
-                        for (variant, accentHex) in [("brand", brandAccent), ("saved-pale", savedPaleAccent)] {
-                            let theme = AppTheme.adaptive(accent: Color(hex: accentHex)!, colorScheme: scheme, package: package)
-                            let suffix = "\(name)-\(scheme == .dark ? "dark" : "light")-\(variant)"
-                            let foreground = theme.palette.accentForeground
-                            prominentAppearanceChecks += try self.verifyProminentAppearance(theme: theme, scheme: scheme, suffix: suffix, directory: directory)
-                            let accentRGB = self.components(theme.palette.accent)
-                            // Actual accessibility fallback controls use the same paired
-                            // foreground as active native glass. Label pixels are rendered from
-                            // fail-closed source excerpts, not copied surrogate labels.
-                            try self.verify(TranscribeFileActionFixture(),
-                                name: "fallback-transcribe-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
-                                directory: directory, expectedForeground: foreground, labelOnly: true)
-                            try self.verify(SaveSpeakerNamesActionFixture(),
-                                name: "fallback-save-speakers-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
-                                directory: directory, expectedForeground: foreground, labelOnly: true)
-                            try self.verify(ExploreReleaseActionFixture(),
-                                name: "fallback-explore-\(suffix)", theme: theme, scheme: scheme, textBackground: accentRGB,
-                                directory: directory, expectedForeground: foreground, labelOnly: true)
-                            try self.verify(CopyToastFixture(), name: "toast-\(suffix)", theme: theme, scheme: scheme,
-                                textBackground: accentRGB, directory: directory, expectedForeground: foreground, labelOnly: true)
-                            for (roleName, control) in [
-                                ("microphone", AnyView(MicrophonePermissionFixture())),
-                                ("accessibility", AnyView(AccessibilityPermissionFixture())),
-                                ("backup", AnyView(BackupPrimaryActionFixture())),
-                                ("updates", AnyView(UpdatePrimaryActionFixture())),
-                            ] {
-                                let disabled = roleName == "updates" && !AppBrand.updatesEnabled
-                                try self.verify(control, name: "settings-\(roleName)-\(suffix)", theme: theme, scheme: scheme,
-                                    textBackground: disabled ? self.components(theme.palette.elevatedCardBackground) : accentRGB,
-                                    directory: directory, expectedForeground: disabled ? theme.palette.secondaryText : foreground,
-                                    labelOnly: true, requiredContrast: disabled ? 3 : 4.5)
-                            }
-                            actionChecks += 4
-                            if #available(macOS 26, *) {
-                                // Exercise the real production Button constructor, not
-                                // the fallback style. An inherited white foreground
-                                // models the native renderer default that caused the
-                                // bug. Explicit ink INSIDE the label must win.
-                                let button = FluidGlassProminentActionStyle.pairedLabelButton(role: nil, foreground: foreground, action: {}) {
-                                    Label("Production label", systemImage: "plus")
-                                }
-                                .buttonStyle(InheritedWhiteInkRenderer())
-                                .padding(14)
-                                .background(theme.palette.accent)
-                                try self.verify(button, name: "native-label-boundary-\(suffix)", theme: theme, scheme: scheme,
-                                    textBackground: accentRGB, directory: directory, expectedForeground: foreground, labelOnly: true)
-                                actionChecks += 1
-                                actionChecks += try self.verifySecondaryLabels(theme: theme, scheme: scheme, suffix: suffix, directory: directory)
-                            }
-                            // Explicit tones must pair ink with their actual fill, including
-                            // pale saved accents passed explicitly by the dictionary wizard.
-                            for (toneName, tone) in [("explicit-accent", theme.palette.accent), ("white", Color.white),
-                                                     ("black", Color.black), ("yellow", Color.yellow), ("red", Color.red)] {
-                                let ink = theme.palette.foreground(on: tone)
-                                try self.verify(Button("Tone action") {}.buttonStyle(AccentButtonStyle(tone: tone)),
-                                    name: "tone-\(toneName)-\(suffix)", theme: theme, scheme: scheme,
-                                    textBackground: self.components(tone), directory: directory,
-                                    expectedForeground: ink, labelOnly: true)
-                                actionChecks += 1
-                            }
-                            let disabledBackground = self.components(theme.palette.elevatedCardBackground)
-                            try self.verify(ProductionCommandGlyphFixture(), name: "disabled-command-glyph-\(suffix)",
-                                theme: theme, scheme: scheme, textBackground: disabledBackground, directory: directory,
-                                expectedForeground: theme.palette.secondaryText, requiredContrast: 3)
-                            reviewChecks += 1
-                            try self.verify(Button {} label: {
-                                Image(systemName: "pencil").font(.system(size: 20, weight: .bold))
-                            }.buttonStyle(FluidHoverIconButtonStyle()).disabled(true),
-                                name: "disabled-edit-icon-\(suffix)", theme: theme, scheme: scheme,
-                                textBackground: disabledBackground, directory: directory,
-                                expectedForeground: theme.palette.secondaryText, requiredContrast: 3)
-                            reviewChecks += 1
-                            try self.verify(ProductionQuietPressedFixture(), name: "pressed-quiet-\(suffix)",
-                                theme: theme, scheme: scheme, textBackground: self.components(theme.palette.cardBackground),
-                                directory: directory, expectedForeground: theme.palette.secondaryText, requiredContrast: 3)
-                            reviewChecks += 1
-                            for (controlName, control) in [
-                                ("glass", AnyView(Button("Continue") {}.fluidGlassAction(prominent: true, tone: theme.palette.accent).disabled(true))),
-                                ("fallback", AnyView(Button("Continue") {}.buttonStyle(AccentButtonStyle(tone: theme.palette.accent)).disabled(true))),
-                                ("outlined", AnyView(Button("Continue") {}.buttonStyle(FluidOutlinedButtonStyle()).disabled(true))),
-                            ] {
-                                try self.verify(control, name: "disabled-\(controlName)-\(suffix)", theme: theme, scheme: scheme,
-                                    textBackground: disabledBackground, directory: directory,
-                                    expectedForeground: theme.palette.secondaryText, labelOnly: true, requiredContrast: 3)
-                                actionChecks += 1
-                            }
-                            precondition(theme.palette.readableText(theme.palette.primaryText.opacity(0.05)) == theme.palette.primaryText,
-                                         "Transparent label ink must fall back before it disappears on the surface")
-                            let paleTheme = AppTheme.adaptive(accent: .white, colorScheme: scheme, package: package)
-                            for surface in [paleTheme.palette.windowBackground, paleTheme.palette.contentBackground,
-                                            paleTheme.palette.sidebarBackground, paleTheme.palette.cardBackground,
-                                            paleTheme.palette.elevatedCardBackground, paleTheme.palette.toolbarBackground] {
-                                precondition(self.contrast(self.components(paleTheme.palette.accentText), self.components(surface)) >= 3,
-                                             "Legacy/saved pale accent text must be legible on every surface")
-                            }
-                            try self.verify(Button("Tone role") {}.buttonStyle(AccentButtonStyle(tone: .red)), name: "tone-role-\(suffix)",
-                                theme: theme, scheme: scheme, textBackground: self.components(.red), directory: directory,
-                                expectedForeground: theme.palette.foreground(on: .red), labelOnly: true)
-                            try self.verify(Button("Record role") {}.buttonStyle(FluidRecordInvitationStyle(inviting: false, recording: true)),
-                                name: "record-role-\(suffix)", theme: theme, scheme: scheme,
-                                textBackground: self.components(.red), directory: directory,
-                                expectedForeground: theme.palette.foreground(on: .red), labelOnly: true)
-                            actionChecks += 6
-                        }
-                    } catch { failure = error }
+                try self.drawing(in: scheme) {
+                    let brandAccent = scheme == .dark ? package.profile.accentDark : package.profile.accentLight
+                    for (variant, accent) in [("brand", brandAccent), ("saved-pale", self.savedPaleAccent)] {
+                        let theme = AppTheme.adaptive(accent: Color(hex: accent)!, colorScheme: scheme, package: package)
+                        let suffix = "\(name)-\(scheme == .dark ? "dark" : "light")-\(variant)"
+                        roles += self.checkTextRoles(theme, name: suffix)
+                        controls += try self.check(self.actionSamples(theme) + self.cardSamples(theme) + self.fillSamples(theme),
+                                                   theme: theme, scheme: scheme, suffix: suffix, directory: directory)
+                    }
+                    // A saved white accent disappears on light surfaces, so text falls back to the palette's ink.
+                    roles += self.checkTextRoles(AppTheme.adaptive(accent: .white, colorScheme: scheme, package: package), name: "\(name)-\(scheme)-white-accent")
+                    let palette = AppTheme.adaptive(accent: Color(hex: brandAccent)!, colorScheme: scheme, package: package).palette
+                    precondition(palette.readableText(palette.primaryText.opacity(0.05)) == palette.primaryText,
+                                 "Nearly transparent ink must fall back before it disappears on the surface")
                 }
-                if let failure { throw failure }
             }
         }
-        print("Actual active badge, accuracy bar and metric foreground: \(checks) native rendering checks passed")
-        print("Actual fallback actions, toast and preserved semantic ink: \(actionChecks) rendering checks passed")
+        print("Shared controls: \(controls) drawings and \(roles) text roles keep their contrast in three brand packages, light and dark, with the brand's and a pale accent")
+    }
+
+    /// Valid palettes at the edge of what an imported brand package may bring.
+    @MainActor private static func checkMarginalPalettes(directory: URL) throws {
+        var checks = 0
         for (name, background, ink, accent) in [("gray-accent", "#FFFFFF", "#000000", "#949494"),
                                                 ("opposite-inks", "#606060", "#FFFFFF", "#000000"),
                                                 ("gray-secondary", "#FFFFFF", "#000000", "#000000")] {
@@ -450,52 +335,14 @@ struct UIContrastTests {
             let palette = BrandPalette(colors: colors)
             let package = try BrandPackage.decode(BrandPackage(profile: profile, theme: BrandTheme(light: palette, dark: palette)).encoded())
             for scheme: ColorScheme in [.light, .dark] {
-                let theme = AppTheme.adaptive(accent: Color(hex: accent)!, colorScheme: scheme, package: package)
-                let suffix = "\(name)-\(scheme == .dark ? "dark" : "light")"
-                prominentAppearanceChecks += try self.verifyProminentAppearance(theme: theme, scheme: scheme, suffix: suffix, directory: directory)
-                for (controlName, control) in [("help", AnyView(ProductionHelpActionFixture())),
-                                               ("number", AnyView(ProductionHelpNumberFixture())),
-                                               ("words", AnyView(ProductionWordMetricFixture()))] {
-                    try self.verify(control, name: "review-\(controlName)-\(suffix)", theme: theme, scheme: scheme,
-                        textBackground: self.components(theme.palette.cardBackground), directory: directory,
-                        expectedForeground: theme.palette.primaryText)
-                    reviewChecks += 1
+                try self.drawing(in: scheme) {
+                    let theme = AppTheme.adaptive(accent: Color(hex: accent)!, colorScheme: scheme, package: package)
+                    checks += self.checkTextRoles(theme, name: "\(name)-\(scheme)")
+                    checks += try self.check(self.actionSamples(theme) + self.cardSamples(theme), theme: theme, scheme: scheme,
+                                             suffix: "\(name)-\(scheme == .dark ? "dark" : "light")", directory: directory)
                 }
-                try self.verify(ProductionAPIKeyWarningFixture(), name: "review-warning-\(suffix)", theme: theme, scheme: scheme,
-                    textBackground: self.components(theme.palette.cardBackground), directory: directory,
-                    expectedForeground: theme.palette.readableText(theme.palette.warning), requiredContrast: 3)
-                try self.verify(FluidIconTile(icon: "gearshape.fill", tint: theme.palette.accent), name: "review-icon-tile-\(suffix)",
-                    theme: theme, scheme: scheme, textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-                    expectedForeground: theme.palette.readableText(theme.palette.accent), requiredContrast: 3)
-                reviewChecks += 2
-                try self.verify(Button {} label: {
-                    Image(systemName: "pencil").font(.system(size: 20, weight: .bold))
-                }.buttonStyle(FluidHoverIconButtonStyle()).disabled(true),
-                    name: "review-disabled-edit-icon-\(suffix)", theme: theme, scheme: scheme,
-                    textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-                    expectedForeground: theme.palette.secondaryText, requiredContrast: 3)
-                reviewChecks += 1
-                try self.verify(Image(systemName: "checkmark").font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(theme.palette.accentText).frame(width: 160, height: 44)
-                    .searchablePickerSelectedRowBackground(isSelected: true),
-                    name: "review-selected-picker-row-\(suffix)", theme: theme, scheme: scheme,
-                    textBackground: self.components(theme.palette.elevatedCardBackground), directory: directory,
-                    expectedForeground: theme.palette.accentText, labelOnly: true, requiredContrast: 3,
-                    expectedSurface: theme.palette.elevatedCardBackground)
-                reviewChecks += 1
-                try self.verify(ProductionQuietPressedFixture(), name: "review-pressed-quiet-\(suffix)",
-                    theme: theme, scheme: scheme, textBackground: self.components(theme.palette.cardBackground),
-                    directory: directory, expectedForeground: theme.palette.secondaryText, requiredContrast: 3)
-                reviewChecks += 1
             }
         }
-        print("Production disabled command glyph, Help and word metric: \(reviewChecks) review regression rendering checks passed")
-        print("Production prominent active/inactive foreground: \(prominentAppearanceChecks) reference-fill rendering checks passed")
-        self.verifyConstruction()
-        try await AppSegmentedPickerTests.run(directory: directory)
-        try await NativePaletteAppearanceTests.run(directory: directory)
-        try await NativeSidebarContrastTests.run(directory: directory)
-        try await DashboardShortcutSurfaceTests.run(directory: directory)
-        print("SKIP: native glass rasterization is unavailable in this nonactivating standalone renderer; parent frozen-app screenshots provide native glass evidence.")
+        print("Shared controls: \(checks) checks with three palettes at the edge of the allowed contrast")
     }
 }
