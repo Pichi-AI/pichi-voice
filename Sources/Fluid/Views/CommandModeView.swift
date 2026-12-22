@@ -655,13 +655,18 @@ struct CommandModeView: View {
                 let command = await capture.stop().trimmingCharacters(in: .whitespacesAndNewlines)
                 if capture.isVisible, !command.isEmpty, let sessionID,
                    self.chatStore.sessions.contains(where: { $0.id == sessionID }) {
-                    self.drafts.set(command, for: sessionID)
+                    self.drafts.appendSpoken(command, for: sessionID)
+                    let image = self.attachments[sessionID]
                     if self.isPresentationActive, self.service.currentChatID == sessionID,
                        !self.service.isProcessing, self.service.pendingCommand == nil,
-                       self.settings.commandModeReadinessIssue == nil {
+                       self.settings.commandModeReadinessIssue == nil,
+                       image == nil || self.selectedModelDoesAcceptImages != false {
+                        let message = self.drafts.text(for: sessionID)
                         self.drafts.set("", for: sessionID)
+                        self.attachments[sessionID] = nil
+                        self.attachmentError = nil
                         self.followsLatestMessage = true
-                        await self.service.processUserCommand(command)
+                        await self.service.processUserCommand(message, image: image)
                     }
                 }
                 capture.acknowledgeVisibleResult()
