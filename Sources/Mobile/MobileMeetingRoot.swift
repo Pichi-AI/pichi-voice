@@ -341,6 +341,13 @@ struct MobileMeetingRoot: View {
             if previous.last == .account, selected.last != .account {
                 accountInteraction.cancelOwnedSignInOnDisappear()
             }
+            if Self.listsMicrophones(selected.last), coordinator.isQuiescent { Task { await refreshMicrophones() } }
+        }
+        // A headset connected or removed while its list is open. The list itself changes the category,
+        // so only a device change counts.
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { note in
+            guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
+            Task { await refreshMicrophones() }
         }
         .onChange(of: historyPath) { _, _ in playback.stop(); participantEdit = nil }
         .onDisappear {
@@ -1161,6 +1168,14 @@ struct MobileMeetingRoot: View {
               session.state == .interrupted || session.state == .failed, canPresent(session) else { return }
         destination = .meetings
         historyPath = [session.id]
+    }
+
+    static func listsMicrophones(_ page: MobileSettingsDestination?) -> Bool { page == .recording || page == .participants }
+
+    static func changesMicrophones(_ note: Notification) -> Bool {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return false }
+        return reason == .newDeviceAvailable || reason == .oldDeviceUnavailable
     }
 
     private func refreshMicrophones() async {

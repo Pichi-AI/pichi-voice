@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import PichiGigaAM
@@ -259,6 +260,22 @@ final class MobileFirstUseModelTests: XCTestCase {
         XCTAssertNil(MobileMeetingRoot.alertText(for: CancellationError()))
         XCTAssertEqual(MobileMeetingRoot.alertText(for: MeetingOwnerVoiceCaptureError.interrupted),
                        MeetingOwnerVoiceCaptureError.interrupted.localizedDescription)
+    }
+
+    func testRecordingSettingsFollowConnectedMicrophones() throws {
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.recording))
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.participants))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(.models))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(nil))
+        func note(_ reason: AVAudioSession.RouteChangeReason) -> Notification {
+            Notification(name: AVAudioSession.routeChangeNotification, userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.newDeviceAvailable)))
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.oldDeviceUnavailable)))
+        XCTAssertFalse(MobileMeetingRoot.changesMicrophones(note(.categoryChange)), "Listing microphones changes the category itself")
+
+        XCTAssertNil(MobileRecordingSettings.disconnectedMicrophone(saved: "", connected: []))
+        XCTAssertEqual(MobileRecordingSettings.disconnectedMicrophone(saved: "synthetic-headset", connected: []), "synthetic-headset")
     }
 
     func testWhisperDownloadErrorsAreInTheInterfaceLanguage() {
