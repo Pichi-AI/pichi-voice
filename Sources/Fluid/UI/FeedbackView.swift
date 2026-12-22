@@ -99,6 +99,7 @@ struct FeedbackView: View {
                     if self.model.showsEmailField { self.emailRow }
                     self.meetingRow
                     self.detailsRow
+                    self.profileCodeRow
                 }
             }
             .padding(self.theme.metrics.spacing.xl)
@@ -199,6 +200,12 @@ struct FeedbackView: View {
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.tertiaryText)
             }
+            if let details = self.model.meetingDetails {
+                Text(verbatim: details)
+                    .font(self.theme.typography.codeCaption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .textSelection(.enabled)
+            }
         }
     }
 
@@ -221,6 +228,30 @@ struct FeedbackView: View {
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var profileCodeRow: some View {
+        if let line = self.model.profileCodeLine {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Toggle(isOn: self.$model.includeProfileCode) {
+                    Text("Include a code for finding log entries")
+                        .font(self.theme.typography.bodySmall)
+                        .foregroundStyle(self.theme.palette.primaryText)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                Text("With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if self.model.includeProfileCode {
+                    Text(verbatim: line)
+                        .font(self.theme.typography.codeCaption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .textSelection(.enabled)
+                }
             }
         }
     }

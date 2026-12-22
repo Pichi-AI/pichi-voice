@@ -406,7 +406,12 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         var lines: [String] = []
         var reports: [String] = []
         let report: @MainActor (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
-        let draft = FeedbackSubmission(email: "", message: "Private feedback text", category: .issue, appDetails: nil)
+        let draft = FeedbackSubmission(
+            email: "",
+            message: "Private feedback text",
+            category: .issue,
+            appDetails: "App profile code: F2B19E9A"
+        )
         let mail = FeedbackDelivery.email("hello@pichi.ai")
         _ = await mail.perform(draft, composeEmail: { _, _, _ in false }, log: { lines.append($0) }, reportError: report)
         _ = await mail.perform(draft, composeEmail: { _, _, _ in true }, log: { lines.append($0) }, reportError: report)
@@ -496,6 +501,90 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         let ids = FeedbackMeetingPlatformOption.available.map(\.id)
         XCTAssertTrue(Set(["zoom", "google-meet", "yandex-telemost"]).isSubset(of: ids))
         XCTAssertTrue(Set(["vk-teams", "trueconf", "linphone"]).isDisjoint(with: ids), "Research-only modules cannot observe a call")
+    }
+
+    // MARK: - Profile code
+
+    private let profileID = "F2B19E9A-002B-45DE-A7B2-0752C844F100"
+    private let logs = AnalyticsLogConfig(host: "https://logs.synthetic.invalid", user: "123456", token: "glc_fixture")
+
+    private func codeForm(session: URLSession, code: @escaping @MainActor () -> String?) -> FeedbackFormModel {
+        FeedbackFormModel(
+            delivery: .analytics(self.analytics),
+            session: session,
+            meetingPlatforms: self.meetingPlatforms,
+            loadRecentMeeting: { .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall") },
+            profileCode: code,
+            composeEmail: { _, _, _ in
+                XCTFail("PostHog delivery must not open mail")
+                return false
+            }
+        )
+    }
+
+    private func sentProperties() throws -> [String: Any] {
+        let batch = try XCTUnwrap(PostHogBatchProtocol.requests.last?.body["batch"] as? [[String: Any]])
+        return try XCTUnwrap(batch.first?["properties"] as? [String: Any])
+    }
+
+    func testFormSendsTheShownMeetingAndProfileCodeLinesByDefault() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { FeedbackSubmission.profileCode(profileID: self.profileID, logs: self.logs) }
+        await form.prefillMeetingPlatform()
+        form.message = "Example"
+        let meeting = try XCTUnwrap(form.meetingDetails)
+        let code = try XCTUnwrap(form.profileCodeLine)
+        XCTAssertEqual(meeting, "Meeting platform: Zoom [zoom]\nDetected: zoom, app: zoom.us, mode: onlineCall")
+        XCTAssertEqual(code, "App profile code: F2B19E9A")
+        await form.submit()
+
+        XCTAssertTrue(form.sent)
+        let sent = try self.sentProperties()
+        XCTAssertEqual(sent["feedback_text"] as? String, "Example\n\n\(meeting)\n\(code)")
+        let distinctID = try XCTUnwrap(sent["distinct_id"] as? String)
+        XCTAssertNotNil(UUID(uuidString: distinctID))
+        XCTAssertNotEqual(distinctID.lowercased(), self.profileID.lowercased())
+        let body = try JSONSerialization.data(withJSONObject: sent)
+        XCTAssertFalse(String(decoding: body, as: UTF8.self).lowercased().contains(self.profileID.lowercased()))
+    }
+
+    func testProfileCodeTurnedOffIsNotSentAndStaysOffForTheNextMessage() async throws {
+        let session = self.batchSession(status: 400)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { "F2B19E9A" }
+        form.includeProfileCode = false
+        for status in [400, 200, 200] {
+            PostHogBatchProtocol.reset(status: status)
+            form.message = "Example"
+            await form.submit()
+            XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
+            XCTAssertFalse(form.includeProfileCode)
+        }
+        XCTAssertNotNil(form.profileCodeLine, "The option stays available")
+    }
+
+    func testFormWithoutAProfileCodeOffersAndSendsNone() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { nil }
+        form.message = "Example"
+        XCTAssertNil(form.profileCodeLine)
+        await form.submit()
+        XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
+    }
+
+    func testProfileCodeNeedsConfiguredLogsAndAReadableProfileID() {
+        XCTAssertEqual(FeedbackSubmission.profileCode(profileID: self.profileID, logs: self.logs), "F2B19E9A")
+        XCTAssertNil(FeedbackSubmission.profileCode(profileID: "", logs: self.logs))
+        XCTAssertNil(FeedbackSubmission.profileCode(profileID: "not-an-id", logs: self.logs))
+        var read = false
+        let id: () -> String = {
+            read = true
+            return self.profileID
+        }
+        XCTAssertNil(FeedbackSubmission.profileCode(profileID: id(), logs: AnalyticsLogConfig(host: "", user: "", token: "")))
+        XCTAssertFalse(read, "A build without meeting logs must not create a profile ID")
     }
 
     func testAppDetailsNameTheSelectedModels() throws {

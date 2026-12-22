@@ -222,6 +222,16 @@ enum FeedbackDelivery: Equatable {
 }
 
 extension FeedbackSubmission {
+    /// The start of the random profile ID that labels log lines in Grafana, or nil when this build sends no lines.
+    static func profileCode(
+        profileID: @autoclosure () -> String = AnalyticsIdentityStore.shared.anonymousInstallID,
+        logs: AnalyticsLogConfig = .fromBundle()
+    ) -> String? {
+        guard logs.isConfigured else { return nil }
+        let id = profileID()
+        return UUID(uuidString: id) == nil ? nil : String(id.prefix(8))
+    }
+
     var trimmedMessage: String { self.message.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: String { [self.trimmedMessage, self.appDetails].compactMap { $0 }.joined(separator: "\n\n") }

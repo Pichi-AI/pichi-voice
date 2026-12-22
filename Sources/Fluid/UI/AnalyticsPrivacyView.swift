@@ -53,7 +53,12 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("Only when you press Send")
                     self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
                     self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
-                    self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
+                    if AnalyticsLogConfig.fromBundle().isConfigured {
+                        self.bullet("Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting.")
+                        self.bullet("A Feedback message also carries a short app profile code unless you turn it off in the form. The code links the message to usage analytics and technical log entries of this app profile. Your other answers are not linked to them.")
+                    } else {
+                        self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
+                    }
 
                     self.sectionTitle("When detailed analytics is enabled")
                     self.bullet("Daily totals for Dictation, Command Mode, Edit Mode, file transcription, and live meeting recordings started.")

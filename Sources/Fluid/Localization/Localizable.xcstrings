@@ -19600,6 +19600,40 @@
         }
       }
     },
+    "Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор. От настройки подробной аналитики это не зависит."
+          }
+        }
+      }
+    },
+    "A Feedback message also carries a short app profile code unless you turn it off in the form. The code links the message to usage analytics and technical log entries of this app profile. Your other answers are not linked to them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Feedback message also carries a short app profile code unless you turn it off in the form. The code links the message to usage analytics and technical log entries of this app profile. Your other answers are not linked to them."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В отзыве также есть короткий код профиля приложения, если вы не отключили его в форме. Код связывает отзыв с аналитикой и записями технического журнала этого профиля. Остальные ответы с ними не связаны."
+          }
+        }
+      }
+    },
     "Each prompt can have its own provider, model, and optional shortcut.": {
       "extractionState": "manual",
       "localizations": {
@@ -26710,6 +26744,23 @@
         }
       }
     },
+    "Include a code for finding log entries": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include a code for finding log entries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить код для поиска в журнале"
+          }
+        }
+      }
+    },
     "Include beta releases": {
       "localizations": {
         "en": {
@@ -26722,6 +26773,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Учитывать бета-версии"
+          }
+        }
+      }
+    },
+    "With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With this code the team can find technical log entries about your meetings and this app’s usage statistics. The log itself is not attached."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По этому коду команда найдёт записи технического журнала о ваших встречах и статистику использования приложения. Сам журнал к отзыву не прикладывается."
           }
         }
       }
