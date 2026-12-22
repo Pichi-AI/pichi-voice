@@ -2239,7 +2239,6 @@ final class MobileMeetingEndToEndTests: XCTestCase {
                 "saveAudioEnabled": saveAudio,
                 "freshPipelineRetainedRecoveryEnabled": recoverAfterStop,
                 "candidateArtifactValidatedBeforeMeasurement": streaming,
-                "computeUnitsDiagnosticOverride": detailedProfiling && environment["PICHI_MEETING_PROFILE_COMPUTE_UNITS"] == "cpuOnly" ? "cpuOnly" : "automatic",
                 "legacySimulatorReviewEnabled": Self.isSimulator && environment["PICHI_COMBINED_MEETING_EXPORT_PRIVATE_REVIEW"] == "1"
             ]
             if let limit = environment["PICHI_COMBINED_MEETING_MAX_FOOTPRINT_MIB"] {
@@ -2260,8 +2259,6 @@ final class MobileMeetingEndToEndTests: XCTestCase {
                 "audioSeconds": duration, "postStopSeconds": stopSeconds,
                 "inputFrameCount": input.length,
                 "detailedProfilingEnabled": detailedProfiling,
-                "computePlanDiagnosticIncludedAfterInference": MeetingCoreMLComputeDiagnostics.requested(environment: environment),
-                "computePlanOverheadIncluded": MeetingCoreMLComputeDiagnostics.requested(environment: environment),
                 "audioByteLimit": options.maximumAudioBytes,
                 "protectedEvidenceByteLimit": options.maximumProtectedEvidenceBytes,
                 "totalWallSeconds": totalWallSeconds, "completedWallSeconds": completedWallSeconds,
@@ -3123,18 +3120,6 @@ final class MobileMeetingEndToEndTests: XCTestCase {
         false
         #endif
     }
-
-    #if arch(arm64)
-    func testDetailedComputeOverrideRequiresTheExplicitProfilingGate() {
-        XCTAssertEqual(MeetingFast32ComputePolicy.diagnosticUnits(preferred: .cpuAndGPU, environment: [:]), .cpuAndGPU)
-        XCTAssertEqual(MeetingFast32ComputePolicy.diagnosticUnits(preferred: .cpuAndGPU,
-            environment: ["PICHI_MEETING_PROFILE_COMPUTE_UNITS": "cpuOnly"]), .cpuAndGPU)
-        XCTAssertEqual(MeetingFast32ComputePolicy.diagnosticUnits(preferred: .cpuAndGPU,
-            environment: ["PICHI_MEETING_DETAILED_PROFILE": "1", "PICHI_MEETING_PROFILE_COMPUTE_UNITS": "cpuOnly"]), .cpuOnly)
-        XCTAssertEqual(MeetingFast32ComputePolicy.diagnosticUnits(preferred: .cpuAndNeuralEngine,
-            environment: ["PICHI_MEETING_DETAILED_PROFILE": "1", "PICHI_MEETING_PROFILE_COMPUTE_UNITS": "unexpected"]), .cpuAndNeuralEngine)
-    }
-    #endif
 
     func testCombinedPrivateEvaluationOptionsAreBoundedAndSeparatelyGated() throws {
         let legacy = try CombinedEvaluationOptions(environment: [:])

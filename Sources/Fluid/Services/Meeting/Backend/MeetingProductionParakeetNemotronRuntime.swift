@@ -1270,8 +1270,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // CoreML errors remain errors; this route never substitutes legacy weights.
             let configuration = MLModelConfiguration()
             configuration.computeUnits = artifact.profile.computePreference == .cpuOnly ? .cpuOnly
-                : MeetingFast32ComputePolicy.diagnosticUnits(
-                    preferred: MeetingFast32ComputePolicy.preferredUnits, environment: ProcessInfo.processInfo.environment)
+                : MeetingFast32ComputePolicy.preferredUnits
             let computeName = configuration.computeUnits == .cpuOnly ? "cpuOnly"
                 : configuration.computeUnits == .cpuAndNeuralEngine ? "cpuAndNeuralEngine" : "cpuAndGPU"
             DebugLogger.shared.log("[meeting/pcm] model=\(artifact.profile.rawValue) computeUnits=\(computeName)", source: "MeetingPCMRuntime")
@@ -1298,18 +1297,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             })
             defer { factory.cleanup() }
             try Task.checkCancellation()
-            let result = try await body(factory)
-            if MeetingCoreMLComputeDiagnostics.enabled {
-                // Inspect after inference so plan specialization cannot warm the measured
-                // model load or predictions. Its memory and wall time are diagnostic overhead.
-                factory.cleanup()
-                try Task.checkCancellation()
-                let began = MeetingPCMRuntimeDiagnostics.begin(.computePlan)
-                await MeetingCoreMLComputeDiagnostics.logPlan(for: compiledURL, configuration: configuration, role: .diarizer)
-                MeetingPCMRuntimeDiagnostics.completed(.computePlan, since: began)
-                try Task.checkCancellation()
-            }
-            return result
+            return try await body(factory)
         }
         // The checkpoint's trained cache settings: one silence frame per speaker, filled with its
         // learned silence embedding. Anything else splits one voice across several slots.
