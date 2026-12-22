@@ -110,6 +110,41 @@ final class CommandImageConsentFlowTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: context.picture.path), "a file outside the folder is never removed")
     }
 
+    /// A summary on this Mac refuses commands. The composer was cleared before the refusal, so the words were lost.
+    func testACommandTypedDuringAMeetingSummaryStaysInTheComposer() async throws {
+        let context = try ConsentFlowContext(replies: [.answer("Done: sent after the summary.")])
+        defer { context.cleanup() }
+        let asr = AppServices.shared.asr
+        asr.showError = false
+        defer { asr.showError = false }
+        let host = PichiMeetingUIHost(
+            CommandModeView(service: context.service, isActive: true).environmentObject(AppServices.shared),
+            size: NSSize(width: 980, height: 680)
+        )
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        let composer = try XCTUnwrap(host.descendants(NSTextField.self).filter(\.isEditable).first { field in
+            host.window.makeFirstResponder(field) && (field.currentEditor() as? NSTextView).map(DictationTextTarget.accepts) == true
+        }, host.dump())
+        try host.type("List my downloads", into: composer)
+        await host.settle(timeout: 0.3)
+
+        try await MeetingSummaryActivityCoordinator.shared.withSummary {
+            host.pressReturn()
+            let explained = await host.settle(timeout: 2) { asr.showError }
+            XCTAssertTrue(explained, "The person is told to wait for the summary\n\(host.dump())")
+            await host.settle(timeout: 0.3)
+            XCTAssertEqual(composer.stringValue, "List my downloads")
+            XCTAssertTrue(context.fixture.requests.isEmpty)
+        }
+
+        XCTAssertTrue(host.window.makeFirstResponder(composer))
+        host.pressReturn()
+        try await context.waitUntilIdle(requests: 1)
+        let cleared = await host.settle(timeout: 2) { composer.stringValue.isEmpty }
+        XCTAssertTrue(cleared, "A command that was sent leaves the composer\n\(host.dump())")
+    }
+
     func testAnAttachedImageIsSentOnlyWithTheProfilesConsent() async throws {
         let context = try ConsentFlowContext(replies: [.answer("Done: answered from your words."), .answer("Done: I see it.")])
         defer { context.cleanup() }
