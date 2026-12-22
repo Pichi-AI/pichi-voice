@@ -4,18 +4,48 @@ import SwiftUI
 import XCTest
 
 /// Pichi: the parent writes its pages in English only, so every page it adds can bring a text that Pichi shows
-/// untranslated. Each page is drawn in the Russian interface and read the way an assistive app reads it.
+/// untranslated. Each page is drawn in the Russian interface, as wide as in a window of the default size, and read
+/// the way an assistive app reads it. Its picture in both appearances stays with the test's result, so the pages can
+/// be looked at without starting the app:
+/// `xcrun xcresulttool export attachments --path <tests.xcresult> --output-path <folder>`
 @MainActor
 final class PichiRussianPagesTests: XCTestCase {
+    /// What the sidebar leaves for a page, and for a page of the settings sheet over the same window.
+    private static let pageWidth = 1000 - MainSidebarLayout.expandedWidth - 2 * MainWindowChrome.margin
+    private static let settingsWidth = FluidPopupLayout(windowContentSize: CGSize(width: 1000, height: 700)).width
+        - SettingsPopupLayout.sidebarWidth
+
     private var guest: PichiMeetingGuestProfile!
+    private var selected: SettingsStore.SpeechModel!
+    private var menuBar: MenuBarManager!
 
     override func setUp() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         self.guest = try PichiMeetingGuestProfile(composingAccount: true)
+        // The model a Russian speaker is offered. With another one the meeting page fetches its speaker model.
+        self.selected = SettingsStore.shared.selectedSpeechModel
+        SettingsStore.shared.selectedSpeechModel = .gigaam
+        self.menuBar = MenuBarManager()
     }
 
     override func tearDown() async throws {
+        self.menuBar = nil
+        SettingsStore.shared.selectedSpeechModel = self.selected
         self.guest.restore()
+    }
+
+    func testHomeHasNoEnglishText() async throws {
+        let sessions = Self.meetings()
+        let history = MeetingHistorySnapshot { [sessions.finished, sessions.interrupted] }
+        try await self.withDictations {
+            try await self.checkPage("Home", contains: "Планёрка") {
+                DashboardView(
+                    asr: AppServices.shared.asr, meetingHistory: history, selectedSidebarItem: .constant(.welcome),
+                    requestedMeetingRoute: .constant(nil), accessibilityEnabled: true, openAccessibilitySettings: {},
+                    openFluidIntelligenceDemo: {}, openShortcutSettings: {}
+                )
+            }
+        }
     }
 
     func testModelPagesHaveNoEnglishText() async throws {
@@ -27,7 +57,7 @@ final class PichiRussianPagesTests: XCTestCase {
         for (section, expected) in sections {
             try await self.checkPage("Models, \(section)", contains: expected) {
                 ModelsScreen(
-                    appServices: AppServices.shared, menuBarManager: MenuBarManager(), section: .constant(section),
+                    appServices: AppServices.shared, menuBarManager: self.menuBar, section: .constant(section),
                     cleanupStyleToReveal: .constant(nil), activeShortcutRecordingTarget: .constant(nil),
                     shortcutRecordingMessage: .constant(nil), openFeedback: { _ in }
                 )
@@ -36,23 +66,90 @@ final class PichiRussianPagesTests: XCTestCase {
     }
 
     func testSettingsPagesHaveNoEnglishText() async throws {
-        for section in SettingsSection.allCases where section != .fluidMeet {
-            try await self.checkPage("Settings, \(section)") { self.settings(section) }
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiRussianPagesTests")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = try PichiMeetingUICoordinators.make(store: MeetingSessionStore(rootDirectory: directory))
+        for section in SettingsSection.allCases {
+            try await self.checkPage("Settings, \(section)", width: Self.settingsWidth) {
+                self.settings(section, coordinator: coordinator)
+            }
         }
     }
 
     func testOtherPagesHaveNoEnglishText() async throws {
-        try await self.checkPage("History", contains: "История") { TranscriptionHistoryView() }
-        try await self.checkPage("Statistics") { StatsView() }
+        try await self.withDictations {
+            try await self.checkPage("History", contains: "Отчёт отправлю") { TranscriptionHistoryView() }
+            try await self.checkPage("Statistics") { StatsView() }
+        }
         try await self.checkPage("Feedback") { FeedbackView() }
         try await self.checkPage("Dictionary") { CustomDictionaryView(revealTarget: .constant(nil)) }
+        try await self.checkPage("Command Mode") {
+            CommandModeView(service: CommandModeService(), isActive: true, onClose: {})
+        }
+        try await self.checkPage("Edit Mode") { RewriteModeView(service: RewriteModeService(), onClose: {}) }
+    }
+
+    func testFilesPageHasNoEnglishText() async throws {
+        let store = FileTranscriptionHistoryStore.shared
+        let selection = store.selectedEntryID
+        let interview = TranscriptionResult(text: "Расскажите о первом проекте.", confidence: 0.9, duration: 65, processingTime: 1,
+                                            fileName: "Интервью.m4a")
+        let asr = AppServices.shared.asr
+        func page() -> some View {
+            FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr))
+        }
+        defer {
+            store.deleteEntry(id: interview.id)
+            store.selectedEntryID = selection
+        }
+        store.selectedEntryID = nil
+        try await self.checkPage("Files, none yet") { page() }
+        store.addEntry(interview)
+        store.selectedEntryID = nil
+        try await self.checkPage("Files", contains: "Интервью") { page() }
+    }
+
+    func testMeetingPagesHaveNoEnglishText() async throws {
+        let settings = SettingsStore.shared
+        let calendar = (isOn: settings.meetingCalendarEnabled, isDismissed: settings.meetingCalendarPromptDismissed)
+        let notes = AppServices.shared.meetingNotes
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiRussianPagesTests")
+        // The list would read this Mac's calendar for its prompt.
+        settings.meetingCalendarEnabled = false
+        settings.meetingCalendarPromptDismissed = true
+        defer {
+            settings.meetingCalendarEnabled = calendar.isOn
+            settings.meetingCalendarPromptDismissed = calendar.isDismissed
+            AppServices.shared.meetingNotes = notes
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let sessions = Self.meetings()
+        try await store.create(sessions.finished)
+        try await store.create(sessions.interrupted)
+        let coordinator = try PichiMeetingUICoordinators.make(store: store)
+        let pages: [(name: String, route: MeetingRoute?, text: String)] = [
+            ("Meetings", nil, "Планёрка"),
+            ("Meetings, new recording", .newRecording, "Участвуйте в разговоре."),
+            ("Meetings, finished", .meeting(sessions.finished.id), "Начнём с плана"),
+            ("Meetings, interrupted", .meeting(sessions.interrupted.id), "Обсудить сроки"),
+        ]
+        for page in pages {
+            let history = MeetingHistorySnapshot { try await store.loadHistory() }
+            try await self.checkPage(page.name, contains: page.text) {
+                MeetingTranscriptionView(
+                    coordinator: coordinator, asrService: AppServices.shared.asr, historySnapshot: history,
+                    requestedRoute: .constant(page.route), onOpenVoiceEngine: {}, onOpenSettings: { _ in }
+                )
+            }
+        }
     }
 
     /// S1 Mini is another maker's model, so its page does not announce the parent's coming ones.
     func testCleanupPageAnnouncesNoModelsOfAnotherMaker() async throws {
-        let texts = try await self.texts {
+        let texts = try await self.texts(of: "Models, text models") {
             ModelsScreen(
-                appServices: AppServices.shared, menuBarManager: MenuBarManager(), section: .constant(.cleanupPicker),
+                appServices: AppServices.shared, menuBarManager: self.menuBar, section: .constant(.cleanupPicker),
                 cleanupStyleToReveal: .constant(nil), activeShortcutRecordingTarget: .constant(nil),
                 shortcutRecordingMessage: .constant(nil), openFeedback: { _ in }
             )
@@ -75,9 +172,41 @@ final class PichiRussianPagesTests: XCTestCase {
         return names
     }()
 
-    private func checkPage(_ page: String, contains expected: String? = nil, @ViewBuilder _ content: () -> some View,
+    /// Dictations of this morning, so the pages show their rows and not only what they say when they are empty.
+    private func withDictations(_ body: () async throws -> Void) async rethrows {
+        let store = TranscriptionHistoryStore.shared
+        let selection = store.selectedEntryID
+        let ids = [
+            ("Telegram", "Встречаемся в семь у входа"), ("Slack", "Отчёт отправлю сегодня вечером, цифры уже готовы."),
+        ].map { app, text in
+            let id = UUID()
+            store.addEntry(id: id, rawText: text, processedText: text, appName: app, windowTitle: "")
+            return id
+        }
+        defer {
+            store.deleteEntries(ids: Set(ids))
+            store.selectedEntryID = selection
+        }
+        try await body()
+    }
+
+    private static func meetings() -> (finished: MeetingSession, interrupted: MeetingSession) {
+        var finished = PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session(
+                "Планёрка", state: .completed, startedAt: Date().addingTimeInterval(-7200)
+            )),
+            texts: ["Начнём с плана на неделю.", "Отчёт будет в среду.", "Договорились."], names: ["Анна", "Борис"]
+        )
+        var interrupted = PichiMeetingUIFixtures.session("Созвон с заказчиком", state: .failed, startedAt: Date().addingTimeInterval(-10_800))
+        interrupted.notes = "Обсудить сроки"
+        finished.profileOwnership = .guest
+        interrupted.profileOwnership = .guest
+        return (finished, interrupted)
+    }
+
+    private func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, @ViewBuilder _ content: () -> some View,
                            file: StaticString = #filePath, line: UInt = #line) async throws {
-        let texts = try await self.texts(content)
+        let texts = try await self.texts(of: page, width: width, until: expected, content)
         XCTAssertTrue(texts.contains(where: Self.isRussian), "\(page) shows no text at all", file: file, line: line)
         if let expected {
             XCTAssertTrue(texts.contains { $0.localizedCaseInsensitiveContains(expected) }, "\(page) lacks \(expected)", file: file, line: line)
@@ -86,21 +215,18 @@ final class PichiRussianPagesTests: XCTestCase {
         XCTAssertEqual(english, [], "\(page) shows English text in the Russian interface", file: file, line: line)
     }
 
-    /// What the page says in the Russian interface.
-    private func texts(@ViewBuilder _ content: () -> some View) async throws -> Set<String> {
+    /// What the page says in the Russian interface once it says `expected`, or anything in Russian.
+    private func texts(of page: String, width: CGFloat? = nil, until expected: String? = nil,
+                       @ViewBuilder _ content: () -> some View) async throws -> Set<String> {
         try await PichiInterfaceLanguageOverride.run(.russian) {
-            let size = NSSize(width: 1000, height: 1600)
-            let view = NSHostingView(rootView: AnyView(
-                content()
-                    .frame(width: size.width, height: size.height)
-                    .appTheme(.light)
-                    .environmentObject(AppServices.shared)
-                    .environment(\.locale, PichiInterfaceLanguage.russian.locale)
-            ))
+            let size = NSSize(width: width ?? Self.pageWidth, height: 1600)
+            let body = AnyView(content())
+            let view = NSHostingView(rootView: self.root(body, size: size, theme: .light))
             view.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                   styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
             window.contentView = view
             window.orderFrontRegardless()
             defer {
@@ -108,18 +234,53 @@ final class PichiRussianPagesTests: XCTestCase {
                 window.close()
             }
             var texts: Set<String> = []
-            let deadline = Date().addingTimeInterval(3)
+            let deadline = Date().addingTimeInterval(5)
             repeat {
                 view.layoutSubtreeIfNeeded()
                 view.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(50))
                 texts = AccessibilityTree.texts(under: view)
-            } while Date() < deadline && !texts.contains(where: Self.isRussian)
+            } while Date() < deadline && !texts.contains { text in
+                expected.map { text.localizedCaseInsensitiveContains($0) } ?? Self.isRussian(text)
+            }
             // Rows that wait for a background read appear a moment later.
             try await Task.sleep(for: .milliseconds(300))
             view.layoutSubtreeIfNeeded()
-            return texts.union(AccessibilityTree.texts(under: view))
+            texts.formUnion(AccessibilityTree.texts(under: view))
+            try self.keepPicture(of: view, named: "\(page), light")
+            window.appearance = NSAppearance(named: .darkAqua)
+            view.rootView = self.root(body, size: size, theme: .dark)
+            try await Task.sleep(for: .milliseconds(200))
+            view.layoutSubtreeIfNeeded()
+            try self.keepPicture(of: view, named: "\(page), dark")
+            return texts
         }
+    }
+
+    private func root(_ page: AnyView, size: NSSize, theme: AppTheme) -> AnyView {
+        AnyView(
+            PichiLocalizedContent { page }
+                .frame(width: size.width, height: size.height)
+                .background(theme.palette.contentBackground)
+                .appTheme(theme)
+                .tint(theme.palette.accent)
+                .environmentObject(AppServices.shared)
+                .environmentObject(self.menuBar)
+                // An off-screen window may never finish a transition between two screens.
+                .transaction { $0.disablesAnimations = true; $0.animation = nil }
+        )
+    }
+
+    private func keepPicture(of view: NSView, named name: String) throws {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let picture = XCTAttachment(
+            data: try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8])),
+            uniformTypeIdentifier: "public.jpeg"
+        )
+        picture.name = name
+        picture.lifetime = .keepAlways
+        self.add(picture)
     }
 
     private static func isRussian(_ text: String) -> Bool {
@@ -135,11 +296,16 @@ final class PichiRussianPagesTests: XCTestCase {
         return words.filter { !known.contains(String($0)) }.count > 1 && !text.contains("/") && !text.contains("@")
     }
 
-    private func settings(_ section: SettingsSection) -> some View {
+    private func settings(_ section: SettingsSection, coordinator: MeetingSessionCoordinator) -> some View {
         let settings = SettingsStore.shared
         return SettingsView(
             selectedSection: section, searchResults: [], searchScrollRequest: 0,
-            meetingSettingsEditor: { AnyView(EmptyView()) },
+            meetingSettingsEditor: {
+                AnyView(MeetingTranscriptionView(
+                    coordinator: coordinator, asrService: AppServices.shared.asr, historySnapshot: MeetingHistorySnapshot { [] },
+                    onOpenVoiceEngine: {}, onOpenSettings: { _ in }, isSettingsEditor: true
+                ))
+            },
             microphonePreferenceCoordinator: AppServices.shared.microphonePreferenceCoordinator,
             appear: .constant(true), visualizerNoiseThreshold: .constant(settings.visualizerNoiseThreshold),
             selectedInputUID: .constant(""), selectedOutputUID: .constant(""),
@@ -151,7 +317,7 @@ final class PichiRussianPagesTests: XCTestCase {
             commandModeShortcutEnabled: .constant(true), rewriteShortcutEnabled: .constant(true),
             pasteLastTranscriptionShortcutEnabled: .constant(true), hotkeyMode: .constant(.toggle),
             enableStreamingPreview: .constant(true), copyToClipboard: .constant(false),
-            hotkeyManager: nil, menuBarManager: MenuBarManager(), startRecording: {}, refreshDevices: {},
+            hotkeyManager: nil, menuBarManager: self.menuBar, startRecording: {}, refreshDevices: {},
             openAccessibilitySettings: {}, restartApp: {}, revealAppInFinder: {}, openApplicationsFolder: {}
         )
     }
