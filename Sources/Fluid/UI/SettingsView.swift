@@ -1190,7 +1190,7 @@ struct SettingsView: View {
                                     Text("Live Preview")
                                         .font(self.theme.typography.bodyStrong)
                                         .foregroundStyle(self.settingsTitleText)
-                                    Text("Show transcription text in the overlay while you speak")
+                                    Text(self.livePreviewNote ?? AppLocalization.text("Show transcription text in the overlay while you speak"))
                                         .font(self.theme.typography.bodySmall)
                                         .foregroundStyle(self.settingsSecondaryText)
                                 }
@@ -1203,6 +1203,7 @@ struct SettingsView: View {
                                     .onChange(of: self.enableStreamingPreview) { _, newValue in
                                         SettingsStore.shared.enableStreamingPreview = newValue
                                     }
+                                    .disabled(self.livePreviewNote != nil)
                             }
                             .settingsSearchTarget(.livePreview)
 
@@ -1321,7 +1322,7 @@ struct SettingsView: View {
                                         Text("Transcription Preview Length")
                                             .font(self.theme.typography.bodyStrong)
                                             .foregroundStyle(self.settingsTitleText)
-                                        Text("How many recent characters appear in the notch/pill preview")
+                                        Text(self.previewLengthNote ?? AppLocalization.text("How many recent characters appear in the notch/pill preview"))
                                             .font(self.theme.typography.bodySmall)
                                             .foregroundStyle(self.settingsSecondaryText)
                                     }
@@ -1350,6 +1351,7 @@ struct SettingsView: View {
                                         step: Double(SettingsStore.transcriptionPreviewCharLimitStep)
                                     )
                                     .controlSize(.regular)
+                                    .disabled(self.previewLengthNote != nil)
 
                                     Text(AppLocalization.text("scale.more", defaultValue: "More"))
                                         .font(.fluidSystem(.caption))
@@ -1831,6 +1833,18 @@ struct SettingsView: View {
     }
 
     // MARK: - Helper Views
+
+    private var livePreviewNote: String? {
+        OverlayPreviewSettingNote.livePreview(position: self.settings.overlayPosition, size: self.settings.overlaySize)
+    }
+
+    private var previewLengthNote: String? {
+        OverlayPreviewSettingNote.previewLength(
+            position: self.settings.overlayPosition,
+            size: self.settings.overlaySize,
+            livePreviewEnabled: self.enableStreamingPreview
+        )
+    }
 
     private func settingsToggleRow(
         title: String,

@@ -25764,13 +25764,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How many recent characters appear in the notch/pill preview"
+            "value": "How many recent characters the live preview shows"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сколько последних символов показывать в панели диктовки"
+            "value": "Сколько последних символов показывать в предпросмотре текста"
           }
         }
       }
@@ -57651,6 +57651,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Длина предпросмотра текста"
+          }
+        }
+      }
+    },
+    "Turn on Live Preview to use this setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Live Preview to use this setting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы настройка действовала, включите «Предпросмотр текста»."
+          }
+        }
+      }
+    },
+    "This overlay size has no room for text. Choose a larger one to see it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This overlay size has no room for text. Choose a larger one to see it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В индикаторе этого размера текст не помещается. Чтобы видеть текст, выберите размер больше."
           }
         }
       }
