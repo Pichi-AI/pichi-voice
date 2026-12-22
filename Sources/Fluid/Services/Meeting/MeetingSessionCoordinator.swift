@@ -4875,8 +4875,9 @@ extension MeetingSessionCoordinator {
     }
 
     /// Returns false when nothing is being finished and the retry can start at once.
+    /// A meeting whose result is already saved can be asked for again while its microphone is returned.
     func queueProcessing(sessionID: MeetingSessionID, languageCode: String? = nil) -> Bool {
-        guard self.canQueueProcessing, !self.isPipelineSession(sessionID) else { return false }
+        guard self.canQueueProcessing, !self.isPipelineSession(sessionID) || self.isFinishingHandback else { return false }
         self.waitingProcessing.add(.init(sessionID: sessionID, languageCode: languageCode))
         return true
     }

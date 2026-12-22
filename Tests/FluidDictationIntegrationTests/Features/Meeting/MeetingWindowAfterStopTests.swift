@@ -944,6 +944,37 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
     }
 
+    /// The result is saved and only the microphone is being returned: transcribing the same meeting again
+    /// takes its turn instead of being refused.
+    func testTheFinishedMeetingCanBeAskedForAgainDuringHandback() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let session = try await self.storeRetryable(in: store, title: "Again")
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let arbiter = GatedReleaseArbiter()
+        let coordinator = self.makeCoordinator(store: store, processing: processing, arbiter: arbiter)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        try await self.waitForProcessing(coordinator)
+        XCTAssertFalse(coordinator.queueProcessing(sessionID: session.id), "It is being transcribed right now")
+        arbiter.isOpen = false
+        processing.openGate()
+        try await self.waitUntil("The finished meeting must wait for audio handback") { arbiter.isReleasing }
+        try await self.waitUntil("The result must be shown") { coordinator.state == .completed(session.id) }
+
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: session.id))
+        arbiter.open()
+        _ = try await retry.value
+        try await self.waitUntil("The meeting must be transcribed again") { processing.processedIDs == [session.id, session.id] }
+        try await self.waitUntil("The meeting must be free again") {
+            coordinator.isQuiescent && !coordinator.waitingProcessing.contains(session.id)
+        }
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.state, .completed)
+    }
+
     /// Without saved audio a transcription cannot be repeated, so nothing may interrupt it.
     func testMeetingWithoutSavedAudioIsNeverPutAside() async throws {
         let dir = self.makeTempDirectory()
