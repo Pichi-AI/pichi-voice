@@ -48,6 +48,7 @@ nonisolated let kAXInsertionPointLineNumberAttribute = "AXInsertionPointLineNumb
 nonisolated func AXIsProcessTrusted() -> Bool { syntheticAX.trusted }
 nonisolated func AXUIElementCreateSystemWide() -> AXUIElement { syntheticAX.system }
 nonisolated func AXUIElementCreateApplication(_ pid: pid_t) -> AXUIElement { .init("app", pid: pid, role: "AXApplication") }
+@discardableResult nonisolated func AXUIElementSetMessagingTimeout(_ element: AXUIElement, _ seconds: Float) -> AXError { .success }
 nonisolated func AXUIElementGetTypeID() -> CFTypeID { 123 }
 nonisolated func CFGetTypeID(_ value: CFTypeRef) -> CFTypeID { value is SyntheticAXElement ? 123 : (value is AXValue ? 125 : 124) }
 nonisolated func CFEqual(_ left: CFTypeRef?, _ right: CFTypeRef?) -> Bool {
@@ -112,7 +113,7 @@ nonisolated enum PasteVerifier {
         var logDescription: String { "synthetic" }
     }
     static let totalDecisionDelay: TimeInterval = 0
-    static func capture() -> Snapshot? { nil }
+    static func captureForDelivery(focusedElement: AXUIElement?, role: String?, pid: pid_t, frontmostPID: pid_t?) async -> Snapshot? { nil }
     static func verify(before: Snapshot, pastedText: String) async -> Verdict { .unknown(reason: "synthetic") }
     static func userActedAfterPaste(secondsSinceLastInput: Double, secondsSincePaste: Double) -> Bool { false }
     static func secondsSinceLastUserInput() -> Double { 0 }

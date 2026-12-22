@@ -43,11 +43,11 @@ def mutate(text, old, new, count=1):
     assert text.count(old) == count, (old,text.count(old))
     return text.replace(old,new)
 source = read('Sources/Fluid/Services/TypingService.swift',args.ax_reference or args.direct_reference)
-declarations = [block(source, '    struct '+name+' {') for name in ('CapturedFocusTarget','RecordingTargetContext')]
+declarations = [block(source, '    struct '+name+' {') for name in ('CapturedFocusTarget','RecordingTargetContext: @unchecked Sendable')]
 declarations += [block(source, '    enum '+name+': '+base+' {') for name,base in [('DeliveryOutcome','Equatable'),('FocusPreparationResult','String')]]
 # SwiftFormat (parent #1385) dropped the redundant Sendable from this nested enum.
 declarations += [block(read('Sources/Fluid/Services/TypingService.swift'),'    nonisolated enum DirectDispatchOutcome: Equatable {')]
-static_names = ('currentFocusedPID','captureSystemFocusTarget','copyAXElementAttribute','isExactFocusTargetActive','prepareTargetForDelivery','restoreExactTarget','isCapturedFocusStillActive','activateAppForRecovery','canDispatchPostInsertionAction','canInsertBeforePostInsertionAction','stringAXAttribute','isCurrentlyFocusedElement','elapsedMs','unicodeChunkEnd','isHighSurrogate','isLowSurrogate')
+static_names = ('currentFocusedPID','captureSystemFocusTarget','copyAXElementAttribute','isExactFocusTargetActive','prepareTargetForDelivery','restoreExactTarget','isTargetAlreadyFocused','isCapturedFocusStillActive','activateAppForRecovery','canDispatchPostInsertionAction','canInsertBeforePostInsertionAction','stringAXAttribute','isCurrentlyFocusedElement','elapsedMs','unicodeChunkEnd','isHighSurrogate','isLowSurrogate')
 methods = [method(source,name,static=True) for name in static_names]
 if args.reference:
     original = read('Sources/Fluid/Services/TypingService.swift',args.reference)
@@ -64,7 +64,7 @@ for name, expected in [('typeOutputPlanInstantly',2),('typeTextInstantly',3)]:
 if args.mutation=='direct_focus':
     methods=[mutate(value,'{ isOutputValid() && targetIsReady() }','{ isOutputValid() }') if 'let insertionIsValid:' in value else value for value in methods]
 snapshot = read('Sources/Fluid/Services/DictationStopSnapshot.swift')
-snapshot_methods = '\n'.join(block(snapshot,marker) for marker in ('    var focusTarget: TypingService.CapturedFocusTarget? {','    static func selectTarget(','    func prepareDelivery('))
+snapshot_methods = '\n'.join(block(snapshot,marker) for marker in ('    var focusTarget: TypingService.CapturedFocusTarget? {','    nonisolated static func selectTarget(','    func prepareDelivery('))
 coordinator = read('Sources/Fluid/Services/PasteDeliveryCoordinator.swift')
 coord_source = read('Sources/Fluid/Services/PasteDeliveryCoordinator.swift',args.ownership_reference)
 coord_marker = ('final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {' if 'final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {' in coord_source else 'final class PasteDeliveryCoordinator {')
@@ -108,6 +108,9 @@ fixture+=(repo/'Tests/Support/TypingNativeTransportFixture.swift').read_text()+'
 fixture+='extension PasteDeliveryCoordinator { var fixtureWaiterCount:Int { self.deliveryWaiters.count }; var fixtureHasLease:Bool { self.lease != nil }; var fixtureIsDelivering:Bool { self.isDelivering } }\n'
 methods += [method(read('Sources/Fluid/Services/TypingService.swift'), name) for name in ('verifyPasteLanded', 'capturePasteBaseline')]
 methods += [method(read('Sources/Fluid/Services/TypingService.swift'), 'preparePostInsertionAction', static=True)]
+# The choice of what to read before a paste is the real one; the reads themselves stay inert.
+verifier=read('Sources/Fluid/Services/PasteVerifier.swift')
+fixture+='nonisolated extension PasteVerifier {\n'+block(verifier,'    enum DeliveryCaptureStrategy: Equatable {')+'\n'+'\n'.join(method(verifier,name,static=True) for name in ('isTextRole','isContainerRole','deliveryCaptureStrategy'))+'\n}\n'
 fixture+='@MainActor final class TypingService {\n'+'\n'.join(declarations+methods)+'''
     nonisolated static let directInsertionQueue = DispatchQueue(label: "test.synthetic.direct-insertion")
     nonisolated static let cgEventUnicodeChunkSize = 200
@@ -143,6 +146,7 @@ fixture+='''@MainActor final class StopDeliveryCaller {
         let finalTextReadyAt=ProcessInfo.processInfo.systemUptime
         let toggleStopRequestedAt: TimeInterval?=nil
         let shouldCopyToClipboard=false
+        let onBeforeDispatch: (@MainActor () -> Void)?=nil
         let expectedOverlayLifecycleID=self.overlayLifecycleID
         let privateOutput: Output? = .init()
         let deliveryResult: TextDeliveryResult

@@ -627,18 +627,9 @@ final class TypingService {
         var currentPID: pid_t = 0
         AXUIElementGetPid(currentElement, &currentPID)
         guard currentPID == context.pid else { return false }
+        // Pichi: another text field of the same app is not the captured one, so it is restored first.
         guard let expectedElement = context.element else { return true }
-        if CFEqual(currentElement, expectedElement) { return true }
-
-        AXUIElementSetMessagingTimeout(currentElement, 0.05)
-        var currentRoleRef: CFTypeRef?
-        let roleResult = AXUIElementCopyAttributeValue(
-            currentElement,
-            kAXRoleAttribute as CFString,
-            &currentRoleRef
-        )
-        guard roleResult == .success, let currentRole = currentRoleRef as? String else { return false }
-        return ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea", "AXGroup"].contains(currentRole)
+        return CFEqual(currentElement, expectedElement)
     }
 
     private static func restoreExactTarget(_ context: RecordingTargetContext, isOutputValid: @escaping @MainActor () -> Bool) async -> Bool {
