@@ -668,7 +668,7 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertTrue(coordinator.askedThisLaunch)
         XCTAssertNotNil(coordinator.schedule.npsShownAt)
 
-        // A recording started with the global shortcut: nothing was pressed in the sheet, so nothing is sent.
+        // A meeting recording started with the global shortcut: nothing was pressed in the sheet, so nothing is sent.
         conditions.eligible = false
         let closed = await self.waitUntil(host) { window.attachedSheet == nil }
         XCTAssertTrue(closed, "The question closes when a recording starts")
@@ -680,6 +680,32 @@ final class PichiSurveyPromptTests: XCTestCase {
         let again = await self.waitUntil(host) { window.attachedSheet != nil }
         XCTAssertTrue(again, "Asked again once the recording is over")
         XCTAssertTrue(coordinator.askedThisLaunch)
+    }
+
+    func testDictationLeavesAnUntouchedQuestionOpenForItsWords() async throws {
+        let notch = NotchContentState.shared
+        let wasProcessing = notch.isProcessing
+        defer { notch.isProcessing = wasProcessing }
+        let coordinator = self.dueCoordinatorPastLaunchDelay(try self.isolatedDefaults())
+        let conditions = PresenterConditions()
+        let (window, host) = self.hostPresenter(coordinator, conditions: conditions)
+        defer { self.closePresenter(window) }
+        let shown = await self.waitUntil(host) { window.attachedSheet != nil }
+        XCTAssertTrue(shown)
+
+        conditions.dictating = true
+        conditions.eligible = false
+        await self.idle(host, for: 0.5)
+        XCTAssertNotNil(window.attachedSheet, "The first words may be the answer")
+
+        // The shortcut is released; the words reach the field only when their processing ends.
+        notch.isProcessing = true
+        conditions.dictating = false
+        conditions.eligible = true
+        await self.idle(host, for: 0.5)
+        XCTAssertNotNil(window.attachedSheet, "The dictated words still need the field")
+        XCTAssertTrue(coordinator.askedThisLaunch)
+        XCTAssertNotNil(coordinator.schedule.npsShownAt)
     }
 
     func testDictatingTheReasonKeepsTheStartedAnswerOpen() async throws {
@@ -706,6 +732,7 @@ final class PichiSurveyPromptTests: XCTestCase {
 /// What ContentView tells the presenter, changed by a test as a recording would.
 private final class PresenterConditions: ObservableObject {
     @Published var eligible = true
+    @Published var dictating = false
 }
 
 /// The production presenter on a plain view. An off-screen window of the test host is never the key
@@ -719,44 +746,11 @@ private struct PresenterHost: View {
         Color.clear.frame(width: 320, height: 200)
             .modifier(PichiSurveyPresenter(
                 isEligible: self.conditions.eligible,
+                isDictating: self.conditions.dictating,
                 coordinator: self.coordinator,
                 settleDelay: self.settleDelay,
                 isFrontmost: { $0.isVisible }
             ))
-    }
-}
-
-/// SwiftUI exposes its controls to AppKit accessibility as elements under the hosting view.
-/// Reached through the informal NSAccessibility methods, as assistive apps do.
-@MainActor
-private enum AccessibilityTree {
-    static func element(_ identifier: String, under root: NSObject) -> NSObject? {
-        var pending: [NSObject] = [root]
-        var visited = 0
-        while let node = pending.popLast(), visited < 10_000 {
-            visited += 1
-            if self.string(node, "accessibilityIdentifier") == identifier { return node }
-            pending.append(contentsOf: self.children(of: node))
-        }
-        return nil
-    }
-
-    static func press(_ element: NSObject) {
-        let selector = NSSelectorFromString("accessibilityPerformPress")
-        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
-        _ = element.perform(selector)
-    }
-
-    private static func string(_ node: NSObject, _ name: String) -> String? {
-        let selector = NSSelectorFromString(name)
-        guard node.responds(to: selector) else { return nil }
-        return node.perform(selector)?.takeUnretainedValue() as? String
-    }
-
-    private static func children(of node: NSObject) -> [NSObject] {
-        let selector = NSSelectorFromString("accessibilityChildren")
-        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
-        return children.compactMap { $0 as? NSObject }
     }
 }
 
