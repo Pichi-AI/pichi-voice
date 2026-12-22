@@ -51,6 +51,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     private var openMeetingTranscriptionMenuItem: NSMenuItem?
     private var meetingMenuSeparator: NSMenuItem?
     private var meetingMenuPresentation = MeetingMenuPresentation()
+    private var meetingMenuClock: Timer? { didSet { oldValue?.invalidate() } }
     private var meetingStopRequested = false
     private var stopMeetingRecordingHandler: (() -> Void)?
 
@@ -1339,7 +1340,17 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             AnalyticsService.shared.recordAppActivity()
             self.updateMenuItemsText()
             self.refreshMicrophoneMenu()
+            // The recording time counts on in the open menu, which runs only the common modes.
+            let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMeetingMenuItemsText() }
+            }
+            RunLoop.main.add(clock, forMode: .common)
+            self.meetingMenuClock = clock
         }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === self.menu { self.meetingMenuClock = nil }
     }
 
     private func refreshMicrophoneMenu() {
@@ -1635,6 +1646,11 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     func configureMeetingShortcutForTesting(state: MeetingCoordinatorState, onStop: @escaping () -> Void) {
         self.applyMeetingPresentation(state: state, activeSession: nil, latestCompletedSession: nil)
         self.stopMeetingRecordingHandler = onStop
+    }
+
+    var menuForTesting: NSMenu? {
+        if !self.isSetup { self.setupMenuBarSafely() }
+        return self.menu
     }
     #endif
 

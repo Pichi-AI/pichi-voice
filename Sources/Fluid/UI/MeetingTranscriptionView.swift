@@ -359,6 +359,7 @@ struct MeetingTranscriptionView: View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
         self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
+        .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
         .sheet(isPresented: self.$privateState.isShowingMeetingSettings) {
             self.recordingSettingsSheet(projection: projection)
         }
