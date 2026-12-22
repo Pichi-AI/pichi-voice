@@ -522,10 +522,8 @@ struct ContentView: View {
                             .mainWindowContentPanel()
                     }
                     .background {
-                        // One surface under the sidebar and, via the safe area, the title-bar strip.
-                        // Pichi: the palette's sidebar surface replaces the wallpaper-tinted material,
-                        // because brand text roles are validated against palette surfaces only.
-                        self.theme.palette.sidebarBackground
+                        // One material under the sidebar and, via the safe area, the title-bar strip.
+                        MainWindowChromeBackground(reduceTransparency: self.accessibilityReduceTransparency)
                             .ignoresSafeArea()
                     }
                 }
