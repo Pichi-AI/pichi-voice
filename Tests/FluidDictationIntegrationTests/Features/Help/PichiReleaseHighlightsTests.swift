@@ -171,10 +171,10 @@ final class PichiReleaseHighlightsTests: XCTestCase {
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
         PichiHostedAccessibility.turnOn(for: self)
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.5.3", withExtension: "md"))
-        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
-                                                             displayVersion: "0.5.3", tag: "v0.5.3"))
-        for eligible in [false, true] {
+        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true)] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                                 displayVersion: version, tag: "v\(version)"))
             var destinations: [ReleaseHighlightsContent.Destination?] = []
             let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
                 .appTheme(.light)
@@ -189,12 +189,12 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.layoutSubtreeIfNeeded()
             for label in ["Open meetings", "Open meeting settings"] {
-                let button = try XCTUnwrap(HighlightsAccessibility.element(labelled: label, under: host), label)
-                XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, label)
+                let button = try XCTUnwrap(HighlightsAccessibility.element(labelled: label, under: host), "\(version) \(label)")
+                XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, "\(version) \(label)")
                 if eligible { HighlightsAccessibility.press(button) }
             }
             XCTAssertNil(HighlightsAccessibility.element(labelled: "Open this release on GitHub", under: host))
-            XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [])
+            XCTAssertEqual(destinations, eligible ? [.meetings, .meetingSettings] : [], version)
         }
     }
 
