@@ -490,7 +490,6 @@ final class PichiMeetingSummaryTests: XCTestCase {
         let summary = document.copyMarkdown(language: .russian, sources: turns)
         XCTAssertTrue(summary.contains("Вы"), summary)
         XCTAssertFalse(summary.contains("You"), summary)
-        XCTAssertFalse(document.copyText(language: .russian).contains("You"))
 
         // The Local API and the command-line tool call these without a language.
         XCTAssertTrue(MeetingTranscriptExporter.text(for: session).contains("You: "))

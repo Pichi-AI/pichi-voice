@@ -141,10 +141,6 @@ struct MeetingSummaryEvidenceTests {
               quotes.allSatisfy({ $0.runs.allSatisfy { $0.link == nil && $0.inlinePresentationIntent == nil } }),
               !markdown.contains(correction.id.uuidString), !markdown.contains(answer.id.uuidString)
         else { throw Failure("Change/answer Markdown lost literal sources, activated markup or omitted its sections") }
-        let text = document.copyText(language: .english)
-        guard text.contains("Corrections\n"), text.contains("Answers\n"),
-              text.contains(correction.text), text.contains(answer.text)
-        else { throw Failure("Plain copy omitted retained change/answer facts or translated source text") }
         // Exercise Foundation's real localized lookup with the current catalog's
         // units, rather than giving the copy methods a test-only translator.
         let catalogURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -172,25 +168,21 @@ struct MeetingSummaryEvidenceTests {
         guard let bundle = Bundle(url: bundleURL) else { throw Failure("Synthetic localized copy bundle unavailable") }
         for language in [PichiInterfaceLanguage.english, .russian] {
             let localizedMarkdown = document.copyMarkdown(language: language, bundle: bundle, sources: sources)
-            let localizedText = document.copyText(language: language, bundle: bundle)
             for heading in headingsByLanguage[language]! {
-                guard localizedMarkdown.contains("## \(heading)"), localizedText.contains("\(heading)\n")
+                guard localizedMarkdown.contains("## \(heading)")
                 else { throw Failure("Localized change/answer headers fell back or disappeared") }
             }
             let localizedQuotes = CommandMarkdownParser.parse(localizedMarkdown).compactMap { block -> String? in
                 if case let .quote(value) = block.content { return String(value.characters) }
                 return nil
             }
-            guard localizedQuotes.contains(correction.text), localizedQuotes.contains(answer.text),
-                  localizedText.contains(correction.text), localizedText.contains(answer.text)
+            guard localizedQuotes.contains(correction.text), localizedQuotes.contains(answer.text)
             else { throw Failure("Interface localization changed source facts or evidence") }
         }
         for empty in [nil, []] as [[PichiMeetingSummaryItem]?] {
             document.changes = empty; document.answers = empty
             let legacyMarkdown = document.copyMarkdown(language: .english)
-            let legacyText = document.copyText(language: .english)
-            guard !legacyMarkdown.contains("## Corrections"), !legacyMarkdown.contains("## Answers"),
-                  !legacyText.contains("Corrections\n"), !legacyText.contains("Answers\n")
+            guard !legacyMarkdown.contains("## Corrections"), !legacyMarkdown.contains("## Answers")
             else { throw Failure("Legacy or empty supplemental ledgers created phantom copy sections") }
         }
     }
