@@ -436,6 +436,11 @@ struct MeetingTranscriptionView: View {
             },
             canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
+            canRenameSession: { self.privateState.accepts(projection) && self.coordinator.canRenameSession($0) },
+            canEditSession: {
+                self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
+                    && self.coordinator.canMutateSession($0)
+            },
             onRepairSetup: self.repairRecordingSetup,
             onEditSetup: self.openMeetingSettings,
             isRetrying: self.isRetrying,
@@ -464,6 +469,9 @@ struct MeetingTranscriptionView: View {
             errorMessage: self.historySnapshot.errorMessage,
             isLoading: !self.historySnapshot.hasLoaded,
             isQuiescent: self.coordinator.isQuiescent,
+            canRenameSession: { self.coordinator.canRenameSession($0) },
+            canMutateSession: { self.coordinator.canMutateSession($0) },
+            canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             onRefresh: { self.privateState.run { _ in await self.loadMeetingHistory() } },
             onRetry: { id in
                 if self.privateState.accepts(projection) {
@@ -603,6 +611,12 @@ struct MeetingTranscriptionView: View {
             if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
                 self.privateState.run { _ in await self.loadMeetingHistory() }
             }
+        }
+        .onChange(of: self.coordinator.latestCompletedSession?.updatedAt) { _, _ in
+            // A title saved after processing released the meeting can land after the reload above.
+            guard let session = self.coordinator.latestCompletedSession,
+                  self.historySnapshot.sessions.contains(where: { $0.id == session.id }) else { return }
+            self.historySnapshot.applyCommitted(session)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             self.refreshMeetingPresentationOnActivation()
@@ -1105,7 +1119,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.isQuiescent, self.summaryActivity.selectionLock == nil else { return }
+        guard self.coordinator.canMutateSession(source.id), self.summaryActivity.selectionLock == nil else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -1811,6 +1825,8 @@ struct MeetingTranscriptionCanvas: View {
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
     let canUndoCorrection: (MeetingSessionID) -> Bool
     let isQuiescent: Bool
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canEditSession: ((MeetingSessionID) -> Bool)? = nil
     let onRepairSetup: () -> Void
     var onEditSetup: (() -> Void)? = nil
     let isRetrying: Bool
@@ -1903,10 +1919,11 @@ struct MeetingTranscriptionCanvas: View {
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
                         isStopping: true,
-                        onStop: self.onStop
+                        onStop: self.onStop,
+                        onRename: self.renameAction(for: session)
                     )
                 case let .processing(session, stage):
-                    MeetingProcessingCanvas(session: session, stage: stage)
+                    MeetingProcessingCanvas(session: session, stage: stage, onRename: self.renameAction(for: session))
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         DesktopCloudRecordingStatusView(sessionID: session.id,
@@ -1932,6 +1949,8 @@ struct MeetingTranscriptionCanvas: View {
                             session: session,
                             isQuiescent: self.isQuiescent,
                             canUndo: self.canUndoCorrection(session.id),
+                            canRename: self.canRenameSession?(session.id),
+                            canEdit: self.canEditSession?(session.id),
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in
@@ -1970,6 +1989,14 @@ struct MeetingTranscriptionCanvas: View {
                 }
             }
         }
+    }
+}
+
+extension MeetingTranscriptionCanvas {
+    /// Stopping and processing keep the title editable; the coordinator carries the edit.
+    func renameAction(for session: MeetingSession) -> ((String) -> Void)? {
+        guard self.canRenameSession?(session.id) == true else { return nil }
+        return { self.onRenameSession(session, $0) }
     }
 }
 
@@ -2067,6 +2094,9 @@ private struct MeetingHistoryInspector: View {
     let errorMessage: String?
     let isLoading: Bool
     let isQuiescent: Bool
+    var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
+    var canMutateSession: ((MeetingSessionID) -> Bool)? = nil
+    var canDeleteAudio: ((MeetingSession) -> Bool)? = nil
     let onRefresh: () -> Void
     let onRetry: (MeetingSessionID) -> Void
     let onRevealAudio: (MeetingSession) -> Void
@@ -2193,6 +2223,7 @@ private struct MeetingHistoryInspector: View {
                                             session: session,
                                             isSelected: self.selectedSessionID == session.id,
                                             isQuiescent: self.isQuiescent,
+                                            canRename: self.isRenameEnabled(session.id),
                                             onSelect: { self.selectedSessionID = session.id },
                                             onRetry: { self.onRetry(session.id) },
                                             onRename: { self.onRename(session, $0) },
@@ -2249,7 +2280,8 @@ private struct MeetingHistoryInspector: View {
             TextField("Meeting title", text: self.$privateState.renameDraft)
             Button("Cancel", role: .cancel) { self.privateState.renameSessionID = nil; self.privateState.renameSource = nil }
             Button("Rename") {
-                if self.privateState.accepts(projection), self.isQuiescent, let id = self.privateState.renameSessionID,
+                if self.privateState.accepts(projection), let id = self.privateState.renameSessionID,
+                   self.isRenameEnabled(id),
                    let source = self.privateState.renameSource, source.id == id,
                    self.sessions.contains(where: { $0.id == id })
                 {
@@ -2257,8 +2289,17 @@ private struct MeetingHistoryInspector: View {
                 }
                 self.privateState.renameSessionID = nil; self.privateState.renameSource = nil
             }
-            .disabled(!self.isQuiescent || self.privateState.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!(self.privateState.renameSessionID.map(self.isRenameEnabled) ?? false)
+                || self.privateState.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+    }
+
+    private func isRenameEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canRenameSession?(sessionID) ?? self.isQuiescent
+    }
+
+    private func isMutationEnabled(_ sessionID: MeetingSessionID) -> Bool {
+        self.canMutateSession?(sessionID) ?? self.isQuiescent
     }
 
     private func sessionID(
@@ -2281,7 +2322,7 @@ private struct MeetingHistoryInspector: View {
             self.privateState.renameSessionID = session.id
             self.privateState.renameSource = session
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isRenameEnabled(session.id))
         Divider()
         if session.hasRetryableAudio, session.state == .failed || session.state == .interrupted {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
@@ -2312,7 +2353,7 @@ private struct MeetingHistoryInspector: View {
             Button("Delete Audio (Keep Transcript)…", systemImage: "waveform.slash") {
                 self.onDeleteAudioRequest(session)
             }
-            .disabled(!self.isQuiescent)
+            .disabled(!(self.canDeleteAudio?(session) ?? self.isQuiescent))
         }
         if let onOpenIntegrations {
             Divider()
@@ -2322,7 +2363,7 @@ private struct MeetingHistoryInspector: View {
         Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
             self.onDeleteRequest(session)
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isMutationEnabled(session.id))
     }
 }
 
@@ -2346,6 +2387,7 @@ private struct MeetingHistoryRow: View {
     let session: MeetingSession
     let isSelected: Bool
     let isQuiescent: Bool
+    var canRename: Bool? = nil
     let onSelect: () -> Void
     let onRetry: () -> Void
     let onRename: (String) -> Void
@@ -2390,7 +2432,7 @@ private struct MeetingHistoryRow: View {
             .accessibilityLabel([self.session.displayTitle, self.statusText, self.sourceName,
                 self.session.savedLocationLabel(language: AppLocalization.language)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityAddTraits(self.isSelected ? .isSelected : [])
-            .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.isQuiescent, onRename: self.onRename)
+            .editableTitle(self.session.displayTitle, id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)", enabled: self.canRename ?? self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
                     .buttonStyle(.borderless)

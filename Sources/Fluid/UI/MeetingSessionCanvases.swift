@@ -45,7 +45,7 @@ struct MeetingRecordingCanvas: View {
                         .editableTitle(
                             self.session.title,
                             id: String(describing: self.session.id),
-                            enabled: !self.isStopping && self.onRename != nil,
+                            enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             singleClickEnabled: true,
                             submitUnchanged: true,
@@ -248,6 +248,7 @@ private struct MeetingLiveTranscriptCard: View {
 struct MeetingProcessingCanvas: View {
     let session: MeetingSession
     let stage: MeetingProcessingStage
+    var onRename: ((String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
 
@@ -272,6 +273,14 @@ struct MeetingProcessingCanvas: View {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 if !self.session.isLocalContentConcealed {
                     MeetingDocumentTitle(title: self.session.displayTitle)
+                        .editableTitle(
+                            self.session.displayTitle,
+                            id: String(describing: self.session.id),
+                            enabled: self.onRename != nil,
+                            editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                            onRename: { self.onRename?($0) }
+                        )
+                        .accessibilityIdentifier("meeting-processing-title")
                     if let place = self.session.savedLocationLabel(language: AppLocalization.language) {
                         Text(verbatim: place)
                             .accessibilityLabel(place)
@@ -426,6 +435,10 @@ struct MeetingResultCanvas: View {
     let session: MeetingSession
     let isQuiescent: Bool
     let canUndo: Bool
+    /// Renaming has its own availability; it never waits for transcription or model handback.
+    var canRename: Bool? = nil
+    /// Transcript edits, speakers and undo wait only for work on this meeting.
+    var canEdit: Bool? = nil
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
@@ -482,7 +495,7 @@ struct MeetingResultCanvas: View {
 
     /// Naming is reached by clicking a speaker's name, so the sheet opens on the one clicked.
     private func presentAssignSpeakers(focusing speakerID: SessionSpeakerID?) {
-        guard self.isQuiescent, !self.session.readableSpeakers.isEmpty else { return }
+        guard self.isEditEnabled, !self.session.readableSpeakers.isEmpty else { return }
         self.assignSpeakersFocus = speakerID
         self.isShowingAssignSpeakers = true
     }
@@ -503,7 +516,7 @@ struct MeetingResultCanvas: View {
 
     private func beginMemberAction(_ purpose: MeetingTranscriptMemberSelection.Purpose,
                                    paragraph: MeetingTranscriptExporter.DisplayParagraph) {
-        guard self.isQuiescent else { return }
+        guard self.isEditEnabled else { return }
         self.playback.stop()
         if paragraph.segments.count == 1 {
             self.selectMember(paragraph.firstSegment, purpose: purpose)
@@ -514,7 +527,7 @@ struct MeetingResultCanvas: View {
 
     private func selectMember(_ member: MeetingTranscriptSegment,
                               purpose: MeetingTranscriptMemberSelection.Purpose) {
-        guard self.isQuiescent else { return }
+        guard self.isEditEnabled else { return }
         switch purpose {
         case .editText: self.pendingEditedSegment = member
         case .nameSpeaker:
@@ -747,7 +760,7 @@ struct MeetingResultCanvas: View {
             if let action { self.selectMember(action.member, purpose: action.purpose) }
         }) { selection in
             MeetingTranscriptMemberPicker(selection: selection, onSelect: { id in
-                guard let member = selection.member(id: id), self.isQuiescent else { return }
+                guard let member = selection.member(id: id), self.isEditEnabled else { return }
                 self.selectedMemberAction = (member, selection.purpose)
                 self.pendingMemberSelection = nil
             }, onCancel: { self.selectedMemberAction = nil; self.pendingMemberSelection = nil })
@@ -773,7 +786,7 @@ struct MeetingResultCanvas: View {
             },
             onNameUnknown: { self.beginMemberAction(.nameSpeaker, paragraph: row.paragraph) },
             reassignTargets: self.session.activeSpeakers.filter { $0.id != row.presentation.participantID },
-            isQuiescent: self.isQuiescent,
+            isQuiescent: self.isEditEnabled,
             onReassign: { speakerID in self.onReassignSegments(row.memberIDs, speakerID) },
             canPlayAudio: self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent,
             isAudioExpanded: audioExpanded, playback: self.playback,
@@ -802,7 +815,7 @@ struct MeetingResultCanvas: View {
                     .editableTitle(
                         self.session.displayTitle,
                         id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)",
-                        enabled: self.isQuiescent,
+                        enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                         onRename: self.onRenameSession
                     )
@@ -860,7 +873,7 @@ struct MeetingResultCanvas: View {
                     self.presentAssignSpeakers(focusing: nil)
                 }
                 .fluidGlassAction()
-                .disabled(!self.isQuiescent)
+                .disabled(!self.isEditEnabled)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -872,14 +885,14 @@ struct MeetingResultCanvas: View {
                             tint: self.chipTint(for: speaker) ?? self.theme.palette.primaryText,
                             action: { self.presentAssignSpeakers(focusing: speaker.id) }
                         )
-                        .disabled(!self.isQuiescent)
+                        .disabled(!self.isEditEnabled)
                         .contextMenu {
                             if let onSetLocalUserSpeaker = self.onSetLocalUserSpeaker {
                                 Button(AppLocalization.text(speaker.isLocalUser ? "Remove You designation" : "Mark as You"),
                                        systemImage: speaker.isLocalUser ? "person.crop.circle.badge.minus" : "person.crop.circle.badge.checkmark") {
                                     onSetLocalUserSpeaker(speaker.isLocalUser ? nil : speaker.id)
                                 }
-                                .disabled(!self.isQuiescent)
+                                .disabled(!self.isEditEnabled)
                                 .help(AppLocalization.text("The You label applies only to this meeting."))
                             }
                         }
@@ -917,7 +930,7 @@ struct MeetingResultCanvas: View {
             }
             .disabled(self.onRetranscribe == nil || !self.isQuiescent || !self.session.hasRetryableAudio || self.isRetranscribing)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.onUndo() } }
-                .disabled(!self.canUndo || !self.isQuiescent)
+                .disabled(!self.canUndo || !self.isEditEnabled)
             if self.hasEchoSegments {
                 Divider()
                 Toggle("Show probable echo", isOn: self.$showsProbableEchoes)
@@ -946,11 +959,14 @@ struct MeetingResultCanvas: View {
             self.pendingRenameSessionText = self.session.displayTitle
             self.isRenamingSession = true
         }
-        .disabled(!self.isQuiescent)
+        .disabled(!self.isRenameEnabled)
     }
 
+    var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
+    var isEditEnabled: Bool { self.canEdit ?? self.isQuiescent }
+
     private var canRegisterUndo: Bool {
-        self.canUndo && self.isQuiescent && self.documentSection == .transcript
+        self.canUndo && self.isEditEnabled && self.documentSection == .transcript
             && self.pendingEditedSegment == nil
             && self.pendingNameUnknownSegmentID == nil && !self.isRenamingSession
             && !self.isShowingAssignSpeakers && !self.isChoosingRetranscriptionLanguage

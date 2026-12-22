@@ -10415,6 +10415,372 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(saved?.title, "Live planning")
     }
 
+    private func waitForProcessing(_ coordinator: MeetingSessionCoordinator, attempts: Int = 200) async throws {
+        for _ in 0..<attempts {
+            if case .processing = coordinator.state { return }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("Processing did not start")
+    }
+
+    /// The window after Stop no longer locks the title: the edit survives the pipeline's own
+    /// writes and wins over automatic naming, which only replaces default titles.
+    func testRenameDuringProcessingSurvivesCompletionAndAutomaticNaming() async throws {
+        // The control run proves this fixture is named automatically when nobody renames it.
+        for renames in [false, true] {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = MeetingSessionStore(rootDirectory: dir)
+            var session = self.makeCorrectionSession(state: .interrupted).session
+            session.defaultTitleBase = "Meeting"
+            session.endedAt = session.startedAt.addingTimeInterval(1_800)
+            try await store.create(session)
+            try await self.writeFinalizedChunkFiles(of: session, in: store)
+            let processing = GatedProcessingController()
+            var namedSegment = session.transcriptSegments[0]
+            namedSegment.text = String(repeating: "Я думаю о вопросе, почему возникает этот вопрос. ", count: 60)
+            processing.completedSegments = [namedSegment]
+            processing.completedSpeakers = session.speakers
+            let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+                processing: processing, audioArbiter: StubArbiter())
+            let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+            try await self.waitForProcessing(coordinator)
+            XCTAssertFalse(coordinator.isQuiescent)
+            XCTAssertTrue(coordinator.canRenameSession(session.id), "Processing must not lock the title")
+
+            if renames {
+                let renamed = try await coordinator.renameSession(sessionID: session.id, to: "  Бюджет на квартал  ")
+                XCTAssertEqual(renamed.title, "Бюджет на квартал")
+                XCTAssertNil(renamed.defaultTitleBase)
+                XCTAssertEqual(coordinator.activeSession?.title, "Бюджет на квартал")
+                XCTAssertTrue(coordinator.isProcessing, "Renaming must not interrupt processing")
+            }
+
+            processing.openGate()
+            let completed = try await retry.value
+            XCTAssertEqual(completed.state, .completed)
+            XCTAssertEqual(completed.transcriptSegments.map(\.text), [namedSegment.text])
+            let saved = try await store.load(id: session.id)
+            XCTAssertEqual(saved?.state, .completed)
+            XCTAssertEqual(saved?.transcriptSegments.map(\.text), [namedSegment.text])
+            if renames {
+                XCTAssertEqual(completed.title, "Бюджет на квартал")
+                XCTAssertNil(completed.automaticTitle, "Automatic naming must keep a title the user chose")
+                XCTAssertEqual(saved?.title, "Бюджет на квартал")
+                XCTAssertNil(saved?.defaultTitleBase)
+            } else {
+                XCTAssertNotNil(completed.automaticTitle, "Without a rename the fixture must be named automatically")
+                XCTAssertNotEqual(saved?.title, session.title)
+            }
+        }
+    }
+
+    /// A title set while the pipeline's own save is pending is written after it, and that
+    /// newer copy keeps the final transcript and terminal state.
+    func testRenameWhilePipelineSaveIsPendingKeepsTranscriptAndTitle() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let recorder = EventRecorder()
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedThrowingSaveStore(inner: inner, recorder: recorder)
+        var session = self.makeCorrectionSession(state: .interrupted).session
+        session.endedAt = session.startedAt.addingTimeInterval(600)
+        try await inner.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: inner)
+        let processing = GatedProcessingController()
+        var finalSegment = session.transcriptSegments[0]
+        finalSegment.text = "Final transcript after processing"
+        processing.completedSegments = [finalSegment]
+        processing.completedSpeakers = session.speakers
+        let arbiter = GatedReleaseArbiter()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+            processing: processing, audioArbiter: arbiter)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        try await self.waitForProcessing(coordinator)
+
+        await store.closeGate()
+        arbiter.isOpen = false
+        let savesBeforeGate = await recorder.events.count
+        processing.openGate()
+        for _ in 0..<400 {
+            if await recorder.events.count > savesBeforeGate { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let blockedSaves = await recorder.events.count
+        XCTAssertGreaterThan(blockedSaves, savesBeforeGate, "The pipeline must be inside a save")
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed during save")
+        await store.openGate()
+
+        // Before handback ends, the pipeline's own writes must already hold the title: a save
+        // that started before the rename is followed by one carrying it.
+        for _ in 0..<400 where !arbiter.isReleasing {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertTrue(arbiter.isReleasing)
+        let beforeRelease = try await store.load(id: session.id)
+        XCTAssertEqual(beforeRelease?.title, "Renamed during save")
+        XCTAssertEqual(beforeRelease?.state, .completed)
+        let savesAfterRename = await recorder.events.count
+        XCTAssertGreaterThan(savesAfterRename, blockedSaves, "The edit needs a write after the blocked one")
+        arbiter.open()
+
+        let completed = try await retry.value
+        XCTAssertEqual(completed.title, "Renamed during save")
+        XCTAssertEqual(completed.state, .completed)
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.state, .completed, "The title must never be written from an older snapshot")
+        XCTAssertEqual(saved?.title, "Renamed during save")
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), ["Final transcript after processing"])
+    }
+
+    /// After the failure write the session waits for audio handback; a title set then is
+    /// saved once the retry releases the session instead of being dropped.
+    func testRenameDuringFailureHandbackIsSavedWhenRetryReleasesSession() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let session = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let arbiter = GatedReleaseArbiter()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+            processing: ThrowingProcessingController(), audioArbiter: arbiter)
+        arbiter.isOpen = false
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        for _ in 0..<400 where !arbiter.isReleasing {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertTrue(arbiter.isReleasing, "Retry must be waiting for audio handback")
+        XCTAssertTrue(coordinator.canRenameSession(session.id))
+
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed during handback")
+        XCTAssertEqual(coordinator.activeSession?.title, "Renamed during handback")
+        let beforeRelease = try await store.load(id: session.id)
+        XCTAssertNotEqual(beforeRelease?.title, "Renamed during handback", "No disk write while the retry owns the session")
+
+        arbiter.open()
+        do {
+            _ = try await retry.value
+            XCTFail("The fixture's processing fails")
+        } catch {}
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.title, "Renamed during handback")
+        XCTAssertNil(saved?.defaultTitleBase)
+        XCTAssertEqual(saved?.state, beforeRelease?.state, "The late title write keeps the failure outcome")
+        XCTAssertEqual(coordinator.activeSession?.title, "Renamed during handback")
+    }
+
+    /// The Stop path keeps the same guarantees as a retry: rename while stopping and processing,
+    /// and other meetings stay editable during capture and Stop.
+    func testStopPathKeepsRenameAndOtherMeetingsAvailable() async throws {
+        // Isolated settings keep shared defaults from choosing a model this test does not run.
+        let suite = "StopPathRename.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let (other, _, _, segmentID) = self.makeCorrectionSession(state: .completed)
+        try await store.create(other)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        // Stop shows processing at the pipeline's first progress report, as the real one sends.
+        processing.stageBeforeGate = .transcribing
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            audioArbiter: StubArbiter(), settings: settings, registeredModelsExistOnDisk: { _ in true })
+        var configuration = self.makeConfiguration()
+        configuration.speakerLabelsEnabled = false
+        configuration.languageCode = "en"
+        let started = try await coordinator.startRecording(configuration: configuration)
+        try await Task.sleep(nanoseconds: 100_000_000) // Let startup retention maintenance finish.
+        XCTAssertTrue(coordinator.canMutateSession(other.id), "Recording one meeting must not lock another")
+        XCTAssertFalse(coordinator.canMutateSession(started.id))
+        _ = try await coordinator.editTranscriptText(sessionID: other.id, segmentID: segmentID,
+            text: "Edited while recording", expectedRevision: 1)
+
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        try await self.waitForProcessing(coordinator, attempts: 1_000)
+        XCTAssertTrue(processing.didStart)
+        XCTAssertTrue(coordinator.isPipelineSession(started.id))
+        XCTAssertTrue(coordinator.canRenameSession(started.id))
+        XCTAssertFalse(coordinator.canMutateSession(started.id), "Stop still owns its transcript")
+        XCTAssertTrue(coordinator.canMutateSession(other.id))
+        _ = try await coordinator.renameSession(sessionID: started.id, to: "Renamed after Stop")
+        _ = try await coordinator.renameSession(sessionID: other.id, to: "Other renamed during Stop")
+        await XCTAssertThrowsErrorAsync(try await coordinator.deleteSession(id: started.id))
+
+        processing.openGate()
+        let completed = try await stop.value
+        XCTAssertEqual(completed.title, "Renamed after Stop")
+        XCTAssertFalse(coordinator.isPipelineSession(started.id))
+        let saved = try await store.load(id: started.id)
+        XCTAssertEqual(saved?.state, .completed)
+        XCTAssertEqual(saved?.title, "Renamed after Stop")
+        let savedOther = try await store.load(id: other.id)
+        XCTAssertEqual(savedOther?.title, "Other renamed during Stop")
+        XCTAssertEqual(savedOther?.transcriptSegments.first { $0.id == segmentID }?.text, "Edited while recording")
+    }
+
+    /// Quitting while the completed meeting waits for handback must not drop a title that
+    /// exists only in memory: termination saves it after joining the pipeline.
+    func testTerminationDuringHandbackSavesPendingTitle() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let session = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let arbiter = GatedReleaseArbiter()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+            processing: StubProcessingController(), audioArbiter: arbiter)
+        arbiter.isOpen = false
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        for _ in 0..<400 where !arbiter.isReleasing {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertTrue(arbiter.isReleasing, "The completed retry must be waiting for handback")
+        XCTAssertNil(coordinator.activeSession)
+        XCTAssertEqual(coordinator.latestCompletedSession?.id, session.id)
+
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed before quitting")
+        XCTAssertEqual(coordinator.latestCompletedSession?.title, "Renamed before quitting")
+        let shutdown = Task { await coordinator.shutdownForTermination() }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        arbiter.open()
+        await shutdown.value
+        _ = try? await retry.value
+
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.state, .completed)
+        XCTAssertEqual(saved?.title, "Renamed before quitting")
+    }
+
+    /// The page asks the coordinator per meeting, so the processing canvas offers a title
+    /// editor whose edit reaches the running pipeline's session.
+    func testProcessingCanvasRenameReachesCoordinatorWhileBusy() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let session = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        try await store.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: store)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+            processing: processing, audioArbiter: StubArbiter())
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        try await self.waitForProcessing(coordinator)
+        let active = try XCTUnwrap(coordinator.activeSession)
+        var renames: [Task<Void, Error>] = []
+        let canvas = MeetingTranscriptionCanvas(
+            setupDraft: .constant(MeetingTranscriptionSetupDraft()),
+            state: .processing(session: active, stage: .transcribing),
+            applications: [], microphones: [], readiness: .checking, errorMessage: nil,
+            onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
+            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+            onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false },
+            onRenameSession: { session, title in
+                renames.append(Task { _ = try await coordinator.renameSession(sessionID: session.id, to: title) })
+            },
+            onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false },
+            isQuiescent: coordinator.isQuiescent,
+            canRenameSession: { coordinator.canRenameSession($0) },
+            onRepairSetup: {}, isRetrying: true, onCloseSelection: nil
+        )
+        XCTAssertFalse(canvas.isQuiescent, "The fixture must exercise the busy page")
+        let rename = try XCTUnwrap(canvas.renameAction(for: active), "Processing must offer the title editor")
+        rename("Planning while processing")
+        for task in renames { try await task.value }
+        XCTAssertEqual(coordinator.activeSession?.title, "Planning while processing")
+
+        let legacy = MeetingTranscriptionCanvas(
+            setupDraft: .constant(MeetingTranscriptionSetupDraft()),
+            state: .processing(session: active, stage: .transcribing),
+            applications: [], microphones: [], readiness: .checking, errorMessage: nil,
+            onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
+            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+            onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false }, onRenameSession: { _, _ in },
+            onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: false,
+            onRepairSetup: {}, isRetrying: true, onCloseSelection: nil
+        )
+        XCTAssertNil(legacy.renameAction(for: active), "Without an availability source the editor stays off")
+
+        processing.openGate()
+        let completed = try await retry.value
+        XCTAssertEqual(completed.title, "Planning while processing")
+    }
+
+    func testResultCanvasRenameFollowsSessionAvailabilityNotPageQuiescence() {
+        let session = self.makeCorrectionSession(state: .completed).session
+        func canvas(isQuiescent: Bool, canRename: Bool?) -> MeetingResultCanvas {
+            MeetingResultCanvas(session: session, isQuiescent: isQuiescent, canUndo: false, canRename: canRename,
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
+                onAssignSpeakers: { _ in nil }, onClose: nil)
+        }
+        XCTAssertTrue(canvas(isQuiescent: false, canRename: true).isRenameEnabled,
+                      "Model handback or another meeting's work must not lock this title")
+        XCTAssertFalse(canvas(isQuiescent: true, canRename: false).isRenameEnabled)
+        XCTAssertFalse(canvas(isQuiescent: false, canRename: nil).isRenameEnabled)
+        XCTAssertTrue(canvas(isQuiescent: true, canRename: nil).isRenameEnabled)
+    }
+
+    /// Processing one meeting holds only that meeting: another saved meeting can be renamed,
+    /// corrected, undone and deleted meanwhile, while the processed one stays refused.
+    func testProcessingOneMeetingLeavesOtherMeetingsEditable() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let processed = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        try await store.create(processed)
+        try await self.writeFinalizedChunkFiles(of: processed, in: store)
+        let (other, _, _, segmentID) = self.makeCorrectionSession(state: .completed)
+        try await store.create(other)
+        let removable = self.makeCorrectionSession(state: .completed).session
+        try await store.create(removable)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+            processing: processing, audioArbiter: StubArbiter())
+        let retry = Task { try await coordinator.retryProcessing(sessionID: processed.id) }
+        try await self.waitForProcessing(coordinator)
+        XCTAssertFalse(coordinator.isQuiescent, "Processing still holds the page-wide actions")
+
+        XCTAssertTrue(coordinator.canMutateSession(other.id))
+        XCTAssertTrue(coordinator.canRenameSession(other.id))
+        XCTAssertFalse(coordinator.canMutateSession(processed.id))
+        let renamed = try await coordinator.renameSession(sessionID: other.id, to: "Renamed during another transcription")
+        XCTAssertEqual(renamed.title, "Renamed during another transcription")
+        let edited = try await coordinator.editTranscriptText(sessionID: other.id, segmentID: segmentID,
+            text: "Corrected while busy", expectedRevision: 1)
+        XCTAssertEqual(edited.transcriptSegments.first { $0.id == segmentID }?.text, "Corrected while busy")
+        XCTAssertTrue(coordinator.canUndoCorrection(sessionID: other.id))
+        let undone = try await coordinator.undoTranscriptCorrection(sessionID: other.id)
+        XCTAssertNotEqual(undone.transcriptSegments.first { $0.id == segmentID }?.text, "Corrected while busy")
+        try await coordinator.deleteSession(id: removable.id)
+        let deleted = try await store.load(id: removable.id)
+        XCTAssertNil(deleted)
+
+        await XCTAssertThrowsErrorAsync(try await coordinator.deleteSession(id: processed.id))
+        await XCTAssertThrowsErrorAsync(try await coordinator.deleteAudio(sessionID: processed.id))
+        XCTAssertTrue(coordinator.isProcessing, "Work on other meetings must not disturb processing")
+
+        processing.openGate()
+        let completed = try await retry.value
+        XCTAssertEqual(completed.state, .completed)
+        let saved = try await store.load(id: other.id)
+        XCTAssertEqual(saved?.title, "Renamed during another transcription")
+    }
+
     func testRenameSessionRejectsEmptyOrWhitespaceTitle() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -11136,6 +11502,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     private(set) var didStart = false
     private(set) var receivedLanguageCode: String?
     var completedSegments: [MeetingTranscriptSegment] = []
+    var completedSpeakers: [MeetingSessionSpeaker] = []
     var stageBeforeGate: MeetingProcessingStage?
     private var isOpen = false
     private var continuation: CheckedContinuation<Void, Never>?
@@ -11183,7 +11550,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
             }
         }
         return MeetingProcessingResult(
-            speakers: [],
+            speakers: self.completedSpeakers,
             segments: self.completedSegments,
             attempt: MeetingProcessingAttempt(
                 id: attemptID,
@@ -11198,6 +11565,28 @@ private final class GatedProcessingController: MeetingProcessingControlling {
                 errorCode: nil
             )
         )
+    }
+}
+
+/// Parks lease release, the point where the shipping app restores the dictation model.
+@MainActor
+private final class GatedReleaseArbiter: MeetingAudioActivityArbitrating {
+    var isOpen = true
+    private(set) var isReleasing = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { MeetingAudioActivityLease(id: UUID()) }
+    func release(_ lease: MeetingAudioActivityLease) async {
+        guard !self.isOpen else { return }
+        self.isReleasing = true
+        await withCheckedContinuation { self.continuation = $0 }
+        self.isReleasing = false
+    }
+
+    func open() {
+        self.isOpen = true
+        self.continuation?.resume()
+        self.continuation = nil
     }
 }
 

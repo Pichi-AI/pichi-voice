@@ -265,6 +265,14 @@ final class MeetingSessionCoordinator: ObservableObject {
         willSet { if newValue != self.isMutatingSession { self.objectWillChange.send() } }
     }
 
+    /// A title set while Stop or a retry owns the meeting's working copy. Each of their writes
+    /// carries it; one that none of them wrote is saved once they release the meeting.
+    private var pipelineTitleEdit: (sessionID: MeetingSessionID, title: String, isSaved: Bool)?
+    /// The meeting each pipeline writes, from admission until its handback returns.
+    private var stopSessionID: MeetingSessionID?
+    private var retrySessionID: MeetingSessionID?
+    private var mutationGateWaiters: [CheckedContinuation<Void, Never>] = []
+
     private var sweepPending = false
     private var isReadingRetentionSessions = false
     private var retentionReadWaiters: [CheckedContinuation<Void, Never>] = []
@@ -1368,12 +1376,17 @@ final class MeetingSessionCoordinator: ObservableObject {
                 return try await self.performStopAndTranscribe(generation: generation)
             }
             self.stopTask = task
+            self.stopSessionID = session.id
             do {
                 let session = try await task.value
                 self.stopTask = nil
-                return session
+                self.stopSessionID = nil
+                guard let renamed = await self.finishPipelineTitleEdit(), renamed.id == session.id else { return session }
+                return renamed
             } catch {
                 self.stopTask = nil
+                self.stopSessionID = nil
+                _ = await self.finishPipelineTitleEdit()
                 throw error
             }
         } catch {
@@ -1430,12 +1443,17 @@ final class MeetingSessionCoordinator: ObservableObject {
                 }
             }
             self.retryTask = task
+            self.retrySessionID = sessionID
             do {
                 let session = try await task.value
                 self.retryTask = nil
-                return session
+                self.retrySessionID = nil
+                guard let renamed = await self.finishPipelineTitleEdit(), renamed.id == session.id else { return session }
+                return renamed
             } catch {
                 self.retryTask = nil
+                self.retrySessionID = nil
+                _ = await self.finishPipelineTitleEdit()
                 throw error
             }
         } catch {
@@ -1480,6 +1498,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             let hadVisibleTranscript = Self.retainedCompletedLanguage(for: session) != nil
             var prepared = session
             prepared.languageCode = retainedLanguage
+            self.applyPipelineTitleEdit(to: &prepared)
             self.activeSession = prepared
             return try await self.beginProcessingRetry(
                 prepared,
@@ -1535,6 +1554,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let hadVisibleTranscript = Self.retainedCompletedLanguage(for: session) != nil
         var prepared = session
         prepared.languageCode = retainedLanguage
+        self.applyPipelineTitleEdit(to: &prepared)
         self.activeSession = prepared
         self.trackHealth = Dictionary(uniqueKeysWithValues: prepared.audioTracks.map { ($0.kind, $0.health) })
         return try await self.beginProcessingRetry(
@@ -1648,8 +1668,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         attempt.retainedTranscriptLanguageCode = hadVisibleTranscript ? retainedLanguage : nil
         session.processingAttempts.append(attempt)
         session.updatedAt = Date()
+        self.applyPipelineTitleEdit(to: &session)
         self.activeSession = session
-        await self.save(session, logging: "retry_begin")
+        await self.savePipelineCopy(&session, logging: "retry_begin")
         // Processing regenerates the transcript; only clear the undo stack once retry actually
         // proceeds so a lease/save failure above leaves the prior correction undoable.
         self.correctionUndoStacks[session.id] = nil
@@ -1666,13 +1687,15 @@ final class MeetingSessionCoordinator: ObservableObject {
                        validating: (@Sendable (MeetingSession) throws -> Void)? = nil) async throws {
         await self.ensureRestored()
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.maintenanceInProgress }
-        guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        // Work on another meeting never holds this one.
+        guard !self.ownsEverySession, !self.isDeleting, !self.isOwnedByActivity(id)
+        else { throw MeetingCoordinatorError.activityInProgress }
         self.isDeleting = true
         defer { self.isDeleting = false }
         await self.flushQueuedPersistence()
         try Task.checkCancellation()
         // Re-check: the flush await gives a racing operation a window to start.
-        guard !self.hasBlockingActivityTask else { throw MeetingCoordinatorError.activityInProgress }
+        guard !self.ownsEverySession, !self.isOwnedByActivity(id) else { throw MeetingCoordinatorError.activityInProgress }
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.maintenanceInProgress }
         if let validating {
             guard let expectedOwnership else { throw CocoaError(.featureUnsupported) }
@@ -1740,15 +1763,27 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Gate → resolve → guard → mutate copy → save → commit (inverse pushed only after save).
     /// Active-slot targets also check the generations: closes the `.preparing` window that
     /// `!isProcessing && !isRecording` alone would miss.
+    /// Capture, Stop and a retry own only their meeting, so the others stay editable meanwhile.
     private func assertSafeToMutate(sessionID: MeetingSessionID) throws {
-        guard !self.hasBlockingActivityTask, !self.isDeleting
+        guard !self.ownsEverySession, !self.isDeleting, !self.isOwnedByActivity(sessionID)
         else { throw MeetingCoordinatorError.activityInProgress }
+    }
+
+    /// Starting a recording, interruption and termination may rewrite any meeting's state.
+    private var ownsEverySession: Bool {
+        self.startReservation != nil || self.interruptionTask != nil || self.terminationTask != nil
+    }
+
+    private func isOwnedByActivity(_ sessionID: MeetingSessionID) -> Bool {
+        self.isPipelineSession(sessionID) || self.isHeldByCaptureOrProcessing(sessionID)
+    }
+
+    private func isHeldByCaptureOrProcessing(_ sessionID: MeetingSessionID) -> Bool {
         if self.activeSession?.id == sessionID {
-            guard self.captureGeneration == nil, self.operationGeneration == nil
-            else { throw MeetingCoordinatorError.activityInProgress }
-        } else if self.isProcessing, case let .processing(processingID, _) = self.state, processingID == sessionID {
-            throw MeetingCoordinatorError.activityInProgress
+            return self.captureGeneration != nil || self.operationGeneration != nil
         }
+        if self.isProcessing, case let .processing(processingID, _) = self.state { return processingID == sessionID }
+        return false
     }
 
     private func performCorrection(
@@ -1798,6 +1833,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// The mutation gate keeps corrections serial while the exact chosen privacy capability
     /// prepares and admits text. Termination can still invalidate this owner during an await.
     private func redactedTranscriptCorrection(_ session: MeetingSession) async throws -> MeetingSession {
+        guard !self.isPrivacyModelHeldBack else { throw MeetingCoordinatorError.activityInProgress }
         guard let redactor = try self.redactorProvider() else { throw MeetingPrivacyPublicationError.redactorUnavailable }
         let identity = redactor.checkpointIdentity
         try Task.checkCancellation()
@@ -2078,9 +2114,20 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Not a transcript correction: does not push onto `correctionUndoStacks`.
     @discardableResult
     func renameSession(sessionID: MeetingSessionID, to title: String, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        if self.isPipelineSession(sessionID) {
+            return try await self.renamePipelineSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+        }
         if self.activeSession?.id == sessionID, self.isRecording {
             return try await self.renameRecordingSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
         }
+        return try await self.renameSavedSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership,
+                                                 releasingPipelineEdit: false)
+    }
+
+    /// `releasingPipelineEdit` writes a title the released pipeline left in memory: it saves even
+    /// when memory already shows it, and only a new capture or processing of the meeting refuses.
+    private func renameSavedSession(sessionID: MeetingSessionID, to title: String,
+                                    expectedOwnership: MeetingProfileOwnership?, releasingPipelineEdit: Bool) async throws -> MeetingSession {
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
@@ -2090,12 +2137,16 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var target = try await self.resolveSession(sessionID)
 
-        try self.assertSafeToMutate(sessionID: sessionID)
+        if releasingPipelineEdit {
+            guard !self.isHeldByCaptureOrProcessing(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+        } else {
+            try self.assertSafeToMutate(sessionID: sessionID)
+        }
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
 
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
-        guard target.displayTitle != trimmed || target.automaticTitle != nil else { return target }
+        guard releasingPipelineEdit || target.displayTitle != trimmed || target.automaticTitle != nil else { return target }
 
         let directory: URL?
         if let directoryOwner = expectedOwnership ?? target.profileOwnership {
@@ -2139,6 +2190,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         try self.assertSafeToMutate(sessionID: sessionID)
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
+        if target.piiRedactionEnabled == true, self.isPrivacyModelHeldBack {
+            throw MeetingCoordinatorError.activityInProgress
+        }
 
         target = try await self.applyAudioDeletion(to: target, expectedOwnership: expectedOwnership)
 
@@ -2178,6 +2232,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func releaseMutationGate() {
         self.isMutatingSession = false
+        let waiters = self.mutationGateWaiters
+        self.mutationGateWaiters.removeAll()
+        waiters.forEach { $0.resume() }
         // A sweep re-armed during termination would race the app's exit.
         guard self.sweepPending else { return }
         self.sweepPending = false
@@ -2668,6 +2725,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         _ = try? await stop?.value
         await interruption?.value
         _ = try? await retry?.value
+        // The joined pipelines no longer write; a title none of their writes carried is saved
+        // now, because their callers may not resume before the app exits.
+        _ = await self.finishPipelineTitleEdit(afterJoiningPipeline: true)
 
         guard var session = self.activeSession else {
             await self.flushQueuedPersistence()
@@ -2792,7 +2852,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         } else {
             await self.flushQueuedPersistence()
             self.mergeLatestMemoryCheckpoint(into: &session)
-            let persisted = await self.save(session, logging: "stop_initial")
+            let persisted = await self.savePipelineCopy(&session, logging: "stop_initial")
             MeetingPCMRuntimeDiagnostics.completedDetailed(.stopInitialStore, since: storeBegan, succeeded: persisted)
         }
 
@@ -2849,9 +2909,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.state = .processing
         session.processingAttempts.append(Self.pendingProcessingAttempt())
         session.updatedAt = Date()
+        self.applyPipelineTitleEdit(to: &session)
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
-        await self.save(session, logging: "stop_processing")
+        await self.savePipelineCopy(&session, logging: "stop_processing")
         let liveDeferred = session.audioStorageMode != .memoryOnly
             && session.events.contains(where: { $0.kind == .liveTranscriptionDeferred })
         // A shed interval is in the saved audio too. The live attempt has consumed all its
@@ -3328,7 +3389,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 try Task.checkCancellation()
-                try await self.store.save(session)
+                try await self.savePipelineCopy(&session)
                 guard self.operationGeneration == generation else { throw CancellationError() }
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
@@ -3449,6 +3510,8 @@ final class MeetingSessionCoordinator: ObservableObject {
                 ))
             }
             session.state = .completed
+            // A title the user set meanwhile is not default, so automatic naming keeps it.
+            self.applyPipelineTitleEdit(to: &session)
             session = await MeetingAutomaticNaming.applyingInBackground(to: session)
             guard self.operationGeneration == generation,
                   !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
@@ -3461,7 +3524,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
-                try await self.store.save(session)
+                try await self.savePipelineCopy(&session)
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -3506,7 +3569,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 session.state = hadVisibleTranscript ? .completed : .interrupted
                 session.updatedAt = Date()
                 await self.flushQueuedPersistence()
-                await self.save(session, logging: "processing_cancelled")
+                await self.savePipelineCopy(&session, logging: "processing_cancelled")
                 self.publishRetryOutcome(session, failure: nil)
                 await self.releaseActivityLease()
                 throw error
@@ -3535,7 +3598,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             session.updatedAt = Date()
             await self.flushQueuedPersistence()
-            await self.save(session, logging: "processing_failed")
+            await self.savePipelineCopy(&session, logging: "processing_failed")
             self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
             await self.releaseActivityLease()
             if keepPartial { diagnosticOutcome = .partial; return session }
@@ -3911,7 +3974,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         session.updatedAt = Date()
         await self.flushQueuedPersistence()
-        await self.save(session, logging: "stop_failure")
+        await self.savePipelineCopy(&session, logging: "stop_failure")
         self.activeSession = session
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         self.state = .interrupted(session.id)
@@ -4319,5 +4382,122 @@ extension MeetingSessionCoordinator {
         if let current = self.activeSession, current.id == sessionID { return current }
         if let completed = self.latestCompletedSession, completed.id == sessionID { return completed }
         return session
+    }
+
+    /// Stop and a retry own their meeting from admission until their handback returns.
+    func isPipelineSession(_ sessionID: MeetingSessionID) -> Bool {
+        (self.stopTask != nil && self.stopSessionID == sessionID)
+            || (self.retryTask != nil && self.retrySessionID == sessionID)
+    }
+
+    /// While Stop or a retry owns the meeting, no snapshot is written: it could land after their
+    /// newer transcript. The edit is recorded before any await, so a pipeline finishing meanwhile
+    /// still carries or saves it, and it shows at once in the copy the page reads.
+    private func renamePipelineSession(sessionID: MeetingSessionID, to title: String,
+                                       expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession {
+        guard self.interruptionTask == nil, self.terminationTask == nil else { throw MeetingCoordinatorError.activityInProgress }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+        var session: MeetingSession
+        if let active = self.activeSession, active.id == sessionID {
+            session = active
+        } else if let completed = self.latestCompletedSession, completed.id == sessionID {
+            session = completed
+        } else {
+            session = try await self.resolveSession(sessionID)
+            // Admission may have finished during the read; route the edit by the current owner.
+            guard self.isPipelineSession(sessionID) else {
+                return try await self.renameSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+            }
+        }
+        try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+        self.pipelineTitleEdit = (sessionID, trimmed, false)
+        self.applyPipelineTitleEdit(to: &session)
+        self.refreshSlots(with: session)
+        return session
+    }
+
+    /// Renaming never waits for capture, transcription or model handback. Only deletion, a
+    /// starting recording, interruption and termination briefly hold every meeting's metadata.
+    func canRenameSession(_ sessionID: MeetingSessionID) -> Bool {
+        if self.isPipelineSession(sessionID) { return self.interruptionTask == nil && self.terminationTask == nil }
+        if self.activeSession?.id == sessionID, self.isRecording {
+            return !self.isMutatingSession && !self.hasBlockingActivityTask && !self.isDeleting
+        }
+        return self.canMutateSession(sessionID)
+    }
+
+    /// Edits, undo and deletion of one meeting wait only for work on that meeting.
+    func canMutateSession(_ sessionID: MeetingSessionID) -> Bool {
+        !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    }
+
+    @discardableResult
+    private func applyPipelineTitleEdit(to session: inout MeetingSession) -> Bool {
+        guard let edit = self.pipelineTitleEdit, edit.sessionID == session.id,
+              session.title != edit.title || session.defaultTitleBase != nil || session.automaticTitle != nil
+        else { return false }
+        session.title = edit.title
+        session.defaultTitleBase = nil
+        session.automaticTitle = nil
+        session.updatedAt = Date()
+        return true
+    }
+
+    /// The pipeline save, with a failure logged and reported instead of thrown.
+    @discardableResult
+    private func savePipelineCopy(_ session: inout MeetingSession, logging context: String) async -> Bool {
+        do {
+            try await self.savePipelineCopy(&session)
+            return true
+        } catch {
+            self.logFailure(.save, error, " context=\(context) session=\(session.id)")
+            return false
+        }
+    }
+
+    /// Writes the pipeline's own copy. A title set during the write is written right after it,
+    /// so neither the rename nor this copy's newer transcript can be lost.
+    private func savePipelineCopy(_ session: inout MeetingSession) async throws {
+        repeat {
+            self.applyPipelineTitleEdit(to: &session)
+            try await self.store.save(session)
+            if let edit = self.pipelineTitleEdit, edit.sessionID == session.id, edit.title == session.title {
+                self.pipelineTitleEdit?.isSaved = true
+            }
+        } while self.applyPipelineTitleEdit(to: &session)
+    }
+
+    /// Saves a title that no pipeline write carried, once the pipeline released the meeting.
+    /// While termination or an interruption owns every meeting, the active slot already carries
+    /// the title and their own save of that slot persists it.
+    private func finishPipelineTitleEdit(afterJoiningPipeline: Bool = false) async -> MeetingSession? {
+        guard let edit = self.pipelineTitleEdit,
+              afterJoiningPipeline || !self.isPipelineSession(edit.sessionID) else { return nil }
+        self.pipelineTitleEdit = nil
+        guard !edit.isSaved else { return nil }
+        if let active = self.activeSession, active.id == edit.sessionID, self.ownsEverySession { return active }
+        // Termination waits for the gate itself, with a bound; a pipeline caller waits its turn.
+        while !afterJoiningPipeline, self.isMutatingSession {
+            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
+        }
+        do {
+            return try await self.renameSavedSession(sessionID: edit.sessionID, to: edit.title,
+                                                     expectedOwnership: nil, releasingPipelineEdit: true)
+        } catch {
+            DebugLogger.shared.warning("Meeting title could not be saved after processing: \(error.localizedDescription)", source: "MeetingSessionCoordinator")
+            return nil
+        }
+    }
+
+    /// The privacy model never loads beside capture or transcription models.
+    private var isPrivacyModelHeldBack: Bool {
+        self.isRecording || self.isProcessing || self.stopTask != nil || self.retryTask != nil
+    }
+
+    /// Delete Audio rewrites a protected transcript with the privacy model, so it waits for capture
+    /// and transcription on any meeting; other meetings' audio can be deleted meanwhile.
+    func canDeleteAudio(of session: MeetingSession) -> Bool {
+        self.canMutateSession(session.id) && (session.piiRedactionEnabled != true || !self.isPrivacyModelHeldBack)
     }
 }

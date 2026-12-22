@@ -640,6 +640,7 @@ final class ASRService: ObservableObject {
     private var meetingCaptureResidentModel: MeetingResidentModel?
     private var meetingCaptureModelSuspension: Task<Void, Error>?
     private var meetingCaptureModelFinish: Task<Void, Never>?
+    private var dictationModelRestore: (id: UUID, model: MeetingResidentModel, task: Task<Void, Never>)?
     // Keep the existing descriptive state or persisted evidence field name.
     // swiftlint:disable:next identifier_name
     private var meetingHandoffShouldRestorePreparedCapture = false
@@ -1290,6 +1291,7 @@ final class ASRService: ObservableObject {
         downloadTask?.cancel()
         _ = await preparationTask?.result
         _ = await downloadTask?.result
+        _ = await self.cancelDictationModelRestoreAndWait()
         await self.providerResetDrain?.task.value
         self.streamingWorkState.invalidateProvider()
         // The scope body is independently owned because a future backend may suspend
@@ -4679,7 +4681,9 @@ final class ASRService: ObservableObject {
         self.meetingCaptureModelLease = lease
         let participant = self.meetingResidencyParticipant()
         let task = Task { @MainActor in
-            self.meetingCaptureResidentModel = try await participant.snapshot()
+            // A restore the previous capture left unfinished stays owed to this capture.
+            self.meetingCaptureResidentModel = await self.cancelDictationModelRestoreAndWait()
+            if let resident = try await participant.snapshot() { self.meetingCaptureResidentModel = resident }
             try Task.checkCancellation()
             try await participant.suspend()
             try Task.checkCancellation()
@@ -4693,6 +4697,9 @@ final class ASRService: ObservableObject {
 
     /// Capture stop/failure calls this only after both live engines and their shared model unload.
     /// The capture lease owns its pre-recording snapshot until the saved result is published.
+    /// Reloading that snapshot is ordinary background readiness, like the launch warmup: the
+    /// meeting lease is released without waiting for a cold model, dictation joins the same
+    /// single-flight load, and the next capture or summary cancels it and inherits the snapshot.
     func finishDictationModelsAfterMeetingCapture(_ lease: ASRActivityLease) async {
         if self.meetingCaptureModelLease == lease, let task = self.meetingCaptureModelFinish {
             await task.value
@@ -4703,32 +4710,53 @@ final class ASRService: ObservableObject {
             self.meetingCaptureModelSuspension?.cancel()
             _ = await self.meetingCaptureModelSuspension?.result
             guard self.meetingCaptureModelLease == lease else { return }
-            if let snapshot = self.meetingCaptureResidentModel, !self.isTerminating, !self.providerResetPending {
-                let speech = self.meetingResidencyParticipant()
-                let handback = MeetingModelParticipant(
-                    owner: speech.owner, snapshot: { snapshot }, suspend: speech.suspend,
-                    restore: speech.restore, finish: speech.finish
-                )
-                do {
-                    try await self.meetingModelResidency.withExclusive(
-                        attemptID: UUID(), participants: [handback]
-                    ) {}
-                } catch {
-                    DebugLogger.shared.warning("Dictation model remains unloaded after recording: \(error.localizedDescription)", source: "MeetingModelResidency")
-                }
-            }
+            let snapshot = self.meetingCaptureResidentModel
             self.meetingCaptureResidentModel = nil
             self.meetingCaptureModelLease = nil
             self.meetingCaptureModelSuspension = nil
+            if let snapshot, !self.isTerminating, !self.providerResetPending {
+                self.scheduleDictationModelRestore(snapshot)
+            }
         }
         self.meetingCaptureModelFinish = task
         await task.value
         self.meetingCaptureModelFinish = nil
     }
 
+    private func scheduleDictationModelRestore(_ model: MeetingResidentModel) {
+        let participant = self.meetingResidencyParticipant()
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            do {
+                try await participant.restore(model)
+            } catch is CancellationError {
+            } catch {
+                DebugLogger.shared.warning("Dictation model remains unloaded after recording: \(error.localizedDescription)", source: "MeetingModelResidency")
+            }
+            guard let self, self.dictationModelRestore?.id == id else { return }
+            self.dictationModelRestore = nil
+        }
+        self.dictationModelRestore = (id, model, task)
+    }
+
+    /// Returns the snapshot of a restore that was still running, so the caller can keep it owed.
+    private func cancelDictationModelRestoreAndWait() async -> MeetingResidentModel? {
+        guard let restore = self.dictationModelRestore else { return nil }
+        restore.task.cancel()
+        await restore.task.value
+        if self.dictationModelRestore?.id == restore.id { self.dictationModelRestore = nil }
+        return restore.model
+    }
+
+    #if DEBUG
+    var hasPendingDictationModelRestoreForTesting: Bool { self.dictationModelRestore != nil }
+    var isDictationModelRestoreCancelledForTesting: Bool { self.dictationModelRestore?.task.isCancelled ?? false }
+    func waitForDictationModelRestoreForTesting() async { await self.dictationModelRestore?.task.value }
+    #endif
+
     func meetingResidencyParticipant() -> MeetingModelParticipant {
         // Nested streaming/final scopes may only restore resources they actually suspended.
-        // The outer capture lease already retired dictation and restores it at handback.
+        // The outer capture lease already retired dictation; it reloads after handback.
         #if DEBUG
         return self.meetingCaptureResidencyParticipantForTesting ?? self.makeMeetingResidencyParticipant()
         #else
