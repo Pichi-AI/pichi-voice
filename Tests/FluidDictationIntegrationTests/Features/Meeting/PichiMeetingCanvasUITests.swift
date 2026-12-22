@@ -385,6 +385,63 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Return closed the field")
     }
 
+    /// The title written from the transcript arrives seconds after the result is on screen. What a person has typed by
+    /// then stays, also when saving that title locks the field for a moment, and Return names the meeting with it.
+    func testATitleBeingTypedStaysWhenTheGeneratedTitleArrives() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting", state: .completed))
+        session.defaultTitleBase = "Meeting"
+        var named = session
+        XCTAssertTrue(named.applyGeneratedTitle("Budget review"))
+        for locksTheField in [false, true] {
+            let page = TitlePage(.result(session))
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+            defer { host.close() }
+            await host.settle()
+            try host.type("Plan", into: try await self.openTitleField(showing: "Meeting", in: host))
+            await host.settle(timeout: 0.2)
+
+            if locksTheField {
+                page.canRename = false
+                await host.settle(timeout: 0.3)
+            }
+            page.state = .result(named)
+            await host.settle(timeout: 0.3)
+            page.canRename = true
+            try await self.typeOn(" for Ada", after: "Plan", in: host)
+            host.pressReturn()
+            await host.settle(timeout: 1) { !page.renamed.isEmpty }
+            XCTAssertEqual(page.renamed, ["Budget review: Plan for Ada"], "locks \(locksTheField)")
+        }
+    }
+
+    func testAnUntouchedTitleFieldTakesTheGeneratedTitle() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting", state: .completed))
+        session.defaultTitleBase = "Meeting"
+        let page = TitlePage(.result(session))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        _ = try await self.openTitleField(showing: "Meeting", in: host)
+
+        XCTAssertTrue(session.applyGeneratedTitle("Budget review"))
+        page.state = .result(session)
+        let waits = await host.settle(timeout: 2) {
+            let editor = host.window.firstResponder as? NSTextView
+            return editor?.string == "Budget review" && editor?.selectedRange() == NSRange(location: 0, length: 13)
+        }
+        XCTAssertTrue(waits, "The first key replaces the new title too\n\(host.dump())")
+        host.pressReturn()
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(page.renamed, [], "Return leaves the generated title as it is")
+        XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Return closed the field")
+    }
+
     /// Rename in the title's context menu, which every page of a meeting offers.
     private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
         let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy

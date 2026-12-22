@@ -32,6 +32,7 @@ private struct EditableTitleModifier: ViewModifier {
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.locale) private var interfaceLocale
+    @Environment(\.editableTitleDraft) private var keptDraft
 
     func body(content: Content) -> some View {
         Group {
@@ -96,7 +97,7 @@ private struct EditableTitleModifier: ViewModifier {
             if !focused { self.editing = false }
         }
         .onChange(of: self.identity) { _, _ in self.cancel() }
-        .onChange(of: self.title) { _, _ in self.cancel() }
+        .onChange(of: self.title) { _, _ in if self.keptDraft == nil { self.cancel() } }
         .onChange(of: self.enabled && self.isEnabled) { _, enabled in
             if !enabled { self.cancel() }
         }
