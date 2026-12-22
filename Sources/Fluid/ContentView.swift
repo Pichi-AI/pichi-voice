@@ -5089,6 +5089,10 @@ struct ContentView: View {
         // Show processing animation
         self.menuBarManager.setProcessing(true)
 
+        // This recording already ended the approval of the previous spoken command, so its proposal
+        // must not swallow the new one.
+        self.commandModeService.cancelInvalidPendingCommand()
+
         // Process the command through CommandModeService
         // This stores the conversation history and executes any terminal commands
         await self.commandModeService.processUserCommand(command, notifyInvalidRequest: true, isOutputValid: isOutputValid)
