@@ -21689,13 +21689,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export or import settings, prompt profiles, history, and stats. API keys excluded."
+            "value": "Export or import settings, prompt profiles, dictionary, history, and stats. API keys excluded."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Экспорт и импорт настроек, профилей промптов, истории и статистики. API-ключи не включаются."
+            "value": "Экспорт и импорт настроек, профилей промптов, словаря, истории и статистики. API-ключи не включаются."
           }
         }
       }
@@ -56437,13 +56437,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed."
+            "value": "This replaces your current settings, prompt profiles, dictionary, dictation history, and stats.\n\nExported: %@\nAPI keys are not included and will not be changed."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текущие настройки, профили запросов и история статистики будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
+            "value": "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
           }
         }
       }
@@ -63091,13 +63091,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your settings, prompt profiles, and stats were restored successfully."
+            "value": "Your settings, prompt profiles, dictionary, dictation history, and stats were restored successfully."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Настройки, профили запросов и статистика успешно восстановлены."
+            "value": "Настройки, профили промптов, словарь, история диктовок и статистика успешно восстановлены."
           }
         }
       }
@@ -75358,13 +75358,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces your current settings, prompt profiles, and stats history."
+            "value": "This replaces your current settings, prompt profiles, dictionary, dictation history, and stats."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текущие настройки, профили запросов и история статистики будут заменены."
+            "value": "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены."
           }
         }
       }

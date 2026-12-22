@@ -364,10 +364,18 @@ final class AppLocalizationTests: XCTestCase {
             "Apply and Prune": "Применить и удалить старые записи",
             "Delete saved audio?": "Удалить сохранённые аудиозаписи?",
             "This removes saved dictation audio only. Transcript history stays intact.": "Будут удалены только сохранённые аудиозаписи диктовок. История расшифровок останется.",
-            "Your settings, prompt profiles, and stats were restored successfully.": "Настройки, профили запросов и статистика успешно восстановлены.",
         ] {
             XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), expected)
             XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
+        }
+        // Import replaces the dictionary and every dictation too, which the parent's texts leave out.
+        for key in ["This replaces your current settings, prompt profiles, and stats history.",
+                    "Your settings, prompt profiles, and stats were restored successfully."] {
+            for (language, parts) in [(PichiInterfaceLanguage.english, ["prompt profiles", "dictionary", "dictation history", "stats"]),
+                                      (.russian, ["профили промптов", "словарь", "история диктовок", "статистика"])] {
+                let text = AppLocalization.text(key, language: language, bundle: .main)
+                for part in parts { XCTAssertTrue(text.contains(part), "\(part): \(text)") }
+            }
         }
         for (key, prefix) in [
             "Deleted oldest saved audio from %lld history entries.": "Удалено старое аудио из",
