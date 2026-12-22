@@ -47,7 +47,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.modules = snapshot; self.probe = probe; self.handler = handler
     }
 
-    func start(externallyDriven: Bool) {
+    func start() {
         self.queue.async {
             guard !self.running, !self.stopped else { return }
             self.running = true; self.generation &+= 1
@@ -132,7 +132,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 let rendered = factory(bound, binding, self.onStatus, self.handler)
                 self.rendered = rendered
                 self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
-                rendered.start(externallyDriven: true)
+                rendered.start()
                 return
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")

@@ -836,7 +836,8 @@ nonisolated struct MeetingStreamingProtectedWordTail: Sendable {
             }
             var owner = try Self(attemptID: attemptID, epoch: epoch, speakerNameFormat: speakerNameFormat,
                 policy: policy, priorSpeakers: result.speakers)
-            let barriers = try MeetingSpeakerAttribution.unionedIntervals(barriersByTrack[epoch.trackID] ?? [])
+            let barriers = try MeetingSpeakerAttribution.ContextBarrierIndex(
+                intervals: MeetingSpeakerAttribution.unionedIntervals(barriersByTrack[epoch.trackID] ?? []))
             if policy.enableStableSpeakerOpening {
                 // Index the immutable epoch rather than splitting its contextual runs at word
                 // or text-byte chunk boundaries. One source value is inspected at a time.
@@ -855,15 +856,7 @@ nonisolated struct MeetingStreamingProtectedWordTail: Sendable {
                             guard position > 0 else { return false }
                             let previousStart = Self.timing(transcript.segments[indices[position - 1]]).start
                             let end = Self.timing(transcript.segments[indices[position]]).end
-                            // Unioned exclusion ends are sorted. A nested word envelope must
-                            // not consume an exclusion needed by a later starting source row.
-                            var low = 0, high = barriers.count
-                            while low < high {
-                                let middle = low + (high - low) / 2
-                                if barriers[middle].end <= previousStart { low = middle + 1 }
-                                else { high = middle }
-                            }
-                            return low < barriers.count && barriers[low].start < end
+                            return barriers.intersects(start: previousStart, end: end)
                         }) { position, id, token in
                             let index = indices[position], source = transcript.segments[index]
                             result.segments[index].speakerID = id
@@ -876,7 +869,6 @@ nonisolated struct MeetingStreamingProtectedWordTail: Sendable {
                 result.speakers = owner.speakers
                 continue
             }
-            var barrierCursor = 0
             var previousStart: TimeInterval?
             var offset = 0
             while offset < indices.count {
@@ -897,14 +889,10 @@ nonisolated struct MeetingStreamingProtectedWordTail: Sendable {
                 for segment in resolved {
                     let timing = Self.timing(segment)
                     guard MeetingEvidenceInterval.isValid(start: timing.start, end: timing.end) else { throw Failure.invalidWord }
-                    if let previousStart {
-                        // A long or nested prior envelope must not consume a later exclusion.
-                        // Starts are monotonic in this scope; ends may enclose subsequent words.
-                        while barrierCursor < barriers.count, barriers[barrierCursor].end <= previousStart {
-                            barrierCursor += 1
-                        }
-                        if barrierCursor < barriers.count, barriers[barrierCursor].start < timing.end,
-                           barriers[barrierCursor].end > previousStart { resetBefore.insert(segment.id) }
+                    // Measured from the previous start: a long or nested prior envelope must not
+                    // consume a later exclusion.
+                    if let previousStart, barriers.intersects(start: previousStart, end: timing.end) {
+                        resetBefore.insert(segment.id)
                     }
                     previousStart = timing.start
                 }

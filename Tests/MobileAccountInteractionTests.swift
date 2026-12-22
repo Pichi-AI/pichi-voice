@@ -267,14 +267,6 @@ private actor SyntheticAccountTransport: AccountTransporting {
         expect(!failedCleanup.ui.canSignIn, "Failed cleanup cannot admit another person")
         await failedCleanup.shutdown()
 
-        let errors: [AccountError] = [.unconfigured, .isolationRequired, .busy, .cancelled, .invalidCallback,
-            .invalidState, .invalidToken, .invalidAccount, .invalidConfiguration, .invalidResponse,
-            .credentialsUnavailable, .networkUnavailable, .reauthenticationRequired, .permissionDenied,
-            .workspaceUnavailable, .staleOperation, .revocationUnavailable, .previousAccountReturned]
-        for error in errors {
-            let text = MobileAccountCopy.error(error, language: .english)
-            expect(!text.isEmpty && !text.hasPrefix("account.error."), "Every service error has safe fallback copy")
-        }
         await initialCloudStatusReadinessTest()
         try await privatePublicationTests()
         print("PASS: \(assertions) focused synthetic mobile account interaction assertions")

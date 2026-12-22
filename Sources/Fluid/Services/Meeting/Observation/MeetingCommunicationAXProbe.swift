@@ -17,15 +17,7 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                  allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
-}
-
-extension MeetingCommunicationObservationReading {
-    nonisolated func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {
-        guard documentVersion == nil else { return false }
-        return self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument)
-    }
 }
 
 /// Native Teams and Slack wrap their entire web content in a scroll area. Prune history/list
@@ -195,10 +187,6 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { return nil }
         url.query = nil; url.fragment = nil; url.host = url.host?.lowercased()
         return url.string
-    }
-
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool {
-        self.ownsFocus(application: application, windowID: windowID, boundDocument: boundDocument, documentVersion: nil)
     }
 
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {

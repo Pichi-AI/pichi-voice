@@ -41,7 +41,6 @@ nonisolated enum MeetingPCMRuntimeDiagnostics {
         case asrPrepare = "asr.prepare"
         case asrInfer = "asr.infer"
         case recordingDiarize = "recording.diarization"
-        case computePlan = "coreml.compute_plan"
         case replayRead = "audio.replay_read"
         case speechTail = "speech.tail"
         case wordAttribution = "transcript.attribution"

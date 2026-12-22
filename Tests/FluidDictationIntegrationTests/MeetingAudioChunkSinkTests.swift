@@ -1440,7 +1440,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         init(handler: @escaping MeetingMicrophoneMuteMonitor.Handler, onStop: @escaping @Sendable () -> Void) {
             self.handler = handler; self.onStop = onStop
         }
-        func start(externallyDriven: Bool) {}
+        func start() {}
         func requestPoll() {}
         func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {}
         func stop() async { self.onStop() }

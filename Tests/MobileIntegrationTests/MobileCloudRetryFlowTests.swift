@@ -43,7 +43,7 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         }
         XCTAssertGreaterThan(opensAt, Date().addingTimeInterval(3_000))
         XCTAssertTrue(MobileCloudCopy.canUseNetwork(flow.service.snapshot))
-        XCTAssertNil(MobileCloudRecordingControl.control(for: farStatus, legacySend: false), "The row shows no Retry the store refuses")
+        XCTAssertNil(MobileCloudRecordingControl.control(for: farStatus), "The row shows no Retry the store refuses")
         let farAdmitted = try await press(far)
         XCTAssertFalse(farAdmitted, "The service refuses the retry the row did not offer")
 
@@ -53,16 +53,16 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         guard case let .paused(.retryAfterBeyondBudget, nearGate) = nearStatus, let nearOpensAt = nearGate.opensAt else {
             return XCTFail("Unexpected status \(nearStatus)")
         }
-        XCTAssertNil(MobileCloudRecordingControl.control(for: nearStatus, legacySend: false, now: nearOpensAt.addingTimeInterval(-0.5)))
+        XCTAssertNil(MobileCloudRecordingControl.control(for: nearStatus, now: nearOpensAt.addingTimeInterval(-0.5)))
         try await flow.wait { Date() >= nearOpensAt }
-        XCTAssertEqual(MobileCloudRecordingControl.control(for: nearStatus, legacySend: false), .retry(waitsUntil: nil))
+        XCTAssertEqual(MobileCloudRecordingControl.control(for: nearStatus), .retry(waitsUntil: nil))
         let nearAdmitted = try await press(near)
         XCTAssertTrue(nearAdmitted)
         let retried = try await read(near)
         guard case let .retryScheduled(date, _) = retried else { return XCTFail("Unexpected status \(retried)") }
         XCTAssertEqual(date.timeIntervalSince(nearOpensAt), PichiPublicationRetryPolicy.maximumAutomaticDelay, accuracy: 0.01,
                        "The admitted retry still waits for the server deadline")
-        XCTAssertEqual(MobileCloudRecordingControl.control(for: retried, legacySend: false), .retry(waitsUntil: date),
+        XCTAssertEqual(MobileCloudRecordingControl.control(for: retried), .retry(waitsUntil: date),
                        "The scheduled retry stays visible and disabled until its time")
         let posts = await flow.http.posts
         XCTAssertEqual(posts, 2, "Neither press sent the protected source again before its deadline")
@@ -106,7 +106,7 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Date(), opensOnRow, "The control appears only once the gate opens on the row's clock")
         XCTAssertGreaterThanOrEqual(Date(), opensAt, "The control appears only once the gate opens")
         XCTAssertEqual(flow.service.snapshot.items[id], status, "Nothing but the wake changed the row")
-        XCTAssertEqual(MobileCloudRecordingControl.control(for: status, legacySend: false), .retry(waitsUntil: nil))
+        XCTAssertEqual(MobileCloudRecordingControl.control(for: status), .retry(waitsUntil: nil))
         #endif
     }
 

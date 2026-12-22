@@ -604,8 +604,6 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         }
     }
 
-    func trace(_ phase: String, hasAudio: Bool, notification: Notification?) {}
-
     /// One second of invented speech-band tone stamped with the given host time.
     func deliver(at seconds: Double, corrupt: Bool = false) {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1,

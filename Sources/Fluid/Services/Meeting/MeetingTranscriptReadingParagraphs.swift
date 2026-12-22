@@ -111,6 +111,41 @@ nonisolated extension MeetingTranscriptExporter {
         return self.speakerLabelIdentity(for: segment, in: session, speakerNames: speakerNames)
     }
 
+    private static func chronological(_ segments: [MeetingTranscriptSegment]) -> [MeetingTranscriptSegment] {
+        segments.enumerated().sorted {
+            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
+        }.map(\.element)
+    }
+
+    private static func hasValidTiming(_ session: MeetingSession) -> Bool {
+        session.transcriptSegments.allSatisfy {
+            $0.start.seconds.isFinite && $0.end.seconds.isFinite && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds
+        }
+    }
+
+    /// Chronological positions of all stored words and the positions that overlap another word.
+    /// Nil when two words share an identifier.
+    private static func timeline(of session: MeetingSession, usesNativeTiming: Bool)
+        -> (positions: [MeetingTranscriptSegmentID: Int], blocked: Set<Int>)? {
+        let source = self.chronological(session.transcriptSegments)
+        let positions = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        guard positions.count == source.count else { return nil }
+        let blocked = MeetingSpeakerAttribution.overlappingIntervalIndices(source.map {
+            let native = usesNativeTiming ? $0.nativeTiming : nil
+            return .init(start: native?.start ?? $0.start.seconds, end: native?.end ?? $0.end.seconds)
+        }, tolerance: MeetingSpeakerAttributionPolicy.standard.comparisonTolerance, checkpoint: { _ in })
+        return (positions, blocked)
+    }
+
+    /// An unreadable gap boundary counts as a gap.
+    private static func hasCoverageGap(from first: MeetingTranscriptSegment, to last: MeetingTranscriptSegment,
+                                       in session: MeetingSession) -> Bool {
+        (session.transcriptCoverageGaps ?? []).contains {
+            $0.trackID == first.sourceTrackID && (!$0.start.isFinite || !$0.end.isFinite
+                || ($0.start < last.end.seconds && $0.end > first.start.seconds))
+        }
+    }
+
     /// Reading ownership follows a continuing participant across a bounded mixed bout. This
     /// is the same contextual convention as the canonical resolver, not new voice evidence.
     private static func mainSpeakerReadingOwners(
@@ -118,17 +153,8 @@ nonisolated extension MeetingTranscriptExporter {
         recoveredOwners: [MeetingTranscriptSegmentID: SessionSpeakerID] = [:]
     ) -> [MeetingTranscriptSegmentID: SessionSpeakerID] {
         guard segments.count >= 3 else { return [:] }
-        let source = session.transcriptSegments.enumerated().sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.map(\.element)
-        guard source.allSatisfy({ $0.start.seconds.isFinite && $0.end.seconds.isFinite
-            && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds }) else { return [:] }
-        let positions = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) },
-                                   uniquingKeysWith: { first, _ in first })
-        guard positions.count == source.count else { return [:] }
-        let blocked = MeetingSpeakerAttribution.overlappingIntervalIndices(source.map {
-            .init(start: $0.start.seconds, end: $0.end.seconds)
-        }, tolerance: MeetingSpeakerAttributionPolicy.standard.comparisonTolerance, checkpoint: { _ in })
+        guard self.hasValidTiming(session),
+              let (positions, blocked) = self.timeline(of: session, usesNativeTiming: false) else { return [:] }
         let active = Set(session.activeSpeakers.map(\.id))
         func safe(_ value: MeetingTranscriptSegment) -> Bool {
             let automaticRevision = value.nativePrecision == .word && value.nativeUnitID != nil
@@ -182,11 +208,7 @@ nonisolated extension MeetingTranscriptExporter {
                   range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - run.before
                       && !blocked.contains(sourceStart + $0 - run.before)
                       && segments[$0].sourceTrackID == first.sourceTrackID }),
-                  !(session.transcriptCoverageGaps ?? []).contains(where: {
-                      $0.trackID == first.sourceTrackID
-                          && (!$0.start.isFinite || !$0.end.isFinite
-                              || ($0.start < last.end.seconds && $0.end > first.start.seconds))
-                  }) else { continue }
+                  !self.hasCoverageGap(from: first, to: last, in: session) else { continue }
             let epochs = Set(range.flatMap { index in
                 (segments[index].nativeSpeakerAssignment?.tokens
                     ?? segments[index].speakerAttribution?.rawAssignment.tokens ?? []).map(\.analysisEpochID)
@@ -262,11 +284,7 @@ nonisolated extension MeetingTranscriptExporter {
                case let .assigned(nativeToken) = segment.nativeSpeakerAssignment,
                nativeToken.analysisEpochID.trackID == segment.sourceTrackID,
                summary.selectedToken != nativeToken,
-               !(session.transcriptCoverageGaps ?? []).contains(where: {
-                   $0.trackID == segment.sourceTrackID
-                       && (!$0.start.isFinite || !$0.end.isFinite
-                           || ($0.start < segment.end.seconds && $0.end > segment.start.seconds))
-               }),
+               !self.hasCoverageGap(from: segment, to: segment, in: session),
                let mapped = identities[nativeToken], mapped.count == 1 {
                 owners[segment.id] = mapped.first
                 continue
@@ -315,14 +333,7 @@ nonisolated extension MeetingTranscriptExporter {
                                                                           end: $0.nativeTiming?.end ?? $0.end.seconds) }
         let runs = (try? MeetingSpeakerAttribution.neighborRuns(intervals: intervals, eligible: eligible,
             anchorIdentities: anchors, candidateIdentities: candidateTokens, policy: .standard)) ?? []
-        let source = session.transcriptSegments.enumerated().sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.map(\.element)
-        let positions = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        guard positions.count == source.count else { return owners }
-        let blocked = MeetingSpeakerAttribution.overlappingIntervalIndices(source.map {
-            .init(start: $0.nativeTiming?.start ?? $0.start.seconds, end: $0.nativeTiming?.end ?? $0.end.seconds)
-        }, tolerance: MeetingSpeakerAttributionPolicy.standard.comparisonTolerance, checkpoint: { _ in })
+        guard let (positions, blocked) = self.timeline(of: session, usesNativeTiming: true) else { return owners }
         // A new turn can begin with unsupported words before its first independent voice.
         // Reuse the incoming-neighbor reading convention both at the start of a session
         // and after a proven pause from an independent prior turn. Nearby outgoing speech
@@ -378,10 +389,7 @@ nonisolated extension MeetingTranscriptExporter {
                     <= policy.maximumUnknownRunSeconds + policy.comparisonTolerance,
                   range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - scopeStart
                       && !blocked.contains(sourceStart + $0 - scopeStart) && segments[$0].sourceTrackID == head.sourceTrackID }),
-                  !(session.transcriptCoverageGaps ?? []).contains(where: {
-                      $0.trackID == head.sourceTrackID && (!$0.start.isFinite || !$0.end.isFinite
-                          || ($0.start < incoming.end.seconds && $0.end > head.start.seconds))
-                  }) else { continue }
+                  !self.hasCoverageGap(from: head, to: incoming, in: session) else { continue }
             for index in first..<incomingPosition { owners[segments[index].id] = id }
         }
         for run in runs {
@@ -391,10 +399,7 @@ nonisolated extension MeetingTranscriptExporter {
                       positions[segments[$0].id] == start + $0 - run.before
                           && !blocked.contains(start + $0 - run.before)
                           && segments[$0].sourceTrackID == first.sourceTrackID
-                  }), !(session.transcriptCoverageGaps ?? []).contains(where: {
-                      $0.trackID == first.sourceTrackID && (!$0.start.isFinite || !$0.end.isFinite
-                          || ($0.start < last.end.seconds && $0.end > first.start.seconds))
-                  }) else { continue }
+                  }), !self.hasCoverageGap(from: first, to: last, in: session) else { continue }
             let epochs = Set(range.flatMap { index in
                 (segments[index].nativeSpeakerAssignment?.tokens ?? []) + [anchors[index]].compactMap { $0 }
             }.map(\.analysisEpochID))
@@ -415,17 +420,8 @@ nonisolated extension MeetingTranscriptExporter {
     ) -> [MeetingTranscriptSegmentID: SessionSpeakerID] {
         guard segments.count >= 2 else { return [:] }
         let policy = MeetingSpeakerAttributionPolicy.standard
-        let source = session.transcriptSegments.enumerated().sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.map(\.element)
-        guard source.allSatisfy({ $0.start.seconds.isFinite && $0.end.seconds.isFinite
-            && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds }) else { return [:] }
-        let positions = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) },
-                                   uniquingKeysWith: { first, _ in first })
-        guard positions.count == source.count else { return [:] }
-        let blocked = MeetingSpeakerAttribution.overlappingIntervalIndices(source.map {
-            .init(start: $0.nativeTiming?.start ?? $0.start.seconds, end: $0.nativeTiming?.end ?? $0.end.seconds)
-        }, tolerance: policy.comparisonTolerance, checkpoint: { _ in })
+        guard self.hasValidTiming(session),
+              let (positions, blocked) = self.timeline(of: session, usesNativeTiming: true) else { return [:] }
         let active = Set(session.activeSpeakers.map(\.id))
         func safe(_ word: MeetingTranscriptSegment, allowsRevisedCompactTiming: Bool = false) -> Bool {
             guard word.revision >= 0, !word.text.isEmpty, word.status == .final, word.completeness == .complete, !word.isEcho,
@@ -482,10 +478,7 @@ nonisolated extension MeetingTranscriptExporter {
                   range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - first + 1
                       && !blocked.contains(sourceStart + $0 - first + 1)
                       && segments[$0].sourceTrackID == prior.sourceTrackID }),
-                  !(session.transcriptCoverageGaps ?? []).contains(where: {
-                      $0.trackID == prior.sourceTrackID && (!$0.start.isFinite || !$0.end.isFinite
-                          || ($0.start < tail.end.seconds && $0.end > prior.start.seconds))
-                  }) else { continue }
+                  !self.hasCoverageGap(from: prior, to: tail, in: session) else { continue }
             let gap = head.start.seconds - prior.end.seconds
             guard gap >= -policy.comparisonTolerance else { continue }
             let allPunctuation = (first...last).allSatisfy { punctuation(segments[$0]) }
@@ -510,10 +503,7 @@ nonisolated extension MeetingTranscriptExporter {
                       !blocked.contains(sourceStart + position - first + 1),
                       case let .assigned(nextToken) = next.nativeSpeakerAssignment,
                       nextToken.analysisEpochID == token.analysisEpochID,
-                      !(session.transcriptCoverageGaps ?? []).contains(where: {
-                          $0.trackID == prior.sourceTrackID && (!$0.start.isFinite || !$0.end.isFinite
-                              || ($0.start < next.end.seconds && $0.end > prior.start.seconds))
-                      }) else { continue }
+                      !self.hasCoverageGap(from: prior, to: next, in: session) else { continue }
             }
             for index in first...last { owners[segments[index].id] = owner }
         }
@@ -534,18 +524,8 @@ nonisolated extension MeetingTranscriptExporter {
               session.resultSidecarReference == nil, let attempt = session.processingAttempts.last,
               attempt.stage == .completed, attempt.completedAt != nil, attempt.errorCode == nil,
               attempt.pipelineVersion > 0, attempt.pipelineVersion < 14 else { return [:] }
-        guard session.transcriptSegments.allSatisfy({
-            $0.start.seconds.isFinite && $0.end.seconds.isFinite && $0.start.seconds >= 0 && $0.end.seconds > $0.start.seconds
-        }) else { return [:] }
-        let source = session.transcriptSegments.enumerated().sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.map(\.element)
-        let sourcePositions = Dictionary(source.enumerated().map { ($0.element.id, $0.offset) },
-                                         uniquingKeysWith: { first, _ in first })
-        guard sourcePositions.count == source.count else { return [:] }
-        let temporalBarriers = MeetingSpeakerAttribution.overlappingIntervalIndices(source.map {
-            .init(start: $0.start.seconds, end: $0.end.seconds)
-        }, tolerance: MeetingSpeakerAttributionPolicy.standard.comparisonTolerance, checkpoint: { _ in })
+        guard self.hasValidTiming(session),
+              let (positions, blocked) = self.timeline(of: session, usesNativeTiming: false) else { return [:] }
         let active = Set(session.activeSpeakers.map(\.id))
         func untouched(_ segment: MeetingTranscriptSegment) -> Bool {
             segment.revision == 0 && segment.originalText == nil && segment.isUserTextEdited != true
@@ -577,9 +557,9 @@ nonisolated extension MeetingTranscriptExporter {
                   let preceding = anchor(segments[first - 1]),
                   let incoming = anchor(segments[position]) else { continue }
             let range = (first - 1)...position
-            guard let sourceStart = sourcePositions[segments[first - 1].id],
-                  range.allSatisfy({ sourcePositions[segments[$0].id] == sourceStart + $0 - (first - 1)
-                      && !temporalBarriers.contains(sourceStart + $0 - (first - 1))
+            guard let sourceStart = positions[segments[first - 1].id],
+                  range.allSatisfy({ positions[segments[$0].id] == sourceStart + $0 - (first - 1)
+                      && !blocked.contains(sourceStart + $0 - (first - 1))
                       && segments[$0].sourceTrackID == segments[first - 1].sourceTrackID }),
                   MeetingSpeakerAttribution.admitsNeighborRun(range.map {
                       .init(start: segments[$0].start.seconds, end: segments[$0].end.seconds)
@@ -706,8 +686,7 @@ nonisolated extension MeetingTranscriptExporter {
                 members = []
                 containsLegacyBridge = false
             }
-            if members.isEmpty { projectedSpeakerID = readingOwners[segment.id] }
-            else if projectedSpeakerID == nil { projectedSpeakerID = readingOwners[segment.id] }
+            if members.isEmpty || projectedSpeakerID == nil { projectedSpeakerID = readingOwners[segment.id] }
             members.append(segment)
             containsLegacyBridge = containsLegacyBridge || legacyBridges[segment.id] != nil
         }
@@ -760,9 +739,7 @@ nonisolated extension MeetingTranscriptExporter {
     static func readingParagraphs(for session: MeetingSession) async throws -> [DisplayParagraph] {
         let projection = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            let segments = session.transcriptSegments.enumerated().filter { !$0.element.isEcho }.sorted {
-                ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-            }.map(\.element)
+            let segments = self.chronological(session.transcriptSegments.filter { !$0.isEcho })
             let paragraphs = self.displayParagraphs(for: segments, in: session)
             try Task.checkCancellation()
             return paragraphs

@@ -17,7 +17,6 @@ nonisolated struct SensitiveBusinessGroup: Identifiable, Equatable, Sendable {
 nonisolated enum SensitiveBusinessGroupCatalog {
     static let version = "sensitive-business-groups-ru-v2-conversational"
     static let maximumCatalogTerms = 128
-    static let defaultSelectedGroupIDs: Set<String> = []
 
     static let groups: [SensitiveBusinessGroup] = [
         .init(

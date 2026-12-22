@@ -507,14 +507,6 @@ struct PichiVoiceMobileApp: App {
                 // UI-test application runs in another process and retains real startup.
                 if NSClassFromString("XCTestCase") != nil { return }
                 if ProcessInfo.processInfo.environment["PICHI_UI_CAPTION_REVIEW"] == "1" { return }
-                // The production Live Activity request with a synthetic session, without a
-                // microphone, model preparation or stored meeting.
-                if ProcessInfo.processInfo.environment["PICHI_UI_LIVE_ACTIVITY_REVIEW"] == "1" {
-                    await services.restoreAccountBeforePrivateUI()
-                    await services.recordingActivity?.resumeAfterProfileCommit()
-                    services.recordingActivity?.showReviewSample()
-                    return
-                }
                 #if targetEnvironment(simulator)
                 // Saved-meeting presentation tests use the normal root/store while
                 // skipping unrelated launch-time artifact installation and inference.

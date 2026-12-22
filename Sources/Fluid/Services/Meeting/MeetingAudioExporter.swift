@@ -5,16 +5,6 @@ import Foundation
 nonisolated enum MeetingAudioExporter {
     private static let publicationLock = NSLock()
 
-    @discardableResult
-    static func exportAudioFiles(
-        of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
-        copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
-        validatePublication: @escaping @Sendable () throws -> Void = {}
-    ) async throws -> URL {
-        try await export(of: session, from: sourceDirectory, into: destinationFolder,
-                         copyItem: copyItem, validatePublication: validatePublication)
-    }
-
     static func export(
         of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
