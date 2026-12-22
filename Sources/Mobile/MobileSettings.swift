@@ -291,9 +291,6 @@ struct MobileRecordingSettings: View {
             ?? PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "auto"
     }
 
-    /// The next recording's language as its picker shows it.
-    static func languageTitle(settings: SettingsStore) -> String { languageName(effectiveLanguageCode(settings: settings)) }
-
     /// Language names start with a capital letter, like the interface language on the root.
     private static func languageName(_ code: String) -> String {
         guard code != "auto" else { return AppLocalization.text("Automatic") }
