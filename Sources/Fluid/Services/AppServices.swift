@@ -403,6 +403,7 @@ final class AppServices: ObservableObject {
             activityReporter: { report in
                 AnalyticsService.shared.recordMeetingActivity(report)
                 PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
+                NotificationService.showInterruptedMeetingIfNeeded(for: report)
             },
             detectedCallApplication: { [weak self] in
                 self?.meetingAutomaticTarget.map {
@@ -767,7 +768,7 @@ final class AppServices: ObservableObject {
 
     private func setupMeetingCoordinatorForwarding() {
         guard let coordinator = self._meetingSessionCoordinator else { return }
-        coordinator.objectWillChange
+        coordinator.changesOutsideLiveText
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &self.cancellables)
     }

@@ -196,10 +196,10 @@ struct MeetingRecordingCanvas: View {
     @ViewBuilder
     private var sourceHealth: some View {
         if self.session.mode.capturesComputerAudio {
-            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", health: self.trackHealth[.applicationAudio] ?? .waiting)
+            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting)
         }
         MeetingTrackHealthRow(
-            title: AppLocalization.text("Microphone"), systemImage: "mic",
+            title: AppLocalization.text("Microphone"), systemImage: "mic", kind: .microphone,
             health: self.trackHealth[.microphone] ?? .waiting,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
@@ -1549,6 +1549,7 @@ private struct MeetingAudioTranscriptNotice: View {
 private struct MeetingTrackHealthRow: View {
     let title: String
     let systemImage: String
+    let kind: MeetingAudioTrackKind
     let health: MeetingTrackHealth
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
@@ -1609,10 +1610,12 @@ private struct MeetingTrackHealthRow: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize()
-                ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(self.health.level), 0), 1))
-                    .progressViewStyle(.linear)
-                    .frame(width: 44)
-                    .accessibilityLabel("\(self.title) level")
+                MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
+                    ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(level), 0), 1))
+                        .progressViewStyle(.linear)
+                        .frame(width: 44)
+                        .accessibilityLabel("\(self.title) level")
+                }
                 Image(systemName: self.statusIcon)
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.statusColor)

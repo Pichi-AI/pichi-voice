@@ -60,11 +60,14 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
     private var encryptedProfiles = Set<String>()
     private let sharedGuestCipherProvider: (@Sendable () async throws -> MeetingRecordingCipher?)?
     private var preparedGuestReaderGeneration: UUID?
+    private let fileManager: FileManager
 
     /// Custom stores never access production Keychain. The production facade can restore only
     /// an existing device-guest key, without changing the account's key or creating a new one.
-    init(sharedGuestCipherProvider: (@Sendable () async throws -> MeetingRecordingCipher?)? = nil) {
+    init(sharedGuestCipherProvider: (@Sendable () async throws -> MeetingRecordingCipher?)? = nil,
+         fileManager: FileManager = .default) {
         self.sharedGuestCipherProvider = sharedGuestCipherProvider
+        self.fileManager = fileManager
     }
 
     func installRecordingObserver(_ observer: any PrivateProfileRecordingObserver) throws {
@@ -183,7 +186,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             profile = admitted.profile
         } else {
             let reader = try readableProfile()
-            guard let resolved = try await visibleSession(id: source.id, reader: reader, transcriptOnly: false),
+            guard let resolved = try await visibleSession(id: source.id, reader: reader, transcriptOnly: true),
                   source.profileOwnership?.matches(resolved.profile) == true
                     || (reader.isGuest && source.profileOwnership == nil && resolved.profile.isGuest)
             else { throw AccountError.staleOperation }
@@ -217,6 +220,15 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         guard let source else { return nil }
         guard permits(source.session, in: resolved.profile) else { throw AccountError.staleOperation }
         return (projected(source.session, source: resolved.profile, reader: reader), source.directory)
+    }
+
+    func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL? {
+        let reader = try readableProfile()
+        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return nil }
+        guard expectedOwnership.matches(resolved.profile) else { throw AccountError.staleOperation }
+        let directory = try await store(for: resolved.profile).existingSessionDirectory(for: id, expectedOwnership: expectedOwnership)
+        try checkReadable(reader)
+        return directory
     }
 
     /// History/transcript reads preserve the same owner fence without reopening or hashing audio.
@@ -261,7 +273,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             return try await store(for: admission.profile).sessionDirectory(for: id)
         }
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: false)
+        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true)
         else { throw AccountError.staleOperation }
         let directory = try await store(for: resolved.profile).sessionDirectory(for: id)
         try checkReadable(reader)
@@ -270,7 +282,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: false) else { return nil }
+        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return nil }
         let directory = try await store(for: resolved.profile).existingSessionDirectory(for: id)
         try checkReadable(reader)
         return directory
@@ -278,7 +290,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func delete(id: MeetingSessionID) async throws {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: false) else { return }
+        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return }
         try await delete(id: id, expectedOwnership: .init(profile: resolved.profile))
     }
 
@@ -302,7 +314,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func deleteAudioFiles(for id: MeetingSessionID) async throws {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: false) else { return }
+        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return }
         try await deleteAudioFiles(for: id, expectedOwnership: .init(profile: resolved.profile))
         try checkReadable(reader)
     }
@@ -443,7 +455,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             guard ownDirectory == nil else { throw AccountError.staleOperation }
             (source, _) = try await sharedGuestStore(for: reader)
         }
-        if let existing = try await store(for: source).load(id: id) {
+        if let existing = try await store(for: source).loadTranscript(id: id) {
             guard permits(existing, in: source), expectedOwnership.matchesPersistedOwner(existing.profileOwnership)
             else { throw AccountError.staleOperation }
         }
@@ -453,7 +465,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     private func store(for profile: PrivateProfileSnapshot) -> MeetingSessionStore {
         if let existing = stores[profile.id] { return existing }
-        let store = MeetingSessionStore(rootDirectory: profile.directory("Meetings"),
+        let store = MeetingSessionStore(rootDirectory: profile.directory("Meetings"), fileManager: self.fileManager,
             automaticTitleOwnership: .init(profile: profile))
         stores[profile.id] = store
         return store

@@ -126,13 +126,27 @@ final class AudioActivityArbiter: MeetingAudioActivityArbitrating {
     }
 }
 
+/// How loud each track is now. Only the meters observe it: it changes several times a second for a whole meeting.
+@MainActor
+final class MeetingTrackLevels: ObservableObject {
+    @Published fileprivate(set) var values: [MeetingAudioTrackKind: Float] = [:]
+}
+
 @MainActor
 // swiftlint:disable:next type_body_length
 final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var state: MeetingCoordinatorState = .idle
     @Published private(set) var activeSession: MeetingSession?
     @Published private(set) var latestCompletedSession: MeetingSession?
-    @Published private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:]
+    /// Always the newest health. It does not announce itself: a changed status, detail or loss counter arrives
+    /// together with `activeSession`, and the meters observe `trackLevels`.
+    private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:] {
+        didSet {
+            let levels = self.trackHealth.mapValues(\.level)
+            if levels != self.trackLevels.values { self.trackLevels.values = levels }
+        }
+    }
+    let trackLevels = MeetingTrackLevels()
     #if os(macOS)
     @Published private(set) var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     @Published private(set) var isMicrophoneControlPending = false
@@ -152,8 +166,20 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
     #endif
-    @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty
-    @Published private(set) var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
+    @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty {
+        willSet { self.isPublishingLiveText = true }
+        didSet { self.isPublishingLiveText = false }
+    }
+    @Published private(set) var pendingSpeech: MeetingPendingSpeechSnapshot = .empty {
+        willSet { self.isPublishingLiveText = true }
+        didSet { self.isPublishingLiveText = false }
+    }
+    private var isPublishingLiveText = false
+    /// The changes that matter outside the meeting page. Words and waves of a running recording change several
+    /// times a second and belong to the page and the captions, which observe this coordinator themselves.
+    var changesOutsideLiveText: AnyPublisher<Void, Never> {
+        self.objectWillChange.filter { [weak self] in self?.isPublishingLiveText != true }.eraseToAnyPublisher()
+    }
     /// Advances when a retention sweep commits an audio deletion. History projections reload on
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
@@ -166,6 +192,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// How recently the microphone track must have had activity for the watchdog to treat it as "the
     /// user is talking into a silent meeting" rather than "nobody is in the meeting".
     private static let microphoneRecentActivityThresholdSeconds: TimeInterval = 15
+    private static let sessionHealthInterval: TimeInterval = 5
 
     private let store: any MeetingSessionStoring
     private let capture: any MeetingCaptureControlling
@@ -2240,7 +2267,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         let directory: URL?
         if let directoryOwner = expectedOwnership ?? target.profileOwnership {
-            directory = try await self.store.loadExistingSource(id: sessionID, expectedOwnership: directoryOwner)?.directory
+            directory = try await self.store.existingSessionDirectory(for: sessionID, expectedOwnership: directoryOwner)
         } else {
             // Legacy ownerless guest mode has one root and no account fallback. Custom
             // ownerless stores retain their existing summary-migration compatibility.
@@ -2470,7 +2497,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard session.retention.audioDeletedAt != nil || fullyCompleted else { return nil }
         let directory: URL?
         if let owner = session.profileOwnership {
-            directory = try? await self.store.loadExistingSource(id: session.id, expectedOwnership: owner)?.directory
+            directory = try? await self.store.existingSessionDirectory(for: session.id, expectedOwnership: owner)
         } else { directory = try? await self.store.existingSessionDirectory(for: session.id) }
         guard let directory else { return nil }
         let hasWorkingState = (try? MeetingRetainedProcessingCheckpoint.hasWorkingState(in: directory)) ?? false
@@ -3242,9 +3269,14 @@ final class MeetingSessionCoordinator: ObservableObject {
             // index, no queued whole-session write and no rebuilt reading history.
             let storesNothing = self.retainedPCMStoresNothing(batch)
             if !storesNothing {
+                let claimedComplete = self.activeSession?.transcriptIsComplete
                 let session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
                 // A newer queued snapshot already contains all admitted words and revisions.
-                if session.state != .preparing { self.enqueuePersistence(session) }
+                // Words alone share writes; a changed completeness claim is stored at once.
+                if session.state != .preparing {
+                    if session.transcriptIsComplete == claimedComplete { self.persistence.enqueueLiveText(session) }
+                    else { self.enqueuePersistence(session) }
+                }
             }
             guard self.canShowRetainedPCM(generation: generation) else { return }
             // The shown history already holds every stored word when nothing was stored
@@ -3815,14 +3847,17 @@ final class MeetingSessionCoordinator: ObservableObject {
             if previousHealth.status != health.status {
                 self.processingLogger("Meeting track_health track=\(kind.rawValue) status=\(health.status.rawValue) silenceWatchdog=\(watchdogTripped)")
             }
-            // Meter, sample timestamps and silence duration remain current in memory and UI.
+            // Meter, sample timestamps and silence duration remain current in `trackHealth` and in the meters.
             // Saving the growing transcript for every capture tick can keep flush() waiting
-            // indefinitely. Durable capture transitions still save immediately; canonical,
-            // chunk and terminal saves include the latest complete health snapshot.
+            // indefinitely. Durable capture transitions still save immediately; canonical and
+            // chunk saves include health at most five seconds old, the terminal save the final one.
             requiresPersistence = previousHealth.status != health.status
                 || previousHealth.detail != health.detail
                 || previousHealth.droppedSampleCount != health.droppedSampleCount
                 || previousState != session.state
+            // Publishing the session recomputes the whole window, so it takes a plain tick every five seconds.
+            if !requiresPersistence, let taken = previousHealth.lastSampleAt, let newest = health.lastSampleAt,
+               (0..<Self.sessionHealthInterval).contains(newest.timeIntervalSince(taken)) { return }
         case let .chunkFinalized(trackID, chunk, format):
             guard let index = session.audioTracks.firstIndex(where: { $0.id == trackID }) else { return }
             if !session.audioTracks[index].chunks.contains(where: { $0.id == chunk.id }) {
