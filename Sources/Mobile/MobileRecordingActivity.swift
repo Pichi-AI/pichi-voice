@@ -89,9 +89,6 @@ final class MobileRecordingActivityOwner {
     private var terminating = false
     private var lastObservedSessionID: MeetingSessionID?
     private var suppressedSessionID: MeetingSessionID?
-    #if DEBUG
-    private var reviewStaleAfter: TimeInterval?
-    #endif
 
     init(settings: SettingsStore? = nil,
          waitForRefresh: @escaping @Sendable () async throws -> Void = {
@@ -214,34 +211,14 @@ final class MobileRecordingActivityOwner {
         await self.conceal()
     }
 
-    #if DEBUG
-    /// Synthetic visual review uses the same admitted request path after guest restoration.
-    func showReviewSample() {
-        let environment = ProcessInfo.processInfo.environment
-        let elapsed = environment["PICHI_UI_LIVE_ACTIVITY_REVIEW_ELAPSED"].flatMap(TimeInterval.init) ?? 754
-        self.reviewStaleAfter = environment["PICHI_UI_LIVE_ACTIVITY_REVIEW_STALE_AFTER"].flatMap(TimeInterval.init)
-        let sample = MobileRecordingActivityPlan.Recording(sessionID: UUID(),
-            startedAt: Date().addingTimeInterval(-elapsed), mode: .inRoom)
-        self.observation?.cancel()
-        self.observation = nil
-        self.apply(sample)
-    }
-    #endif
-
     private func start(_ recording: MobileRecordingActivityPlan.Recording, profile: PrivateProfileSnapshot) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = Attributes.ContentState(startedAt: recording.startedAt, isPaused: self.plan.isPaused)
         do {
-            #if DEBUG
-            let reviewDeadline = self.reviewStaleAfter.map { Date().addingTimeInterval($0) }
-            #else
-            let reviewDeadline: Date? = nil
-            #endif
             let activity = try Activity.request(attributes: self.presentation(for: recording),
-                content: ActivityContent(state: state, staleDate: reviewDeadline ?? MobileRecordingActivityPlan.staleDate(refreshedAt: Date())),
+                content: ActivityContent(state: state, staleDate: MobileRecordingActivityPlan.staleDate(refreshedAt: Date())),
                 pushType: nil)
             self.activity = activity
-            guard reviewDeadline == nil else { return }
             self.keepFresh(activity.id, state: state, profile: profile, publishingFirst: false)
         } catch {
             DebugLogger.shared.warning("Recording Live Activity was not started: \(error)", source: "LiveActivity")

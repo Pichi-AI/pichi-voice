@@ -137,14 +137,8 @@ nonisolated enum CloudTextProviderError: LocalizedError {
 
 /// No redirects, credential logging, cookies or custom trust bypasses. OAuth and
 /// the two registered services use normal platform TLS validation.
-final nonisolated class CloudTextProviderRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 nonisolated enum CloudTextProviderTransport {
-    static let redirectPolicy = CloudTextProviderRedirectPolicy()
+    static let redirectPolicy = RedirectRefusal()
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false

@@ -23,7 +23,6 @@ import Foundation
     private var legacyRemoteRevocationRequested = false
     var isConfigured: Bool { configuration != nil || legacyConfiguration != nil }
     var isLegacySession: Bool { legacyConfiguration != nil }
-    var legacyLogoutRevokesAllSessions: Bool { isLegacySession }
     var publicationConfiguration: AccountPublicationConfiguration? {
         if let legacyConfiguration { return .legacy(legacyConfiguration) }
         return configuration.map(AccountPublicationConfiguration.oidc)
@@ -42,6 +41,13 @@ import Foundation
         let task: Task<Void, Error>
     }
     private var ownedOperation: OwnedOperation? { didSet { objectWillChange.send() } }
+    /// Runs one task in the operation slot. Cancelling the caller cancels the task and still joins it.
+    private func own(_ kind: OperationKind, _ task: Task<Void, Error>) async throws {
+        let id = UUID()
+        ownedOperation = OwnedOperation(id: id, kind: kind, task: task)
+        defer { if ownedOperation?.id == id { ownedOperation = nil } }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
     /// Owns the complete user command, including any pre-admission logout. It is
     /// deliberately outside ownedOperation because the logout boundary joins that slot.
     private struct AuthenticationCommand {
@@ -129,7 +135,7 @@ import Foundation
         guard canAdmitSignIn else { presentationError = cleanupRequired ? .credentialsUnavailable : .isolationRequired; return }
         guard ownedOperation == nil, grant == nil else { presentationError = .busy; return }
         presentationError = nil; state = .signingIn; generation = UUID()
-        let captured = generation, id = UUID()
+        let captured = generation
         let task = Task { @MainActor in
             do {
                 try self.check(captured)
@@ -172,11 +178,7 @@ import Foundation
                 throw error
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .admission, task: task)
-        await withTaskCancellationHandler {
-            _ = try? await task.value
-        } onCancel: { task.cancel() }
-        if ownedOperation?.id == id { ownedOperation = nil }
+        try? await own(.admission, task)
     }
 
     /// Explicit startup operation, only after N2 has installed the safe profile boundary.
@@ -246,9 +248,7 @@ import Foundation
 
     func selectWorkspace(organizationID: String, workspaceID: String) async throws {
         if isLegacySession { try await selectLegacyWorkspace(organizationID: organizationID, workspaceID: workspaceID); return }
-        guard !isShuttingDown, authenticationCommand == nil, !boundaryInProgress,
-              !cleanupRequired, ownedOperation == nil, state == .signedIn,
-              let account, grant != nil, let oldContext = context else { throw AccountError.busy }
+        guard isSettledSignedIn, let account, grant != nil, let oldContext = context else { throw AccountError.busy }
         guard account.contains(organizationID: organizationID, workspaceID: workspaceID) else { throw AccountError.workspaceUnavailable }
         let id = UUID()
         let task = Task { @MainActor in
@@ -283,9 +283,7 @@ import Foundation
     /// N2 checks this immutable context again before accepting a transfer result.
     func authorizedAccess(for expected: AccountContext) async throws -> AccountAuthorizedAccess {
         guard !isLegacySession else { throw AccountError.invalidState }
-        guard !isShuttingDown, authenticationCommand == nil, !boundaryInProgress,
-              !cleanupRequired, ownedOperation == nil, state == .signedIn,
-              expected == context, let current = grant else { throw AccountError.staleOperation }
+        guard isCurrent(expected), let current = grant else { throw AccountError.staleOperation }
         let needsRefresh = current.expiresAt.timeIntervalSinceNow <= 60 || requiresAccountValidation
         let validated = needsRefresh ? try await refresh(current) : current
         try check(expected.generation)
@@ -439,7 +437,12 @@ import Foundation
     }
 
     func isCurrent(_ context: AccountContext) -> Bool {
-        ownedOperation == nil && state == .signedIn && admitsLocalCapture(context)
+        isSettledSignedIn && self.context == context
+    }
+
+    private var isSettledSignedIn: Bool {
+        !isShuttingDown && authenticationCommand == nil && !boundaryInProgress
+            && !cleanupRequired && ownedOperation == nil && state == .signedIn
     }
 
     /// The server is confirming the admitted owner now, which is not the same as being offline.
@@ -514,7 +517,7 @@ extension AccountSessionService {
                 self.presentationError = self.cleanupRequired ? .credentialsUnavailable : .isolationRequired; return
             }
             self.presentationError = nil; self.state = .signingIn; self.generation = UUID()
-            let captured = self.generation, operationID = UUID()
+            let captured = self.generation
             let operation = Task { @MainActor in
                 do {
                     try legacyConfiguration.validate()
@@ -535,16 +538,11 @@ extension AccountSessionService {
                     self.isAwaitingLegacyServerValidation = false
                     try await self.persistLegacySession(snapshot: snapshot, context: next)
                 } catch {
-                    if self.generation == captured {
-                        if error is ProtectedDataAccessError { await self.handleTemporaryLegacyFailure(generation: captured) }
-                        else { await self.failedAdmission(error, generation: captured) }
-                    }
+                    await self.failedLegacyAdmission(error, generation: captured)
                     throw error
                 }
             }
-            self.ownedOperation = OwnedOperation(id: operationID, kind: .admission, task: operation)
-            await withTaskCancellationHandler { _ = try? await operation.value } onCancel: { operation.cancel() }
-            if self.ownedOperation?.id == operationID { self.ownedOperation = nil }
+            try? await self.own(.admission, operation)
             if Task.isCancelled { await self.logoutSession(revokeLegacyRemote: false) }
         }
         authenticationCommand = AuthenticationCommand(id: commandID, task: task)
@@ -603,21 +601,11 @@ extension AccountSessionService {
     /// Account validation also runs outside publication, so retain its own scoped floor
     /// before any cookie refresh or ACL request. No timer or independent retry is created.
     private static func legacyValidationRetryDate(_ header: String?, now: Date) -> Date? {
-        guard let header, !header.isEmpty else { return nil }
-        guard header.utf8.count <= 128 else { return .distantFuture }
-        let value = header.trimmingCharacters(in: .whitespaces)
-        if !value.isEmpty && value.utf8.allSatisfy({ (48...57).contains($0) }) {
-            guard let seconds = Double(value), seconds.isFinite else { return .distantFuture }
-            return min(.distantFuture, now.addingTimeInterval(seconds))
+        switch PichiPublicationRetryPolicy.parseRetryAfter(header, now: now) {
+        case .beyondAutomaticWindow: return .distantFuture
+        case let .seconds(delay): return now.addingTimeInterval(delay)
+        case nil: return nil
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        formatter.isLenient = false
-        guard let date = formatter.date(from: value), formatter.string(from: date) == value else { return nil }
-        return max(now, date)
     }
 
     private func persistLegacySession(snapshot: AccountSnapshot, context expected: AccountContext,
@@ -669,7 +657,7 @@ extension AccountSessionService {
         guard let configuration = legacyConfiguration, let legacyTransport, let legacyCredentials,
               isSignInAvailable, (restoration.isAllowed || pendingLegacySession != nil), ownedOperation == nil, context == nil else { return }
         generation = UUID()
-        let captured = generation, id = UUID()
+        let captured = generation
         let task = Task { @MainActor in
             do {
                 let wasPending = self.pendingLegacySession != nil
@@ -733,9 +721,13 @@ extension AccountSessionService {
                 throw error
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .restoration, task: task)
-        await withTaskCancellationHandler { _ = try? await task.value } onCancel: { task.cancel() }
-        if ownedOperation?.id == id { ownedOperation = nil }
+        try? await own(.restoration, task)
+    }
+
+    private func failedLegacyAdmission(_ error: Error, generation captured: UUID) async {
+        guard generation == captured else { return }
+        if error is ProtectedDataAccessError { await handleTemporaryLegacyFailure(generation: captured) }
+        else { await failedAdmission(error, generation: captured) }
     }
 
     /// A transient keystore lock never revokes a credential. Only a failed profile
@@ -764,7 +756,7 @@ extension AccountSessionService {
         guard isLegacySession, isAwaitingProtectedData, !isShuttingDown, !boundaryInProgress,
               !cleanupRequired, authenticationCommand == nil, ownedOperation == nil,
               restoration.isAllowed || pendingLegacySession != nil else { return }
-        let captured = generation, id = UUID()
+        let captured = generation
         let task = Task<Void, Error> { @MainActor in
             do {
                 if self.legacyProtectedRollbackRequired {
@@ -796,9 +788,7 @@ extension AccountSessionService {
                 if self.generation == captured { await self.failedAdmission(error, generation: captured) }
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .restoration, task: task)
-        await withTaskCancellationHandler { _ = try? await task.value } onCancel: { task.cancel() }
-        if ownedOperation?.id == id { ownedOperation = nil }
+        try? await own(.restoration, task)
         guard !Task.isCancelled, !isShuttingDown, generation == captured, !isAwaitingProtectedData else { return }
         if context == nil { await restoreLegacySession() }
         else { await restoreAfterConnectivity() }
@@ -812,7 +802,7 @@ extension AccountSessionService {
         if context == nil { await restoreLegacySession(); return }
         guard isAwaitingLegacyServerValidation, isSignInAvailable, ownedOperation == nil,
               let expected = context, state == .signedIn, let saved = pendingLegacySession ?? legacyStoredSession else { return }
-        let id = UUID(), captured = expected.generation
+        let captured = expected.generation
         let task = Task<Void, Error> { @MainActor in
             do {
                 try saved.validate(configuration: saved.configuration)
@@ -842,16 +832,12 @@ extension AccountSessionService {
                 }
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .validation, task: task)
-        await withTaskCancellationHandler { _ = try? await task.value } onCancel: { task.cancel() }
-        if ownedOperation?.id == id { ownedOperation = nil }
+        try? await own(.validation, task)
     }
 
     private func selectLegacyWorkspace(organizationID: String, workspaceID: String) async throws {
         guard legacyTransport != nil, let configuration = legacyConfiguration,
-              !isShuttingDown, authenticationCommand == nil, !boundaryInProgress, !cleanupRequired,
-              ownedOperation == nil, state == .signedIn, let old = context else { throw AccountError.busy }
-        let id = UUID()
+              isSettledSignedIn, let old = context else { throw AccountError.busy }
         let task = Task { @MainActor in
             let snapshot = try await self.freshLegacySnapshot(for: old)
             try snapshot.validateLegacy(origin: configuration.apiBaseURL)
@@ -869,27 +855,20 @@ extension AccountSessionService {
                 self.isAwaitingLegacyServerValidation = false
                 try await self.persistLegacySession(snapshot: snapshot, context: next)
             } catch {
-                if self.generation == next.generation {
-                    if error is ProtectedDataAccessError { await self.handleTemporaryLegacyFailure(generation: next.generation) }
-                    else { await self.failedAdmission(error, generation: next.generation) }
-                }
+                await self.failedLegacyAdmission(error, generation: next.generation)
                 throw error
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .workspace, task: task)
-        defer { if ownedOperation?.id == id { ownedOperation = nil } }
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        try await own(.workspace, task)
     }
 
     /// Organization switching replaces the server cookie and retires the previous local
     /// profile before admitting the response. A workspace must then be selected explicitly.
     func selectLegacyOrganization(_ organizationID: String) async throws {
-        guard let legacyTransport, let configuration = legacyConfiguration,
-              !isShuttingDown, authenticationCommand == nil, !boundaryInProgress, !cleanupRequired,
-              ownedOperation == nil, state == .signedIn, let old = context,
+        guard let legacyTransport, let configuration = legacyConfiguration, isSettledSignedIn, let old = context,
               account?.organizations.contains(where: { $0.id == organizationID }) == true else { throw AccountError.busy }
         generation = UUID()
-        let captured = generation, id = UUID()
+        let captured = generation
         let task = Task { @MainActor in
             do {
                 try await self.transitionLegacyProfile(from: old, to: nil, generation: captured)
@@ -906,16 +885,11 @@ extension AccountSessionService {
                 self.isAwaitingLegacyServerValidation = false
                 try await self.persistLegacySession(snapshot: snapshot, context: next)
             } catch {
-                if self.generation == captured {
-                    if error is ProtectedDataAccessError { await self.handleTemporaryLegacyFailure(generation: captured) }
-                    else { await self.failedAdmission(error, generation: captured) }
-                }
+                await self.failedLegacyAdmission(error, generation: captured)
                 throw error
             }
         }
-        ownedOperation = OwnedOperation(id: id, kind: .workspace, task: task)
-        defer { if ownedOperation?.id == id { ownedOperation = nil } }
-        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        try await own(.workspace, task)
     }
 
     /// Fresh identity and editable-workspace evidence precede every protected operation.
@@ -924,7 +898,7 @@ extension AccountSessionService {
         responseFailure: (@Sendable (Int, String?) -> (any Error)?)? = nil) async throws -> LegacyAccountHTTPResponse {
         guard let legacyTransport, let configuration = legacyConfiguration, isCurrent(expected),
               let workspace = expected.workspaceID, let organization = expected.organizationID else { throw AccountError.staleOperation }
-        guard Self.isLegacyPublicationRequest(request, workspace: workspace, origin: configuration.apiBaseURL) else {
+        guard Self.isLegacyPublicationRequest(request, origin: configuration.apiBaseURL) else {
             throw AccountError.invalidConfiguration
         }
         do {
@@ -980,7 +954,7 @@ extension AccountSessionService {
         catch { cleanupRequired = true; presentationError = .credentialsUnavailable }
     }
 
-    private static func isLegacyPublicationRequest(_ request: URLRequest, workspace: String, origin: URL) -> Bool {
+    private static func isLegacyPublicationRequest(_ request: URLRequest, origin: URL) -> Bool {
         guard let url = request.url, url.scheme == "https", url.host == origin.host, url.port == origin.port,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               request.value(forHTTPHeaderField: "Authorization") == nil, request.value(forHTTPHeaderField: "Cookie") == nil,
@@ -988,7 +962,6 @@ extension AccountSessionService {
         let method = request.httpMethod ?? "GET", path = url.path
         if method == "POST" { return path == "/api/recordings/transcript" || path == "/api/recordings/transcript-drafts" }
         guard method == "GET", request.httpBody == nil else { return false }
-        if path == "/api/workspaces/" + workspace + "/users" || path == "/api/evaluation-criteria/names" { return true }
         let prefix = "/api/recordings/"
         guard path.hasPrefix(prefix), let id = Int(path.dropFirst(prefix.count)), id > 0, id <= 2_147_483_647 else { return false }
         return path == prefix + String(id)

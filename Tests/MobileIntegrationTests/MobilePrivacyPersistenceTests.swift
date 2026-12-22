@@ -280,7 +280,7 @@ final class MobilePrivacyPersistenceTests: XCTestCase {
                           "Давай теперь сфокусируемся на других проблемах. Проверим запись и условия хранения."]
         for (index, hypothesis) in hypotheses.enumerated() {
             raw = raw.settingPartial(.init(id: id, text: hypothesis, start: 0), for: .you)
-            let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: privacy)
+            let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: privacy).snapshot
             let text = safe.partials[.you]?.text ?? ""
             XCTAssertFalse(text.contains("[ИМЯ]"), "A volatile spelling must not become a personal-data mask")
             if index == hypotheses.count - 1 { XCTAssertTrue(text.contains("Давай теперь")) }
@@ -314,7 +314,7 @@ final class MobilePrivacyPersistenceTests: XCTestCase {
             for (index, text) in observations.enumerated() {
                 raw = raw.settingPartial(.init(id: partialID, text: text, start: 1), for: .you)
                 raw.revision += 1
-                let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: privacy)
+                let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: privacy).snapshot
                 for row in safe.utterances {
                     XCTAssertEqual(row.id, utterance.id)
                     XCTAssertEqual(row.start, 0); XCTAssertEqual(row.end, 1)
@@ -329,7 +329,7 @@ final class MobilePrivacyPersistenceTests: XCTestCase {
             }
             raw = raw.settingPartial(nil, for: .you).inserting(.init(id: partialID, speaker: .you, text: completed, start: 1, end: 4))
             raw.revision += 1
-            let final = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: privacy)
+            let final = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: privacy).snapshot
             XCTAssertTrue(final.utterances.allSatisfy { [utterance.id, partialID].contains($0.id) })
             if let admitted = final.utterances.first(where: { $0.id == partialID }) {
                 XCTAssertEqual(admitted.start, 1); XCTAssertEqual(admitted.end, 4)

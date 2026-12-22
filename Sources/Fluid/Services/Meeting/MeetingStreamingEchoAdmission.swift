@@ -17,7 +17,7 @@ actor MeetingStreamingEchoAdmission {
     }
 
     enum Failure: Error, Equatable {
-        case invalidTopology, invalidObservation, regressedCursor, lateEvidence, resourceLimit, closed
+        case invalidTopology, invalidObservation, regressedCursor, resourceLimit, closed
     }
 
     struct Diagnostics: Sendable {

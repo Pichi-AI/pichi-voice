@@ -90,7 +90,6 @@ extension MobileAccountInteractionTests {
         await owner.cancelAndJoin()
         await cloudCommandTests()
         await cloudStatusReadinessTests()
-        cloudAssessmentSelectionTests()
     }
 
     @MainActor private static func cloudStatusReadinessTests() async {
@@ -327,7 +326,7 @@ extension MobileAccountInteractionTests {
         await active.run(.resume, operation: { _ in throw CancellationError() })?.value
         expect(!active.failed && active.action == nil, "Cancellation joins and clears the UI command without a false failure")
         var cancelledEntryRan = false
-        let cancelledBeforeEntry = active.run(.options(UUID())) { _ in cancelledEntryRan = true }
+        let cancelledBeforeEntry = active.run(.retry(UUID())) { _ in cancelledEntryRan = true }
         cancelledBeforeEntry?.cancel()
         await cancelledBeforeEntry?.value
         expect(!cancelledEntryRan && active.action == nil && !active.failed,
@@ -339,81 +338,5 @@ extension MobileAccountInteractionTests {
                "A command after pre-entry cancellation is admitted without resetting unrelated window work")
         active.invalidate(); await active.waitUntilFinished()
         expect(!active.failed && active.action == nil, "Joined transient cleanup leaves no command or error")
-    }
-
-    @MainActor private static func cloudAssessmentSelectionTests() {
-        let participant = UUID(), otherParticipant = UUID(), unknownParticipant = UUID()
-        let participants: Set<UUID> = [participant, otherParticipant]
-        let firstID = "opaque:criterion/Ё?=1", secondID = "opaque:criterion/Ё?=2"
-        let unchangedName = "  Ёжик и ёлка: качество  "
-        var selection = MobileCloudAssessmentSelection()
-        expect(selection.participantID == nil && selection.criteria.isEmpty,
-               "An assessment starts without copied or inferred selections")
-        expect(!selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: participants),
-               "An empty draft cannot submit even when the server permits resolution")
-        expect(!selection.selectParticipant(unknownParticipant, offered: participants) && selection.participantID == nil,
-               "An unoffered participant cannot enter the draft")
-        expect(selection.selectParticipant(participant, offered: participants) && selection.participantID == participant,
-               "A participant requires an explicit offered identifier")
-        expect(!selection.selectParticipant(unknownParticipant, offered: participants) && selection.participantID == participant,
-               "A rejected participant cannot overwrite an explicit selection")
-        expect(!selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: participants),
-               "Selecting a participant alone does not make a valid assessment")
-        expect(!selection.toggleCriterion("unoffered", name: unchangedName, offered: [firstID]) && selection.criteria.isEmpty,
-               "An unoffered criterion cannot enter the draft")
-        expect(selection.toggleCriterion(firstID, name: unchangedName, offered: [firstID])
-               && selection.criteria.count == 1
-               && selection.criteria.keys.first?.utf8.elementsEqual(firstID.utf8) == true
-               && selection.criteria[firstID]?.utf8.elementsEqual(unchangedName.utf8) == true,
-               "Opaque criterion identifiers and Cyrillic display names are preserved byte for byte")
-        expect(selection.toggleCriterion(secondID, name: unchangedName, offered: [secondID])
-               && selection.criteria.count == 2 && selection.criteria[secondID] == unchangedName,
-               "A next page retains prior choices and distinct identifiers with the same display name")
-        expect(!selection.toggleCriterion(firstID, name: "replacement", offered: [secondID])
-               && selection.criteria[firstID] == unchangedName,
-               "A selection outside the current offered page cannot be toggled or renamed implicitly")
-        expect(selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: participants),
-               "Explicit offered participant and criteria satisfy the pending-resolution gates")
-        expect(!selection.canSubmit(canResolvePending: false, receiptPending: true, offeredParticipants: participants),
-               "Server resolution eligibility is required at confirmation")
-        expect(!selection.canSubmit(canResolvePending: true, receiptPending: false, offeredParticipants: participants),
-               "A receipt that is no longer pending cannot be resolved by the draft")
-        expect(!selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: [otherParticipant]),
-               "Revoking the selected participant disables confirmation without inferring a replacement")
-        selection.removeCriterion(firstID)
-        expect(selection.criteria == [secondID: unchangedName],
-               "An explicit removal works for a criterion from an earlier page")
-        selection.removeCriterion("missing")
-        expect(selection.criteria == [secondID: unchangedName], "Removing an unknown selection preserves the draft")
-        expect(selection.toggleCriterion(secondID, name: "ignored on deselection", offered: [secondID])
-               && selection.criteria.isEmpty,
-               "Toggling an offered selected criterion deselects its identifier")
-        selection.clear()
-        expect(selection.participantID == nil && selection.criteria.isEmpty,
-               "Clearing the presentation removes every participant and criterion draft")
-
-        let offered = Set((0...MobileCloudAssessmentSelection.maximumCriteria).map { "criterion/\($0)" })
-        var acceptedAll = true
-        for index in 0..<MobileCloudAssessmentSelection.maximumCriteria {
-            acceptedAll = selection.toggleCriterion("criterion/\(index)", name: "Критерий \(index)", offered: offered) && acceptedAll
-        }
-        expect(MobileCloudAssessmentSelection.maximumCriteria == 100 && acceptedAll && selection.criteria.count == 100,
-               "The reducer accepts exactly one hundred explicitly offered criteria")
-        let fullDraft = selection.criteria
-        expect(!selection.toggleCriterion("criterion/100", name: "За пределом", offered: offered) && selection.criteria == fullDraft,
-               "A criterion beyond the retained bound is rejected without evicting an earlier choice")
-        selection.selectParticipant(participant, offered: participants)
-        expect(selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: participants),
-               "A draft at the criterion bound remains eligible for explicit confirmation")
-        expect(selection.toggleCriterion("criterion/0", name: "ignored", offered: offered) && selection.criteria.count == 99,
-               "The retention bound does not prevent deselecting a known offered criterion")
-        expect(selection.toggleCriterion("criterion/100", name: unchangedName, offered: offered)
-               && selection.criteria.count == 100 && selection.criteria["criterion/100"] == unchangedName
-               && selection.criteria["criterion/0"] == nil,
-               "A freed slot admits the next explicit opaque identifier without altering the remaining choices")
-        selection.clear()
-        expect(selection.participantID == nil && selection.criteria.isEmpty
-               && !selection.canSubmit(canResolvePending: true, receiptPending: true, offeredParticipants: participants),
-               "Dismissal clears a full draft and restores the empty confirmation gate")
     }
 }

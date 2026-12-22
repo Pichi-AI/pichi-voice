@@ -23,38 +23,22 @@ final class MobileCloudActionPolicyTests: XCTestCase {
                                                               now: self.now.addingTimeInterval(-1)))
     }
 
-    /// iOS takes the action of every status from the shared table and adds only presentation.
+    /// iOS takes the action of every status from the shared table. A saved free draft has no server
+    /// analysis to refresh, so an accepted recording has no control.
     func testMobileTakesEveryStatusActionFromTheSharedTable() {
         for status in Self.everyStatus(now: self.now) {
-            for legacySend in [false, true] {
-                let control = MobileCloudRecordingControl.control(for: status, legacySend: legacySend, now: self.now)
-                XCTAssertEqual(control?.action, PichiCloudPublicationActionPolicy.action(for: status, now: self.now), "\(status)")
-                switch control {
-                case let .send(legacySheet): XCTAssertEqual(legacySheet, legacySend)
-                case let .retry(waitsUntil):
-                    if case let .retryScheduled(date, _) = status, date > self.now { XCTAssertEqual(waitsUntil, date) }
-                    else { XCTAssertNil(waitsUntil, "\(status)") }
-                case let .refresh(assessment):
-                    let state = assessment?.analysisState
-                    XCTAssertTrue(state == nil || state == .needsParticipant || state == .needsCriteria, "\(status)")
-                    if case let .accepted(receipt) = status, [.needsParticipant, .needsCriteria].contains(receipt.analysisState) {
-                        XCTAssertEqual(assessment, receipt)
-                    }
-                case nil: break
-                }
+            let expected: MobileCloudRecordingControl?
+            switch PichiCloudPublicationActionPolicy.action(for: status, now: self.now) {
+            case .send: expected = .send
+            case .retry:
+                if case let .retryScheduled(date, _) = status, date > self.now { expected = .retry(waitsUntil: date) }
+                else { expected = .retry(waitsUntil: nil) }
+            case .reconcile, nil: expected = nil
             }
-        }
-    }
-
-    /// A saved free draft has no server analysis to refresh or assess: drafts-only mode leaves an
-    /// accepted recording without a control and keeps the shared action of every other status.
-    func testDraftsOnlyModeOffersNoControlForAcceptedRecordings() {
-        for status in Self.everyStatus(now: self.now) {
-            let control = MobileCloudRecordingControl.control(for: status, legacySend: false, draftsOnly: true, now: self.now)
+            XCTAssertEqual(MobileCloudRecordingControl.control(for: status, now: self.now), expected, "\(status)")
             switch status {
-            case .accepted, .acceptedNeedsReview: XCTAssertNil(control, "\(status)")
-            default:
-                XCTAssertEqual(control, MobileCloudRecordingControl.control(for: status, legacySend: false, now: self.now), "\(status)")
+            case .accepted, .acceptedNeedsReview: XCTAssertNil(expected, "\(status)")
+            default: break
             }
         }
     }
@@ -96,8 +80,8 @@ final class MobileCloudActionPolicyTests: XCTestCase {
         XCTAssertNil(MobileCloudRecordingControl.nextChange(for: .paused(.receiptReview, retry: opening), after: self.now))
         for status in Self.everyStatus(now: self.now) {
             guard let wake = MobileCloudRecordingControl.nextChange(for: status, after: self.now) else { continue }
-            XCTAssertNotEqual(MobileCloudRecordingControl.control(for: status, legacySend: false, now: self.now),
-                              MobileCloudRecordingControl.control(for: status, legacySend: false, now: wake), "\(status)")
+            XCTAssertNotEqual(MobileCloudRecordingControl.control(for: status, now: self.now),
+                              MobileCloudRecordingControl.control(for: status, now: wake), "\(status)")
         }
     }
 

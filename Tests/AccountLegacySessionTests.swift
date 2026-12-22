@@ -95,7 +95,7 @@ private nonisolated struct LegacyUnusedOIDC: AccountTransporting {
         let fixture = LegacyFixture(), credentials = LegacyUnusedCredentials(), lifecycle = LegacyLifecycle()
         let service = AccountSessionService(configuration: nil, browser: LegacyUnusedBrowser(), transport: LegacyUnusedOIDC(), credentials: credentials,
             lifecycle: lifecycle, legacyConfiguration: config, legacyTransport: fixture)
-        expect(service.isConfigured && service.isLegacySession && service.legacyLogoutRevokesAllSessions, "explicit legacy configuration")
+        expect(service.isConfigured && service.isLegacySession, "explicit legacy configuration")
         await service.signIn(email: "synthetic@example.invalid", password: "synthetic-only")
         expect(service.state == .signedIn && service.context?.identity == identity, "shared service legacy admission")
         try await service.selectWorkspace(organizationID: "7", workspaceID: "9")
@@ -162,7 +162,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         var userID = 41
         var meStatus = 200
         var recordingStatus = 200
-        var optionsStatus = 200
+        var receiptStatus = 200
         var retryAfter: String?
         var extraCookie: String?
         var meCookie: String?
@@ -172,11 +172,11 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
     private static let state = State()
     /// The identity request starts and never answers, like a server behind a dead network.
     static func holdIdentity() { state.lock.lock(); defer { state.lock.unlock() }; state.requests = []; state.meHeld = true }
-    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, offlineCode: URLError.Code = .notConnectedToInternet, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, optionsStatus: Int = 200, retryAfter: String? = nil,
+    static func configure(status: Int = 200, body: String = "{}", cookie: String = "auth_token=synthetic-cookie; Path=/; HttpOnly; Secure", permission: String = "edit", offline: Bool = false, offlineCode: URLError.Code = .notConnectedToInternet, userID: Int = 41, meStatus: Int = 200, recordingStatus: Int = 200, receiptStatus: Int = 200, retryAfter: String? = nil,
                           extraCookie: String? = nil, meCookie: String? = nil, extraWorkspaces: [Int] = []) {
         state.lock.lock(); defer { state.lock.unlock() }
         state.requests = []; state.loginStatus = status; state.loginBody = body; state.cookie = cookie; state.permission = permission
-        state.offline = offline; state.offlineCode = offlineCode; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.optionsStatus = optionsStatus; state.retryAfter = retryAfter
+        state.offline = offline; state.offlineCode = offlineCode; state.userID = userID; state.meStatus = meStatus; state.recordingStatus = recordingStatus; state.receiptStatus = receiptStatus; state.retryAfter = retryAfter
         state.meHeld = false
         state.extraCookie = extraCookie; state.meCookie = meCookie; state.extraWorkspaces = extraWorkspaces
     }
@@ -187,7 +187,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         Self.state.lock.lock()
         Self.state.requests.append(request)
         let status = Self.state.loginStatus, loginBody = Self.state.loginBody, cookie = Self.state.cookie, permission = Self.state.permission
-        let offline = Self.state.offline, offlineCode = Self.state.offlineCode, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, optionsStatus = Self.state.optionsStatus
+        let offline = Self.state.offline, offlineCode = Self.state.offlineCode, userID = Self.state.userID, meStatus = Self.state.meStatus, recordingStatus = Self.state.recordingStatus, receiptStatus = Self.state.receiptStatus
         let retryAfter = Self.state.retryAfter, extraCookie = Self.state.extraCookie, meCookie = Self.state.meCookie
         let extraWorkspaces = Self.state.extraWorkspaces, meHeld = Self.state.meHeld
         Self.state.lock.unlock()
@@ -204,7 +204,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
             body = #"{"organization":{"id":7},"workspaces":[{"id":9,"name":"Demo","organizationId":7}"# + extra + "]}"
         case let path where extraWorkspaces.contains { path == "/api/workspaces/\($0)/user-permission" }: body = #"{"permission":"edit"}"#
         case "/api/workspaces/9/user-permission": body = "{\"permission\":\"" + permission + "\"}"
-        case "/api/workspaces/9/users", "/api/evaluation-criteria/names": responseStatus = optionsStatus
+        case "/api/recordings/5": responseStatus = receiptStatus
         case "/api/recordings/transcript": responseStatus = recordingStatus
         case "/api/auth/refresh": headers["Set-Cookie"] = cookie
         case "/api/auth/logout": headers["Set-Cookie"] = "auth_token=; Path=/; HttpOnly; Max-Age=0"
@@ -861,19 +861,17 @@ extension AccountLegacySessionChecks {
         expect(newLogin.state == .signedIn && newLogin.isAwaitingLegacyServerValidation && !newLogin.isAwaitingProtectedData, "offline B remains local-only after persistence unlock")
         await newLogin.shutdown()
 
-        for path in ["api/workspaces/9/users", "api/evaluation-criteria/names"] {
-            LegacyHTTPFixtureProtocol.configure()
-            let optionsStore = LegacyMemorySessionStore(saved), optionsPolicy = AccountRestorationPolicy(), options = try make(optionsStore, restoration: optionsPolicy)
-            await options.restore()
-            LegacyHTTPFixtureProtocol.configure(optionsStatus: 403)
-            let response = try await options.performAuthorizedLegacyRequest(for: options.context!, request: URLRequest(url: config.apiBaseURL.appendingPathComponent(path)))
-            expect(response.status == 403 && options.state == .reauthenticationRequired, "late options403 revokes local remote admission")
-            expect(await optionsStore.session == nil && !optionsPolicy.isAllowed, "late options403 inhibits offline restore")
-            LegacyHTTPFixtureProtocol.configure(offline: true)
-            let offline = try make(optionsStore, restoration: optionsPolicy); await offline.restore()
-            expect(offline.context == nil, "late options403 cannot resurrect offline")
-            await options.shutdown(); await offline.shutdown()
-        }
+        LegacyHTTPFixtureProtocol.configure()
+        let receiptStore = LegacyMemorySessionStore(saved), receiptPolicy = AccountRestorationPolicy(), receipt = try make(receiptStore, restoration: receiptPolicy)
+        await receipt.restore()
+        LegacyHTTPFixtureProtocol.configure(receiptStatus: 403)
+        let response = try await receipt.performAuthorizedLegacyRequest(for: receipt.context!, request: URLRequest(url: config.apiBaseURL.appendingPathComponent("api/recordings/5")))
+        expect(response.status == 403 && receipt.state == .reauthenticationRequired, "late receipt403 revokes local remote admission")
+        expect(await receiptStore.session == nil && !receiptPolicy.isAllowed, "late receipt403 inhibits offline restore")
+        LegacyHTTPFixtureProtocol.configure(offline: true)
+        let offline = try make(receiptStore, restoration: receiptPolicy); await offline.restore()
+        expect(offline.context == nil, "late receipt403 cannot resurrect offline")
+        await receipt.shutdown(); await offline.shutdown()
         LegacyHTTPFixtureProtocol.configure()
         return checks
     }

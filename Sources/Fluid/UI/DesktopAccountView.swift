@@ -44,7 +44,7 @@ struct DesktopAccountView: View {
             }
 
             if let error = self.visibleError {
-                Label(DesktopAccountCopy.error(error), systemImage: "exclamationmark.circle")
+                Label(AppLocalization.text("account.error.\(error.rawValue)"), systemImage: "exclamationmark.circle")
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                     .fixedSize(horizontal: false, vertical: true)
@@ -287,51 +287,6 @@ struct DesktopAccountView: View {
             }
             guard self.account.state == .signingIn, self.account.generation == generation else { return }
             await self.account.cancelSignIn()
-        }
-    }
-}
-
-private enum DesktopAccountCopy {
-    static func error(_ error: AccountError) -> String {
-        switch error {
-        case .unconfigured:
-            AppLocalization.text("account.error.unconfigured", defaultValue: "Sign-in is not configured for this app. You can continue using this device.")
-        case .invalidConfiguration:
-            AppLocalization.text("account.error.invalidConfiguration", defaultValue: "Sign-in is unavailable in this app configuration.")
-        case .isolationRequired:
-            AppLocalization.text("account.error.isolationRequired", defaultValue: "Sign-in is not available yet. You can continue using this device.")
-        case .busy:
-            AppLocalization.text("account.error.busy", defaultValue: "An account operation is still finishing. Try again shortly.")
-        case .cancelled:
-            AppLocalization.text("account.error.cancelled", defaultValue: "Sign-in was cancelled. You can continue as guest.")
-        case .invalidCallback:
-            AppLocalization.text("account.error.invalidCallback", defaultValue: "Sign-in could not be verified. Please try again.")
-        case .invalidState:
-            AppLocalization.text("account.error.invalidState", defaultValue: "Sign-in could not be verified. Please try again.")
-        case .invalidToken:
-            AppLocalization.text("account.error.invalidToken", defaultValue: "Your account could not be verified. Please sign in again.")
-        case .invalidAccount:
-            AppLocalization.text("account.error.invalidAccount", defaultValue: "Your account could not be verified. Please sign in again.")
-        case .invalidResponse:
-            AppLocalization.text("account.error.invalidResponse", defaultValue: "The account service returned an invalid response. Please try again.")
-        case .credentialsUnavailable:
-            AppLocalization.text("account.error.credentialsUnavailable", defaultValue: "Account cleanup could not finish. Retry sign-out before signing in again.")
-        case .networkUnavailable:
-            AppLocalization.text("account.error.networkUnavailable", defaultValue: "The account service could not be reached. Check your connection and try again.")
-        case .reauthenticationRequired:
-            AppLocalization.text("account.error.reauthenticationRequired", defaultValue: "Please sign in again to reconnect your account.")
-        case .permissionDenied:
-            AppLocalization.text("account.error.permissionDenied", defaultValue: "Your account does not have access to this workspace.")
-        case .workspaceUnavailable:
-            AppLocalization.text("account.error.workspaceUnavailable", defaultValue: "This workspace is no longer available. Choose another workspace.")
-        case .staleOperation:
-            AppLocalization.text("account.error.staleOperation", defaultValue: "Your account changed. Please try again from the current account.")
-        case .revocationUnavailable:
-            AppLocalization.text("account.error.revocationUnavailable", defaultValue: "Signed out on this device. The server could not confirm revocation of this device's session.")
-        case .previousAccountReturned:
-            AppLocalization.text("account.error.previousAccountReturned", defaultValue: "The same account was returned. Try switching again and choose a different account.")
-        case .captchaRequired, .browserLoginRequired, .rateLimited:
-            AppLocalization.text("account.error.\(error.rawValue)")
         }
     }
 }

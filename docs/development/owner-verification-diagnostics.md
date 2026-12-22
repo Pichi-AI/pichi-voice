@@ -8,14 +8,9 @@ The owner verifier can report the scalar values from its existing checks through
 
 The existing `PICHI_MEETING_DETAILED_PROFILE=1` launch environment enables the owner detail event in an ordinary signed Release build. It uses the existing info-level local support logger, which operates without `DEBUG` or `FLUIDVOICE_DIAGNOSTICS`. No global verbose logging or user-facing setting is added. The default callback is nil and the observer returns nil without formatting clip lengths when the flag is absent or any value other than `1`.
 
-A future diagnostic launch is a separate test from acceptance of an unflagged frozen build. It must retain the same signed build, service composition, model recipe and Save Audio preference, and leave both existing companion options unset:
+A future diagnostic launch is a separate test from acceptance of an unflagged frozen build. It must retain the same signed build, service composition, model recipe and Save Audio preference.
 
-| Existing option | Effect when combined with detailed profiling |
-| --- | --- |
-| `PICHI_MEETING_PROFILE_COMPUTE_UNITS=cpuOnly` | Overrides the Fast32 diagnostic compute selection to CPU only. |
-| `PICHI_MEETING_COMPUTE_PLAN=1` | Loads the separate Core ML compute-plan probe, with additional time and memory overhead. |
-
-The static audit found these are the only companion environment options in the production meeting source. Detailed profiling alone adds counters, timers and metadata log rows. In the existing retained-recording route it decorates the existing `MeetingPCMReplaySource`; the decorator forwards the same requested range, validation, cancellation and returned samples to the original source, retains only that source and adds timing/count metadata. It does not select the retained-recording route, add a replay pass, open an audio file, create staging storage, alter resource ownership or retain another PCM buffer. The strict Save Audio off streaming route does not acquire this decorator. The Nemotron frontend/model flag only adds timing and numeric counters to existing work. None of the flag checks changes owner thresholds, service selection, residency admission or scheduling policy. Timing/log overhead still means flagged performance results cannot substitute for unflagged performance acceptance.
+Detailed profiling alone adds counters, timers and metadata log rows. In the existing retained-recording route it decorates the existing `MeetingPCMReplaySource`; the decorator forwards the same requested range, validation, cancellation and returned samples to the original source, retains only that source and adds timing/count metadata. It does not select the retained-recording route, add a replay pass, open an audio file, create staging storage, alter resource ownership or retain another PCM buffer. The strict Save Audio off streaming route does not acquire this decorator. The Nemotron frontend/model flag only adds timing and numeric counters to existing work. None of the flag checks changes owner thresholds, service selection, residency admission or scheduling policy. Timing/log overhead still means flagged performance results cannot substitute for unflagged performance acceptance.
 
 No launch environment, app, device or recording was changed to implement this patch.
 

@@ -77,12 +77,12 @@ extension PichiPublicationOutboxTests {
         let unsentPosts = await transport.postCount(), unsentStatus = try await service.status(for: source.id)
         check(unsentPosts == 0 && unsentStatus == .queued,
               "A resumed legacy worker never uploads a new source without explicit assessment and Send")
-        let options = try await service.legacyAssessmentOptions(for: source.id)
-        check(options.employees.map(\.id) == ["123", "124"] && options.criteria.map(\.id) == ["31"]
-              && options.participants == [.init(id: participantID, displayName: "Source speaker Ёё")],
-              "Before-send options preserve source labels and server employee identities independently")
         await transport.loseNextPostResponse()
-        try await service.sendLegacy(source.id, userID: "124", participantID: participantID, criteriaIDs: ["31"])
+        // A record that an earlier build queued with an explicit choice is still delivered.
+        let queue = PichiPublicationOutboxStore(profile: PrivateProfileStorage.current, destination: .legacy(configuration))
+        _ = try await queue.freezeLegacySelection(id: source.id,
+            selection: .init(userID: "124", participantID: participantID, criteriaIDs: ["31"]))
+        try await service.send(source.id)
         if case .retryScheduled = try await service.status(for: source.id) { check(true, "Offline ambiguous delivery schedules the same request") }
         else { check(false, "Offline ambiguous delivery schedules the same request") }
         try await wait {
@@ -180,9 +180,6 @@ private actor LegacyFacadeTransport: LegacyAccountTransporting {
     func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse {
         let value: Any
         switch request.url!.path {
-        case "/api/workspaces/9/users":
-            value = [["id": 123, "fullName": "Employee A", "isActive": true], ["id": 124, "fullName": "Employee B", "isActive": true]]
-        case "/api/evaluation-criteria/names": value = [["id": 31, "name": "Synthetic criterion"]]
         case "/api/recordings/transcript":
             guard let body = request.httpBody else { throw AccountError.invalidResponse }
             bodies.append(body)

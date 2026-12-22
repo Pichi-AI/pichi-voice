@@ -62,7 +62,7 @@ final class MeetingMicrophoneRefusedUnmuteTests: XCTestCase {
 
     private final nonisolated class ConferenceChangeSource: MeetingMicrophoneObservationPolling, MeetingCallKeyListening, @unchecked Sendable {
         var handler: MeetingMicrophoneMuteMonitor.Handler?
-        func start(externallyDriven: Bool) {}
+        func start() {}
         func start() -> Bool { true }
         func requestPoll() {}
         func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {}

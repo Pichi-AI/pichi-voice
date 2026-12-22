@@ -63,11 +63,7 @@ nonisolated enum MeetingAutomaticNaming {
             guard count <= self.maximumTextBytes - bytes else { return source }
             bytes += count
         }
-        let ordered = source.transcriptSegments.enumerated().filter {
-            !$0.element.isEcho && $0.element.hasReadableContent
-        }.sorted {
-            ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
-        }.map(\.element)
+        let ordered = MeetingTranscriptExporter.chronological(source.transcriptSegments.filter { !$0.isEcho && $0.hasReadableContent })
         let paragraphs = MeetingTranscriptExporter.displayParagraphs(for: ordered, in: source)
         let text = paragraphs.map(\.text).joined(separator: "\n\n")
         guard text.count >= self.minimumTextCharacters, text.utf8.count <= self.maximumTextBytes else { return source }
