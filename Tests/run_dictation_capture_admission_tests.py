@@ -38,7 +38,8 @@ timing_provenance = declaration("nonisolated struct ASRWordTimingProvenance:", p
 
 # The evidence transport carries feature windows; their frame payload type is inert here.
 frames_stub = "nonisolated struct DictionaryAudioInspection { struct Frames: Equatable, Sendable {} }\n"
-audio_evidence = timing_provenance + frames_stub + declaration("nonisolated struct DictionaryLearningFeatureFrames:") + "\n" + declaration("nonisolated struct DictionaryLearningAudioEvidence:")
+# SwiftFormat (parent #1385) dropped the redundant Sendable from the evidence struct, so it has no conformance list.
+audio_evidence = timing_provenance + frames_stub + declaration("nonisolated struct DictionaryLearningFeatureFrames:") + "\n" + declaration("nonisolated struct DictionaryLearningAudioEvidence {")
 combined = combined.replace("// ACTUAL_TRANSCRIPTION_PROVIDER_SOURCE", audio_evidence + "\n" + protocol)
 
 # These checks bind the runtime declarations to the production start/stop/readiness paths.

@@ -7,6 +7,9 @@ struct ChangelogView: View {
     @State private var releases: [SimpleUpdater.ReleaseNote] = []
     @State private var isRefreshing = false
     @State private var errorMessage: String?
+    @State private var lastRefresh: Date?
+    @State private var releasesChannel: String?
+    @State private var refreshTask: Task<Void, Never>?
 
     private let owner = AppBrand.repositoryOwner
     private let repo = AppBrand.repositoryName
@@ -14,7 +17,7 @@ struct ChangelogView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
+            FluidScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     if let errorMessage {
                         Label(AppLocalization.text(errorMessage), systemImage: "wifi.exclamationmark")
@@ -41,7 +44,7 @@ struct ChangelogView: View {
 
                     self.footer
                 }
-                .fluidPageContent(width: .reading)
+                .fluidPageContent()
             }
         }
         .fluidPageActions {
@@ -60,10 +63,20 @@ struct ChangelogView: View {
             .help(AppLocalization.text("Refresh changelog"))
             .accessibilityLabel(AppLocalization.text("Refresh changelog"))
         }
-        .task {
-            self.loadCachedReleases()
-            await self.refreshReleases()
+        .onAppear { self.loadCachedReleasesIfChannelChanged() }
+        .onFluidPagePresented {
+            self.loadCachedReleasesIfChannelChanged()
+            self.refreshTask?.cancel()
+            self.refreshTask = Task {
+                if !self.releases.isEmpty {
+                    // Saved notes are on screen, so the network result can wait for the page to settle.
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                }
+                await self.refreshReleases()
+            }
         }
+        .onDisappear { self.refreshTask?.cancel() }
     }
 
     private var loadingCard: some View {
@@ -75,6 +88,7 @@ struct ChangelogView: View {
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -88,6 +102,7 @@ struct ChangelogView: View {
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -103,38 +118,45 @@ struct ChangelogView: View {
                 .fluidButton(.glass, size: .medium)
                 .buttonHoverEffect()
             }
-
-            Spacer()
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func loadCachedReleases() {
-        let cacheKey = self.cacheKey
-        guard
-            let data = UserDefaults.standard.data(forKey: cacheKey),
-            let cache = try? JSONDecoder().decode(ChangelogCache.self, from: data)
-        else { return }
-
-        self.releases = Array(cache.releases.prefix(self.releaseLimit))
+    /// The page stays built across visits, so a beta setting change must replace the notes on screen.
+    private func loadCachedReleasesIfChannelChanged() {
+        let channel = Self.currentChannel
+        guard self.releasesChannel != channel else { return }
+        self.releasesChannel = channel
+        self.lastRefresh = nil
+        self.errorMessage = nil
+        let cache = UserDefaults.standard.data(forKey: Self.cacheKey(for: channel))
+            .flatMap { try? JSONDecoder().decode(ChangelogCache.self, from: $0) }
+        self.releases = Array((cache?.releases ?? []).prefix(self.releaseLimit))
     }
 
-    private func refreshReleases(force _: Bool = false) async {
+    private func refreshReleases(force: Bool = false) async {
         guard !self.isRefreshing else { return }
+        // Cached pages reappear often, and each refresh can re-render every release note.
+        if !force, let lastRefresh = self.lastRefresh, Date().timeIntervalSince(lastRefresh) < 600 { return }
 
+        self.loadCachedReleasesIfChannelChanged()
+        let channel = Self.currentChannel
         self.isRefreshing = true
         self.errorMessage = nil
 
         do {
-            let includePrerelease = SettingsStore.shared.betaReleasesEnabled
             let fetched = try await SimpleUpdater.shared.fetchRecentReleaseNotes(
                 owner: self.owner,
                 repo: self.repo,
                 limit: self.releaseLimit,
-                includePrerelease: includePrerelease
+                includePrerelease: channel == "beta"
             )
             let limitedReleases = Array(fetched.prefix(self.releaseLimit))
-            self.releases = limitedReleases
-            self.saveCachedReleases(limitedReleases)
+            self.saveCachedReleases(limitedReleases, channel: channel)
+            if self.releasesChannel == channel {
+                if limitedReleases != self.releases { self.releases = limitedReleases }
+                self.lastRefresh = Date()
+            }
         } catch {
             if self.releases.isEmpty {
                 self.errorMessage = "Unable to load release notes."
@@ -146,15 +168,18 @@ struct ChangelogView: View {
         self.isRefreshing = false
     }
 
-    private func saveCachedReleases(_ releases: [SimpleUpdater.ReleaseNote]) {
+    private func saveCachedReleases(_ releases: [SimpleUpdater.ReleaseNote], channel: String) {
         let cache = ChangelogCache(releases: releases, savedAt: Date())
         guard let data = try? JSONEncoder().encode(cache) else { return }
-        UserDefaults.standard.set(data, forKey: self.cacheKey)
+        UserDefaults.standard.set(data, forKey: Self.cacheKey(for: channel))
     }
 
-    private var cacheKey: String {
-        let channel = SettingsStore.shared.betaReleasesEnabled ? "beta" : "stable"
-        return "FluidVoiceChangelogCache.\(channel)"
+    private static var currentChannel: String {
+        SettingsStore.shared.betaReleasesEnabled ? "beta" : "stable"
+    }
+
+    private static func cacheKey(for channel: String) -> String {
+        "FluidVoiceChangelogCache.\(channel)"
     }
 }
 
@@ -177,12 +202,12 @@ struct ChangelogReleaseCard: View {
 
     var body: some View {
         ThemedCard(style: self.isLatest ? .prominent : .standard, hoverEffect: false) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                    VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                HStack(alignment: .top, spacing: self.theme.metrics.spacing.sm) {
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                         HStack(spacing: self.theme.metrics.spacing.sm) {
                             Text(self.release.title)
-                                .font(self.theme.typography.sectionTitle)
+                                .font(.fluidSystem(size: 17, weight: .semibold))
                                 .foregroundStyle(self.theme.palette.primaryText)
                                 .lineLimit(2)
 
@@ -211,9 +236,11 @@ struct ChangelogReleaseCard: View {
                             }
                         }
 
-                        Text(self.metadataText)
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.tertiaryText)
+                        if let metadataText = self.metadataText {
+                            Text(metadataText)
+                                .font(self.theme.typography.bodySmall)
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                        }
                     }
 
                     Spacer()
@@ -233,19 +260,37 @@ struct ChangelogReleaseCard: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                     ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                         ChangelogNoteBlock(block: block, theme: self.theme)
+                            .padding(.top, self.spacingAbove(block, at: index))
                             .id(Position(release: self.release, index: index))
                     }
                 }
+                // Keeps note lines near 80 characters at 14pt.
+                .frame(maxWidth: 580, alignment: .leading)
                 .environment(\.openURL, OpenURLAction { self.openLink($0, in: blocks) })
             }
         }
     }
 
-    private var metadataText: String {
-        if let publishedAt = self.release.publishedAt {
-            return "\(self.release.version) - \(publishedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(self.interfaceLocale)))"
+    /// Headings after the first one open a new section of the notes.
+    private func spacingAbove(_ block: ChangelogNote, at index: Int) -> CGFloat {
+        guard index > 0, case .heading = block.kind else { return 0 }
+        return self.theme.metrics.spacing.lg
+    }
+
+    private var metadataText: String? {
+        Self.metadataText(for: self.release, locale: self.interfaceLocale)
+    }
+
+    /// Pichi: the version and release date in the interface language.
+    static func metadataText(for release: SimpleUpdater.ReleaseNote, locale: Locale) -> String? {
+        let showsVersion = !release.title.contains(release.version)
+        guard let publishedAt = release.publishedAt else {
+            return showsVersion ? release.version : nil
         }
-        return self.release.version
+        let date = publishedAt.formatted(Date.FormatStyle(date: .long, time: .omitted).locale(locale))
+        return showsVersion
+            ? AppLocalization.format("Version %@, released %@", release.version, date)
+            : AppLocalization.format("Released %@", date)
     }
 
     var noteBlocks: [ChangelogNote] {
@@ -301,19 +346,16 @@ struct ChangelogNoteBlock: View {
         switch self.block.kind {
         case let .heading(level):
             Text(self.block.text)
-                .font(level <= 2 ? self.theme.typography.bodyStrong : self.theme.typography.bodySmallStrong)
+                .font(level <= 2 ? self.theme.typography.sectionTitle : self.theme.typography.bodyStrong)
                 .foregroundStyle(self.theme.palette.primaryText)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.top, 2)
         case .bullet:
-            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                Circle()
-                    .fill(self.theme.palette.accent.opacity(0.75))
-                    .frame(width: 4, height: 4)
-                Text(self.block.text)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: "•")
+                    .font(self.theme.typography.body)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                self.noteText
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .paragraph:
             if self.block.isSectionNavigation {
@@ -332,14 +374,33 @@ struct ChangelogNoteBlock: View {
                 }
                 .font(self.theme.typography.bodySmall)
             } else {
-                Text(self.block.text)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                self.noteText
             }
         case .divider:
             Divider().accessibilityHidden(true)
         }
+    }
+
+    private var noteText: some View {
+        Text(Self.emphasizingLeadIn(self.block.text))
+            .font(self.theme.typography.body)
+            .foregroundStyle(self.theme.palette.primaryText.opacity(0.88))
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Bolds a short "Feature name:" lead-in so a long list can be scanned by name.
+    /// Pichi notes arrive parsed, so a styled or linked lead-in is left as written.
+    static func emphasizingLeadIn(_ text: AttributedString) -> AttributedString {
+        guard let colon = text.range(of: ": ") else { return text }
+        let leadIn = text[..<colon.lowerBound]
+        guard leadIn.characters.count <= 40,
+              !leadIn.characters.contains(where: { "*`[.".contains($0) }),
+              !leadIn.runs.contains(where: { $0.inlinePresentationIntent != nil || $0.link != nil })
+        else { return text }
+        var emphasized = text
+        emphasized[..<text.characters.index(after: colon.lowerBound)].inlinePresentationIntent = .stronglyEmphasized
+        return emphasized
     }
 }
 

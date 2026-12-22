@@ -1,10 +1,10 @@
 import CryptoKit
-import Foundation
 import Darwin
+import Foundation
 
 /// A capture retains read authority to one already selected regular file, never its path.
 /// The lock joins a bounded read/decode with close, including cancellation cleanup.
-nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
+final nonisolated class DictionaryCaptureEvidenceFile: @unchecked Sendable {
     private let lock = NSLock()
     private var handle: FileHandle?
     private let maximumBytes: Int
@@ -79,7 +79,7 @@ nonisolated final class DictionaryCaptureEvidenceFile: @unchecked Sendable {
     deinit { self.close() }
 }
 
-nonisolated struct DictionaryNegativeCorrection: Sendable {
+nonisolated struct DictionaryNegativeCorrection {
     let evidence: DictionaryAcousticEvidence
     let correctedText: String
     let expiresAt: Date
@@ -143,10 +143,12 @@ actor DictionaryNegativeExampleStore {
         scoped(to: PrivateProfileStorage.current)
     }
     static func scoped(to selected: PrivateProfileSnapshot) -> DictionaryNegativeExampleStore {
-        cache.value(for: selected) { profile in DictionaryNegativeExampleStore(
-            url: profile.rootDirectory.appendingPathComponent("dictionary-negative-examples-v1.plist"), profile: profile) }
+        self.cache.value(for: selected) { profile in DictionaryNegativeExampleStore(
+            url: profile.rootDirectory.appendingPathComponent("dictionary-negative-examples-v1.plist"), profile: profile
+        ) }
     }
-    struct Example: Codable, Sendable {
+
+    struct Example: Codable {
         let id: UUID
         let entryID: UUID
         let profileKey: String
@@ -162,7 +164,7 @@ actor DictionaryNegativeExampleStore {
     private var generation = UUID()
     private let collectionEnabled: @Sendable () -> Bool
 
-    nonisolated final class CaptureRead: @unchecked Sendable {
+    final nonisolated class CaptureRead: @unchecked Sendable {
         let profile: PrivateProfileSnapshot
         /// Admission identity is distinct from the immutable evidence content.
         let revision = UUID()
@@ -259,7 +261,9 @@ actor DictionaryNegativeExampleStore {
         self.collectionEnabled = collectionEnabled
     }
 
-    func revision() -> UUID { self.generation }
+    func revision() -> UUID {
+        self.generation
+    }
 
     func prepareForProfileTransition() {
         self.retired = true

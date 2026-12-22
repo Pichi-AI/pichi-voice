@@ -2,13 +2,13 @@ import Foundation
 
 /// One already-computed feature window. Offsets describe the original recording until resolved.
 /// The provider owns the extractor recipe; shared evidence transport never interprets its model.
-nonisolated struct DictionaryLearningFeatureFrames: Equatable, Sendable {
+nonisolated struct DictionaryLearningFeatureFrames: Equatable {
     let extractorVersion: String
     let frames: DictionaryAudioInspection.Frames
 }
 
 /// Alignment always describes the original ASR output, before dictionary rules or AI rewriting.
-nonisolated struct DictionaryLearningAlignment: Sendable {
+nonisolated struct DictionaryLearningAlignment {
     let modelKey: String
     let words: [ASRWordTiming]
     /// Exact provider output before any acoustic dictionary substitution.
@@ -20,14 +20,14 @@ nonisolated struct DictionaryLearningAlignment: Sendable {
     var featureFrames: [DictionaryLearningFeatureFrames] = []
 }
 
-nonisolated struct DictionaryVoiceSpelling: Equatable, Sendable {
+nonisolated struct DictionaryVoiceSpelling: Equatable {
     let entryID: UUID
     let label: String
     let spelling: String
 }
 
 /// Short-lived ownership of original PCM, independent from the consume-once history snapshot.
-nonisolated struct DictionaryLearningRecording: Sendable {
+nonisolated struct DictionaryLearningRecording {
     static let sampleRate = 16_000
     static let maximumSamples = sampleRate * 60 * 15
     static let lifetime: TimeInterval = 120
@@ -63,7 +63,7 @@ nonisolated struct DictionaryLearningRecording: Sendable {
     /// Invalid optional features never discard a valid correction recording or its negative evidence.
     /// Check the full byte budget before inspecting values, so oversized inputs fail cheaply.
     private static func retainedFeatureFrames(_ features: [DictionaryLearningFeatureFrames], sampleCount: Int) -> [DictionaryLearningFeatureFrames] {
-        guard !features.isEmpty, features.count <= Self.maximumFeatureChunks,
+        guard !features.isEmpty, features.count <= self.maximumFeatureChunks,
               let first = features.first,
               !first.extractorVersion.isEmpty, first.extractorVersion.utf8.count <= 128,
               first.extractorVersion.unicodeScalars.allSatisfy({
@@ -95,14 +95,14 @@ nonisolated struct DictionaryLearningRecording: Sendable {
 }
 
 /// Immutable link from an observed text edit to the recording delivered to that field.
-nonisolated struct DictionaryLearningCorrectionContext: Sendable {
+nonisolated struct DictionaryLearningCorrectionContext {
     let recording: DictionaryLearningRecording
     let deliveredTextBeforeEdit: String
     let selectedUTF16Range: NSRange
 }
 
 /// The bounded original context and exact focal occurrence used for one pronunciation example.
-nonisolated struct DictionaryLearningAudioEvidence: Sendable {
+nonisolated struct DictionaryLearningAudioEvidence {
     let recordingID: UUID
     let modelKey: String
     let observedText: String
@@ -197,8 +197,8 @@ nonisolated enum DictionaryLearningAlignmentResolver {
         // An ASR timing can cover several lexical tokens (for example a compound
         // name). It has no timing for a selected subpart. Including its whole
         // interval would teach the neighbouring word as this word's pronunciation.
-        guard (sourceTokens.lowerBound == 0 || wordIndices[sourceTokens.lowerBound - 1] != wordIndices[sourceTokens.lowerBound]),
-              (sourceTokens.upperBound == wordIndices.count || wordIndices[sourceTokens.upperBound - 1] != wordIndices[sourceTokens.upperBound])
+        guard sourceTokens.lowerBound == 0 || wordIndices[sourceTokens.lowerBound - 1] != wordIndices[sourceTokens.lowerBound],
+              sourceTokens.upperBound == wordIndices.count || wordIndices[sourceTokens.upperBound - 1] != wordIndices[sourceTokens.upperBound]
         else { throw DictionaryLearningAlignmentError.invalidTiming }
         let wordRange = wordIndices[sourceTokens.lowerBound]..<(wordIndices[sourceTokens.upperBound - 1] + 1)
         return try self.makeEvidence(
@@ -236,7 +236,7 @@ nonisolated enum DictionaryLearningAlignmentResolver {
         var best: Range<Int>?
         var bestScore = 0
         var tied = false
-        for start in 0..<(max(0, raw.count - target.count + 1)) {
+        for start in 0..<max(0, raw.count - target.count + 1) {
             let range = start..<(start + target.count)
             guard raw[range].elementsEqual(target) else { continue }
             let left = self.contextMatches(
@@ -279,9 +279,14 @@ nonisolated enum DictionaryLearningAlignmentResolver {
             let left = self.contextMatches(raw: raw, delivered: delivered, rawPosition: start - 1,
                                            deliveredPosition: selected.lowerBound - 1, direction: -1)
             guard left > 0 || (selected.lowerBound == 0 && start == 0) else { continue }
-            for end in (start + 1)...min(raw.count, start + contextTokenLimit) {
-                let right = self.contextMatches(raw: raw, delivered: delivered, rawPosition: end,
-                                                deliveredPosition: selected.upperBound, direction: 1)
+            for end in (start + 1)...min(raw.count, start + self.contextTokenLimit) {
+                let right = self.contextMatches(
+                    raw: raw,
+                    delivered: delivered,
+                    rawPosition: end,
+                    deliveredPosition: selected.upperBound,
+                    direction: 1
+                )
                 guard right > 0 || (selected.upperBound == delivered.count && end == raw.count),
                       left + right >= 2 else { continue }
                 let candidate = start..<end
@@ -386,7 +391,7 @@ nonisolated enum DictionaryLearningAlignmentResolver {
             let balanced = min(left, right), total = left + right
             if let prior = best {
                 if balanced < prior.balanced - 1e-9 { continue }
-                if abs(balanced - prior.balanced) <= 1e-9 && total <= prior.total + 1e-9 { continue }
+                if abs(balanced - prior.balanced) <= 1e-9, total <= prior.total + 1e-9 { continue }
             }
             best = (feature, balanced, total)
         }

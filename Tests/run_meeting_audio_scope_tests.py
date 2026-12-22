@@ -76,7 +76,7 @@ final class SettingsStore {
 swift = "import Foundation\n" + model_declarations + "\n" + recording_source + "\n" + policy_witnesses + r'''
 enum VoiceEngineLanguageCatalog { static let parakeetV3LanguageIDs = ["en", "ru"] }
 enum MeetingModelValidationError: Error { case unsupportedLanguage, missingMicrophone, missingOnlineApplication, unexpectedInRoomApplication, unexpectedSystemAudioApplication }
-enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), microphoneUnavailable }
+enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String), microphoneUnavailable }
 enum MeetingAutoDetector {
     struct ResolvedTarget { let bundleIdentifier: String; let pid: Int32; let windowID: UInt32? }
 }

@@ -51,6 +51,30 @@ Zoom and Google Meet have been exercised in native checks. Audio capture, connec
 
 Compatibility work has also examined **Yandex Telemost, Kontur.Talk, MTS Link, VK Teams and TrueConf**. Complete connected-call and mute scenarios for these services remain under verification. The [dated compatibility report](docs/research/communication-platforms-2026-11.md) records the tested versions and remaining gaps.
 
+## Pichi Voice CLI on Mac
+
+The bundled `pichivoice` command lets you list and search saved meetings, read transcripts and retrieve saved summaries from your terminal. Pichi Voice can be closed while you run these commands.
+
+To run `pichivoice` from any directory, link the bundled executable into `~/.local/bin`. If you installed the app somewhere else, use its actual path in the `ln` command.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -s "/Applications/Pichi Voice.app/Contents/Helpers/pichivoice" "$HOME/.local/bin/pichivoice"
+```
+
+If `~/.local/bin` is missing from your `PATH`, run `export PATH="$HOME/.local/bin:$PATH"` in your current terminal and add that line to `~/.zshrc` for future zsh sessions.
+
+To enable access to saved meetings, open **Pichi Meet settings → Integrations** in Pichi Voice and add a coding agent skill or select **Other agents → Copy instructions**. Use `pichivoice status` to check whether access is on. The command reads meetings only while you use Pichi Voice without signing in to a Pichi account.
+
+```bash
+pichivoice status
+pichivoice meet list --since 7d
+pichivoice meet show latest
+pichivoice meet summary latest
+pichivoice meet search "next steps"
+pichivoice --help
+```
+
 ## Privacy and offline use
 
 Compatible local models process audio on your device after their required files are downloaded. Core local recording and transcription work without a Pichi account. Cloud AI providers and Pichi account/upload features are optional; selecting them can send relevant content to the chosen service.

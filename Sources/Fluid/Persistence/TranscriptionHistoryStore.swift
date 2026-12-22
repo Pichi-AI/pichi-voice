@@ -9,7 +9,7 @@ import AppKit
 import Combine
 import Foundation
 
-nonisolated struct AudioBudgetMeasurementGate: Equatable, Sendable {
+nonisolated struct AudioBudgetMeasurementGate: Equatable {
     let revision: UInt64
     let budgetBytes: Int64
 
@@ -20,9 +20,9 @@ nonisolated struct AudioBudgetMeasurementGate: Equatable, Sendable {
 
 // MARK: - Transcription History Entry Model
 
-nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
+nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable {
     /// One explicitly confirmed source term, including any internal whitespace.
-    nonisolated struct SourceFragment: Codable, Equatable, Sendable {
+    nonisolated struct SourceFragment: Codable, Equatable {
         let location: Int
         let length: Int
         let text: String
@@ -47,16 +47,18 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
             return NSRange(location: originalLocation, length: originalLength)
         }
 
-        var range: NSRange { NSRange(location: location, length: length) }
+        var range: NSRange {
+            NSRange(location: self.location, length: self.length)
+        }
 
         func isValid(in source: String) -> Bool {
-            guard location >= 0, length > 0, length <= 320,
-                  location <= source.utf16.count, length <= source.utf16.count - location,
+            guard self.location >= 0, self.length > 0, self.length <= 320,
+                  self.location <= source.utf16.count, self.length <= source.utf16.count - self.location,
                   let span = Range(range, in: source), source.indices.contains(span.lowerBound),
                   span.upperBound == source.endIndex || source.indices.contains(span.upperBound),
                   text.rangeOfCharacter(from: .alphanumerics) != nil,
                   text.rangeOfCharacter(from: .newlines) == nil else { return false }
-            return String(source[span]) == text
+            return String(source[span]) == self.text
         }
     }
 
@@ -191,9 +193,11 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
         self.originalProcessedText = try container.decodeIfPresent(String.self, forKey: .originalProcessedText)
         self.correctedRawText = try container.decodeIfPresent(String.self, forKey: .correctedRawText)
         let fragmentSource = self.correctedRawText ?? self.rawText
-        self.sourceFragments = Array((try container.decodeIfPresent([SourceFragment].self, forKey: .sourceFragments) ?? [])
-            .filter { $0.isValid(in: fragmentSource) }.prefix(128))
-        self.dictionaryReplacements = DictionaryHistoryReplacement.sanitized(try container.decodeIfPresent([DictionaryHistoryReplacement].self, forKey: .dictionaryReplacements) ?? [], in: self.rawText)
+        self.sourceFragments = try Array(
+            (container.decodeIfPresent([SourceFragment].self, forKey: .sourceFragments) ?? [])
+                .filter { $0.isValid(in: fragmentSource) }.prefix(128)
+        )
+        self.dictionaryReplacements = try DictionaryHistoryReplacement.sanitized(container.decodeIfPresent([DictionaryHistoryReplacement].self, forKey: .dictionaryReplacements) ?? [], in: self.rawText)
         self.appName = try container.decode(String.self, forKey: .appName)
         self.windowTitle = try container.decode(String.self, forKey: .windowTitle)
         self.characterCount = try container.decode(Int.self, forKey: .characterCount)
@@ -426,14 +430,12 @@ nonisolated struct TranscriptionHistoryEntry: Codable, Identifiable, Equatable, 
         return updated.processedText == self.processedText ? self : updated
     }
 
-    /// A restore can hand an existing id different text, and the search index only
-    /// replaces a row whose revision rose. Bumping past the restored revision, the
-    /// indexed one and the wall clock keeps that true whichever backup the text came
-    /// from, including one written before this field existed.
     mutating func markRestored(over indexed: UInt64?, at date: Date = Date()) {
-        let now = UInt64(max(1, date.timeIntervalSince1970 * 1000))
-        let base = max(now, self.searchRevision ?? 1, indexed ?? 1)
-        self.searchRevision = base == .max ? .max : base + 1
+        self.searchRevision = HistorySearchRevision.afterRestore(
+            restored: self.searchRevision,
+            indexed: indexed,
+            at: date
+        )
     }
 }
 
@@ -472,14 +474,35 @@ nonisolated struct HistorySearchSelectionRequest: Equatable {
         try self.history.attachAudio(metadata, admission: self, from: audio,
             audioRecoveryTimestamp: audioRecoveryTimestamp)
     }
-    func retainFailedAudioSave(_ snapshot: DictationAudioSnapshot, timestamp: Date, model: String?,
-                              from audio: DictationAudioSaveAdmission, error: Error) {
-        self.history.retainFailedAudioSave(snapshot, timestamp: timestamp, model: model,
-            admission: self, from: audio, error: error)
+
+    func retainFailedAudioSave(
+        _ snapshot: DictationAudioSnapshot,
+        timestamp: Date,
+        model: String?,
+        from audio: DictationAudioSaveAdmission,
+        error: Error
+    ) {
+        self.history.retainFailedAudioSave(
+            snapshot,
+            timestamp: timestamp,
+            model: model,
+            admission: self,
+            from: audio,
+            error: error
+        )
     }
-    func finish() async throws { try await self.history.finishRecordingWrite(self) }
-    func retryPersistence() async throws { try await self.history.retryRecordingWrite(self) }
-    var acceptsDictionaryEvidence: Bool { self.history.allowsDictionaryEvidence(self) }
+
+    func finish() async throws {
+        try await self.history.finishRecordingWrite(self)
+    }
+
+    func retryPersistence() async throws {
+        try await self.history.retryRecordingWrite(self)
+    }
+
+    var acceptsDictionaryEvidence: Bool {
+        self.history.allowsDictionaryEvidence(self)
+    }
 }
 
 // MARK: - Transcription History Store
@@ -657,9 +680,17 @@ final class TranscriptionHistoryStore: ObservableObject {
         }
         // An approved recording can have no recognized text. Create its existing history
         // representation only after claiming the exact reserved WAV, without inventing text.
-        let entry = existing ?? TranscriptionHistoryEntry(id: admission.entryID,
-            timestamp: audioRecoveryTimestamp!, rawText: "", processedText: "", appName: "",
-            windowTitle: "", wasAIProcessed: false)
+        let entry = existing ?? TranscriptionHistoryEntry(
+            id: admission.entryID,
+            // The guard above admits a missing entry only together with a recovery timestamp.
+            // swiftlint:disable:next force_unwrapping
+            timestamp: audioRecoveryTimestamp!,
+            rawText: "",
+            processedText: "",
+            appName: "",
+            windowTitle: "",
+            wasAIProcessed: false
+        )
         let updated = entry.replacingAudio(metadata)
         admission.entry = updated
         self.writeAdmitted(updated, admission: admission)
@@ -1034,7 +1065,12 @@ final class TranscriptionHistoryStore: ObservableObject {
     /// Get entries filtered by date range
     func entriesInRange(from startDate: Date, to endDate: Date) -> [TranscriptionHistoryEntry] {
         guard self.canAccess else { return [] }
-        return self.entries.filter { $0.timestamp >= startDate && $0.timestamp <= endDate }
+        let start = startDate.timeIntervalSinceReferenceDate
+        let end = endDate.timeIntervalSinceReferenceDate
+        return self.entries.filter {
+            let timestamp = $0.timestamp.timeIntervalSinceReferenceDate
+            return timestamp >= start && timestamp <= end
+        }
     }
 
     /// Get total character count across all entries
@@ -1455,8 +1491,12 @@ final class TranscriptionHistoryStore: ObservableObject {
 
     private nonisolated static func calculateTodaySummary(entries: [TranscriptionHistoryEntry], day: DateInterval?) -> TodaySummary {
         guard let day else { return TodaySummary(words: 0, transcriptions: 0) }
+        // Early macOS 27.2 betas lack Foundation's Date >= / <= symbols.
+        let start = day.start.timeIntervalSinceReferenceDate
+        let end = day.end.timeIntervalSinceReferenceDate
         let totals = entries.reduce(into: (words: 0, transcriptions: 0)) { result, entry in
-            guard entry.timestamp >= day.start, entry.timestamp < day.end else { return }
+            let timestamp = entry.timestamp.timeIntervalSinceReferenceDate
+            guard timestamp >= start, timestamp < end else { return }
             result.words += Self.countWords(in: entry.processedText)
             result.transcriptions += 1
         }
@@ -1467,7 +1507,7 @@ final class TranscriptionHistoryStore: ObservableObject {
 // MARK: - Stats Computation Extension
 
 extension TranscriptionHistoryStore {
-    nonisolated struct TodaySummary: Equatable, Sendable {
+    nonisolated struct TodaySummary: Equatable {
         let words: Int
         let transcriptions: Int
 

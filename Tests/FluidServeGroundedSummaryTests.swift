@@ -99,11 +99,11 @@ struct FluidServeGroundedSummaryTests {
         defer { try? manager.removeItem(at: namespace) }
         try manager.copyItem(at: directory, to: supportRoot.appendingPathComponent(directory.lastPathComponent))
         let contents = base.appendingPathComponent("Fixture voice.app/Contents")
-        let tool = contents.appendingPathComponent("Helpers/fv-serve")
+        let tool = contents.appendingPathComponent("Helpers/pichivoice")
         try manager.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
         try manager.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: tool)
         try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": suiteName, "CFBundleDisplayName": "Synthetic voice app"], format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
-        func run(_ arguments: [String], environment: [String: String]? = nil) throws -> (Int32, String, Process.TerminationReason) {
+        func run(_ arguments: [String], environment: [String: String]? = nil, executable: URL? = nil) throws -> (Int32, String, Process.TerminationReason) {
             let process = Process()
             let outputURL = base.appendingPathComponent("cli-output-\(UUID().uuidString).txt")
             guard manager.createFile(atPath: outputURL.path, contents: nil,
@@ -111,7 +111,7 @@ struct FluidServeGroundedSummaryTests {
             defer { try? manager.removeItem(at: outputURL) }
             let output = try FileHandle(forWritingTo: outputURL)
             defer { try? output.close() }
-            process.executableURL = tool; process.arguments = arguments
+            process.executableURL = executable ?? tool; process.arguments = arguments
             if let environment { process.environment = environment }
             // Waiting before draining a Pipe can stall even small replies when Darwin
             // reduces its capacity. An owned file lets the child finish under the same
@@ -164,6 +164,11 @@ struct FluidServeGroundedSummaryTests {
         check(printed.0 == 0 && printed.1.contains(FluidServeSkill.marker(ownerBundleIdentifier: suiteName)), "CLI skill records its trusted bundle ownership")
         check(!FluidServeSkill.isOurs(printed.1, ownerBundleIdentifier: "com.FluidApp.app"), "A foreign distribution never owns the skill")
         check(printed.1.contains("Synthetic voice app"), "CLI uses enclosing display name")
+        // The former command name, linked beside the command the way the app bundle links it.
+        let formerName = tool.deletingLastPathComponent().appendingPathComponent("fv-serve")
+        try manager.createSymbolicLink(atPath: formerName.path, withDestinationPath: FluidServeMeetings.toolName)
+        let viaFormerName = try run(["skill"], executable: formerName)
+        check(viaFormerName.0 == 0 && viaFormerName.1 == printed.1, "The former command name runs the same program and prints the new path")
         let actual = try run(["meet", "summary", "latest"])
         check(actual.0 == 0 && actual.1.contains("Grounded fixture summary"), "Real helper serves actual grounded artifact")
         for option in ["--from", "--to"] {
@@ -215,12 +220,21 @@ struct FluidServeGroundedSummaryTests {
                 environment["TZ"] = zone
                 let printed = try run(["meet", "summary", "latest", "--style", "executive"], environment: environment)
                 check(printed.0 == 0 && printed.1.contains("Versioned \(language) synthetic template."), "Agent TZ must not hide an app-current template")
+                check(!printed.1.contains("Outdated:"), "Agent TZ must not mark an app-current template outdated")
             }
             check(try Data(contentsOf: manifestFile) == manifest, "Template reads never rewrite the source")
             session.languageCode = language == "ru" ? "fr" : "ru"
             try encoder.encode(session).write(to: manifestFile)
+            // Since #1356 a template from before a change is still served, marked outdated, as the app shows it.
+            // A stale grounded summary stays hidden: its citation check above is unchanged.
             let changed = try run(["meet", "summary", "latest", "--style", "executive"])
-            check(changed.0 == 1 && !changed.1.contains("Versioned \(language) synthetic template."), "Changed capture language requires template regeneration")
+            check(changed.0 == 0 && changed.2 == .exit && changed.1.contains("Versioned \(language) synthetic template.")
+                  && changed.1.contains("Outdated: the meeting changed after this summary was written."),
+                  "Changed capture language marks the template outdated")
+            check(try Data(contentsOf: templateFile) == (try JSONSerialization.data(withJSONObject: [
+                "transcriptHash": hash, "text": "Versioned \(language) synthetic template.", "providerID": "synthetic-provider",
+                "modelName": "synthetic-model", "promptVersion": MeetingSummaryInput.currentPromptVersion,
+            ] as [String: Any], options: .sortedKeys)), "Marking a template outdated leaves its saved output intact")
         }
         print("FluidServe grounded summary tests: \(checks) checks passed")
     }

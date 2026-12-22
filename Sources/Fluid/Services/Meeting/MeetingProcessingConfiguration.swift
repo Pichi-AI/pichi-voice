@@ -4,7 +4,7 @@ import Foundation
 /// Immutable value snapshot of meeting post-processing ASR configuration. The pipeline builds it
 /// once per attempt and the meeting preparation owner constructs a fixed provider from it, so an
 /// active run never follows later dictation-setting changes.
-nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Sendable {
+nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable {
     static let defaultASRModel = "fluid-parakeet-pro"
     static let defaultLanguageCode = "en"
     /// One shared immutable version keeps frozen requests and saved attempts consistent.
@@ -67,7 +67,7 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
         self.recordingTimePolicy = recordingTimePolicy
     }
 
-    // Rules are attempt-local only. Checkpoint headers are authenticated but not encrypted.
+    /// Rules are attempt-local only. Checkpoint headers are authenticated but not encrypted.
     private enum CodingKeys: String, CodingKey {
         case asrModel, asrArtifactFingerprint, asrArtifactDirectory, languageCode
         case vocabularyBoostingEnabled, pronunciationMatchingEnabled, customDictionaryRewritingEnabled
@@ -77,28 +77,29 @@ nonisolated struct MeetingFinalProcessingConfiguration: Codable, Equatable, Send
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        asrModel = try c.decode(String.self, forKey: .asrModel)
-        asrArtifactFingerprint = try c.decodeIfPresent(String.self, forKey: .asrArtifactFingerprint)
-        asrArtifactDirectory = try c.decodeIfPresent(URL.self, forKey: .asrArtifactDirectory)
-        languageCode = try c.decode(String.self, forKey: .languageCode)
-        vocabularyBoostingEnabled = try c.decode(Bool.self, forKey: .vocabularyBoostingEnabled)
-        pronunciationMatchingEnabled = try c.decode(Bool.self, forKey: .pronunciationMatchingEnabled)
-        customDictionaryRewritingEnabled = try c.decode(Bool.self, forKey: .customDictionaryRewritingEnabled)
-        dictionaryFingerprint = try c.decodeIfPresent(String.self, forKey: .dictionaryFingerprint)
-        customDictionaryEntries = []
-        experimentalUnifiedFinalEnabled = try c.decode(Bool.self, forKey: .experimentalUnifiedFinalEnabled)
-        diarizationFingerprint = try c.decode(String.self, forKey: .diarizationFingerprint)
-        pipelineVersion = try c.decode(Int.self, forKey: .pipelineVersion)
-        recordingTimePolicy = try c.decodeIfPresent(MeetingRecordingTimePolicy.self, forKey: .recordingTimePolicy)
-        speakerLabelsEnabled = try c.decode(Bool.self, forKey: .speakerLabelsEnabled)
-        speakerProcessingMode = try c.decodeIfPresent(MeetingSpeakerProcessingMode.self, forKey: .speakerProcessingMode)
-        speakerAttributionPolicy = try c.decodeIfPresent(MeetingSpeakerAttributionPolicy.self, forKey: .speakerAttributionPolicy)
+        self.asrModel = try c.decode(String.self, forKey: .asrModel)
+        self.asrArtifactFingerprint = try c.decodeIfPresent(String.self, forKey: .asrArtifactFingerprint)
+        self.asrArtifactDirectory = try c.decodeIfPresent(URL.self, forKey: .asrArtifactDirectory)
+        self.languageCode = try c.decode(String.self, forKey: .languageCode)
+        self.vocabularyBoostingEnabled = try c.decode(Bool.self, forKey: .vocabularyBoostingEnabled)
+        self.pronunciationMatchingEnabled = try c.decode(Bool.self, forKey: .pronunciationMatchingEnabled)
+        self.customDictionaryRewritingEnabled = try c.decode(Bool.self, forKey: .customDictionaryRewritingEnabled)
+        self.dictionaryFingerprint = try c.decodeIfPresent(String.self, forKey: .dictionaryFingerprint)
+        self.customDictionaryEntries = []
+        self.experimentalUnifiedFinalEnabled = try c.decode(Bool.self, forKey: .experimentalUnifiedFinalEnabled)
+        self.diarizationFingerprint = try c.decode(String.self, forKey: .diarizationFingerprint)
+        self.pipelineVersion = try c.decode(Int.self, forKey: .pipelineVersion)
+        self.recordingTimePolicy = try c.decodeIfPresent(MeetingRecordingTimePolicy.self, forKey: .recordingTimePolicy)
+        self.speakerLabelsEnabled = try c.decode(Bool.self, forKey: .speakerLabelsEnabled)
+        self.speakerProcessingMode = try c.decodeIfPresent(MeetingSpeakerProcessingMode.self, forKey: .speakerProcessingMode)
+        self.speakerAttributionPolicy = try c.decodeIfPresent(MeetingSpeakerAttributionPolicy.self, forKey: .speakerAttributionPolicy)
     }
 
     private static func fingerprintDictionary(_ entries: [SettingsStore.CustomDictionaryEntry]) -> String {
         let identity = MeetingConfigFingerprintEncoding.encode(entries.flatMap { entry in
             [("id", entry.id.uuidString), ("replacement", entry.replacement)]
                 + entry.triggers.map { ("trigger", $0) }
+                + (entry.caseSensitive ? [("caseSensitive", "true")] : [])
         })
         return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -188,7 +189,7 @@ enum MeetingRetranscriptionLanguage {
 }
 
 /// Inert value snapshot of live-caption ASR configuration. Live captions do no diarization.
-nonisolated struct MeetingLiveCaptionsConfiguration: Equatable, Sendable {
+nonisolated struct MeetingLiveCaptionsConfiguration: Equatable {
     static let defaultModelRepositoryID = "FluidInference/parakeet-realtime-eou-120m-coreml"
     static let defaultModelVariant = "160ms"
     /// Branch selected by the current loader; source pins no resolved HF commit, so this is the

@@ -36,5 +36,7 @@ if '--synthetic-brand' in sys.argv:
         }
         static let applicationSupportDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("SyntheticPrivateProfile-" + String(ProcessInfo.processInfo.processIdentifier))
+        static let temporaryDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(AppBrand.storageNamespace, isDirectory: true)
     }\n'''
 Path(sys.argv[1]).write_text('import Foundation\n' + types)

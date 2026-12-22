@@ -9,9 +9,11 @@ import Foundation
 import IOKit.pwr_mgt
 import ScreenCaptureKit
 
-
 actor MeetingCaptureEngine: MeetingCaptureControlling {
-    nonisolated var recordingTimePolicy: MeetingRecordingTimePolicy? { .hostMonotonicV1 }
+    nonisolated var recordingTimePolicy: MeetingRecordingTimePolicy? {
+        .hostMonotonicV1
+    }
+
     typealias MemoryConsumerFactory = @MainActor @Sendable (
         MeetingSession, MeetingCaptureConfiguration, MeetingAudioTrack, @escaping @Sendable (MeetingCaptureEvent) -> Void
     ) async throws -> any MeetingMemoryAudioConsuming
@@ -604,7 +606,7 @@ nonisolated protocol MeetingCaptureRuntime: AnyObject, Sendable {
 
 /// A candidate window for `.window`-scoped capture, in a shape independent of ScreenCaptureKit
 /// so the selection logic can be unit tested with plain values.
-nonisolated struct MeetingWindowCandidate: Sendable, Equatable {
+nonisolated struct MeetingWindowCandidate: Equatable {
     var windowID: UInt32
     var title: String?
     var frame: CGRect
@@ -647,7 +649,7 @@ nonisolated enum MeetingWindowSelector {
 /// Health of the CoreAudio listener set backing a route observation. A degraded observation means
 /// at least one required listener is missing, so the route can change without any further
 /// notification: the owner must fail closed instead of silently operating unlistened.
-nonisolated enum MeetingOutputRouteListenerHealth: Equatable, Sendable {
+nonisolated enum MeetingOutputRouteListenerHealth: Equatable {
     case healthy
     case degraded
 }
@@ -655,14 +657,14 @@ nonisolated enum MeetingOutputRouteListenerHealth: Equatable, Sendable {
 /// Identity of the SCK producer the runtime owns, plus the route revision that authorized it.
 /// Publication and AEC commit are both gated on this triple, so an in-flight operation can compare
 /// the value it captured against the live one without retaining `SCStream`.
-nonisolated struct MeetingCaptureStreamOwnership: Equatable, Sendable {
+nonisolated struct MeetingCaptureStreamOwnership: Equatable {
     var streamIdentity: UInt64
     var streamGeneration: UInt64
     var routeRevision: UInt64
 }
 
 /// Result of the final pending -> current publication decision.
-nonisolated enum MeetingCaptureStreamPublication: Equatable, Sendable {
+nonisolated enum MeetingCaptureStreamPublication: Equatable {
     /// Ownership matched: publish the candidate.
     case commit
     /// A newer revision or an ordered stop owns the outcome. Quietly abandon — never terminal.
@@ -798,7 +800,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private var rebuildOwner: UInt64?
     private var nextRebuildOwnerToken: UInt64 = 0
     /// Must be read with `stateLock` held.
-    private var rebuilding: Bool { self.rebuildOwner != nil }
+    private var rebuilding: Bool {
+        self.rebuildOwner != nil
+    }
+
     /// Unlike `rebuilding`, this records the actual ownership state of `stream`. It lets stop avoid
     /// re-stopping a producer that was deliberately retired even if replacement construction fails.
     private var currentStreamStopped = false
@@ -1378,8 +1383,8 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         self.microphoneCommitterGateEpoch = nil
     }
 
-    // Only a terminal delivery failure revokes the shared live attempt. A closed route
-    // epoch can retain microphone frames that it no longer has permission to transcribe.
+    /// Only a terminal delivery failure revokes the shared live attempt. A closed route
+    /// epoch can retain microphone frames that it no longer has permission to transcribe.
     private func reportLiveCoverage(of committer: MeetingAECOutputCommitter) {
         guard let kind = committer.liveCoverageInterruption else { return }
         self.eventHandler(.interrupted(kind: kind, trackID: self.microphoneWriter.trackID,
@@ -1630,9 +1635,11 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         // AEC/provenance governs transcription, never ownership of the physical stream.
         // The next capture callback can create a conservative committer and keep writing PCM.
         _ = self.microphoneTranscriptGate.invalidate()
-        self.eventHandler(.interrupted(kind: .liveTranscriptionDeferred,
+        self.eventHandler(.interrupted(
+            kind: .liveTranscriptionDeferred,
             trackID: self.microphoneWriter.trackID,
-            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")))
+            detail: AppLocalization.text("Audio recording continues. Live transcription will be retried later.")
+        ))
     }
 
     #if DEBUG
@@ -1785,11 +1792,13 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             self.eventHandler(.interrupted(
                 kind: .microphoneChanged,
                 trackID: self.microphoneWriter.trackID,
-                detail: inputDetail ?? (disposition == .physicallyClosed
-                    ? "Microphone transcript admission resumed on a positively identified closed output route."
-                    : disposition == .supportedSpeaker
-                    ? "Speaker-route AEC is warming up; microphone speech continues without verified echo filtering."
-                    : "The output route is ambiguous; valid captured microphone speech continues without echo filtering.")
+                detail: inputDetail ?? (
+                    disposition == .physicallyClosed
+                        ? "Microphone transcript admission resumed on a positively identified closed output route."
+                        : disposition == .supportedSpeaker
+                        ? "Speaker-route AEC is warming up; microphone speech continues without verified echo filtering."
+                        : "The output route is ambiguous; valid captured microphone speech continues without echo filtering."
+                )
             ))
         }
     }
@@ -2394,11 +2403,19 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             return true
         }
         guard shouldReport else { return }
-        self.eventHandler(.interrupted(
-            kind: .captureStoppedUnexpectedly,
-            trackID: nil,
-            detail: triggeringError.localizedDescription
-        ))
+        self.eventHandler(.rebuildExhausted(triggeringError))
+    }
+}
+
+nonisolated extension MeetingCaptureEvent {
+    /// The event to report once stream recovery gives up. Recovery that can no longer find the meeting
+    /// app to capture (for example after the host ends a Zoom call, or Zoom quits) is the end of the
+    /// meeting. Any other failure is an unexpected stop.
+    static func rebuildExhausted(_ error: Error) -> MeetingCaptureEvent {
+        if case MeetingCaptureError.applicationUnavailable = error {
+            return .sourceApplicationEnded(detail: error.localizedDescription)
+        }
+        return .interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: error.localizedDescription)
     }
 }
 
@@ -2414,7 +2431,9 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
     AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable
 {
     private let microphonePCMNormalizer = MeetingMicrophonePCMNormalizer()
-    var captureScope: MeetingCaptureScope? { nil }
+    var captureScope: MeetingCaptureScope? {
+        nil
+    }
 
     private let session = AVCaptureSession()
     private let output = AVCaptureAudioDataOutput()
@@ -3127,7 +3146,7 @@ final nonisolated class MeetingEraAcceptanceFence: @unchecked Sendable {
     }
 }
 
-private nonisolated enum MeetingOneShotResult: Sendable {
+private nonisolated enum MeetingOneShotResult {
     case success
     case failure(String)
 }
@@ -3159,7 +3178,6 @@ private nonisolated enum MeetingCaptureRuntimeError: LocalizedError {
         }
     }
 }
-
 
 nonisolated enum MeetingCaptureSourceCatalog {
     static let preferredFallbackBundleIdentifiers = [
@@ -3260,8 +3278,7 @@ nonisolated enum MeetingCaptureSourceCatalog {
     }
 }
 
-
-nonisolated struct MeetingAVCaptureDeviceDescriptor: Equatable, Sendable {
+nonisolated struct MeetingAVCaptureDeviceDescriptor: Equatable {
     var uniqueID: String
     var displayName: String
 }
@@ -3336,7 +3353,7 @@ private extension CGRect {
     }
 }
 
-nonisolated enum MeetingCapturePathDecision: Sendable, Equatable {
+nonisolated enum MeetingCapturePathDecision: Equatable {
     case voiceProcessing
     case screenCaptureKit(reason: String)
 }
@@ -3379,7 +3396,9 @@ nonisolated enum MeetingCaptureTransitionPolicy {
 }
 
 nonisolated enum MeetingVoiceProcessingUpgradeDwell {
-    static var seconds: Double { MeetingCaptureTransitionPolicy.recoveryDwellSeconds }
+    static var seconds: Double {
+        MeetingCaptureTransitionPolicy.recoveryDwellSeconds
+    }
 
     // Keep the existing capture/processing contract explicit during integration.
     // swiftlint:disable:next function_parameter_count
@@ -3573,7 +3592,7 @@ nonisolated enum MeetingAVCaptureRebindDecision {
 }
 
 /// Output-route facts the decision needs, as a plain value so `decide` is unit-testable headless.
-nonisolated struct MeetingOutputRouteSnapshot: Sendable, Equatable {
+nonisolated struct MeetingOutputRouteSnapshot: Equatable {
     var deviceExists: Bool
     var isBluetooth: Bool
     var isBuiltIn: Bool
@@ -3659,7 +3678,7 @@ final nonisolated class MeetingMicrophoneTranscriptGate: @unchecked Sendable {
 
     /// Closes admission first and returns the last observed sample PTS. Using that PTS as the next
     /// era boundary deliberately excludes the final pre-notification buffer as a safety margin.
-    struct InvalidationBoundary: Equatable, Sendable {
+    struct InvalidationBoundary: Equatable {
         let unsafeStartSeconds: Double
         let observedSeconds: Double
     }
@@ -3873,7 +3892,9 @@ final nonisolated class MeetingVoiceProcessingCommitGate: @unchecked Sendable {
         self.ringBytes = 0
     }
 
-    var isCommitted: Bool { self.lock.withLock { self.state == .committed } }
+    var isCommitted: Bool {
+        self.lock.withLock { self.state == .committed }
+    }
 
     /// A packet lost before commit is missing from the recording only if this candidate commits.
     /// True means report it now; otherwise it is held for `takeDeferredTimingLoss()` and an
@@ -4549,7 +4570,7 @@ nonisolated enum MeetingVoiceProcessingDriftSnapshot {
 
 /// Device election for a capture-side swap. Role is retained in the schema for old manifests but
 /// never inferred or used by new capture decisions.
-nonisolated struct MeetingCaptureDeviceElection: Sendable, Equatable {
+nonisolated struct MeetingCaptureDeviceElection: Equatable {
     var identity: MeetingMicrophoneIdentity
     var role: MeetingMicrophoneRole
 
@@ -4644,7 +4665,7 @@ nonisolated struct MeetingCaptureDeviceElection: Sendable, Equatable {
     }
 }
 
-nonisolated enum MeetingCaptureDeviceTransition: Sendable, Equatable {
+nonisolated enum MeetingCaptureDeviceTransition: Equatable {
     case unchanged(MeetingCaptureDeviceElection)
     case changed(MeetingCaptureDeviceElection)
     case unavailable
@@ -5991,8 +6012,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
     }
 
     #if false
-    // Retained only as source history during the transition rollout. Compiled out so
-    // an AVCapture fallback cannot create a second VPIO owner in this meeting.
+    /// Retained only as source history during the transition rollout. Compiled out so
+    /// an AVCapture fallback cannot create a second VPIO owner in this meeting.
     /// `dwellArming` reserves the slot in the SAME critical section as the `dwellTask == nil` check.
     private func armUpgradeDwellIfViable() {
         guard MeetingCaptureTransitionPolicy.allowsWithinSessionVoiceProcessingUpgrade else { return }

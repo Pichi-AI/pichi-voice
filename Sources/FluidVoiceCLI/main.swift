@@ -1,9 +1,9 @@
 import Foundation
 
-// `fv-serve` ships inside FluidVoice.app/Contents/Helpers. It answers one question and exits:
+// `pichivoice` ships inside FluidVoice.app/Contents/Helpers. It answers one question and exits:
 // no server, no model, no audio. The switch that allows it lives in the app's own preferences.
 
-/// Where this program really is, asked of the loader. Not `argv[0]`, which is just "fv-serve" when
+/// Where this program really is, asked of the loader. Not `argv[0]`, which is just "pichivoice" when
 /// it is found through PATH, and not `Bundle.main`, which an environment variable can redirect:
 /// either would let the caller choose which app's switch is read.
 func realExecutableURL() -> URL {
@@ -46,8 +46,7 @@ let result = FluidServeCommand.run(
     accessEnabled: requiresPrivateAccess ? FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier) : false,
     toolPath: executable.path,
     ownerBundleIdentifier: bundleIdentifier,
-    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app",
-    customPrompt: requiresPrivateAccess ? FluidServeMeetings.customSummaryPrompt(bundleIdentifier: bundleIdentifier) : ""
+    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app"
 )
 // A transition may start while the helper reads. Never publish an answer admitted under
 // an earlier generation, including a legacy missing marker replaced during the read.

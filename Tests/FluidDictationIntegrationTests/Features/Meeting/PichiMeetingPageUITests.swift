@@ -1,0 +1,327 @@
+@testable import FluidVoice_Debug
+import AppKit
+import SwiftUI
+import XCTest
+
+/// Pichi: the meeting page as merged with the parent's navigation. It loads history from a temporary store,
+/// opens meetings by route, returns home, resumes a summary's meeting, deletes from a row menu, links a
+/// recording to a calendar event and stops it. Capture, processing and the calendar are doubles.
+@MainActor
+final class PichiMeetingPageUITests: XCTestCase {
+    private final class RouteModel: ObservableObject {
+        @Published var route: MeetingRoute?
+    }
+
+    private struct Page: View {
+        @ObservedObject var model: RouteModel
+        let coordinator: MeetingSessionCoordinator
+        let asrService: ASRService
+        let history: MeetingHistorySnapshot
+        let resuming: MeetingSessionID?
+
+        var body: some View {
+            MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
+                                     requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
+                                     onOpenVoiceEngine: {})
+                // Page changes swap screens at once; an off-screen window may never finish a transition.
+                .transaction { $0.disablesAnimations = true; $0.animation = nil }
+        }
+    }
+
+    private final class LoadCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func increment() { self.lock.withLock { self.value += 1 } }
+        var count: Int { self.lock.withLock { self.value } }
+    }
+
+    private struct Fixture {
+        let store: MeetingSessionStore
+        let capture: PichiMeetingUIStubCapture
+        let coordinator: MeetingSessionCoordinator
+        let history: MeetingHistorySnapshot
+        let loads: LoadCounter
+        let planning: MeetingSession
+        let failed: MeetingSession
+    }
+
+    private var profile: PichiMeetingGuestProfile?
+    private var calendarSettings: (enabled: Bool, dismissed: Bool)?
+    private var previousNotes: MeetingNotesModel?
+    private var directory: URL?
+    private var watchdog: PichiModalWatchdog?
+    private var coordinators: [MeetingSessionCoordinator] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.profile = try PichiMeetingGuestProfile(composingAccount: true)
+        // The list reads Apple Calendar's status for its prompt; keep the prompt out of the way.
+        self.calendarSettings = (SettingsStore.shared.meetingCalendarEnabled, SettingsStore.shared.meetingCalendarPromptDismissed)
+        SettingsStore.shared.meetingCalendarEnabled = false
+        SettingsStore.shared.meetingCalendarPromptDismissed = true
+        self.previousNotes = AppServices.shared.meetingNotes
+        AppServices.shared.meetingNotes = nil
+        self.watchdog = PichiModalWatchdog()
+    }
+
+    override func tearDown() async throws {
+        self.watchdog?.stop()
+        // A test that failed mid-recording leaves capture running; stop it so it ends with the test.
+        for coordinator in self.coordinators where coordinator.isRecording {
+            _ = try? await coordinator.stopAndTranscribe()
+        }
+        self.coordinators = []
+        AppServices.shared.meetingNotes = self.previousNotes
+        if let settings = self.calendarSettings {
+            SettingsStore.shared.meetingCalendarEnabled = settings.enabled
+            SettingsStore.shared.meetingCalendarPromptDismissed = settings.dismissed
+        }
+        self.profile?.restore()
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+        try await super.tearDown()
+    }
+
+    private func makeFixture(calendar: PichiMeetingUIFakeCalendar? = nil) async throws -> Fixture {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiMeetingPageUITests")
+        self.directory = directory
+        let store = MeetingSessionStore(rootDirectory: directory)
+        var planning = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.withFinalizedAudio(
+            PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: Date().addingTimeInterval(-3600))))
+        var failed = PichiMeetingUIFixtures.session("Follow-up", state: .failed, startedAt: Date().addingTimeInterval(-7200))
+        failed.notes = "Follow up"
+        // The app's profile store records the guest as owner; this bare store compares owners exactly.
+        planning.profileOwnership = .guest
+        failed.profileOwnership = .guest
+        try await store.create(planning)
+        try await store.create(failed)
+        let capture = PichiMeetingUIStubCapture()
+        let microphone = PichiMeetingUICoordinators.microphoneTrack()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture, calendar: calendar)
+        self.coordinators.append(coordinator)
+        let loads = LoadCounter()
+        let history = MeetingHistorySnapshot {
+            loads.increment()
+            return try await store.loadHistory()
+        }
+        return Fixture(store: store, capture: capture, coordinator: coordinator, history: history, loads: loads,
+                       planning: planning, failed: failed)
+    }
+
+    private func host(_ fixture: Fixture, model: RouteModel = RouteModel(), resuming: MeetingSessionID? = nil,
+                      dark: Bool = false) -> PichiMeetingUIHost {
+        let page = Page(model: model, coordinator: fixture.coordinator, asrService: ASRService(), history: fixture.history,
+                        resuming: resuming)
+        return PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 900), dark: dark)
+    }
+
+    /// The home list is the only screen with an editable text field: its search.
+    private func isShowingHome(_ host: PichiMeetingUIHost) -> Bool {
+        host.descendants(NSTextField.self).contains { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
+    }
+
+    private func isShowingParagraph(_ text: String, in host: PichiMeetingUIHost) -> Bool {
+        host.textView(showing: text, editable: false) != nil
+    }
+
+    // MARK: - Navigation
+
+    func testPageOpensMeetingsByRouteAndReturnsHome() async throws {
+        let fixture = try await self.makeFixture()
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, "The page opens on the meeting list\n\(host.dump())")
+        XCTAssertEqual(Set(fixture.history.sessions.map(\.id)), [fixture.planning.id, fixture.failed.id])
+        XCTAssertGreaterThanOrEqual(fixture.loads.count, 1)
+        let notes = try XCTUnwrap(AppServices.shared.meetingNotes, "The page registers its notes for profile switches")
+
+        // A requested route opens the meeting and is consumed.
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { self.isShowingParagraph("Hello there.", in: host) && !self.isShowingHome(host) }
+        XCTAssertTrue(opened, "The completed meeting's transcript is shown instead of the list\n\(host.dump())")
+        XCTAssertNil(model.route, "The page clears the route it handled")
+        XCTAssertEqual(notes.sessionID, fixture.planning.id, "Notes follow the open meeting")
+
+        // Command-[ is the header's Back.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The header handles Command-[")
+        let back = await host.settle(timeout: 2) { self.isShowingHome(host) && !self.isShowingParagraph("Hello there.", in: host) }
+        XCTAssertTrue(back, "Back returns to the list\n\(host.dump())")
+
+        // A failed meeting opens with its notes.
+        model.route = .meeting(fixture.failed.id)
+        let failedNotes = await host.settle(timeout: 2) {
+            host.textView(showing: "Follow up", editable: true) != nil && !self.isShowingHome(host)
+        }
+        XCTAssertTrue(failedNotes, "The failed meeting shows its notes\n\(host.dump())")
+        XCTAssertEqual(notes.sessionID, fixture.failed.id)
+
+        // Command-N in a meeting's header opens a new recording's setup, which Back leaves for the list.
+        host.keyEquivalent("n", keyCode: 45)
+        let setup = await host.settle(timeout: 2) {
+            host.textView(showing: "Follow up", editable: true) == nil && !self.isShowingHome(host)
+        }
+        XCTAssertTrue(setup, "New recording leaves the meeting for the setup\n\(host.dump())")
+        host.keyEquivalent("[", keyCode: 33)
+        let homeAgain = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(homeAgain, "Back from the setup returns to the list\n\(host.dump())")
+
+        // Leaving the page releases its notes; returning within the refresh window reuses the loaded history.
+        let loads = fixture.loads.count
+        await host.settle(timeout: 0.5)
+        let settledLoads = fixture.loads.count
+        host.window.contentView = NSView()
+        await host.settle(timeout: 0.3)
+        XCTAssertNil(AppServices.shared.meetingNotes, "A page that left no longer receives profile-switch flushes")
+        host.window.contentView = host.view
+        let restored = await host.settle(timeout: 2) { AppServices.shared.meetingNotes === notes && self.isShowingHome(host) }
+        XCTAssertTrue(restored, "The same notes model returns with the page")
+        await host.settle(timeout: 0.8)
+        XCTAssertGreaterThanOrEqual(settledLoads, loads)
+        XCTAssertEqual(fixture.loads.count, settledLoads, "A quick return skips the history reload")
+    }
+
+    func testResumedSummaryOpensItsMeetingAndAMissingOneFallsBackHome() async throws {
+        let fixture = try await self.makeFixture()
+
+        // The summary's meeting opens directly, on its summary.
+        do {
+            let host = self.host(fixture, resuming: fixture.planning.id)
+            defer { host.close() }
+            let opened = await host.settle(timeout: 3) {
+                fixture.history.hasLoaded && AppServices.shared.meetingNotes?.sessionID == fixture.planning.id
+            }
+            XCTAssertTrue(opened, "The resumed summary's meeting is open\n\(host.dump())")
+            XCTAssertFalse(self.isShowingHome(host))
+        }
+
+        // A resumed meeting that is gone leaves the page home, and does not open if it appears later.
+        let missing = UUID()
+        let loads = fixture.loads.count
+        let host = self.host(fixture, resuming: missing)
+        defer { host.close() }
+        // The list shows while the meeting is missing; the page's own history load then drops the route.
+        let loaded = await host.settle(timeout: 3) { fixture.loads.count > loads }
+        XCTAssertTrue(loaded, "A new page loads the history")
+        await host.settle(timeout: 0.6)
+        XCTAssertTrue(self.isShowingHome(host), "A missing meeting falls back to the list\n\(host.dump())")
+        var late = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.withFinalizedAudio(
+            PichiMeetingUIFixtures.session("Late", state: .completed)), texts: ["Late arrival."])
+        late.id = missing
+        try await fixture.store.create(late)
+        await fixture.history.refresh()
+        XCTAssertTrue(fixture.history.sessions.contains { $0.id == missing })
+        await host.settle(timeout: 0.6)
+        XCTAssertFalse(self.isShowingParagraph("Late arrival.", in: host), "The page stays home")
+        XCTAssertTrue(self.isShowingHome(host))
+    }
+
+    // MARK: - Deletion
+
+    func testRowMenuDeletesAMeetingAfterConfirmation() async throws {
+        let fixture = try await self.makeFixture()
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+
+        var rowMenu: NSMenu?
+        let width = host.view.bounds.width
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) where rowMenu == nil {
+            if let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3 { rowMenu = menu }
+        }
+        let menu = try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())")
+        _ = host.populate(menu)
+        let last = menu.items.count - 1
+        XCTAssertTrue(menu.items[last].isEnabled, "Deleting the meeting is the row menu's last action")
+        menu.performActionForItem(at: last)
+
+        let sheet = await host.presentedSheet()
+        let alert = try XCTUnwrap(sheet, "Deleting asks for confirmation")
+        let delete = try XCTUnwrap(PichiMeetingUIHost.actionButton(in: alert), PichiMeetingUIHost.describeButtons(in: alert))
+        delete.performClick(nil)
+        let removed = await host.settle(timeout: 3) { fixture.history.sessions.count == 1 }
+        XCTAssertTrue(removed, "The list reloads without the deleted meeting\n\(host.texts())\n\(host.dump())")
+        let remaining = Set(fixture.history.sessions.map(\.id))
+        let deleted = try XCTUnwrap([fixture.planning, fixture.failed].first { !remaining.contains($0.id) })
+        let stored = try await fixture.store.load(id: deleted.id)
+        XCTAssertNil(stored, "The meeting is deleted from the store")
+        XCTAssertTrue(self.isShowingHome(host))
+    }
+
+    // MARK: - Recording
+
+    func testRecordingLinksAChosenCalendarEventAndStopsIntoItsResult() async throws {
+        let now = Date()
+        let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
+        let review = PichiMeetingUIFixtures.event("Design review", start: now.addingTimeInterval(-120))
+        let calendar = PichiMeetingUIFakeCalendar(access: .granted, events: [weekly, review])
+        let fixture = try await self.makeFixture(calendar: calendar)
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Live review", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        XCTAssertEqual(fixture.coordinator.state, .recording(started.id))
+        let host = self.host(fixture)
+        defer { host.close() }
+        let offered = await host.settle(timeout: 3) { fixture.coordinator.calendarChoices.count == 2 }
+        XCTAssertTrue(offered, "Two meetings underway are offered as choices")
+        let recording = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == started.id }
+        XCTAssertTrue(recording, "The page shows the recording with its notes\n\(host.dump())")
+
+        // The calendar chip is the pull-down whose menu lists the meetings underway.
+        var chipFrame: NSRect?
+        for popUp in host.popUpButtons().filter(\.pullsDown) where chipFrame == nil {
+            let titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
+                items.firstIndex { $0.title == weekly.title }
+            }
+            if titles?.contains(weekly.title) == true {
+                chipFrame = host.frameInWindow(popUp)
+                XCTAssertEqual(Set(titles ?? []), [weekly.title, review.title], "The chip offers both meetings")
+            }
+        }
+        if chipFrame == nil && !PichiMeetingUIHost.menusMayBeDrawnInSwiftUI {
+            XCTFail("The calendar chip offers the choices\n\(host.dump())")
+        }
+        if let chipFrame {
+            let linked = await host.settle(timeout: 2) { fixture.coordinator.activeSession?.calendarLink?.event.id == weekly.id }
+            XCTAssertTrue(linked, "Choosing a meeting links the recording to it")
+            let listed = await host.settle(timeout: 2) {
+                fixture.history.sessions.first { $0.id == started.id }?.calendarLink?.event.id == weekly.id
+            }
+            XCTAssertTrue(listed, "The list learns the committed link without a reload")
+
+            // The linked chip, in the same place, offers only to unlink.
+            await host.settle(timeout: 0.3)
+            let linkedChip = try XCTUnwrap(host.popUpButtons().filter(\.pullsDown).min {
+                abs(host.frameInWindow($0).midY - chipFrame.midY) < abs(host.frameInWindow($1).midY - chipFrame.midY)
+            }, host.dump())
+            let titles = host.chooseFromMenu(at: host.center(of: linkedChip)) { items in
+                items.firstIndex { !$0.isSeparatorItem && !$0.isHidden }
+            }
+            XCTAssertEqual(titles?.count, 1, "The linked chip offers only to unlink: \(titles ?? [])")
+            XCTAssertFalse(titles?.contains { [weekly.title, review.title].contains($0) } ?? true)
+            let declined = await host.settle(timeout: 2) { fixture.coordinator.activeSession?.calendarLinkDeclined == true }
+            XCTAssertTrue(declined, "Not this meeting removes the link and remembers the answer")
+            XCTAssertNil(fixture.coordinator.activeSession?.calendarLink)
+            let listedDecline = await host.settle(timeout: 2) {
+                fixture.history.sessions.first { $0.id == started.id }?.calendarLinkDeclined == true
+            }
+            XCTAssertTrue(listedDecline, "The list learns the declined link without a reload")
+        }
+        XCTAssertEqual(fixture.coordinator.state, .recording(started.id), "Calendar choices never stop capture")
+
+        // Stop sits in the canvas's bottom trailing corner.
+        let corner = NSRect(x: host.view.bounds.width * 0.55, y: 0, width: host.view.bounds.width * 0.45, height: 70)
+        for point in host.candidatePoints(in: corner) where fixture.coordinator.state == .recording(started.id) {
+            host.click(point)
+            await host.settle(timeout: 0.3) { fixture.coordinator.state != .recording(started.id) }
+        }
+        let completed = await host.settle(timeout: 5) { fixture.coordinator.state == .completed(started.id) }
+        XCTAssertTrue(completed, "Stop transcribes the recording\n\(host.dump())")
+        let result = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == started.id && !self.isShowingHome(host) }
+        XCTAssertTrue(result, "The page shows the stopped meeting's result, not the list")
+    }
+}

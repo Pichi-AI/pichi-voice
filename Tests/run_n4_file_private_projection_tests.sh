@@ -25,7 +25,7 @@ assert host.count('/// Only profile-bound presentation') == 1
 wrapper = host[host.index('/// Only profile-bound presentation'):] + '\n'
 format_type = section('    nonisolated enum ExportFormat:', '    private var selectedFileIsVideo:')
 document = section('nonisolated struct TranscriptionDocument:', '// MARK: - Preview')
-exporter = section('        .fileExporter(', '        .onReceive(self.fileHistoryStore.entriesPublisher)')
+exporter = section('        .fileExporter(', '        .fileImporter(')
 Path(sys.argv[1]).write_text(imports + owner
     + wrapper
     + 'struct FileTranscriptionView: View {\n' + format_type

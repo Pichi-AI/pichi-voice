@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct PronunciationEnrollmentCapture: Codable, Equatable, Sendable {
+nonisolated struct PronunciationEnrollmentCapture: Codable, Equatable {
     let values: [Float]
     let sourceFrameCount: Int
     let modelKey: String
@@ -15,7 +15,7 @@ nonisolated struct PronunciationEnrollmentCapture: Codable, Equatable, Sendable 
     // swiftlint:disable:next discouraged_optional_collection
     var edgeEmbedding: [Float]?
     var edgeFrameCount: Int?
-    // Only held until the profile save. Large evidence is stored separately on disk.
+    /// Only held until the profile save. Large evidence is stored separately on disk.
     var pendingInspection: DictionaryAudioInspection? = nil
 
     private enum CodingKeys: String, CodingKey {
@@ -24,7 +24,7 @@ nonisolated struct PronunciationEnrollmentCapture: Codable, Equatable, Sendable 
     }
 }
 
-nonisolated struct PronunciationDictionaryProfile: Codable, Equatable, Identifiable, Sendable {
+nonisolated struct PronunciationDictionaryProfile: Codable, Equatable, Identifiable {
     let dictionaryEntryID: UUID
     var label: String
     let modelKey: String
@@ -33,7 +33,10 @@ nonisolated struct PronunciationDictionaryProfile: Codable, Equatable, Identifia
     var automaticMatchingEnabled: Bool? = nil
     var matchThreshold: Float? = nil
 
-    var hasOriginalAudio: Bool { self.enrollments.contains { $0.originalAudioID != nil } }
+    var hasOriginalAudio: Bool {
+        self.enrollments.contains { $0.originalAudioID != nil }
+    }
+
     var isEligibleForMatching: Bool {
         (self.enrollments.count >= 3 || self.hasOriginalAudio) && self.enrollments.count <= 10 &&
             Self.hasConsistentFeatures(self.enrollments, modelKey: self.modelKey, hiddenSize: self.hiddenSize)
@@ -66,7 +69,9 @@ nonisolated struct PronunciationDictionaryProfile: Codable, Equatable, Identifia
         PronunciationDictionaryStore.matchingEnrollments(self.enrollments)
     }
 
-    var id: String { "\(self.dictionaryEntryID.uuidString):\(self.modelKey)" }
+    var id: String {
+        "\(self.dictionaryEntryID.uuidString):\(self.modelKey)"
+    }
 }
 
 nonisolated enum PronunciationDictionaryStoreError: LocalizedError, Equatable {
@@ -94,7 +99,7 @@ actor PronunciationDictionaryStore {
             fileURL: profile.rootDirectory.appendingPathComponent("pronunciation-dictionary-v1.json"), profile: profile) }
     }
 
-    private struct Document: Codable, Sendable {
+    private struct Document: Codable {
         let version: Int
         var profiles: [PronunciationDictionaryProfile]
     }
@@ -110,7 +115,7 @@ actor PronunciationDictionaryStore {
 
     /// Only a provider admitted while this exact profile is visible receives this
     /// bounded read lease. Ordinary store/UI reads still require current visibility.
-    nonisolated final class CaptureRead: @unchecked Sendable {
+    final nonisolated class CaptureRead: @unchecked Sendable {
         let profile: PrivateProfileSnapshot
         /// Shared matching is best-effort within the unchanged capture reference budget.
         let omittedSharedProfileCount: Int
@@ -366,7 +371,10 @@ actor PronunciationDictionaryStore {
         try Task.checkCancellation()
         let result = CaptureRead(profile: profile, leaseID: leaseID, profiles: profiles,
             omittedSharedProfileCount: sharedCandidateCount - (profiles.count - exact.count),
-            inspections: inspections, originals: originals, selectedReferences: selectedReferences)
+            inspections: inspections,
+            originals: originals,
+            selectedReferences: selectedReferences
+        )
         transferred = true
         return result
     }
@@ -534,7 +542,7 @@ actor PronunciationDictionaryStore {
     }
 
     /// Keep trained references when automatically learned examples reach the history limit.
-    nonisolated private static func occurrenceKey(_ capture: PronunciationEnrollmentCapture) -> String? {
+    private nonisolated static func occurrenceKey(_ capture: PronunciationEnrollmentCapture) -> String? {
         guard let id = capture.sourceRecordingID, let range = capture.sourceFocalRange else { return nil }
         return "\(id):\(range.lowerBound):\(range.upperBound)"
     }
@@ -549,7 +557,7 @@ actor PronunciationDictionaryStore {
             let latin = text.applyingTransform(.toLatin, reverse: false) ?? text
             let key = (latin.applyingTransform(.stripCombiningMarks, reverse: false) ?? latin)
                 .lowercased().filter { $0.isLetter || $0.isNumber }
-            if captures[index].originalAudioID != nil && !key.isEmpty && seen.insert(key).inserted {
+            if captures[index].originalAudioID != nil, !key.isEmpty, seen.insert(key).inserted {
                 distinct.append(index)
             } else { repeated.append(index) }
         }
@@ -580,7 +588,7 @@ actor PronunciationDictionaryStore {
         return try Self.decodeOriginalAudio(Data(contentsOf: url), capture: capture, entryID: entryID)
     }
 
-    nonisolated private static func decodeOriginalAudio(_ data: Data, capture: PronunciationEnrollmentCapture, entryID: UUID) throws -> [Float] {
+    private nonisolated static func decodeOriginalAudio(_ data: Data, capture: PronunciationEnrollmentCapture, entryID: UUID) throws -> [Float] {
         guard let id = capture.originalAudioID else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
         let record = try JSONDecoder().decode(OriginalAudioRecord.self, from: data)
         guard record.version == 1, record.sampleRate == 16_000, record.encoding == "float32-little-endian",
@@ -652,7 +660,7 @@ actor PronunciationDictionaryStore {
         self.revisions[dictionaryEntryID] = UUID()
     }
 
-    nonisolated private func inspectionURL(_ id: UUID) -> URL {
+    private nonisolated func inspectionURL(_ id: UUID) -> URL {
         self.fileURL.deletingLastPathComponent().appendingPathComponent("pronunciation-inspection", isDirectory: true)
             .appendingPathComponent(id.uuidString).appendingPathExtension("plist")
     }
@@ -725,7 +733,7 @@ actor PronunciationDictionaryStore {
         }
     }
 
-    struct Revision: Equatable, Sendable {
+    struct Revision: Equatable {
         let entry: UUID
         let generation: UUID
     }
@@ -862,7 +870,7 @@ actor PronunciationDictionaryStore {
         let pcmFloat32: Data
     }
 
-    nonisolated private func audioURL(_ id: UUID) -> URL {
+    private nonisolated func audioURL(_ id: UUID) -> URL {
         self.fileURL.deletingLastPathComponent().appendingPathComponent(
             "pronunciation-audio",
             isDirectory: true

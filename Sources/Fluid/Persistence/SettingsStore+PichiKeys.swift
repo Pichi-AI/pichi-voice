@@ -15,6 +15,7 @@ extension SettingsStore.Keys {
     static let automaticUpdateDownloads = SettingsStore.UpdateKeys.automaticUpdateDownloads
     static let editModeScreenContextRevision = "EditModeScreenContextRevision"
     static let dictionaryCorrectionArchiveEnabled = "DictionaryCorrectionArchiveEnabled"
+    static let commandModeImageSharing = "CommandModeImageSharing"
 }
 
 extension SettingsStore.UpdateKeys {

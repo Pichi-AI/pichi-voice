@@ -27,7 +27,9 @@ struct OverlayCaptionReveal {
     private var boundaries: [Int] = []
     private var deadline: CFTimeInterval = 0
 
-    var hasPendingWords: Bool { self.displayed != self.target }
+    var hasPendingWords: Bool {
+        self.displayed != self.target
+    }
 
     mutating func update(_ target: OverlayCaptionText, now: CFTimeInterval) {
         guard target != self.target else { return }
@@ -58,7 +60,9 @@ struct OverlayCaptionReveal {
         self.show(through: remaining[min(count, remaining.count) - 1])
     }
 
-    mutating func finish() { self.displayed = self.target }
+    mutating func finish() {
+        self.displayed = self.target
+    }
 
     private mutating func show(through end: Int) {
         guard let range = Range(NSRange(location: 0, length: end), in: self.target.text) else { return }
@@ -164,7 +168,9 @@ final class OverlayCaptionLayout {
         }
     }
 
-    var height: CGFloat { ceil(self.lines.last?.rect.maxY ?? self.lineHeight) }
+    var height: CGFloat {
+        ceil(self.lines.last?.rect.maxY ?? self.lineHeight)
+    }
 
     func viewportHeight(maxHeight: CGFloat, maxLines: Int?) -> CGFloat {
         Self.viewportHeight(lineHeight: self.lineHeight, maxHeight: maxHeight, maxLines: maxLines)
@@ -247,8 +253,13 @@ final class OverlayCaptionNSView: NSView {
     static let revealDuration: CFTimeInterval = 0.125
     private static let scrollAnimationKey = "captionScroll"
 
-    override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
+    override var isFlipped: Bool {
+        true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -264,7 +275,9 @@ final class OverlayCaptionNSView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -289,8 +302,10 @@ final class OverlayCaptionNSView: NSView {
         self.revealLayer.setNeedsDisplay()
     }
 
-    // The caption must never take clicks or focus away from overlay controls or the target app.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// The caption must never take clicks or focus away from overlay controls or the target app.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
 
     func update(caption: OverlayCaptionText, context: OverlayCaptionText? = nil, fontSize: CGFloat, opacity: CGFloat, reduceMotion: Bool, isActive: Bool = true, style typographyStyle: BrandStyle? = AppBrand.package.style) {
         guard isActive, !self.isHiddenOrHasHiddenAncestor else {

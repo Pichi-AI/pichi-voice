@@ -14,7 +14,7 @@ assert len(versions) == 1, 'The pipeline owns one authoritative version'
 # MeetingFinalProcessingConfiguration stores the frozen capture-clock policy (120); take the actual
 # declaration without linking MeetingModels.swift.
 models = Path('Sources/Fluid/Services/Meeting/MeetingModels.swift').read_text()
-marker = 'nonisolated enum MeetingRecordingTimePolicy: String, Codable, Sendable {'
+marker = 'nonisolated enum MeetingRecordingTimePolicy: String, Codable {'
 assert models.count(marker) == 1, 'Expected one production recording time policy declaration'
 start = models.index(marker)
 (Path(sys.argv[1]) / 'RecordingTimePolicy.swift').write_text('import Foundation\n' + models[start:models.index('\n}\n', start) + 3])

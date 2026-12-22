@@ -27,13 +27,14 @@ def declaration(text, marker):
         depth += (text[end] == '{') - (text[end] == '}')
         end += 1
     return text[start:end]
-speaker_types = section(service, 'nonisolated struct SpeakerTranscriptSegment:', 'nonisolated struct SpeakerChunkTranscription:')
-result = section(service, 'nonisolated struct TranscriptionResult:', '/// Service for transcribing complete audio/video files')
+models = Path('Sources/Fluid/Services/FileTranscriptModels.swift').read_text()
+speaker_types = section(models, 'nonisolated struct SpeakerTranscriptSegment:', 'nonisolated struct TranscriptionResult:')
+result = models[models.index('nonisolated struct TranscriptionResult:'):]
 result += section(pichi, 'nonisolated extension TranscriptionResult {', '/// Stable UI state')
 exports = section(service, '    /// Export transcription result to text file', '    /// Reset the service state')
 format_type = section(view, '    nonisolated enum ExportFormat:', '    private var selectedFileIsVideo:')
 document = section(view, 'nonisolated struct TranscriptionDocument:', '// MARK: - Preview')
-exporter = section(view, '        .fileExporter(', '        .onReceive(self.fileHistoryStore.entriesPublisher)')
+exporter = section(view, '        .fileExporter(', '        .fileImporter(')
 Path(sys.argv[1]).write_text('import Foundation\nimport SwiftUI\nimport UniformTypeIdentifiers\n'
     + speaker_types + result + declaration(history, 'nonisolated struct FileTranscriptionEntry:') + '\n'
     + '@MainActor final class FileTranscriptionService {\n' + exports + '\n}\n'

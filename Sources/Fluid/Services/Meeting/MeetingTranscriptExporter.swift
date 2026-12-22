@@ -87,7 +87,10 @@ nonisolated enum MeetingTranscriptExporter {
             .enumerated().sorted {
                 ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
             }.map(\.element)
-        var blocks = ["# \(title)", "## Transcript"]
+        var blocks = ["# \(title)"]
+        // The user's own markdown, so it is not escaped.
+        if let notes = session.notes { blocks += ["## Notes", notes] }
+        blocks.append("## Transcript")
         for paragraph in self.displayParagraphs(for: segments, in: session) {
             let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames)
                 .map(Self.markdownHeading)
@@ -379,6 +382,7 @@ nonisolated enum MeetingTranscriptExporter {
             mode: session.mode.rawValue,
             applicationDisplayName: session.capturedApplication?.displayName,
             applicationAudioScope: session.mode == .onlineCall ? session.effectiveApplicationAudioScope : nil,
+            notes: session.notes,
             speakers: speakers,
             segments: segments
         )
@@ -627,6 +631,7 @@ private struct ExportedTranscript: Codable {
     var mode: String
     var applicationDisplayName: String?
     var applicationAudioScope: MeetingApplicationAudioScope?
+    var notes: String?
     var speakers: [ExportedSpeaker]
     var segments: [ExportedSegment]
 }

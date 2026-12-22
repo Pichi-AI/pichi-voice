@@ -14,8 +14,13 @@ nonisolated struct DictationMuteTimeline {
     private var intervals: [Interval] = []
     private var excludedThroughHostTime: UInt64?
     private(set) var isMuted = false
-    var hasExclusions: Bool { self.excludedThroughHostTime != nil || !self.intervals.isEmpty }
-    var retainedIntervalCount: Int { self.intervals.count }
+    var hasExclusions: Bool {
+        self.excludedThroughHostTime != nil || !self.intervals.isEmpty
+    }
+
+    var retainedIntervalCount: Int {
+        self.intervals.count
+    }
 
     mutating func setMuted(_ muted: Bool, at hostTime: UInt64) {
         guard muted != self.isMuted else { return }

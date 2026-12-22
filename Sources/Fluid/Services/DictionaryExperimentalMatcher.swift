@@ -7,8 +7,12 @@ nonisolated enum DictionaryMatcherExperiment {
     static var sharedFeaturesEnabled: Bool {
         PrivateProfileDefaults.shared.object(forKey: "DictionarySharedFeatureMatcherEnabled") as? Bool ?? self.defaultEnabled
     }
+
     static let didChangeNotification = Notification.Name("DictionaryPronunciationDidChange")
-    static var generation: String { PrivateProfileDefaults.shared.string(forKey: "DictionaryPronunciationGeneration") ?? "initial" }
+    static var generation: String {
+        PrivateProfileDefaults.shared.string(forKey: "DictionaryPronunciationGeneration") ?? "initial"
+    }
+
     static func setEnabled(_ enabled: Bool) {
         guard self.sharedFeaturesEnabled != enabled else { return }
         PrivateProfileDefaults.shared.set(UUID().uuidString, forKey: "DictionaryPronunciationGeneration")
@@ -16,19 +20,37 @@ nonisolated enum DictionaryMatcherExperiment {
         NotificationCenter.default.post(name: self.didChangeNotification, object: nil)
     }
 
-    static var positiveEnabled: Bool { sharedFeaturesEnabled }
-    static var collectTextNegatives: Bool { PrivateProfileDefaults.shared.object(forKey: "DictionaryNegativeLearningEnabled") as? Bool ?? true }
-    static var compareTextNegatives: Bool { PrivateProfileDefaults.shared.object(forKey: "DictionaryNegativeComparisonEnabled") as? Bool ?? true }
-    static var collectNegatives: Bool { sharedFeaturesEnabled && collectTextNegatives }
-    static var compareNegatives: Bool { sharedFeaturesEnabled && compareTextNegatives }
-    static var needsFrames: Bool { sharedFeaturesEnabled }
+    static var positiveEnabled: Bool {
+        sharedFeaturesEnabled
+    }
+
+    static var collectTextNegatives: Bool {
+        PrivateProfileDefaults.shared.object(forKey: "DictionaryNegativeLearningEnabled") as? Bool ?? true
+    }
+
+    static var compareTextNegatives: Bool {
+        PrivateProfileDefaults.shared.object(forKey: "DictionaryNegativeComparisonEnabled") as? Bool ?? true
+    }
+
+    static var collectNegatives: Bool {
+        sharedFeaturesEnabled && collectTextNegatives
+    }
+
+    static var compareNegatives: Bool {
+        sharedFeaturesEnabled && compareTextNegatives
+    }
+
+    static var needsFrames: Bool {
+        sharedFeaturesEnabled
+    }
+
     static let version = "parakeet-exact-rms005-frames-v1"
 }
 
 /// No labels, settings, disk, audio capture, or model loading inside the decision layer.
 nonisolated enum DictionaryExperimentalMatcher {
-    struct Metrics: Equatable, Sendable { let mean: Float; let lower: Float }
-    struct Decision: Sendable { let accepted: Bool; let meanRelative: Float; let lowerRelative: Float }
+    struct Metrics: Equatable { let mean: Float; let lower: Float }
+    struct Decision { let accepted: Bool; let meanRelative: Float; let lowerRelative: Float }
 
     @concurrent static func comparePositive(query: DictionaryMatchFrames, references: [DictionaryMatchFrames]) async -> Decision? {
         self.positive(query: query, references: references)

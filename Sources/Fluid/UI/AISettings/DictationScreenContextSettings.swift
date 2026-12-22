@@ -22,7 +22,7 @@ struct DictationScreenContextSettings: View {
                 detail: self.supportedModelsDescription
             ) {
                 Toggle(AppLocalization.text("Use my active screen to improve dictation accuracy"), isOn: self.enabledBinding)
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
                     .labelsHidden()
                     .disabled(self.isBusy)
             }
@@ -68,12 +68,14 @@ struct DictationScreenContextSettings: View {
                     .disabled(self.isBusy || self.permission.isRequesting)
                 }
 
-                Text(self.permission.requiresSettings
-                    ? AppLocalization.format("Allow %@ under Screen & System Audio Recording.", self.permissionApplicationName)
-                    : AppLocalization.text("macOS calls this Screen Recording access."))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    self.permission.requiresSettings
+                        ? AppLocalization.format("Allow %@ under Screen & System Audio Recording.", self.permissionApplicationName)
+                        : AppLocalization.text("macOS calls this Screen Recording access.")
+                )
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
