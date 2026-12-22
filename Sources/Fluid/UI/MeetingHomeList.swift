@@ -251,7 +251,8 @@ struct MeetingHomeList: View {
             onSelect: { self.actions.openMeeting(session.id) },
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
-            onRecordAgain: { self.actions.recordAgain(session) }
+            onRecordAgain: { self.actions.recordAgain(session) },
+            menu: { AnyView(self.contextMenu(for: session)) }
         )
         .contextMenu { self.contextMenu(for: session) }
         .overlay(alignment: .topTrailing) {
@@ -329,6 +330,8 @@ private struct MeetingHomeRow: View {
     let onRetry: () -> Void
     let onRename: (String) -> Void
     let onRecordAgain: () -> Void
+    /// The title has a menu of its own, with Rename alone, which would open in place of the row's.
+    let menu: () -> AnyView
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -369,6 +372,7 @@ private struct MeetingHomeRow: View {
             .buttonStyle(.plain)
             // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel(self.text.accessibilityLabel(status: self.statusText, source: self.sourceName))
+            .contextMenu { self.menu() }
             .editableTitle(self.text.title, id: self.text.editableTitleID, enabled: self.canRename ?? self.isQuiescent, onRename: self.onRename)
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
