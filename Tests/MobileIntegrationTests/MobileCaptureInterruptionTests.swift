@@ -300,7 +300,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         rig.loseMicrophone()
         try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
         XCTAssertEqual(rig.processing.runs, 1)
-        let events = try XCTUnwrap(rig.coordinator.activeSession?.events.map(\.kind))
+        let events = try XCTUnwrap(rig.coordinator.latestCompletedSession?.events.map(\.kind))
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
     }
 
@@ -401,6 +401,29 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(events.interruptions, [.sourceLost, .captureStoppedUnexpectedly])
         XCTAssertEqual(input.starts, 1, "Nothing may claim to resume a recording that cannot take the gap")
         XCTAssertEqual(consumer.rejected, 0)
+    }
+
+    /// The coordinator shuts capture down after a failed Stop too, and the app keeps running.
+    func testTheNextRecordingStartsAfterCaptureWasShutDown() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = FakeAudioInput()
+        let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter())
+        await capture.shutdownForTermination()
+
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic next meeting",
+            microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            audioStorageMode: .retainedFiles, speakerLabelsEnabled: false)
+        let session = MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        _ = try await capture.start(session: session, configuration: configuration,
+            sessionDirectory: directory, eventHandler: { _ in })
+        input.deliver(at: 1_000)
+        let result = try await capture.stop(sessionID: session.id)
+
+        XCTAssertEqual(input.starts, 1)
+        XCTAssertEqual(result.tracks.first?.chunks.count, 1)
     }
 
     private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {

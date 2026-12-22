@@ -85,8 +85,10 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)? = nil
     ) async throws -> MeetingCaptureStartResult {
-        guard !self.terminating else { throw CancellationError() }
         guard self.startTask == nil else { throw MeetingCaptureError.captureAlreadyActive }
+        // As on macOS: the coordinator also shuts capture down after a failed start or stop, not only
+        // at quit. That refusal belongs to the start it interrupted, never to the next recording.
+        self.terminating = false
         let operation = Task {
             try await self.performStart(session: session, configuration: configuration,
                 sessionDirectory: sessionDirectory, eventHandler: eventHandler, liveAudioHandler: liveAudioHandler)
