@@ -64,6 +64,7 @@ matcher = Path('Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceMatche
 first_latest = matcher[matcher.rindex('extension MeetingSpeakerVoiceSamples {'):]
 native_source = Path('Sources/Fluid/Services/Meeting/Backend/MeetingFast32NemotronDiarizer.swift').read_text()
 native_intervals = native_source[native_source.index('nonisolated struct MeetingFast32SpeakerIntervals:'):]
+native_types = Path('Sources/Fluid/Services/Meeting/Backend/Nemotron3/Nemotron3Types.swift').read_text()
 checkpoint = Path('Sources/Fluid/Services/Meeting/Backend/MeetingResumableNemotronDiarizerSession.swift').read_text()
 checkpoint_decoding = checkpoint[checkpoint.index('nonisolated enum MeetingDiarizerCheckpointDecoding {'):]
 factory = Path('Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift').read_text()
@@ -141,7 +142,8 @@ Path(sys.argv[2]).write_text('import Foundation\n' + provenance + provider[word_
     '    let scope: StreamingScopeFixture?\n    let idleResources: MeetingIdleParakeetNemotronResources?\n' +
     '    init(scope: StreamingScopeFixture? = nil, idleResources: MeetingIdleParakeetNemotronResources? = nil) { self.scope = scope; self.idleResources = idleResources }\n' +
     runtime[start_loop:end_loop] + runtime[start_scope:end_box] + runtime[start_prepared:end_prepared] +
-    runtime[start_validation:end_validation] + assembly + streamingWitnesses + '\n}\n' + first_latest + native_intervals + checkpoint_decoding)
+    runtime[start_validation:end_validation] + assembly + streamingWitnesses + '\n}\n' + first_latest +
+    declaration(native_types, 'public nonisolated struct Nemotron3ChunkResult:') + native_intervals + checkpoint_decoding)
 PY
 swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     -module-cache-path "$pichi_build/ModuleCache" \

@@ -383,6 +383,27 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertFalse(rig.coordinator.canUndoCorrection(sessionID: finished.id), "Nothing brings the edit back")
     }
 
+    /// An interrupted recording keeps the text heard so far, which can be edited like any other. Both buttons of its
+    /// page ask first, as the menu does; without text there is nothing to lose and they start at once.
+    func testRecoveryAsksBeforeItReplacesTheTextOfAnInterruptedRecording() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        var interrupted = try await rig.coordinator.stopAndTranscribe()
+        interrupted.state = .interrupted
+        for restarts in [false, true] {
+            guard case let .transcript(session, kept)? = MobileRecordingConfirmation.beforeTranscribing(interrupted, restarts: restarts) else {
+                XCTFail("The page asks before it replaces text"); continue
+            }
+            XCTAssertEqual(session.id, interrupted.id)
+            XCTAssertEqual(kept, restarts, "Yes does what the button said")
+        }
+        interrupted.transcriptSegments = []
+        XCTAssertNil(MobileRecordingConfirmation.beforeTranscribing(interrupted, restarts: false))
+        XCTAssertNil(MobileRecordingConfirmation.beforeTranscribing(interrupted, restarts: true))
+    }
+
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
         let rig = try CoordinatorRig()
         rig.coordinator.transcribesAfterUnexpectedStop = true

@@ -1425,7 +1425,9 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
         try require(scope.snapshot.contains("voice-encode"), "Live encoder must start before cancellation")
-        let joined = Task { await controller.cancelAndWait(); scope.event("cancel-joined") }
+        let joined = Task { scope.event("cancel-called"); await controller.cancelAndWait(); scope.event("cancel-joined") }
+        // On a busy machine twenty turns can pass before the cancelling task has even started.
+        while !scope.snapshot.contains("cancel-called") { try await Task.sleep(nanoseconds: 1_000_000) }
         for _ in 0..<20 { await Task.yield() }
         try require(!scope.snapshot.contains("cancel-joined"), "Live cancellation must join noncooperative encoding")
         scope.releaseEncoder()

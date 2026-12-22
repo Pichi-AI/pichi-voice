@@ -70,6 +70,39 @@ final class OwnWindowDictationTests: XCTestCase {
         XCTAssertEqual(editor.string, "List my downloads", "The words wait in the composer until they are sent")
     }
 
+    /// The fields of a meeting: its name, a paragraph being corrected, and the search of the list.
+    func testMeetingFieldsTakeDictation() async throws {
+        let size = NSSize(width: 700, height: 500)
+        let title = PichiMeetingUIHost(Text("Weekly").editableTitle("Weekly", id: "meeting") { _ in }, size: size)
+        defer { title.close() }
+        await title.settle()
+        let menu = try XCTUnwrap(title.contextMenu(at: NSPoint(x: size.width / 2, y: size.height / 2)), title.dump())
+        menu.performActionForItem(at: 0)
+        await title.settle(timeout: 2) { title.textView(showing: "Weekly", editable: true) != nil }
+
+        let paragraph = PichiMeetingUIHost(MeetingTranscriptTextEditor(text: "First words", onSave: { _ in nil }, onCancel: {}), size: size)
+        defer { paragraph.close() }
+        await paragraph.settle(timeout: 0.5)
+
+        let actions = MeetingHomeActions(
+            openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
+            exportTranscript: { _, _ in }, requestAudioDeletion: { _ in }, requestDeletion: { _ in }, rename: { _, _ in },
+            recordAgain: { _ in }, openIntegrations: {}, openSettings: {}
+        )
+        let list = MeetingHomeList(sessions: [PichiMeetingUIFixtures.session("Planning", state: .completed)], historyErrorMessage: nil,
+                                   actionErrorMessage: nil, isLoading: false, isQuiescent: true, canStartRecording: true, actions: actions)
+        let search = PichiMeetingUIHost(list, size: size)
+        defer { search.close() }
+        await search.settle(timeout: 0.5)
+
+        for (host, text) in [(title, "Weekly"), (paragraph, "First words"), (search, "")] {
+            let editor = try self.editor(showing: text, in: host)
+            editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            XCTAssertNil(DictationTextTarget.deliver(" spoken", recordingFocus: self.focus, window: host.window) { _ in true })
+            XCTAssertEqual(editor.string, "\(text) spoken")
+        }
+    }
+
     func testWordsWithoutAPlaceAreReportedLikeInOtherApps() async throws {
         let model = FeedbackFormModel(delivery: .email("hello@example.com")) { _, _, _ in true }
         model.message = "Unchanged"

@@ -48,6 +48,11 @@ nonisolated final class UserDefaults {
     }
 }
 
+/// Dictation into the app's own window is outside this fixture; the title field only marks itself for it.
+struct DictationTextTarget: View {
+    var body: some View { EmptyView() }
+}
+
 /// Stands in for the sleep of the copy button's feedback timer. It records the
 /// requested duration and returns only after the probe sets `released`.
 @MainActor enum CommandCopyFeedbackClock {

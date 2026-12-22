@@ -184,7 +184,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
         let stop = Task { try await coordinator.stopAndTranscribe() }
         try await self.waitForProcessing(coordinator)
-        XCTAssertTrue(processing.didStart)
+        // The page shows processing as soon as the microphone is closed, before the pipeline has the audio.
+        try await self.waitUntil("The transcription must start") { processing.didStart }
         XCTAssertTrue(coordinator.isPipelineSession(started.id))
         XCTAssertTrue(coordinator.canRenameSession(started.id))
         XCTAssertFalse(coordinator.canMutateSession(started.id), "Stop still owns its transcript")
@@ -961,7 +962,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         processing.failure = CocoaError(.fileReadCorruptFile)
         processing.failingIDs = [failing.id]
         let coordinator = self.makeCoordinator(store: store, processing: processing)
-        coordinator.setsAsideContinuedFailures = true
+        coordinator.setsAsideFailures = true
         let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
         try await self.waitForProcessing(coordinator)
         XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
@@ -980,6 +981,74 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it since it was asked for again")
         XCTAssertNil(failed?.retention.audioDeletedAt)
         XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
+    /// The meeting stopped last fails while an earlier one waits. On iPhone and iPad no page has to be left
+    /// first: the earlier one goes on, and the failed one keeps its audio and Retry.
+    func testAFailureOfTheStoppedMeetingLetsTheQueueGoOn() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        processing.failure = CocoaError(.fileReadCorruptFile)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        coordinator.setsAsideFailures = true
+        let first = try await self.storeRetryable(in: store, title: "First")
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        let second = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        _ = try await retry.value
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        try await self.writeFinalizedChunkFiles(of: second, in: store)
+        processing.failingIDs = [second.id]
+        processing.openGate()
+        do {
+            _ = try await coordinator.stopAndTranscribe()
+            XCTFail("Stop reports the failure of its own meeting")
+        } catch {}
+        try await self.waitUntil("The waiting meeting must not wait for an answer to the failure") {
+            (try? await store.load(id: first.id))?.state == .completed
+        }
+        try await self.waitUntil("Nothing may be left waiting") { coordinator.isQuiescent && coordinator.waitingProcessing.isEmpty }
+        await coordinator.sweepExpiredAudio()
+        let failed = try await store.load(id: second.id)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertNil(failed?.recoveryResolvedAt)
+        XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
+    /// A crash while the stopped meeting's audio is still being prepared: the recording itself had ended with
+    /// Stop, so only the transcription was interrupted.
+    func testARestartBeforeTheFirstStageInterruptsTheTranscriptionNotTheRecording() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        for (state, isRecordingInterrupted) in [(MeetingSessionState.processing, false), (.recording, true)] {
+            var session = self.makeSession(state: state, endedAt: Date(),
+                                           audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+            session.processingAttempts = [MeetingProcessingAttempt(
+                id: UUID(), startedAt: Date(), completedAt: nil, stage: .pending,
+                pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
+                diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil
+            )]
+            try await store.create(session)
+            try await self.writeFinalizedChunkFiles(of: session, in: store)
+            let coordinator = self.makeCoordinator(store: store, processing: GatedProcessingController())
+            await coordinator.ensureRestored()
+            let restored = try XCTUnwrap(coordinator.activeSession)
+            XCTAssertEqual(restored.id, session.id)
+            XCTAssertEqual(restored.state, .interrupted)
+            XCTAssertTrue(restored.hasRetryableAudio)
+            XCTAssertEqual(restored.stoppedRecordingByItself, isRecordingInterrupted, "\(state)")
+            try await coordinator.deleteSession(id: session.id)
+        }
     }
 
     /// A recording that starts while the finished result is being saved puts the meeting aside with its old
@@ -1033,6 +1102,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let processing = GatedProcessingController()
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
         let first = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        try await self.writeFinalizedChunkFiles(of: first, in: store)
         let stop = Task { try await coordinator.stopAndTranscribe() }
         try await self.waitUntil("Processing must be preparing") { processing.didStart }
         XCTAssertEqual(coordinator.state, .processing(first.id, .pending))
@@ -1339,8 +1409,11 @@ private final class StubCaptureController: MeetingCaptureControlling, @unchecked
         self.startResult
     }
 
+    /// Capture stops when asked: a time the test took before Start would end the recording before it began.
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
-        self.stopResult ?? MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        var result = self.stopResult ?? MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        result.stoppedAt = Date()
+        return result
     }
 
     func shutdownForTermination() async {}

@@ -17,6 +17,8 @@ final class DeliveryFailureOverlayController {
         case accessibilityNotTrusted
         case deliveryFailed
         case partialInsertion
+        /// Pichi: a spoken command that Command Mode cannot take now, with the reason as the title.
+        case commandNotSent(String)
 
         /// Every failure the user can act on maps to a card; only an empty
         /// transcript has nothing to show.
@@ -39,7 +41,14 @@ final class DeliveryFailureOverlayController {
             case .pasteUnverified: "Couldn’t verify insertion"
             case .accessibilityNotTrusted: "Enable Accessibility to insert text"
             case .partialInsertion: TextDeliveryFailure.partialInsertion.userFacingMessage ?? ""
+            case let .commandNotSent(reason): reason
             }
+        }
+
+        /// Commands are not kept in History, so only this card has the words.
+        var footnote: String {
+            if case .commandNotSent = self { return "The command was not sent." }
+            return "Your transcript is saved."
         }
 
         var offersAccessibilitySettings: Bool {
@@ -201,6 +210,13 @@ final class DeliveryFailureOverlayController {
             completion?()
         }
     }
+
+    #if DEBUG
+    var presentedForTesting: (kind: Kind, transcript: String)? {
+        guard let panel, panel.isVisible, let card = self.hostingView?.rootView.content else { return nil }
+        return (card.kind, card.transcript)
+    }
+    #endif
 }
 
 private struct DeliveryFailureOverlayRoot: View {
@@ -267,7 +283,7 @@ private struct DeliveryFailureOverlayView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Text("Your transcript is saved.")
+                Text(AppLocalization.text(self.kind.footnote))
                     .font(.fluidSystem(size: 11))
                     .foregroundStyle(.white.opacity(0.58))
                     .lineLimit(1)

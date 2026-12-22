@@ -51,7 +51,7 @@ struct MeetingRecordingCanvas: View {
                         .lineLimit(2)
                         .editableTitle(
                             self.session.displayTitle,
-                            id: String(describing: self.session.id),
+                            id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             singleClickEnabled: true,
@@ -315,7 +315,7 @@ struct MeetingProcessingCanvas: View {
                     MeetingDocumentTitle(title: self.session.displayTitle)
                         .editableTitle(
                             self.session.displayTitle,
-                            id: String(describing: self.session.id),
+                            id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             onRename: { self.onRename?($0) }
@@ -974,7 +974,7 @@ struct MeetingResultCanvas: View {
                 MeetingDocumentTitle(title: self.session.displayTitle)
                     .editableTitle(
                         self.session.displayTitle,
-                        id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)",
+                        id: self.session.editableTitleID,
                         enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                         menuAction: self.autoGenerateTitleAction,
@@ -1370,7 +1370,7 @@ struct MeetingFailureCanvas: View {
             MeetingDocumentTitle(title: self.session?.displayTitle ?? AppLocalization.text("Recording setup"))
                 .editableTitle(
                     self.session?.displayTitle ?? "",
-                    id: String(describing: self.session?.id),
+                    id: self.session?.editableTitleID ?? "",
                     enabled: self.onRename != nil,
                     editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                     onRename: { self.onRename?($0) }
@@ -1888,6 +1888,7 @@ private struct MeetingTranscriptMemberPicker: View {
             TextField(AppLocalization.text("Search transcript text"), text: self.$query)
                 .textFieldStyle(.roundedBorder)
                 .font(self.theme.typography.body)
+                .background(DictationTextTarget())
                 .accessibilityIdentifier("transcript.memberSearch")
             List(self.selection.members(matching: self.query)) { member in
                 Button {
@@ -1949,6 +1950,7 @@ struct MeetingTranscriptTextEditor: View {
                 .foregroundStyle(self.theme.palette.primaryText)
                 .lineSpacing(5)
                 .lineLimit(1...20)
+                .background(DictationTextTarget())
                 .padding(self.theme.metrics.spacing.sm)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
                 .overlay {

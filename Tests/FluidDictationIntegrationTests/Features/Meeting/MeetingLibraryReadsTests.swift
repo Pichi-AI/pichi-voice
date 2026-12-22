@@ -18,7 +18,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
 
     func testLaunchParsesEveryMeetingAndTheIndexOnce() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
-        let meetings = (0..<4).map { self.meeting("Synthetic \($0)") }
+        let meetings = (0..<4).map { self.meeting("Synthetic \($0)", hoursLater: Double($0)) }
         for meeting in meetings { try await writer.create(meeting) }
 
         let store = MeetingSessionStore(rootDirectory: self.directory)
@@ -76,12 +76,13 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(parsed, [secret.id.uuidString, secret.id.uuidString], "Each read opens the encrypted file again")
     }
 
-    private func meeting(_ title: String) -> MeetingSession {
+    /// Meetings of one moment have no order of their own, so a list of them starts an hour apart.
+    private func meeting(_ title: String, hoursLater: Double = 0) -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
                                                machTimebaseDenominator: 1, firstPresentationTime: nil)
         var session = MeetingSession(
             configuration: .init(mode: .inRoom, title: title, microphone: .init(captureDeviceID: "mic-1", displayName: "Mic")),
-            startedAt: Date(timeIntervalSince1970: 1_700_000_000), timebase: timebase
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000 + hoursLater * 3600), timebase: timebase
         )
         session.state = .completed
         session.endedAt = session.startedAt.addingTimeInterval(60)

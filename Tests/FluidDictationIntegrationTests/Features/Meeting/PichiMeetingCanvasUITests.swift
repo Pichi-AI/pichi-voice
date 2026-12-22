@@ -227,15 +227,18 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                                           isLocalUser: true, identityCandidates: [])
         let guest = MeetingSessionSpeaker(id: UUID(), displayName: "Ada", diarizationClusterID: nil, trackKind: .microphone,
                                           isLocalUser: false, identityCandidates: [])
-        var edits = MeetingSpeakerEdits(names: [owner.id: "You", guest.id: "Ada"])
+        var edits = MeetingSpeakerEdits(names: [:])
         XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Вы")
         XCTAssertEqual(edits.shownName(of: guest, language: .russian), "Ada")
         // The field writes back what it shows; the saved marker must not become the typed name "Вы".
         edits.setShownName("Вы", of: owner, language: .russian)
-        XCTAssertEqual(edits.names[owner.id], "You")
-        edits.setShownName("Alex", of: owner, language: .russian)
-        XCTAssertEqual(edits.names[owner.id], "Alex")
-        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Alex")
+        XCTAssertNil(edits.names[owner.id])
+        // The letters of a name may spell the marker on the way; the field keeps what was typed.
+        for typed in ["Y", "You", "Yous", "Youssef"] {
+            edits.setShownName(typed, of: owner, language: .russian)
+            XCTAssertEqual(edits.shownName(of: owner, language: .russian), typed)
+        }
+        XCTAssertEqual(edits.names[owner.id], "Youssef")
         // A name the person gave themself is theirs, even when it reads like the marker.
         owner.usesCustomDisplayName = true
         edits.names[owner.id] = "You"
@@ -251,16 +254,136 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
         defer { host.close() }
         await host.settle()
+        try host.type("Budget call", into: try await self.openTitleField(showing: session.displayTitle, in: host))
+        host.pressReturn()
+        await host.settle(timeout: 1) { !renamed.isEmpty }
+        XCTAssertEqual(renamed, ["Budget call"])
+    }
+
+    // MARK: - A title being typed
+
+    private final class TitlePage: ObservableObject {
+        @Published var state: MeetingTranscriptionCanvasState
+        @Published var canRename = true
+        var renamed: [String] = []
+        init(_ state: MeetingTranscriptionCanvasState) { self.state = state }
+    }
+
+    private struct TitlePageCanvas: View {
+        @ObservedObject var page: TitlePage
+        let settings: SettingsStore
+        let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+
+        var body: some View {
+            MeetingTranscriptionCanvas(
+                setupDraft: .constant(MeetingTranscriptionSetupDraft(settings: self.settings)), state: self.page.state,
+                applications: [], microphones: [], readiness: .checking, errorMessage: nil, notes: self.notes,
+                onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+                onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false },
+                onRenameSession: { self.page.renamed.append("\($0.title): \($1)") },
+                onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: false,
+                canRenameSession: { _ in self.page.canRename },
+                onRepairSetup: {}, isRetrying: false, onCloseSelection: nil
+            )
+        }
+    }
+
+    /// Saving, transcription and the result replace each other while a person types the meeting's name. The field
+    /// stays open with its text and its cursor, also when a page locks the title for a moment.
+    func testATitleBeingTypedSurvivesTheEndOfTheTranscription() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Call", state: .processing))
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try host.type("Plan for A", into: try await self.openTitleField(showing: "Call", in: host))
+        await host.settle(timeout: 0.2)
+
+        page.state = .processing(session: session, stage: .transcribing)
+        try await self.typeOn("da", after: "Plan for A", in: host)
+        session.state = .completed
+        page.canRename = false
+        page.state = .result(session)
+        await host.settle(timeout: 0.5)
+        XCTAssertNil(host.textView(showing: "Plan for Ada", editable: true), "A locked title is not edited\n\(host.dump())")
+        page.canRename = true
+        try await self.typeOn(" and Grace", after: "Plan for Ada", in: host)
+
+        XCTAssertEqual(page.renamed, [], "Nothing is saved before Return")
+        host.pressReturn()
+        await host.settle(timeout: 1) { !page.renamed.isEmpty }
+        XCTAssertEqual(page.renamed, ["Call: Plan for Ada and Grace"])
+        page.state = .processing(session: session, stage: .transcribing)
+        await host.settle(timeout: 0.5)
+        XCTAssertNil(host.textView(showing: "Plan for Ada and Grace", editable: true), "Return ended the edit")
+    }
+
+    func testATitleBeingTypedEndsWithItsPageOrItsFocus() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("Call", state: .processing)
+        let other = PichiMeetingUIFixtures.session("Other", state: .failed)
+        let elsewhere: [(MeetingTranscriptionCanvasState, String)] = [
+            (.failed(session: other, message: "Synthetic failure"), "another meeting"),
+            (.setup(isStarting: false, recentSession: nil), "the setup"),
+        ]
+        for (state, name) in elsewhere {
+            let page = TitlePage(.processing(session: session, stage: .transcribing))
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+            defer { host.close() }
+            await host.settle()
+            try host.type("Private name", into: try await self.openTitleField(showing: "Call", in: host))
+            await host.settle(timeout: 0.2)
+            page.state = state
+            await host.settle(timeout: 0.4)
+            XCTAssertNil(host.textView(showing: "Private name", editable: true), "\(name) does not take the text\n\(host.dump())")
+            page.state = .processing(session: session, stage: .transcribing)
+            await host.settle(timeout: 0.4)
+            XCTAssertNil(host.textView(showing: "Private name", editable: true), "Leaving for \(name) ended the edit")
+            XCTAssertEqual(page.renamed, [])
+        }
+
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try host.type("Left behind", into: try await self.openTitleField(showing: "Call", in: host))
+        await host.settle(timeout: 0.2)
+        host.window.makeFirstResponder(nil)
+        await host.settle(timeout: 0.4)
+        page.state = .processing(session: session, stage: .transcribing)
+        await host.settle(timeout: 0.4)
+        XCTAssertNil(host.textView(showing: "Left behind", editable: true), "Leaving the field ended the edit")
+        XCTAssertEqual(page.renamed, [])
+    }
+
+    /// Rename in the title's context menu, which every page of a meeting offers.
+    private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
         let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
             .compactMap { host.contextMenu(at: NSPoint(x: 60, y: $0)) }.first { !$0.items.isEmpty }
         let menu = try XCTUnwrap(titleMenu, "The title offers Rename in a context menu\n\(host.dump())")
         XCTAssertTrue(menu.items[0].isEnabled)
         menu.performActionForItem(at: 0)
-        await host.settle(timeout: 2) { host.textView(showing: session.displayTitle, editable: true) != nil }
-        try host.type("Budget call", into: XCTUnwrap(host.textView(showing: session.displayTitle, editable: true), host.dump()))
-        host.pressReturn()
-        await host.settle(timeout: 1) { !renamed.isEmpty }
-        XCTAssertEqual(renamed, ["Budget call"])
+        await host.settle(timeout: 2) { host.textView(showing: title, editable: true) != nil }
+        return try XCTUnwrap(host.textView(showing: title, editable: true), host.dump())
+    }
+
+    /// Goes on typing where the cursor is, as the keyboard does after the page changed under the hands.
+    private func typeOn(_ text: String, after typed: String, in host: PichiMeetingUIHost) async throws {
+        let end = NSRange(location: (typed as NSString).length, length: 0)
+        let isOpen = await host.settle(timeout: 2) {
+            let editor = host.window.firstResponder as? NSTextView
+            return editor?.string == typed && editor?.selectedRange() == end
+        }
+        XCTAssertTrue(isOpen, "The field reopens with \(typed) and the cursor after it\n\(host.dump())")
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        await host.settle(timeout: 0.2)
     }
 
     func testRedoSheetSaysThatEditsAndNamesAreNotKept() async {

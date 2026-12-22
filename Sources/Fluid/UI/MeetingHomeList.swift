@@ -188,6 +188,8 @@ struct MeetingHomeList: View {
             }
             .fixedSize()
         }
+        // Pichi: the search field takes dictated text.
+        .background(DictationTextTarget())
     }
 
     @ViewBuilder
@@ -529,8 +531,7 @@ struct MeetingHomeRowText: Equatable {
     init(session: MeetingSession, language: PichiInterfaceLanguage = AppLocalization.language) {
         self.title = session.displayTitle(language: language)
         self.location = session.savedLocationLabel(language: language)
-        let profileID = session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID
-        self.editableTitleID = "\(profileID):\(session.id)"
+        self.editableTitleID = session.editableTitleID
         self.notesMarker = session.notes == nil ? nil : AppLocalization.text("Has notes", language: language, bundle: .main)
     }
 

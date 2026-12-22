@@ -346,10 +346,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// recognition, so a new recording gives it this long to finish first.
     var liveTextFinishGrace: Duration = .seconds(2)
     var waitingProcessingRetryDelay: Duration = .seconds(5)
-    /// iPhone and iPad show a meeting by its own saved state, so a continued transcription that failed leaves
-    /// the active slot at once: the next Start would otherwise dismiss a failure nobody saw, and retention
-    /// would delete its audio. The Mac page shows the failure first and sets it aside when it is left.
-    var setsAsideContinuedFailures: Bool = {
+    /// iPhone and iPad show a meeting by its own saved state, so a transcription that failed leaves the active
+    /// slot as soon as the queue moves: the next Start would otherwise dismiss a failure nobody saw, retention
+    /// would delete its audio, and the meetings behind it would wait for good. The Mac page shows the failure
+    /// first and sets it aside when it is left.
+    var setsAsideFailures: Bool = {
         #if os(iOS)
         return true
         #else
@@ -4357,6 +4358,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         if self.transcribesAfterUnexpectedStop, session.hasRetryableAudio {
             // A failure stays on the session and keeps the Retry button.
             Task { [weak self] in _ = try? await self?.retryProcessing(sessionID: session.id) }
+        } else {
+            self.continueWaitingProcessing()
         }
     }
 
@@ -4671,7 +4674,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.events.append(MeetingSessionEvent(
                 id: UUID(),
                 occurredAt: Date(),
-                kind: .captureStoppedUnexpectedly,
+                kind: previousState == .processing ? .appTermination : .captureStoppedUnexpectedly,
                 trackID: nil,
                 detail: previousState == .processing
                     ? AppBrand.text("FluidVoice restarted before transcription completed.")
@@ -5110,7 +5113,9 @@ extension MeetingSessionCoordinator {
         self.resumeTask = Task { @MainActor [weak self] in
             defer { self?.resumeTask = nil }
             while !Task.isCancelled {
-                guard let self, let next = self.nextWaitingProcessing else { return }
+                guard let self else { return }
+                if self.setsAsideFailures { await self.setAsideFailureHoldingTheQueue() }
+                guard let next = self.nextWaitingProcessing else { return }
                 let finishedID: MeetingSessionID? = if case let .completed(id) = self.state { id } else { nil }
                 self.resumedProcessing = .init(sessionID: next.sessionID, finishedSessionID: finishedID)
                 do {
@@ -5121,14 +5126,18 @@ extension MeetingSessionCoordinator {
                     // The meeting keeps its Retry button.
                     if self.nextWaitingProcessing == next { self.waitingProcessing.remove(next.sessionID) }
                 }
-                guard self.setsAsideContinuedFailures else { continue }
-                // An edit of another meeting holds the slot only for the length of its save.
-                while self.isMutatingSession || self.isDeleting, !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-                if !self.waitingProcessing.contains(next.sessionID) { self.setAsideUnseenFailure(next.sessionID) }
             }
         }
+    }
+
+    /// The meeting on the slot failed, whether it was just stopped or continued from the queue. It keeps its
+    /// audio and Retry on its own page, so the meetings behind it go on.
+    private func setAsideFailureHoldingTheQueue() async {
+        // An edit of another meeting holds the slot only for the length of its save.
+        while self.isMutatingSession || self.isDeleting, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if let id = self.activeSession?.id, !self.waitingProcessing.contains(id) { self.setAsideUnseenFailure(id) }
     }
 
     private var nextWaitingProcessing: MeetingWaitingProcessing.Entry? {
