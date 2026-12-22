@@ -12,7 +12,6 @@ final nonisolated class PichiMeetingSummaryRedirectPolicy: NSObject, URLSessionT
 
 nonisolated enum PichiMeetingSummaryTransport {
     static let ollamaContextTokens = 8192
-    static let ollamaOutputTokens = 3000
     static let maximumLedgerSchemaEnumValues = 1000
     static let redirectPolicy = PichiMeetingSummaryRedirectPolicy()
     static let session: URLSession = {
@@ -92,8 +91,8 @@ nonisolated enum PichiMeetingSummaryTransport {
         guard existing[alias] == nil else { throw LLMError.invalidResponse }
         try Task.checkCancellation()
         let release = PichiMeetingSummarySnapshotRelease {
-            let request = try self.managementRequest(configuration.baseURL, apiKey: configuration.apiKey,
-                                                      path: "/api/delete", method: "DELETE", body: ["model": alias])
+            let request = try self.nativeRequest(configuration.baseURL, apiKey: configuration.apiKey,
+                                                 path: "/api/delete", method: "DELETE", body: ["model": alias])
             let (_, response) = try await load(request)
             // Missing is already released. Never enumerate/delete other aliases and
             // never issue a global runner unload on this shared local server.
@@ -103,9 +102,9 @@ nonisolated enum PichiMeetingSummaryTransport {
         // always joined before cleanup. A server may finish a timed-out copy after
         // DELETE returned 404; bounded client cleanup cannot guarantee its absence.
         let copy = Task.detached {
-            let request = try self.managementRequest(configuration.baseURL, apiKey: configuration.apiKey,
-                                                      path: "/api/copy", method: "POST",
-                                                      body: ["source": configuration.modelID, "destination": alias])
+            let request = try self.nativeRequest(configuration.baseURL, apiKey: configuration.apiKey,
+                                                 path: "/api/copy", method: "POST",
+                                                 body: ["source": configuration.modelID, "destination": alias])
             let (_, response) = try await load(request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw LLMError.invalidResponse }
         }
@@ -136,7 +135,7 @@ nonisolated enum PichiMeetingSummaryTransport {
     }
 
     private static func artifacts(baseURL: String, apiKey: String, load: ManagementRequest) async throws -> [String: String] {
-        let request = try self.managementRequest(baseURL, apiKey: apiKey, path: "/api/tags", method: "GET")
+        let request = try self.nativeRequest(baseURL, apiKey: apiKey, path: "/api/tags", method: "GET")
         let (data, response) = try await load(request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw LLMError.invalidResponse }
         struct Listing: Decodable {
@@ -154,8 +153,8 @@ nonisolated enum PichiMeetingSummaryTransport {
         return result
     }
 
-    private static func managementRequest(_ baseURL: String, apiKey: String, path: String, method: String,
-                                          body: [String: String]? = nil) throws -> URLRequest {
+    private static func nativeRequest(_ baseURL: String, apiKey: String, path: String, method: String,
+                                      body: [String: Any]? = nil) throws -> URLRequest {
         guard var components = URLComponents(string: baseURL) else { throw LLMError.invalidURL }
         components.path = path
         guard let url = components.url else { throw LLMError.invalidURL }
@@ -187,31 +186,23 @@ nonisolated enum PichiMeetingSummaryTransport {
     // OpenAI compatibility does not expose num_ctx. The native API bounds each
     // inference request without changing global settings or duplicating weights.
     static func ollamaRequest(_ config: LLMClient.Config) throws -> URLRequest {
-        guard self.usesNativeOllama(config), var components = URLComponents(string: config.baseURL) else { throw LLMError.invalidURL }
-        components.path = "/api/chat"
-        guard let url = components.url else { throw LLMError.invalidURL }
-        let ledger = (config.messages.first?["content"] as? String ?? "").contains("Reconcile meeting")
+        guard self.usesNativeOllama(config) else { throw LLMError.invalidURL }
         let responseFormat = config.extraParameters["response_format"] as? [String: Any]
         let structured = responseFormat?["json_schema"] as? [String: Any]
-        let schema = structured?["schema"] as? [String: Any] ?? self.schema(ledger: ledger)
         let thinking = try self.ollamaThinking(config.extraParameters)
-        let outputTokens = config.maxTokens ?? self.ollamaOutputTokens
-        guard (1...8192).contains(outputTokens) else { throw PichiMeetingSummaryError.notConfigured }
-        var options: [String: Any] = ["num_ctx": try self.ollamaContext(config.extraParameters), "num_predict": outputTokens]
+        var options = config.extraParameters["options"] as? [String: Any] ?? ["num_ctx": self.ollamaContextTokens]
+        options["num_predict"] = config.maxTokens
         // Thinking models may degenerate under greedy decoding. Use the selected
         // artifact's sampling defaults, which belong to its inference adapter.
         if (thinking as? Bool) == false { options["temperature"] = 0 }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": config.model, "messages": config.messages, "stream": false,
-            "think": thinking, "keep_alive": 0, "format": schema, "options": options,
+            "think": thinking, "keep_alive": 0, "options": options,
             "truncate": false, "shift": false,
         ]
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
+        if let schema = structured?["schema"] { body["format"] = schema }
+        var request = try self.nativeRequest(config.baseURL, apiKey: config.apiKey, path: "/api/chat", method: "POST", body: body)
         request.timeoutInterval = config.timeoutSeconds ?? 180
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !config.apiKey.isEmpty { request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization") }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         return request
     }
 
@@ -234,69 +225,46 @@ nonisolated enum PichiMeetingSummaryTransport {
         return false
     }
 
-    private static func ollamaContext(_ parameters: [String: Any]) throws -> Int {
-        guard let options = parameters["options"] as? [String: Any] else { return self.ollamaContextTokens }
-        guard let context = options["num_ctx"] as? Int, (8192...16384).contains(context) else {
-            throw PichiMeetingSummaryError.notConfigured
+    static func ledgerSchema(candidateIndexes: [Int], candidateSourceIndexes: [Int: [Int]], candidateOriginalSourceIndexes: [Int: [Int]],
+                             changeSourceIndexes: [Int: [Int]], actionStates: Bool) -> [String: Any] {
+        func scopedCitations(_ choices: [Int]) -> [String: Any] {
+            let reference: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["sourceIndex"],
+                "properties": ["sourceIndex": ["type": "integer", "enum": choices]]]
+            return ["type": "array", "items": reference, "minItems": 1, "maxItems": 8]
         }
-        return context
+        var branches: [[String: Any]] = []
+        for event in changeSourceIndexes.sorted(by: { $0.key < $1.key }) {
+            var matches: [[String: Any]] = []
+            for candidate in candidateIndexes {
+                let original = candidateOriginalSourceIndexes[candidate] ?? []
+                let later = (candidateSourceIndexes[candidate] ?? []).filter(event.value.contains)
+                guard !original.isEmpty, !later.isEmpty else { continue }
+                var properties: [String: Any] = ["index": ["type": "integer", "enum": [candidate]],
+                    "originalEvidence": scopedCitations(original), "laterEvidence": scopedCitations(later)]
+                var required = ["index", "originalEvidence", "laterEvidence"]
+                if actionStates {
+                    properties["status"] = ["anyOf": [["type": "null"], ["type": "string", "enum": PichiMeetingSummaryActionStatus.allCases.map(\.rawValue)]]]
+                    required.append("status")
+                }
+                matches.append(["type": "object", "additionalProperties": false, "required": required, "properties": properties])
+            }
+            // Empty matches is always legal. Avoid empty anyOf/enum for the
+            // shared provider subset when this event has no legal candidate.
+            let fallback: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["index"],
+                                           "properties": ["index": ["type": "integer"]]]
+            let items: [String: Any] = matches.isEmpty ? fallback : ["anyOf": matches]
+            let array: [String: Any] = ["type": "array", "maxItems": matches.count, "items": items]
+            branches.append(["type": "object", "additionalProperties": false, "required": ["changeIndex", "matches"],
+                "properties": ["changeIndex": ["type": "integer", "enum": [event.key]], "matches": array]])
+        }
+        return ["type": "object", "additionalProperties": false, "required": ["resolutions"],
+            "properties": ["resolutions": ["type": "array", "minItems": branches.count, "maxItems": branches.count, "items": ["anyOf": branches]]]]
     }
 
-    static func schema(ledger: Bool, sourceIndexes: [Int]? = nil, candidateIndexes: [Int]? = nil, candidateSourceIndexes: [Int: [Int]]? = nil,
-                       candidateOriginalSourceIndexes: [Int: [Int]]? = nil, changeSourceIndexes: [Int: [Int]]? = nil,
-                       actionStates: Bool = false, recapOnly: Bool = false) -> [String: Any] {
-        var evidence: [String: Any] = [
-            "type": "object", "additionalProperties": false, "required": ["segmentID", "quote"],
-            "properties": ["segmentID": ["type": "string"], "quote": ["type": "string", "minLength": 1, "maxLength": 500]],
-        ]
-        if let sourceIndexes, !sourceIndexes.isEmpty {
-            evidence = ["type": "object", "additionalProperties": false, "required": ["sourceIndex"],
-                        "properties": ["sourceIndex": ["type": "integer", "enum": sourceIndexes]]]
-        }
-        let definitions: [String: Any] = sourceIndexes?.isEmpty == false ? ["$defs": ["evidence": evidence]] : [:]
-        let citationItem: [String: Any] = definitions.isEmpty ? evidence : ["$ref": "#/$defs/evidence"]
-        let citations: [String: Any] = ["type": "array", "items": citationItem, "minItems": 1, "maxItems": 8]
-        if ledger {
-            let sourceSet = Set(sourceIndexes ?? [])
-            let candidates = Array(Set(candidateIndexes ?? [])).sorted()
-            let events = (changeSourceIndexes ?? [0: sourceIndexes ?? []]).sorted { $0.key < $1.key }
-            func scopedCitations(_ choices: [Int]) -> [String: Any] {
-                let reference: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["sourceIndex"],
-                    "properties": ["sourceIndex": ["type": "integer", "enum": choices]]]
-                return ["type": "array", "items": reference, "minItems": 1, "maxItems": 8]
-            }
-            var branches: [[String: Any]] = []
-            for event in events {
-                let eventSources = Set(event.value).intersection(sourceSet)
-                var matches: [[String: Any]] = []
-                for candidate in candidates {
-                    let original = Array(Set(candidateOriginalSourceIndexes?[candidate] ?? sourceIndexes ?? []).intersection(sourceSet)).sorted()
-                    let later = Array(Set(candidateSourceIndexes?[candidate] ?? sourceIndexes ?? []).intersection(eventSources)).sorted()
-                    guard !original.isEmpty, !later.isEmpty else { continue }
-                    var properties: [String: Any] = ["index": ["type": "integer", "enum": [candidate]],
-                        "originalEvidence": scopedCitations(original), "laterEvidence": scopedCitations(later)]
-                    var required = ["index", "originalEvidence", "laterEvidence"]
-                    if actionStates {
-                        properties["status"] = ["anyOf": [["type": "null"], ["type": "string", "enum": PichiMeetingSummaryActionStatus.allCases.map(\.rawValue)]]]
-                        required.append("status")
-                    }
-                    matches.append(["type": "object", "additionalProperties": false, "required": required, "properties": properties])
-                }
-                // Empty matches is always legal. Avoid empty anyOf/enum for the
-                // shared provider subset when this event has no legal candidate.
-                let fallback: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["index"],
-                                               "properties": ["index": ["type": "integer"]]]
-                let items: [String: Any] = matches.isEmpty ? fallback : ["anyOf": matches]
-                let array: [String: Any] = ["type": "array", "maxItems": matches.count, "items": items]
-                branches.append(["type": "object", "additionalProperties": false, "required": ["changeIndex", "matches"],
-                    "properties": ["changeIndex": ["type": "integer", "enum": [event.key]], "matches": array]])
-            }
-            let fallback: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["changeIndex", "matches"],
-                "properties": ["changeIndex": ["type": "integer"], "matches": ["type": "array", "maxItems": 0, "items": ["type": "object"]]]]
-            let resolutionItems: [String: Any] = branches.isEmpty ? fallback : ["anyOf": branches]
-            return ["type": "object", "additionalProperties": false, "required": ["resolutions"],
-                "properties": ["resolutions": ["type": "array", "minItems": events.count, "maxItems": events.count, "items": resolutionItems]]]
-        }
+    static func schema(sourceIndexes: [Int], recapOnly: Bool = false) -> [String: Any] {
+        let evidence: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["sourceIndex"],
+                                       "properties": ["sourceIndex": ["type": "integer", "enum": sourceIndexes]]]
+        let citations: [String: Any] = ["type": "array", "items": ["$ref": "#/$defs/evidence"], "minItems": 1, "maxItems": 8]
         let properties: [String: Any] = ["text": ["type": "string", "minLength": 1, "maxLength": 2000], "evidence": citations]
         let item: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["text", "evidence"], "properties": properties]
         var actionProperties = properties
@@ -313,8 +281,10 @@ nonisolated enum PichiMeetingSummaryTransport {
             fields[name] = ["type": "array", "items": name == "actions" ? action : item,
                             "minItems": name == "summary" ? 1 : 0, "maxItems": name == "summary" ? 8 : (recapOnly ? 0 : 30)]
         }
-        return definitions.merging(["type": "object", "additionalProperties": false, "required": Array(fields.keys).sorted(), "properties": fields]) { _, new in new }
+        return ["$defs": ["evidence": evidence], "type": "object", "additionalProperties": false,
+                "required": Array(fields.keys).sorted(), "properties": fields]
     }
+
     static func ledgerSchemaEnumCount(_ value: Any) -> Int {
         if let fields = value as? [String: Any] {
             return ((fields["enum"] as? [Any])?.count ?? 0)
@@ -323,7 +293,6 @@ nonisolated enum PichiMeetingSummaryTransport {
         if let values = value as? [Any] { return values.reduce(0) { $0 + self.ledgerSchemaEnumCount($1) } }
         return 0
     }
-
 }
 
 // One joined release even when both failure unwinding and cancellation converge.

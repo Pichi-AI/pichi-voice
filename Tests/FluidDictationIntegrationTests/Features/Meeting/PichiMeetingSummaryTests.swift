@@ -146,7 +146,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testActionSchemaRequiresTypedMetadataWithoutAddingFieldsToRecap() throws {
-        let schema = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0])
+        let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: [0])
         let fields = try XCTUnwrap(schema["properties"] as? [String: Any])
         let action = try XCTUnwrap((fields["actions"] as? [String: Any])?["items"] as? [String: Any])
         let properties = try XCTUnwrap(action["properties"] as? [String: Any])
@@ -236,7 +236,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
                            PichiMeetingSummaryInput.normalized(chunk.map(\.text).joined()))
             XCTAssertTrue(choices.contains { $0.quote.contains("Ёж") })
             let indexes = Array(choices.indices)
-            let schema = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: indexes)
+            let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: indexes)
             XCTAssertLessThanOrEqual(try JSONSerialization.data(withJSONObject: schema).count, 64_000)
             let definitions = try XCTUnwrap(schema["$defs"] as? [String: Any])
             let evidence = try XCTUnwrap(definitions["evidence"] as? [String: Any])
@@ -272,9 +272,10 @@ final class PichiMeetingSummaryTests: XCTestCase {
 
     func testLedgerSchemaRestrictsSparseCandidateIDsAndRequiresExplicitPerChangeReceipts() throws {
         for candidates in [[4, 11, 27], []] {
-            let schema = PichiMeetingSummaryTransport.schema(ledger: true, sourceIndexes: [0, 2, 9], candidateIndexes: candidates,
+            let schema = PichiMeetingSummaryTransport.ledgerSchema(candidateIndexes: candidates,
+                candidateSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0, [2, 9]) }),
                 candidateOriginalSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0, [0]) }),
-                changeSourceIndexes: [7: [2, 9]])
+                changeSourceIndexes: [7: [2, 9]], actionStates: false)
             let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
             let resolutions = try XCTUnwrap(properties["resolutions"] as? [String: Any])
             XCTAssertEqual(resolutions["minItems"] as? Int, 1)
@@ -600,8 +601,9 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testNativeOllamaBoundsContextAndUsesStructuredNonThinkingOutput() throws {
-        let config = LLMClient.Config(messages: [["role": "system", "content": "Summarize a meeting"]], model: "fixture-model",
-                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false)
+        var config = LLMClient.Config(messages: [["role": "system", "content": "Summarize a meeting"]], model: "fixture-model",
+                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false, maxTokens: 3000)
+        config.extraParameters["response_format"] = ["json_schema": ["schema": PichiMeetingSummaryTransport.schema(sourceIndexes: [0])]]
         let request = try PichiMeetingSummaryTransport.ollamaRequest(config)
         XCTAssertEqual(request.url?.path, "/api/chat")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
@@ -622,13 +624,15 @@ final class PichiMeetingSummaryTests: XCTestCase {
     func testNativeCanonicalRequestPreservesMessagesSchemaAndBounds() throws {
         let messages: [[String: Any]] = [["role": "system", "content": "Summarize a meeting"],
                                        ["role": "user", "content": #"Ёж: \"quotes\", C:\reports, https://example.org/a?x=1&y=2"#]]
-        let config = LLMClient.Config(messages: messages, model: "fixture-model",
-                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false)
+        var config = LLMClient.Config(messages: messages, model: "fixture-model",
+                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false, maxTokens: 3000)
+        let expectedSchema = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1])
+        config.extraParameters["response_format"] = ["json_schema": ["schema": expectedSchema]]
         let request = try PichiMeetingSummaryTransport.ollamaRequest(config)
         let data = try XCTUnwrap(request.httpBody)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let schema = try XCTUnwrap(body["format"] as? [String: Any])
-        XCTAssertEqual(schema as NSDictionary, PichiMeetingSummaryTransport.schema(ledger: false) as NSDictionary,
+        XCTAssertEqual(schema as NSDictionary, expectedSchema as NSDictionary,
                        "Canonical encoding must preserve every schema field, required value and validation limit")
         XCTAssertEqual(try XCTUnwrap(body["messages"] as? [[String: Any]]) as NSArray, messages as NSArray,
                        "Quotes, backslashes, URLs and Cyrillic source data must remain literal")
@@ -2009,10 +2013,10 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testRecapOnlySchemaForcesEmptyLedgersAndLeavesExtractionSchemaUnchanged() throws {
-        let regular = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1])
-        let explicitRegular = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1], recapOnly: false)
+        let regular = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1])
+        let explicitRegular = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1], recapOnly: false)
         XCTAssertEqual(try Self.wireJSON(regular), try Self.wireJSON(explicitRegular))
-        let recap = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1], recapOnly: true)
+        let recap = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1], recapOnly: true)
         let fields = try XCTUnwrap(recap["properties"] as? [String: Any])
         let summary = try XCTUnwrap(fields["summary"] as? [String: Any])
         XCTAssertEqual(summary["minItems"] as? Int, 1)
@@ -2159,7 +2163,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
 
     func testLedgerScopedSchemaBindsEventCandidateAndBothWitnessRolesWithTaskState() throws {
         for actionStates in [false, true] {
-            let schema = PichiMeetingSummaryTransport.schema(ledger: true, sourceIndexes: [0, 1, 2, 3],
+            let schema = PichiMeetingSummaryTransport.ledgerSchema(
                 candidateIndexes: [4, 11, 27], candidateSourceIndexes: [4: [2, 3], 11: [3, 999], 27: []],
                 candidateOriginalSourceIndexes: [4: [0], 11: [1], 27: [3]], changeSourceIndexes: [7: [2], 12: [3]], actionStates: actionStates)
             XCTAssertEqual(schema["type"] as? String, "object")
