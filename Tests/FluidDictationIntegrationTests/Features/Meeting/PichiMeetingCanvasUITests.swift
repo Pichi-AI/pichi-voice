@@ -184,6 +184,16 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(edits.shownName(of: owner, language: .russian), "You")
     }
 
+    func testRedoSheetSaysThatEditsAndNamesAreNotKept() async {
+        PichiHostedAccessibility.turnOn(for: self)
+        let sheet = MeetingRetranscriptionLanguageSheet(languages: MeetingRetranscriptionLanguage.choices, currentLanguageCode: "en",
+                                                        selection: .constant("en"), isBusy: false, onCancel: {}, onConfirm: {})
+        let host = PichiMeetingUIHost(sheet, size: NSSize(width: 460, height: 320))
+        defer { host.close() }
+        let shown = await host.settle(timeout: 3) { AccessibilityTree.element("meeting.redo.losses", under: host.view) != nil }
+        XCTAssertTrue(shown, host.dump())
+    }
+
     func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
         // Playback reads from the profile that is current when it is made.
         let profile = try PichiMeetingGuestProfile()

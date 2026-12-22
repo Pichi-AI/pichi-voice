@@ -62304,6 +62304,23 @@
         }
       }
     },
+    "Your edits and speaker names are not kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your edits and speaker names are not kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши правки и имена участников не сохранятся."
+          }
+        }
+      }
+    },
     "Your Typing Speed": {
       "extractionState": "manual",
       "localizations": {

@@ -1965,7 +1965,7 @@ struct MeetingTranscriptTextEditor: View {
     }
 }
 
-private struct MeetingRetranscriptionLanguageSheet: View {
+struct MeetingRetranscriptionLanguageSheet: View {
     let languages: [VoiceEngineLanguage]
     let currentLanguageCode: String
     @Binding var selection: String
@@ -1983,6 +1983,10 @@ private struct MeetingRetranscriptionLanguageSheet: View {
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("Your edits and speaker names are not kept.")
+                .font(self.theme.typography.bodyStrong)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.redo.losses")
             Menu {
                 Picker("Language", selection: self.$selection) {
                     ForEach(self.languages) { language in
