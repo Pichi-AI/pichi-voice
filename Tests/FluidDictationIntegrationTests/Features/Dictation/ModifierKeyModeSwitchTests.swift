@@ -22,8 +22,13 @@ final class ModifierKeyModeSwitchTests: XCTestCase {
                     manager.setHotkeyMode(style)
                     let label = "\(style) key \(shortcut.keyCode) dictation \(recordsDictation)"
 
-                    try self.press(shortcut, on: manager)
-                    for _ in 0..<20 { await Task.yield() }
+                    try self.send(shortcut, isDown: true, to: manager)
+                    await self.settle()
+                    if style == .automatic, shortcut == modifier {
+                        XCTAssertEqual(switches, 0, "\(label): Option may be the first half of a combination")
+                        try self.send(shortcut, isDown: false, to: manager)
+                        await self.settle()
+                    }
                     XCTAssertEqual(switches, recordsDictation ? 0 : 1, label)
                     XCTAssertTrue(asr.isRunning, "\(label): the same recording goes on")
                 }
@@ -31,31 +36,66 @@ final class ModifierKeyModeSwitchTests: XCTestCase {
         }
     }
 
+    /// The app installs with Right Option for dictation and Option+R for an edit. Option goes down first and must not
+    /// take the running edit with it: Option+R finishes the edit, and another combination leaves it alone.
+    func testACombinationWithTheMainModifierLeavesTheEditToItself() async throws {
+        let modifier = HotkeyShortcut(keyCode: 61, modifierFlags: [])
+        let edit = HotkeyShortcut(keyCode: 15, modifierFlags: [.option])
+        let foreign = HotkeyShortcut(keyCode: 123, modifierFlags: [.option])
+        for (combination, expectedStops) in [(edit, 1), (foreign, 0)] {
+            let asr = ASRService()
+            asr.isRunning = true
+            defer { asr.isRunning = false }
+            var switches = 0
+            var stops = 0
+            let manager = self.manager(asr: asr, shortcut: modifier, onSwitch: { switches += 1 }, isDictation: { false },
+                                       edit: edit, onStop: { stops += 1 })
+            manager.setHotkeyMode(.automatic)
+
+            try self.send(modifier, isDown: true, to: manager)
+            try self.send(combination, isDown: true, to: manager)
+            try self.send(combination, isDown: false, to: manager)
+            try self.send(modifier, isDown: false, to: manager)
+            await self.settle()
+            XCTAssertEqual(switches, 0, "key \(combination.keyCode): the recording stays an edit")
+            XCTAssertEqual(stops, expectedStops, "key \(combination.keyCode)")
+        }
+    }
+
+    private func settle() async { for _ in 0..<50 { await Task.yield() } }
+
     private func manager(asr: ASRService, shortcut: HotkeyShortcut, onSwitch: @escaping () -> Void,
-                         isDictation: @escaping () -> Bool) -> GlobalHotkeyManager {
+                         isDictation: @escaping () -> Bool, edit: HotkeyShortcut? = nil,
+                         onStop: @escaping () -> Void = {}) -> GlobalHotkeyManager {
         GlobalHotkeyManager(
             asrService: asr,
             primaryShortcuts: [shortcut],
             promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []),
             commandModeShortcut: nil,
-            rewriteModeShortcut: HotkeyShortcut(keyCode: 15, modifierFlags: [.option]),
+            rewriteModeShortcut: edit ?? HotkeyShortcut(keyCode: 15, modifierFlags: [.option]),
             promptModeShortcutEnabled: false,
             commandModeShortcutEnabled: false,
-            rewriteModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: edit != nil,
             startRecordingCallback: { XCTFail("A running recording is not started again") },
             dictationModeCallback: { onSwitch() },
-            stopAndProcessCallback: { _ in },
+            stopAndProcessCallback: { _ in onStop() },
+            rewriteModeCallback: { XCTFail("The edit that already records is not started again") },
             isDictateRecordingProvider: isDictation,
+            isRewriteRecordingProvider: { edit != nil },
             isSessionLockedProvider: { false }
         )
     }
 
-    private func press(_ shortcut: HotkeyShortcut, on manager: GlobalHotkeyManager) throws {
+    private func send(_ shortcut: HotkeyShortcut, isDown: Bool, to manager: GlobalHotkeyManager) throws {
         let isModifierOnly = shortcut.modifierFlags.isEmpty
-        let type: CGEventType = isModifierOnly ? .flagsChanged : .keyDown
-        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: shortcut.keyCode, keyDown: true))
+        let type: CGEventType = isModifierOnly ? .flagsChanged : (isDown ? .keyDown : .keyUp)
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: shortcut.keyCode, keyDown: isDown))
         event.type = type
-        event.flags = isModifierOnly ? .maskAlternate : [.maskControl, .maskCommand]
+        if isModifierOnly {
+            event.flags = isDown ? .maskAlternate : []
+        } else {
+            event.flags = shortcut.modifierFlags.contains(.option) ? .maskAlternate : [.maskControl, .maskCommand]
+        }
         _ = manager.handleKeyEvent(type: type, event: event)
     }
 }

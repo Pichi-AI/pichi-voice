@@ -1933,6 +1933,8 @@ final class GlobalHotkeyManager: NSObject {
         }
 
         guard self.hotkeyMode != .automatic || !wasTargetActive else { return }
+        // The main modifier may be the first half of Option+R. Over a recording of another mode it waits for a clean tap.
+        guard self.hotkeyMode != .automatic || behavior.holdModeType != .transcription || !self.asrService.isRunning else { return }
         DebugLogger.shared.info(behavior.holdStartMessage, source: "GlobalHotkeyManager")
         if self.hotkeyMode == .hold {
             self.markHoldModeStartTriggered(for: behavior.holdModeType)
