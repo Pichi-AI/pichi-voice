@@ -244,7 +244,9 @@ final class PichiMeetingRatingTests: XCTestCase {
         await self.fulfillment(of: [sent], timeout: 5)
         await self.finishSending(model)
         self.settle(host)
-        XCTAssertEqual(probe.sent, [PichiMeetingRatingAnswer(rating: .good, comment: "", meetingApp: "zoom")])
+        XCTAssertEqual(probe.sent.map(\.rating), [.good])
+        XCTAssertEqual(probe.sent.map(\.comment), [""])
+        XCTAssertEqual(probe.sent.map(\.meetingApp), ["zoom"])
         XCTAssertEqual(model.phase, .thanked)
         XCTAssertNil(AccessibilityTree.element("pichi-meeting-rating-good", under: host))
 
@@ -275,7 +277,9 @@ final class PichiMeetingRatingTests: XCTestCase {
         try self.press("pichi-meeting-rating-send", in: host)
         await self.fulfillment(of: [sent], timeout: 5)
         await self.finishSending(model)
-        XCTAssertEqual(probe.sent, [PichiMeetingRatingAnswer(rating: .bad, comment: "Speakers are mixed up", meetingApp: "zoom")])
+        XCTAssertEqual(probe.sent.map(\.rating), [.bad])
+        XCTAssertEqual(probe.sent.map(\.comment), ["Speakers are mixed up"])
+        XCTAssertEqual(probe.sent.map(\.meetingApp), ["zoom"])
         XCTAssertEqual(model.phase, .thanked)
     }
 
@@ -315,6 +319,48 @@ final class PichiMeetingRatingTests: XCTestCase {
         XCTAssertNil(model.error)
         XCTAssertEqual(model.phase, .thanked)
         XCTAssertEqual(probe.sent.map(\.comment), ["Secret comment", "Secret comment"])
+
+        let events = try probe.sent.map { answer in
+            let item = try answer.analyticsItem(surveyID: self.surveyID, appVersion: "0.6.0")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: item.payload) as? [String: Any])
+        }
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(Set(events.compactMap { $0["uuid"] as? String }).count, 1, "Another try is the same event")
+        for key in ["$survey_submission_id", "distinct_id"] {
+            XCTAssertEqual(Set(events.compactMap { ($0["properties"] as? [String: Any])?[key] as? String }).count, 1, key)
+        }
+    }
+
+    func testEachMeetingGetsItsOwnRandomIDs() throws {
+        let probe = Probe()
+        let answers = try (0..<2).map { _ in
+            let model = self.model(self.meeting(), defaults: try self.isolatedDefaults(), probe: probe)
+            model.choose(.good)
+            return try XCTUnwrap(model.answer)
+        }
+        XCTAssertNotEqual(answers[0].eventID, answers[1].eventID)
+        XCTAssertNotEqual(answers[0].distinctID, answers[1].distinctID)
+        XCTAssertNotEqual(answers[0].eventID, answers[0].distinctID)
+    }
+
+    func testACommentOverTheLimitShowsItsLengthAndIsNotSent() async throws {
+        let probe = Probe()
+        let session = self.meeting()
+        let model = self.model(session, defaults: try self.isolatedDefaults(), probe: probe)
+        let (window, host) = self.host(session, model: model)
+        defer { window.close() }
+        try self.press("pichi-meeting-rating-bad", in: host)
+        model.comment = String(repeating: "a", count: FeedbackSubmission.messageLimit)
+        self.settle(host)
+        XCTAssertTrue(model.canSend)
+        XCTAssertNil(AccessibilityTree.element("pichi-meeting-rating-limit", under: host))
+
+        model.comment += "a"
+        self.settle(host)
+        XCTAssertFalse(model.canSend)
+        XCTAssertNotNil(AccessibilityTree.element("pichi-meeting-rating-limit", under: host))
+        await model.submit()
+        XCTAssertTrue(probe.sent.isEmpty)
     }
 
     func testCancelledSendStaysOpenWithoutAnError() async throws {

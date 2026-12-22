@@ -15,6 +15,9 @@ struct PichiMeetingRatingAnswer: Equatable {
     /// What the person liked, or what went wrong.
     var comment: String
     var meetingApp: String
+    /// Random IDs of this rating. Another try after a lost reply repeats them, so it is not a second answer.
+    var eventID = UUID().uuidString.lowercased()
+    var distinctID = UUID().uuidString.lowercased()
 
     var trimmedComment: String { self.comment.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -32,7 +35,7 @@ struct PichiMeetingRatingAnswer: Equatable {
         if !self.trimmedComment.isEmpty {
             properties[self.rating == .good ? "$survey_response_1" : "$survey_response_2"] = self.trimmedComment
         }
-        return try PichiSurveyAnswer.analyticsItem(surveyID: surveyID, appVersion: appVersion, responses: properties)
+        return try PichiSurveyAnswer.analyticsItem(surveyID: surveyID, appVersion: appVersion, responses: properties, eventID: self.eventID, distinctID: self.distinctID)
     }
 
     func send(
@@ -89,6 +92,8 @@ final class PichiMeetingRatingModel: ObservableObject {
     @Published private(set) var error: String?
     private let sessionID: MeetingSessionID
     private let meetingApp: String
+    private let eventID = UUID().uuidString.lowercased()
+    private let distinctID = UUID().uuidString.lowercased()
     private let schedule: PichiMeetingRatingSchedule
     private let sender: Sender
     private let log: (String) -> Void
@@ -118,7 +123,15 @@ final class PichiMeetingRatingModel: ObservableObject {
     }
 
     var answer: PichiMeetingRatingAnswer? {
-        self.rating.map { PichiMeetingRatingAnswer(rating: $0, comment: self.comment, meetingApp: self.meetingApp) }
+        self.rating.map {
+            PichiMeetingRatingAnswer(
+                rating: $0,
+                comment: self.comment,
+                meetingApp: self.meetingApp,
+                eventID: self.eventID,
+                distinctID: self.distinctID
+            )
+        }
     }
 
     var canSend: Bool { self.phase == .asking && !self.sending && self.answer?.isValid == true }

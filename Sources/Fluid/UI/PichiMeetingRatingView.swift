@@ -96,10 +96,19 @@ private struct PichiMeetingRatingRow: View {
                 .overlay(field.strokeBorder(self.theme.palette.separator, lineWidth: 1))
                 .accessibilityLabel(label)
                 .accessibilityIdentifier("pichi-meeting-rating-comment")
-            Text(hint)
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                Text(hint)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if self.model.answer?.isValid == false {
+                    Text(verbatim: "\(self.model.answer?.trimmedComment.utf16.count ?? 0) / \(FeedbackSubmission.messageLimit)")
+                        .monospacedDigit()
+                        .foregroundStyle(self.theme.palette.warning)
+                        .accessibilityIdentifier("pichi-meeting-rating-limit")
+                }
+            }
+            .font(self.theme.typography.caption)
         }
     }
 

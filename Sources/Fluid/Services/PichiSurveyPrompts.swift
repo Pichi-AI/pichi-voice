@@ -53,10 +53,15 @@ struct PichiSurveyAnswer: Equatable {
     }
 
     /// The `survey sent` event shared by every in-app survey, with the given responses.
-    static func analyticsItem(surveyID: String, appVersion: String, responses: [String: Any]) throws -> AnalyticsOutboxItem {
-        let eventID = UUID().uuidString.lowercased()
+    static func analyticsItem(
+        surveyID: String,
+        appVersion: String,
+        responses: [String: Any],
+        eventID: String = UUID().uuidString.lowercased(),
+        distinctID: String = UUID().uuidString.lowercased()
+    ) throws -> AnalyticsOutboxItem {
         let properties: [String: Any] = [
-            "distinct_id": UUID().uuidString.lowercased(),
+            "distinct_id": distinctID,
             "platform": "macos",
             "$os": "macOS",
             "app_version": appVersion,
