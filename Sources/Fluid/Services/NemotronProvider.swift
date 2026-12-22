@@ -242,7 +242,8 @@ final class NemotronProvider: TranscriptionProvider {
         self.maxTranscriptionSamples = Self.loadMaxAudioSamples(from: dir) ?? self.maxTranscriptionSamples
         progressHandler?(.loading)
         let manager = try await Self.loadRecoveringCompiledCache(
-            compiledCacheDirectory: Self.compiledModelCacheDirectory
+            compiledCacheDirectory: Self.compiledModelCacheDirectory,
+            modelDirectory: dir
         ) { computeUnits in
             try await self.loadManager(modelDirectory: dir, computeUnits: computeUnits)
         }
@@ -440,6 +441,7 @@ final class NemotronProvider: TranscriptionProvider {
     /// corrupt compiled model fails the same way on every compute unit.
     static func loadRecoveringCompiledCache<Manager>(
         compiledCacheDirectory: URL?,
+        modelDirectory: URL? = nil,
         load: (MLComputeUnits) async throws -> Manager
     ) async throws -> Manager {
         do {
@@ -452,7 +454,10 @@ final class NemotronProvider: TranscriptionProvider {
                 "Nemotron: ANE model load failed; retrying with cpuAndGPU fallback [error=\(error.localizedDescription)]",
                 source: "Nemotron"
             )
-            self.clearCompiledModelCache(at: compiledCacheDirectory)
+            // Pichi: the folder is shared with other apps, so only the entries of this model go.
+            for entry in self.compiledCacheEntries(in: compiledCacheDirectory, of: modelDirectory) {
+                self.clearCompiledModelCache(at: entry)
+            }
             do {
                 return try await load(.cpuAndGPU)
             } catch {
