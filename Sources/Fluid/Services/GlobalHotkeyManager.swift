@@ -321,7 +321,7 @@ final class GlobalHotkeyManager: NSObject {
     private var meetingShortcutPressedKey: UInt16?
     private var pasteLastTranscriptionCallback: (() -> Void)?
     private var hotkeyMode: HotkeyActivationMode = SettingsStore.shared.hotkeyMode
-    private let automaticTapThresholdSeconds: TimeInterval = 0.4
+    var automaticTapThresholdSeconds: TimeInterval = 0.4
     private var holdToMuteKeyState = HoldToMuteKeyState()
     let holdToMuteSpaceTap = HoldToMuteSpaceTap()
     private var muteRecordingGeneration: UInt64?
@@ -1764,7 +1764,9 @@ final class GlobalHotkeyManager: NSObject {
             DebugLogger.shared.info("\(label) hold (\(duration)s) - stopping", source: "GlobalHotkeyManager")
             self.stopRecordingAfterRelease(for: type, label: label)
         } else {
-            DebugLogger.shared.debug("\(label) hold (\(duration)s) ignored - no automatic start", source: "GlobalHotkeyManager")
+            // The release was handled before the hold could start anything, as on a busy main thread.
+            DebugLogger.shared.debug("\(label) hold (\(duration)s) started nothing - toggling", source: "GlobalHotkeyManager")
+            onUnstartedTap?()
         }
     }
 
@@ -1933,8 +1935,10 @@ final class GlobalHotkeyManager: NSObject {
         }
 
         guard self.hotkeyMode != .automatic || !wasTargetActive else { return }
-        // The main modifier may be the first half of Option+R. Over a recording of another mode it waits for a clean tap.
-        guard self.hotkeyMode != .automatic || behavior.holdModeType != .transcription || !self.asrService.isRunning else { return }
+        // The main modifier may be the first half of Option+R. Over a recording of another mode it waits for a clean tap or hold.
+        guard self.hotkeyMode != .automatic || behavior.holdModeType != .transcription || !self.asrService.isRunning else {
+            return self.startOnceHeldAlone(behavior)
+        }
         DebugLogger.shared.info(behavior.holdStartMessage, source: "GlobalHotkeyManager")
         if self.hotkeyMode == .hold {
             self.markHoldModeStartTriggered(for: behavior.holdModeType)
@@ -1942,6 +1946,21 @@ final class GlobalHotkeyManager: NSObject {
         behavior.onHoldStart()
         if self.hotkeyMode == .automatic {
             self.markAutomaticPressStarted(for: behavior.holdModeType)
+        }
+    }
+
+    /// Pichi: held longer than a tap with no other key, the main modifier takes the running recording over, as a
+    /// combination does on its press. Its release then ends the dictation.
+    private func startOnceHeldAlone(_ behavior: ModifierOnlyShortcutBehavior) {
+        let type = behavior.holdModeType
+        let pressedAt = self.state.withLock { self.state.automaticPressStartTimes[type] }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(self?.automaticTapThresholdSeconds ?? 0))
+            guard let self, let pressedAt, !self.otherKeyPressedDuringModifier,
+                  self.state.withLock({ self.state.automaticPressStartTimes[type] }) == pressedAt else { return }
+            DebugLogger.shared.info(behavior.holdStartMessage, source: "GlobalHotkeyManager")
+            behavior.onHoldStart()
+            self.markAutomaticPressStarted(for: type)
         }
     }
 
