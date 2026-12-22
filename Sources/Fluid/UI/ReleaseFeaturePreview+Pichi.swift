@@ -12,6 +12,9 @@ struct PichiReleaseFeaturePreview: View {
         case .meetingList: self.meetingList
         case .transcriptPages: self.transcriptPages
         case .browserCalls: self.browserCalls
+        case .meetingSearch: self.meetingSearch
+        case .meetingNotes: self.meetingNotes
+        case .calendarNames: self.calendarNames
         default: EmptyView()
         }
     }
@@ -95,6 +98,61 @@ struct PichiReleaseFeaturePreview: View {
         }
     }
 
+    /// The meeting list, where a search also finds the words that were said.
+    private var meetingSearch: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(self.text("numbers"), systemImage: "magnifyingglass")
+                .font(.fluidSystem(size: 10))
+                .padding(.vertical, 5).padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            self.found("Team sync", at: "10:00", symbol: "waveform")
+            Divider()
+            self.found("Interview", at: "14:30", symbol: "person.2")
+        }
+    }
+
+    /// The notes of a meeting, one tab away from its transcript.
+    private var meetingNotes: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text(self.text("Transcript")).foregroundStyle(self.theme.palette.secondaryText)
+                    .padding(.vertical, 4).padding(.horizontal, 8)
+                Label(self.text("Notes"), systemImage: "note.text").foregroundStyle(self.theme.palette.accentText)
+                    .padding(.vertical, 4).padding(.horizontal, 8)
+                    .background(self.theme.palette.cardBackground, in: Capsule())
+            }
+            .font(.fluidSystem(size: 9, weight: .semibold))
+            Text(self.text("Plan for the week")).font(.fluidSystem(size: 12, weight: .semibold))
+            ForEach(["Send the numbers on Friday", "Pick the next date"], id: \.self) { key in
+                HStack(spacing: 7) {
+                    Circle().fill(self.theme.palette.accent).frame(width: 4, height: 4)
+                    Text(self.text(key)).font(.fluidSystem(size: 10))
+                }
+            }
+        }
+    }
+
+    /// The event gives the recording its title, the invite suggests names for the speakers.
+    private var calendarNames: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                self.symbol("calendar")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(self.text("Team sync")).font(.fluidSystem(size: 11, weight: .semibold))
+                    Text(verbatim: "10:00 - 10:30").font(.fluidSystem(size: 9, design: .monospaced))
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
+            }
+            Divider()
+            HStack(spacing: 6) {
+                self.initial("A")
+                self.initial("M")
+                Text(self.text("Name from calendar invite")).font(.fluidSystem(size: 10))
+            }
+        }
+    }
+
     private func text(_ key: String) -> String {
         AppLocalization.text(key, locale: self.locale)
     }
@@ -106,13 +164,27 @@ struct PichiReleaseFeaturePreview: View {
             .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
     }
 
+    private func initial(_ letter: String) -> some View {
+        Circle().fill(self.theme.palette.accent.opacity(0.18))
+            .frame(width: 19, height: 19)
+            .overlay(Text(verbatim: letter).font(.fluidSystem(size: 9, weight: .medium))
+                .foregroundStyle(self.theme.palette.accentText))
+    }
+
     private func line(_ initial: String, _ key: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Circle().fill(self.theme.palette.accent.opacity(0.18))
-                .frame(width: 19, height: 19)
-                .overlay(Text(verbatim: initial).font(.fluidSystem(size: 9, weight: .medium))
-                    .foregroundStyle(self.theme.palette.accentText))
+            self.initial(initial)
             Text(self.text(key)).font(.fluidSystem(size: 10))
+        }
+    }
+
+    private func found(_ title: String, at time: String, symbol: String) -> some View {
+        HStack(spacing: 8) {
+            self.symbol(symbol)
+            Text(self.text(title)).font(.fluidSystem(size: 11, weight: .semibold))
+            Spacer(minLength: 0)
+            Text(verbatim: time).font(.fluidSystem(size: 9, design: .monospaced))
+                .foregroundStyle(self.theme.palette.secondaryText)
         }
     }
 }
