@@ -1129,6 +1129,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         #endif
         self.activeSession = session
         self.state = .preparing(session.id)
+        self.waitingProcessing.passedFailureID = nil
         #if os(macOS)
         self.microphoneMuteState = configuration.mode.capturesComputerAudio ? .unmuted : .notApplicable
         let followsCallMicrophone = configuration.mode.capturesComputerAudio && configuration.followCallMicrophone != false
@@ -4957,7 +4958,9 @@ extension MeetingSessionCoordinator {
         while self.isMutatingSession || self.isDeleting, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        if let id = self.activeSession?.id, !self.waitingProcessing.contains(id) { self.setAsideUnseenFailure(id) }
+        guard let id = self.activeSession?.id, !self.waitingProcessing.contains(id) else { return }
+        self.setAsideUnseenFailure(id)
+        if self.activeSession == nil { self.waitingProcessing.passedFailureID = id }
     }
 
     private var nextWaitingProcessing: MeetingWaitingProcessing.Entry? {

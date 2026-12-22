@@ -416,6 +416,36 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
     }
 
+    /// A recording ended by itself, with nothing to transcribe or with a transcription that failed, while an earlier
+    /// meeting waits. The queue goes on, but a kiosk has no history: it must not say that the lost one was saved.
+    func testTheKioskReportsALostRecordingWhileEarlierOnesAreFinished() async throws {
+        for hasAudio in [true, false] {
+            let rig = try CoordinatorRig()
+            rig.coordinator.transcribesAfterUnexpectedStop = true
+            addTeardownBlock { await rig.cleanup() }
+            let coordinator = rig.coordinator
+            func status() -> String { MobileKioskRoot.recordingStatus(of: coordinator, isBusy: false) }
+            let first = try await coordinator.startRecording(configuration: rig.configuration)
+            rig.input.deliver(at: 1_000)
+            rig.processing.isHeld = true
+            let stop = Task { try await coordinator.stopAndTranscribe() }
+            try await self.wait { rig.processing.runs == 1 }
+            let second = try await coordinator.startRecording(configuration: rig.configuration)
+            _ = try await stop.value
+            XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+
+            rig.processing.isHeld = false
+            rig.processing.failing = [second.id]
+            rig.loseMicrophone(afterSpeaking: hasAudio)
+            try await self.wait(seconds: 30) { coordinator.state == .completed(first.id) }
+            XCTAssertEqual(status(), "Recording could not be completed. Contact your administrator.", "audio \(hasAudio)")
+
+            rig.input.failStarts(0)
+            _ = try await coordinator.startRecording(configuration: rig.configuration)
+            XCTAssertEqual(status(), "Recording", "The next recording answers for itself")
+        }
+    }
+
     func testWithoutAutomaticTranscriptionTheStoppedRecordingIsNamedAsSuch() async throws {
         let rig = try CoordinatorRig()
         addTeardownBlock { await rig.cleanup() }
@@ -644,8 +674,8 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         }
 
         /// The engine stops and no later start succeeds.
-        func loseMicrophone() {
-            input.deliver(at: 1_000)
+        func loseMicrophone(afterSpeaking: Bool = true) {
+            if afterSpeaking { input.deliver(at: 1_000) }
             input.failStarts(100)
             input.stopEngine()
             center.post(name: .AVAudioEngineConfigurationChange, object: input.configurationSource)
@@ -662,12 +692,14 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         private(set) var runs = 0
         var isHeld = false
         var findsSpeech = true
+        var failing: Set<MeetingSessionID> = []
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
             runs += 1
             progress(.transcribing)
             while isHeld { try await Task.sleep(for: .milliseconds(10)) }
+            if failing.contains(session.id) { throw CocoaError(.fileReadCorruptFile) }
             let track = try XCTUnwrap(session.audioTracks.first)
             let speech = MeetingTranscriptSegment(id: UUID(), start: .init(value: 16_000_000, timescale: 16_000),
                 end: .init(value: 16_016_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,

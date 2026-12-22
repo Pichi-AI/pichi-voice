@@ -17,6 +17,10 @@ nonisolated struct MeetingWaitingProcessing: Equatable, Sendable {
 
     private(set) var entries: [Entry] = []
 
+    /// The last meeting that failed and that the queue went on without, until the next recording. A kiosk has no
+    /// history that would show it.
+    var passedFailureID: MeetingSessionID?
+
     var isEmpty: Bool { self.entries.isEmpty }
 
     func contains(_ sessionID: MeetingSessionID) -> Bool {
@@ -34,6 +38,7 @@ nonisolated struct MeetingWaitingProcessing: Equatable, Sendable {
 
     mutating func remove(_ sessionID: MeetingSessionID) {
         self.entries.removeAll { $0.sessionID == sessionID }
+        if self.passedFailureID == sessionID { self.passedFailureID = nil }
     }
 
     /// The meeting on the coordinator's active slot goes first: continuing another one would

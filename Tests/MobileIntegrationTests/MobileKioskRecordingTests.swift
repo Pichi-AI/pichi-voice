@@ -170,8 +170,11 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
         XCTAssertEqual(saved?.state, .failed)
         XCTAssertNil(fixture.coordinator.activeSession)
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: fixture.coordinator, isBusy: false),
+                       "Recording could not be completed. Contact your administrator.", "Not ready as if nothing happened")
 
         try await start()
+        XCTAssertEqual(MobileKioskRoot.recordingStatus(of: fixture.coordinator, isBusy: false), "Recording")
         await fixture.coordinator.sweepExpiredAudio()
         let kept = try await fixture.store.load(id: first.id)
         XCTAssertNil(kept?.recoveryResolvedAt, "Nobody dismissed the failure")
