@@ -79196,6 +79196,176 @@
           }
         }
       }
+    },
+    "How did the meeting recording turn out?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How did the meeting recording turn out?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как получилась запись встречи?"
+          }
+        }
+      }
+    },
+    "meetingRating.good": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Good"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хорошо"
+          }
+        }
+      }
+    },
+    "meetingRating.bad": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bad"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Плохо"
+          }
+        }
+      }
+    },
+    "What did you like, or what could be better?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What did you like, or what could be better?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что понравилось или что стоит исправить?"
+          }
+        }
+      }
+    },
+    "Anonymous, without the recording or transcript. Leave out private information.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anonymous, without the recording or transcript. Leave out private information."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Анонимно, без записи и расшифровки. Не указывайте личные данные."
+          }
+        }
+      }
+    },
+    "Open recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть запись"
+          }
+        }
+      }
+    },
+    "What went wrong?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What went wrong?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что пошло не так?"
+          }
+        }
+      }
+    },
+    "Sends your rating, comment and the call service anonymously. The recording and transcript are not sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sends your rating, comment and the call service anonymously. The recording and transcript are not sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Анонимно отправим оценку, комментарий и название сервиса звонка. Запись и расшифровку не отправляем."
+          }
+        }
+      }
+    },
+    "Thank you! This helps us make recordings better.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thank you! This helps us make recordings better."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спасибо! Это поможет сделать записи лучше."
+          }
+        }
+      }
+    },
+    "Your rating of a finished meeting: good or bad, your comment if you write one, and the call service.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your rating of a finished meeting: good or bad, your comment if you write one, and the call service."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваша оценка готовой встречи: хорошо или плохо, комментарий, если вы его напишете, и сервис звонка."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

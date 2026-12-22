@@ -933,6 +933,10 @@ struct ContentView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             DebugLogger.shared.info("🚦 Startup delay complete, signaling UI ready...", source: "ContentView")
             self.appServices.signalUIReady()
+            PichiMeetingRatingPromptController.shared.onOpenRecording = { [weak menuBarManager] id in
+                menuBarManager?.openMeetingTranscription()
+                AppNavigationRouter.shared.request(.meeting(id))
+            }
             Task { @MainActor in
                 await self.appServices.restoreAccountBeforePrivateUI()
                 guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }
@@ -1370,6 +1374,9 @@ struct ContentView: View {
             self.navigateToApp(.meetingTranscription)
         case .meetingHome:
             self.requestedMeetingRoute = .home
+            self.navigateToApp(.meetingTranscription)
+        case let .meeting(id):
+            self.requestedMeetingRoute = .meeting(id)
             self.navigateToApp(.meetingTranscription)
         case .feedback:
             self.navigateToApp(.feedback)
