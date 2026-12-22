@@ -571,8 +571,10 @@ struct DictationTextTarget: NSViewRepresentable {
     /// True when `editor` lies on a marker. SwiftUI hosts a background view and the editor it
     /// backs under a shared ancestor a few levels up, with the same frame.
     static func accepts(_ editor: NSTextView) -> Bool {
-        guard editor.isEditable, !editor.isFieldEditor else { return false }
-        let editorView: NSView = editor.enclosingScrollView ?? editor
+        // Pichi: a single text field types through the window's shared field editor, so look at the field itself.
+        let field = editor.isFieldEditor ? editor.delegate as? NSTextField : nil
+        guard editor.isEditable, !editor.isFieldEditor || field != nil else { return false }
+        let editorView: NSView = field ?? editor.enclosingScrollView ?? editor
         var ancestor = editorView.superview
         for _ in 0..<6 {
             guard let current = ancestor else { return false }

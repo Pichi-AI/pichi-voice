@@ -442,6 +442,7 @@ private struct MeetingNotesPane: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             MeetingMarkdownEditor(text: self.$notes.text, documentID: self.notes.sessionID)
                 .frame(minHeight: self.minHeight, idealHeight: self.minHeight, maxHeight: self.fillsHeight ? .infinity : self.minHeight)
+                .background(DictationTextTarget())
             if let saveError = self.notes.saveError {
                 Label(saveError, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
