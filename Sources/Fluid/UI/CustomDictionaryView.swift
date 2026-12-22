@@ -503,7 +503,7 @@ struct CustomDictionaryView: View {
     // MARK: - Page Header
 
     private var pageAnimation: Animation? {
-        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+        FluidPageLayout.detailAnimation(reduceMotion: self.reduceMotion)
     }
 
     private var isTrainingBusy: Bool {
