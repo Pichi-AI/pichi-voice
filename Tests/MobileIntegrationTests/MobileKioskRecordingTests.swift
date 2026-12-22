@@ -135,6 +135,50 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(saved?.transcriptSegments.map(\.text), [Fixture.secret])
     }
 
+    /// A put-aside transcription that fails behind another meeting is seen by nobody: the next Start must
+    /// not dismiss it, or retention deletes the only copy of what was said.
+    func testNextRecordingKeepsTheAudioOfAContinuedTranscriptionThatFailed() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        fixture.settings.meetingAudioRetentionPolicy = .afterTranscription
+        func start() async throws {
+            try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+                required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        }
+        try await start()
+        let first = try XCTUnwrap(fixture.coordinator.activeSession)
+        fixture.processing.hold = true
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture.processing)
+        try await start()
+        _ = try await stop.value
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
+
+        let secondStop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await waitForProcessing(fixture.processing)
+        fixture.processing.release()
+        _ = try await secondStop.value
+        fixture.processing.failsAfterHold = true
+        try await waitForProcessing(fixture.processing)
+        fixture.processing.finish()
+        var saved: MeetingSession?
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while saved?.state != .failed || !fixture.coordinator.isQuiescent || fixture.coordinator.activeSession != nil,
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = try await fixture.store.load(id: first.id)
+        }
+        XCTAssertEqual(saved?.state, .failed)
+        XCTAssertNil(fixture.coordinator.activeSession)
+
+        try await start()
+        await fixture.coordinator.sweepExpiredAudio()
+        let kept = try await fixture.store.load(id: first.id)
+        XCTAssertNil(kept?.recoveryResolvedAt, "Nobody dismissed the failure")
+        XCTAssertNil(kept?.retention.audioDeletedAt)
+        XCTAssertEqual(kept?.hasRetryableAudio, true)
+    }
+
     /// The kiosk user is sent to the administrator only when something is wrong, not when the next
     /// recording puts the previous transcription aside.
     func testStatusOfAPutAsideTranscriptionIsNotAnError() {
@@ -364,6 +408,7 @@ final class MobileKioskRecordingTests: XCTestCase {
 
     private final class SyntheticProcessing: MeetingProcessingControlling {
         var hold = false
+        var failsAfterHold = false
         private(set) var isWaiting = false
         private var continuation: CheckedContinuation<Void, Never>?
 
@@ -384,6 +429,7 @@ final class MobileKioskRecordingTests: XCTestCase {
                 }
                 isWaiting = false
                 try Task.checkCancellation()
+                if failsAfterHold { throw SyntheticFailure.preparation }
             }
             let track = try XCTUnwrap(session.audioTracks.first)
             return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 0, timescale: 16_000),
@@ -396,6 +442,11 @@ final class MobileKioskRecordingTests: XCTestCase {
 
         func finish() {
             hold = false
+            release()
+        }
+
+        /// Lets the held transcription go on; the next one is held again.
+        func release() {
             let pending = continuation
             continuation = nil
             pending?.resume()

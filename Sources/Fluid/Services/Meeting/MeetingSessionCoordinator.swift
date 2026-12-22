@@ -338,6 +338,16 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// recognition, so a new recording gives it this long to finish first.
     var liveTextFinishGrace: Duration = .seconds(2)
     var waitingProcessingRetryDelay: Duration = .seconds(5)
+    /// iPhone and iPad show a meeting by its own saved state, so a continued transcription that failed leaves
+    /// the active slot at once: the next Start would otherwise dismiss a failure nobody saw, and retention
+    /// would delete its audio. The Mac page shows the failure first and sets it aside when it is left.
+    var setsAsideContinuedFailures: Bool = {
+        #if os(iOS)
+        return true
+        #else
+        return false
+        #endif
+    }()
 
     private var sweepPending = false
     private var isReadingRetentionSessions = false
@@ -4907,6 +4917,12 @@ extension MeetingSessionCoordinator {
                     // The meeting keeps its Retry button.
                     if self.nextWaitingProcessing == next { self.waitingProcessing.remove(next.sessionID) }
                 }
+                guard self.setsAsideContinuedFailures else { continue }
+                // An edit of another meeting holds the slot only for the length of its save.
+                while self.isMutatingSession || self.isDeleting, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if !self.waitingProcessing.contains(next.sessionID) { self.setAsideUnseenFailure(next.sessionID) }
             }
         }
     }

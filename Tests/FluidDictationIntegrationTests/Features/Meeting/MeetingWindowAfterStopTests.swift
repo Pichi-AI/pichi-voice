@@ -944,6 +944,46 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
     }
 
+    /// iPhone and iPad have no page that shows a continued transcription's failure, so it leaves the slot at
+    /// once: the queue goes on, and the next recording neither dismisses the meeting nor costs its audio.
+    func testContinuedFailureNobodySawKeepsItsAudioAndTheQueue() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .never
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let first = try await self.storeRetryable(in: store, title: "First")
+        var failing = try await self.storeRetryable(in: store, title: "Failing")
+        let last = try await self.storeRetryable(in: store, title: "Last")
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        processing.failure = CocoaError(.fileReadCorruptFile)
+        processing.failingIDs = [failing.id]
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        coordinator.setsAsideContinuedFailures = true
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        // Undismissed only now: at launch it would be restored as the offer that this retry replaces.
+        failing.recoveryResolvedAt = nil
+        try await store.save(failing)
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: last.id))
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        processing.openGate()
+        _ = try await retry.value
+        try await self.waitUntil("The queue must go on after the failure") {
+            (try? await store.load(id: last.id))?.state == .completed
+        }
+        try await self.waitUntil("Nothing may be left waiting") { coordinator.isQuiescent && coordinator.waitingProcessing.isEmpty }
+        XCTAssertNil(coordinator.activeSession, "The failure is not an offer that the next Start answers")
+        await coordinator.sweepExpiredAudio()
+        let failed = try await store.load(id: failing.id)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it")
+        XCTAssertNil(failed?.retention.audioDeletedAt)
+        XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
     /// The result is saved and only the microphone is being returned: transcribing the same meeting again
     /// takes its turn instead of being refused.
     func testTheFinishedMeetingCanBeAskedForAgainDuringHandback() async throws {
@@ -1212,6 +1252,8 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     private(set) var processedIDs: [MeetingSessionID] = []
     /// Thrown behind the gate instead of returning the result.
     var failure: Error?
+    /// Limits `failure` to these meetings; nil fails every meeting.
+    var failingIDs: Set<MeetingSessionID>?
     private var isOpen = false
     private var continuation: CheckedContinuation<Void, Never>?
 
@@ -1244,7 +1286,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
             }
             try Task.checkCancellation()
         }
-        if let failure { throw failure }
+        if let failure, self.failingIDs?.contains(session.id) != false { throw failure }
         return MeetingProcessingResult(
             speakers: self.completedSpeakers,
             segments: self.segments?(session) ?? self.completedSegments,
