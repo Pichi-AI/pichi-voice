@@ -30,6 +30,10 @@ struct MobileAutomaticSettingsReview: View {
                     .sheet(isPresented: $showsDataCleanup) {
                         NavigationStack {
                             Form {
+                                Section(AppLocalization.text("Audio storage")) {
+                                    MobileAudioPrivacyControls(asFormRows: true, cloudPublication: fixture.cloud,
+                                        settings: fixture.settings)
+                                }
                                 Section(AppLocalization.text("recording.protection.section")) {
                                     MobileRecordingDataControls(session: fixture.account, service: fixture.cloud,
                                         interaction: fixture.cloudUI, settings: fixture.settings, profiles: fixture.profiles)

@@ -73937,6 +73937,40 @@
           }
         }
       }
+    },
+    "Audio is not saved while data on this device is encrypted. Only the transcript is kept. Your choice applies again when encryption is off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is not saved while data on this device is encrypted. Only the transcript is kept. Your choice applies again when encryption is off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока данные на устройстве шифруются, аудио не сохраняется, остаётся только расшифровка. Ваш выбор снова начнёт действовать, когда шифрование будет выключено."
+          }
+        }
+      }
+    },
+    "Audio is not saved while new transcripts are saved to your account as drafts. Only the transcript is kept. Your choice applies again when drafts are off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is not saved while new transcripts are saved to your account as drafts. Only the transcript is kept. Your choice applies again when drafts are off."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока новые расшифровки сохраняются в аккаунт как черновики, аудио не сохраняется, остаётся только расшифровка. Ваш выбор снова начнёт действовать, когда черновики будут выключены."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
