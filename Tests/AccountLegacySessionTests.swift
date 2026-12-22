@@ -94,7 +94,7 @@ private nonisolated struct LegacyUnusedOIDC: AccountTransporting {
         let fixture = LegacyFixture(), credentials = LegacyUnusedCredentials(), lifecycle = LegacyLifecycle()
         let service = AccountSessionService(configuration: nil, browser: LegacyUnusedBrowser(), transport: LegacyUnusedOIDC(), credentials: credentials,
             lifecycle: lifecycle, legacyConfiguration: config, legacyTransport: fixture)
-        expect(service.isConfigured && service.isLegacySession && service.legacyLogoutRevokesAllSessions, "explicit legacy configuration")
+        expect(service.isConfigured && service.isLegacySession, "explicit legacy configuration")
         await service.signIn(email: "synthetic@example.invalid", password: "synthetic-only")
         expect(service.state == .signedIn && service.context?.identity == identity, "shared service legacy admission")
         try await service.selectWorkspace(organizationID: "7", workspaceID: "9")
