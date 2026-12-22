@@ -1361,6 +1361,9 @@ struct ContentView: View {
             self.openSettings(.shortcuts)
         case .meetingTranscription:
             self.navigateToApp(.meetingTranscription)
+        case .meetingHome:
+            self.requestedMeetingRoute = .home
+            self.navigateToApp(.meetingTranscription)
         case .feedback:
             self.navigateToApp(.feedback)
         }
