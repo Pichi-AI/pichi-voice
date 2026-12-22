@@ -44,8 +44,6 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var appServices: AppServices
     @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
-    /// The Pichi release that first ships Cohere's Fast mode offers it once, at launch.
-    private static let fastModeOfferVersion = "0.7.0"
     @AppStorage("CohereFastModeOffer1615Answered") private var answered = false
     @State private var launchModel: SettingsStore.SpeechModel?
     @State private var fastModeOffer: CohereFastModeOffer?
@@ -99,7 +97,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             }
             .onAppear {
                 let settings = SettingsStore.shared
-                if self.version == Self.fastModeOfferVersion, !self.answered, !settings.shouldShowOnboarding, settings.selectedSpeechModel.isCohereV2Model {
+                if self.version == "1.6.15", !self.answered, !settings.shouldShowOnboarding, settings.selectedSpeechModel.isCohereV2Model {
                     self.launchModel = settings.selectedSpeechModel
                 }
                 self.visible = true
