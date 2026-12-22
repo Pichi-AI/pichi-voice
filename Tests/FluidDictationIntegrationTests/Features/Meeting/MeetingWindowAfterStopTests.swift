@@ -352,6 +352,234 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(saved?.title, "Renamed during another transcription")
     }
 
+    /// The privacy model never loads beside capture or transcription, so a redacted meeting waits for
+    /// another meeting's work up to its audio handback, while an ordinary meeting stays editable.
+    func testRedactedMeetingWaitsForWorkOnAnotherMeeting() async throws {
+        enum Work: CaseIterable { case recordingAndStop, retry }
+        for work in Work.allCases {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = MeetingSessionStore(rootDirectory: dir)
+            let (redacted, redactedSegmentID) = self.makeCorrectionSession(state: .completed, isRedacted: true)
+            let (plain, plainSegmentID) = self.makeCorrectionSession(state: .completed)
+            let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+            let interrupted = self.makeSession(state: .interrupted, endedAt: Date(), audioTracks: [microphone])
+            for session in [redacted, plain] + (work == .retry ? [interrupted] : []) {
+                try await store.create(session)
+                try await self.writeFinalizedChunkFiles(of: session, in: store)
+            }
+            let untouched = try await store.load(id: redacted.id)
+            let capture = StubCaptureController()
+            capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+            let processing = GatedProcessingController()
+            processing.stageBeforeGate = .transcribing
+            let arbiter = GatedReleaseArbiter()
+            var redactorRequests = 0
+            let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing, arbiter: arbiter,
+                redactorProvider: { redactorRequests += 1; return MaskingRedactor() })
+
+            @MainActor func expectRefusal(during phase: String) async throws {
+                let changes: [() async throws -> MeetingSession] = [
+                    { try await coordinator.deleteAudio(sessionID: redacted.id) },
+                    { try await coordinator.editTranscriptText(sessionID: redacted.id, segmentID: redactedSegmentID,
+                        text: "Call synthetic-secret", expectedRevision: 1) },
+                ]
+                for (change, name) in zip(changes, ["delete audio", "edit text"]) {
+                    let message = "\(work), \(phase), \(name)"
+                    // Only the privacy rule can refuse a meeting that is otherwise free to change.
+                    try await self.waitUntil("\(message): the meeting must be free") { coordinator.canMutateSession(redacted.id) }
+                    XCTAssertFalse(coordinator.canDeleteAudio(of: redacted), message)
+                    do {
+                        _ = try await change()
+                        XCTFail("\(message): must be refused")
+                    } catch { XCTAssertEqual(error as? MeetingCoordinatorError, .activityInProgress, message) }
+                }
+                XCTAssertEqual(redactorRequests, 0, "\(work), \(phase): the privacy model must not be requested")
+                let kept = try await store.load(id: redacted.id)
+                XCTAssertEqual(kept, untouched, "\(work), \(phase)")
+            }
+            @MainActor func editThenDeleteAudio(of session: MeetingSession, _ segmentID: MeetingTranscriptSegmentID,
+                                                text: String) async throws -> MeetingSession? {
+                try await self.waitUntil("\(work): '\(text)' must be allowed") { coordinator.canDeleteAudio(of: session) }
+                _ = try await coordinator.editTranscriptText(sessionID: session.id, segmentID: segmentID, text: text, expectedRevision: 1)
+                try await self.waitUntil("\(work): deleting audio must be allowed") { coordinator.canDeleteAudio(of: session) }
+                _ = try await coordinator.deleteAudio(sessionID: session.id)
+                return try await store.load(id: session.id)
+            }
+
+            let finishing: Task<MeetingSession, Error>
+            switch work {
+            case .recordingAndStop:
+                _ = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+                XCTAssertTrue(coordinator.isRecording)
+                try await expectRefusal(during: "recording")
+                capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+                finishing = Task { try await coordinator.stopAndTranscribe() }
+            case .retry:
+                finishing = Task { try await coordinator.retryProcessing(sessionID: interrupted.id) }
+            }
+            try await self.waitForProcessing(coordinator)
+            try await expectRefusal(during: "processing")
+            let changedPlain = try await editThenDeleteAudio(of: plain, plainSegmentID, text: "Corrected while busy")
+            XCTAssertEqual(changedPlain?.transcriptSegments.map(\.text), ["Corrected while busy"])
+            XCTAssertNotNil(changedPlain?.retention.audioDeletedAt)
+            XCTAssertTrue(coordinator.isProcessing, "\(work): the other meeting must still be in processing")
+
+            arbiter.isOpen = false
+            processing.openGate()
+            try await self.waitUntil("\(work): the finished meeting must wait for audio handback") { arbiter.isReleasing }
+            XCTAssertFalse(coordinator.isProcessing)
+            try await expectRefusal(during: "handback")
+
+            arbiter.open()
+            let finished = try await finishing.value
+            XCTAssertEqual(finished.state, .completed)
+            let changed = try await editThenDeleteAudio(of: redacted, redactedSegmentID, text: "Call synthetic-secret")
+            XCTAssertEqual(changed?.transcriptSegments.map(\.text), ["Call [PRIVATE]"])
+            XCTAssertNotNil(changed?.retention.audioDeletedAt)
+        }
+    }
+
+    /// The transcript is already on disk when the title typed meanwhile cannot be added to it: the
+    /// meeting stays completed, and the title is written again once the pipeline releases it.
+    func testFailedTitleWriteKeepsTheFinishedMeetingAndIsRepeatedAfterRelease() async throws {
+        try await self.checkRefusedTitleWrites(1, savedTitle: "Typed title", reportedAs: ["title_during_processing"])
+    }
+
+    /// No later step writes the title again, so a second failure must be reported too, while the page
+    /// keeps showing what was typed.
+    func testTitleThatCannotBeWrittenAfterReleaseIsReportedAndStaysInMemory() async throws {
+        try await self.checkRefusedTitleWrites(2, savedTitle: "Test",
+                                               reportedAs: ["title_during_processing", "title_after_processing"])
+    }
+
+    /// Types a title inside the save of the finished copy, then refuses the next `refusals` writes of that title.
+    private func checkRefusedTitleWrites(_ refusals: Int, savedTitle: String, reportedAs contexts: [String]) async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: inner)
+        let session = self.makeCorrectionSession(state: .interrupted).session
+        try await inner.create(session)
+        try await self.writeFinalizedChunkFiles(of: session, in: inner)
+        let processing = GatedProcessingController()
+        var finalSegment = session.transcriptSegments[0]
+        finalSegment.text = "Final transcript after processing"
+        processing.completedSegments = [finalSegment]
+        processing.completedSpeakers = session.speakers
+        processing.openGate()
+        let arbiter = GatedReleaseArbiter()
+        arbiter.isOpen = false
+        var lines: [String] = []
+        var reports: [MeetingFailureOperation] = []
+        let coordinator = self.makeCoordinator(store: store, processing: processing, arbiter: arbiter,
+            logger: { lines.append($0) }, reporter: { operation, _ in reports.append(operation) })
+
+        await store.holdCompletedSaves()
+        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        try await self.waitUntil("The pipeline must be inside the save of its finished copy") { await store.isHolding }
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Typed title")
+        await store.refuse(title: "Typed title", times: refusals)
+        await store.openGate()
+        try await self.waitUntil("The finished meeting must wait for audio handback") { arbiter.isReleasing }
+        let beforeRelease = try await store.load(id: session.id)
+        XCTAssertEqual(beforeRelease?.state, .completed)
+        XCTAssertEqual(beforeRelease?.title, "Test", "The refused write must not reach the disk")
+        arbiter.open()
+
+        let returned = try await retry.value
+        XCTAssertEqual(coordinator.state, .completed(session.id))
+        XCTAssertEqual(returned.title, "Typed title")
+        XCTAssertEqual(coordinator.latestCompletedSession?.title, "Typed title")
+        let saved = try await store.load(id: session.id)
+        XCTAssertEqual(saved?.state, .completed)
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), ["Final transcript after processing"])
+        XCTAssertEqual(saved?.title, savedTitle)
+        XCTAssertEqual(lines.filter { $0.contains("outcome=failed") }, contexts.map {
+            "Meeting save outcome=failed context=\($0) session=\(session.id) errorCode=NSCocoaErrorDomain.512"
+        })
+        XCTAssertEqual(reports, Array(repeating: MeetingFailureOperation.save, count: refusals))
+        XCTAssertFalse(lines.contains { $0.contains("Typed title") }, "Logs must not carry the title")
+    }
+
+    func testSummaryHoldsThePageOnlyWhileNoMeetingIsRecordedOrProcessed() {
+        let id = UUID()
+        let failure = MeetingSessionFailure(id: UUID(), occurredAt: Date(), domain: .processing, code: "MeetingProbe.1",
+                                            message: "Synthetic failure", recoverable: true)
+        let settled: [MeetingCoordinatorState] = [.idle, .completed(id), .interrupted(id), .failed(id, failure)]
+        let busy: [MeetingCoordinatorState] = [
+            .preparing(id), .recording(id), .recordingDegraded(id), .stopping(id), .processing(id, .transcribing),
+        ]
+        for state in settled {
+            XCTAssertTrue(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: true, state: state), "\(state)")
+        }
+        for state in busy {
+            XCTAssertFalse(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: true, state: state), "\(state)")
+        }
+        for state in settled + busy {
+            XCTAssertFalse(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: false, state: state), "\(state)")
+        }
+    }
+
+    /// A recording started during a summary takes the page through Stop and processing. Then the page
+    /// returns to the summarized meeting, whose title stays locked until the summary ends.
+    func testRecordingTakesThePageFromARunningSummaryAndGivesItBack() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let summarized = self.makeCorrectionSession(state: .completed).session
+        try await store.create(summarized)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let summaries = MeetingSummaryActivityCoordinator()
+        let summary = try XCTUnwrap(summaries.lockSelection())
+
+        // Hosting the page would prepare speaker models, so these combine the same parts as its
+        // private isHeldBySummary, canvasState and rename check.
+        @MainActor func isHeld() -> Bool {
+            MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: summaries.selectionLock != nil, state: coordinator.state)
+        }
+        @MainActor func page() -> String {
+            guard !isHeld() else { return "result of \(summarized.id)" }
+            let canvas = MeetingTranscriptionCanvasState.coordinatorCanvas(
+                state: coordinator.state, activeSession: coordinator.activeSession,
+                latestCompletedSession: coordinator.latestCompletedSession, trackHealth: coordinator.trackHealth,
+                liveTranscript: coordinator.liveTranscript, isStarting: false, isStopping: false
+            )
+            switch canvas {
+            case let .recording(session, _, _): return "recording of \(session.id)"
+            case let .processing(session, stage): return "processing of \(session.id), \(stage)"
+            case let .result(session): return "result of \(session.id)"
+            default: return "\(canvas)"
+            }
+        }
+        @MainActor func canRename(_ id: MeetingSessionID) -> Bool { !isHeld() && coordinator.canRenameSession(id) }
+
+        XCTAssertEqual(page(), "result of \(summarized.id)")
+        let recorded = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        XCTAssertEqual(page(), "recording of \(recorded.id)")
+        try await self.waitUntil("The recorded meeting must keep its title editor") { canRename(recorded.id) }
+
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        try await self.waitForProcessing(coordinator)
+        XCTAssertEqual(page(), "processing of \(recorded.id), transcribing")
+        XCTAssertTrue(canRename(recorded.id))
+
+        processing.openGate()
+        _ = try await stop.value
+        XCTAssertEqual(page(), "result of \(summarized.id)")
+        try await self.waitUntil("Only the summary may still hold the title") { coordinator.canRenameSession(summarized.id) }
+        XCTAssertFalse(canRename(summarized.id), "The summary was given this title")
+        summaries.unlockSelection(summary)
+        XCTAssertTrue(canRename(summarized.id))
+        XCTAssertEqual(page(), "result of \(recorded.id)")
+    }
+
     private func waitUntil(
         _ message: String,
         file: StaticString = #filePath,
@@ -378,7 +606,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         store: any MeetingSessionStoring,
         capture: StubCaptureController? = nil,
         processing: GatedProcessingController,
-        arbiter: GatedReleaseArbiter? = nil
+        arbiter: GatedReleaseArbiter? = nil,
+        redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
+        logger: @escaping @MainActor (String) -> Void = { _ in },
+        reporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in }
     ) -> MeetingSessionCoordinator {
         MeetingSessionCoordinator(
             store: store,
@@ -386,8 +617,11 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             processing: processing,
             audioArbiter: arbiter ?? GatedReleaseArbiter(),
             settings: self.settings,
+            redactorProvider: redactorProvider,
             validateRecordingModels: { throw NSError(domain: "MeetingProbe", code: 9) },
-            registeredModelsExistOnDisk: { _ in false }
+            registeredModelsExistOnDisk: { _ in false },
+            processingLogger: logger,
+            failureReporter: reporter
         )
     }
 
@@ -476,9 +710,13 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     }
 
     /// A session with two speakers and one segment, "Hello" at revision 1, on the first of them.
-    private func makeCorrectionSession(state: MeetingSessionState) -> (session: MeetingSession, segmentID: MeetingTranscriptSegmentID) {
+    private func makeCorrectionSession(
+        state: MeetingSessionState,
+        isRedacted: Bool = false
+    ) -> (session: MeetingSession, segmentID: MeetingTranscriptSegmentID) {
         let track = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         var session = self.makeSession(state: state, endedAt: Date(), audioTracks: [track])
+        if isRedacted { session.piiRedactionEnabled = true }
         session.speakers = [self.makeSpeaker(name: "Speaker A"), self.makeSpeaker(name: "Speaker B")]
         let segment = MeetingTranscriptSegment(
             id: UUID(),
@@ -604,11 +842,24 @@ private final class GatedReleaseArbiter: MeetingAudioActivityArbitrating {
     }
 }
 
-/// A real store whose write of a finished meeting can be held, so a test can act inside that save.
+/// Masks one synthetic secret, as the privacy model would.
+private struct MaskingRedactor: TranscriptTextRedacting {
+    func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
+        let range = (text as NSString).range(of: "synthetic-secret")
+        guard range.location != NSNotFound else { return .init(text: text, spans: []) }
+        return .init(text: (text as NSString).replacingCharacters(in: range, with: "[PRIVATE]"),
+                     spans: [.init(range: range, replacement: "[PRIVATE]")])
+    }
+}
+
+/// A real store whose write of a finished meeting can be held, so a test can act inside that save,
+/// and which can refuse the writes that carry one title.
 private actor GatedSaveStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
     private var holdsCompletedSaves = false
     private var heldSave: CheckedContinuation<Void, Never>?
+    private var refusedTitle: String?
+    private var refusalsLeft = 0
     private(set) var saveCount = 0
     var isHolding: Bool { self.heldSave != nil }
 
@@ -621,8 +872,17 @@ private actor GatedSaveStore: MeetingSessionStoring {
         self.heldSave = nil
     }
 
+    func refuse(title: String, times: Int) {
+        self.refusedTitle = title
+        self.refusalsLeft = times
+    }
+
     func save(_ session: MeetingSession) async throws {
         self.saveCount += 1
+        if self.refusalsLeft > 0, session.title == self.refusedTitle {
+            self.refusalsLeft -= 1
+            throw CocoaError(.fileWriteUnknown)
+        }
         if self.holdsCompletedSaves, session.state == .completed {
             await withCheckedContinuation { self.heldSave = $0 }
         }
