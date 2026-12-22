@@ -205,7 +205,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     }
 
     /// Quitting while the completed meeting waits for handback must not drop a title that
-    /// exists only in memory: termination saves it after joining the pipeline.
+    /// exists only in memory: termination saves it after joining the pipeline. The retry's caller
+    /// would save it as well, so the test holds that caller, which may not resume before the app exits.
     func testTerminationDuringHandbackSavesPendingTitle() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -219,7 +220,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let arbiter = GatedReleaseArbiter()
         let coordinator = self.makeCoordinator(store: store, processing: processing, arbiter: arbiter)
         arbiter.isOpen = false
-        let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
+        let callerExecutor = HoldableTaskExecutor()
+        let retry = Task(executorPreference: callerExecutor) { @MainActor in
+            try await coordinator.retryProcessing(sessionID: session.id)
+        }
         try await self.waitUntil("The completed retry must be waiting for handback") { arbiter.isReleasing }
         XCTAssertNil(coordinator.activeSession)
         XCTAssertEqual(coordinator.latestCompletedSession?.id, session.id)
@@ -227,14 +231,19 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed before quitting")
         XCTAssertEqual(coordinator.latestCompletedSession?.title, "Renamed before quitting")
         let shutdown = Task { await coordinator.shutdownForTermination() }
-        try await Task.sleep(nanoseconds: 20_000_000)
+        try await self.waitUntil("Quitting must take the meeting over") { !coordinator.canRenameSession(session.id) }
+        // Read now, assert after the release: a test that stops here would deallocate a suspended queue.
+        callerExecutor.hold()
         arbiter.open()
         await shutdown.value
+        let callerIsHeld = coordinator.isPipelineSession(session.id)
+        let atExit = try? await store.load(id: session.id)
+        callerExecutor.release()
         _ = try? await retry.value
 
-        let saved = try await store.load(id: session.id)
-        XCTAssertEqual(saved?.state, .completed)
-        XCTAssertEqual(saved?.title, "Renamed before quitting")
+        XCTAssertTrue(callerIsHeld, "Only termination may have saved the title")
+        XCTAssertEqual(atExit?.state, .completed)
+        XCTAssertEqual(atExit?.title, "Renamed before quitting")
     }
 
     /// The page asks the coordinator per meeting, so the processing canvas offers a title
@@ -254,7 +263,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let active = try XCTUnwrap(coordinator.activeSession)
         var renames: [Task<Void, Error>] = []
         let canvas = MeetingTranscriptionCanvas(
-            setupDraft: .constant(MeetingTranscriptionSetupDraft()),
+            setupDraft: .constant(MeetingTranscriptionSetupDraft(settings: self.settings)),
             state: .processing(session: active, stage: .transcribing),
             applications: [], microphones: [], readiness: .checking, errorMessage: nil,
             onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
@@ -275,7 +284,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(coordinator.activeSession?.title, "Planning while processing")
 
         let legacy = MeetingTranscriptionCanvas(
-            setupDraft: .constant(MeetingTranscriptionSetupDraft()),
+            setupDraft: .constant(MeetingTranscriptionSetupDraft(settings: self.settings)),
             state: .processing(session: active, stage: .transcribing),
             applications: [], microphones: [], readiness: .checking, errorMessage: nil,
             onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
@@ -839,6 +848,20 @@ private final class GatedReleaseArbiter: MeetingAudioActivityArbitrating {
         self.isOpen = true
         self.continuation?.resume()
         self.continuation = nil
+    }
+}
+
+/// Runs a task's steps outside the main actor on its own queue. While the queue is held, the task cannot
+/// resume from another task's value.
+private final class HoldableTaskExecutor: TaskExecutor {
+    private let queue = DispatchQueue(label: "MeetingWindowAfterStopTests.HoldableTaskExecutor")
+
+    func hold() { self.queue.suspend() }
+    func release() { self.queue.resume() }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let unownedJob = UnownedJob(job)
+        self.queue.async { unownedJob.runSynchronously(on: self.asUnownedTaskExecutor()) }
     }
 }
 
