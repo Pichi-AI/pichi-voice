@@ -1637,7 +1637,10 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         switch self.meetingMenuPresentation.activity {
         case .inactive, .completed, .interrupted, .failed:
             return true
-        case .preparing, .recording, .stopping, .processing:
+        case .processing:
+            // Pichi: a transcription makes room for the next recording.
+            return self.meetingCoordinator?.canStartNewRecording == true
+        case .preparing, .recording, .stopping:
             return false
         }
     }
@@ -1661,7 +1664,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             self.stopMeetingRecording()
             return
         }
-        guard self.asrService?.activeExclusiveActivity == nil,
+        let activity = self.asrService?.activeExclusiveActivity
+        guard activity == nil || (activity == .meeting && self.canStartMeetingRecording),
               self.asrService?.isRunningOrStarting != true else { return }
         await self.startMeetingRecordingInBackground(using: operation)
     }
