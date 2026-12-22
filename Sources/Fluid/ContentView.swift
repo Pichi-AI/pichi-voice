@@ -495,6 +495,14 @@ struct ContentView: View {
         self.processingDictationLifecycleID = processing ? self.overlayLifecycleID : nil
     }
 
+    func reprocessForTesting(_ operation: @escaping @MainActor () async -> Void) async {
+        await self.performCancellableReprocess(operation)
+    }
+
+    func pressCancelShortcutForTesting() -> GlobalHotkeyManager.CancelHandlingResult {
+        self.handleCancelShortcutResult()
+    }
+
     var dictationModeSwitchStateForTesting: (mode: String, slot: SettingsStore.DictationShortcutSlot?, generation: UInt64) {
         (self.activeRecordingMode.rawValue, self.activeDictationShortcutSlot, self.overlayLifecycleID)
     }
@@ -4690,24 +4698,38 @@ struct ContentView: View {
     }
 
     private func reprocessDictationText(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule? = nil) async {
-        _ = try? await self.privateOutputOperations.perform { await self.reprocessDictationTextBound(transcribedText, initialDictionaryRule: initialDictionaryRule) }
+        await self.performCancellableReprocess { await self.reprocessDictationTextBound(transcribedText, initialDictionaryRule: initialDictionaryRule) }
     }
 
-    private func reprocessDictationTextBound(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?) async {
-        let history = TranscriptionHistoryStore.shared
-        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
-        guard isOutputValid() else { return }
+    /// Pichi: a dictation being redone owns the output like a stopped one, so Escape ends it and the
+    /// next recording waits for it.
+    private func performCancellableReprocess(_ operation: @escaping @MainActor () async -> Void) async {
+        guard self.processingDictationLifecycleID == nil, !self.isSavingCancelledRecording else { return }
         // If live recording is still active, stop it first so reprocess does not
         // leave ASR running in the background (which causes the next hotkey press
         // to behave like a stop instead of start).
         if self.asr.isRunning {
             DebugLogger.shared.info("Actions: stopping active recording before reprocess", source: "ContentView")
             await self.stopCaptureWithoutOutputTask()?.value
-            guard isOutputValid() else { return }
             self.cancelPrewarmDictationIfNeeded()
-            self.cancelDictationContextCapture()
         }
+        guard self.processingDictationLifecycleID == nil, !self.asr.isRunningOrStarting else { return }
+        self.advanceOverlayLifecycle()
+        let lifecycleID = self.overlayLifecycleID
+        self.processingDictationLifecycleID = lifecycleID
+        defer {
+            if self.processingDictationLifecycleID == lifecycleID {
+                self.processingDictationLifecycleID = nil
+                self.clearActiveRecordingMode()
+            }
+        }
+        _ = try? await self.performCancellableOutputAI(operation)
+    }
 
+    private func reprocessDictationTextBound(_ transcribedText: String, initialDictionaryRule: DictionaryReplacementRule?) async {
+        let history = TranscriptionHistoryStore.shared
+        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
+        guard isOutputValid() else { return }
         self.setActiveRecordingMode(.dictate)
         self.menuBarManager.setProcessing(true)
         NotchOverlayManager.shared.updateTranscriptionText("Reprocessing...")
@@ -4856,8 +4878,6 @@ struct ContentView: View {
         } else {
             self.hideOverlayAfterOutput()
         }
-
-        self.clearActiveRecordingMode()
     }
 
     // MARK: - Rewrite Mode Voice Processing

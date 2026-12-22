@@ -160,7 +160,7 @@ for production_name,fixture_name in [('applyHistoryTextOutput','historyProjectio
     function=block(history_source,'    private func '+production_name+'(')
     validity=''
     if '    private func '+production_name+'Bound(' in history_source:
-        assert 'privateOutputOperations.perform {' in function and 'self.'+production_name+'Bound(' in function
+        assert re.search(r'privateOutputOperations\.perform \{|performCancellableReprocess \{',function) and 'self.'+production_name+'Bound(' in function
         function=block(history_source,'    private func '+production_name+'Bound(')
         validity_line='        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }'
         assert function.count(validity_line)==1
