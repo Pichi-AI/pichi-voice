@@ -549,6 +549,9 @@ extension PichiPublicationOutboxTests {
         let restoring = Task { await account.restoreAfterConnectivity() }
         try await wait { await transport.heldValidationCount() == 2 }
         check(!account.isCurrent(context), "Concurrent connectivity validation temporarily closes network admission without replacing the local owner")
+        let capturePolicy = try await service.prepareCapturePersistencePolicy()
+        check(capturePolicy.requiresEncryptedPersistence && capturePolicy.requiresPIIRedaction,
+              "A recording started during the server check keeps the protected delivery policy instead of being refused")
         check(try record()?.state == .sending && record()?.attemptCount == 2,
               "The retry is durably sending before its account validation collides with restoration")
         if restorationFinishesFirst {

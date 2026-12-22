@@ -86,4 +86,34 @@ final class PrivateProfileSavingTransitionTests: XCTestCase {
         XCTAssertTrue(PrivateProfileStorage.current.isGuest)
         XCTAssertTrue(service.isPrivateDataVisible)
     }
+
+    /// A model still loading after launch must not turn a rejected account into a stuck lock screen.
+    func testOptionalWorkEndsBeforeTheBusyCheck() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PrivateProfileOptionalWorkTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let previous = PrivateProfileStorage.current
+        let previousAdmitted = PrivateProfileStorage.acceptsNewWork
+        defer {
+            PrivateProfileStorage.select(previous)
+            if !previousAdmitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: root)
+        }
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        let identity = AccountIdentity(issuer: "https://synthetic.invalid", subject: UUID().uuidString, internalUserID: "synthetic")
+        let context = AccountContext(identity: identity, organizationID: nil, workspaceID: nil, generation: UUID())
+
+        let state = State()
+        state.busy = true
+        let service = PrivateProfileService()
+        try service.configure(isBusy: { state.busy }, prepare: {}, activate: { _ in }, yieldOptionalWork: {
+            XCTAssertTrue(service.isTransitioning, "No second transition may start meanwhile")
+            await Task.yield()
+            state.busy = false
+        })
+        try await service.transition(from: nil, to: context, generation: context.generation)
+        XCTAssertEqual(PrivateProfileStorage.current.context, context)
+        XCTAssertTrue(service.isPrivateDataVisible)
+        XCTAssertFalse(service.isTransitioning)
+    }
 }

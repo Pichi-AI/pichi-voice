@@ -887,7 +887,7 @@ struct ContentView: View {
         self.initializeHotkeyManagerIfNeeded()
 
         Task {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             await self.preloadASRModel()
         }
 
@@ -5306,8 +5306,9 @@ struct ContentView: View {
     // MARK: - ASR Model Preloading
 
     private func preloadASRModel() async {
-        // DEPRECATED: No longer auto-loads on startup - models downloaded manually
-        DebugLogger.shared.debug("Skipping auto-preload - models downloaded manually via UI", source: "ContentView")
+        // Loads only a model that is already on disk. Audio devices still wait for `AudioStartupGate`.
+        guard PrivateProfileStorage.acceptsNewWork else { return }
+        self.asr.startInstalledModelLoadBeforeAudio()
     }
 
     // MARK: - Model Management

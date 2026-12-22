@@ -451,6 +451,31 @@ extension AccountLegacySessionChecks {
         await first.shutdown()
         expect(await store.session != nil, "shutdown preserves restart credential")
 
+        // At launch the saved identity opens its local profile before any request is made.
+        LegacyHTTPFixtureProtocol.holdIdentity()
+        let launchStore = LegacyMemorySessionStore(saved), launchLifecycle = LegacyLifecycle()
+        let launch = try make(launchStore, lifecycle: launchLifecycle)
+        await launch.restore(deferringServerValidation: true)
+        expect(LegacyHTTPFixtureProtocol.requests.isEmpty, "Launch admission sends no request")
+        expect(launch.state == .signedIn && launch.isAwaitingLegacyServerValidation && launch.context?.workspaceID == "9",
+               "Launch admission opens the saved profile and still owes a server check")
+        expect(launchLifecycle.activatedIdentities == [saved.snapshot.stableIdentity], "Launch activates the saved profile once")
+        let launchOwner = launch.context!
+        let checking = Task { await launch.restoreAfterConnectivity() }
+        await untilRequested("/api/auth/me")
+        expect(launch.isCheckingAdmittedAccount && !launch.isCurrent(launchOwner), "Requests wait for the running server check")
+        expect(launch.admitsLocalCapture(launchOwner), "A recording can start while the server check waits for the network")
+        // Quitting while the server does not answer cancels the check without a sign-out.
+        checking.cancel(); await checking.value
+        expect(launch.context == launchOwner && launch.isAwaitingLegacyServerValidation, "A cancelled check keeps the admitted owner")
+        expect(await launchStore.session == saved, "A cancelled check keeps the saved session")
+        LegacyHTTPFixtureProtocol.configure()
+        await launch.restoreAfterConnectivity()
+        expect(launch.context == launchOwner && !launch.isAwaitingLegacyServerValidation && launch.isCurrent(launchOwner),
+               "The server check confirms the same owner in place")
+        expect(launchLifecycle.transitions == 1, "The server check does not switch the profile again")
+        await launch.shutdown()
+
         LegacyHTTPFixtureProtocol.holdIdentity()
         let quitStore = LegacyMemorySessionStore(saved), quit = try make(quitStore)
         let quitting = Task { await quit.restore() }
@@ -470,6 +495,19 @@ extension AccountLegacySessionChecks {
         expect(offline.context == admittedOwner && offline.isAwaitingLegacyServerValidation, "A cancelled reconnection check keeps the admitted owner")
         expect(await offlineStore.session == saved, "A cancelled reconnection check keeps the saved session")
         await offline.shutdown()
+
+        for failure in [401, 403] {
+            LegacyHTTPFixtureProtocol.configure(meStatus: failure)
+            let refusedStore = LegacyMemorySessionStore(saved), refusedLifecycle = LegacyLifecycle()
+            let refused = try make(refusedStore, lifecycle: refusedLifecycle)
+            await refused.restore(deferringServerValidation: true)
+            let owner = refused.context!
+            await refused.restoreAfterConnectivity()
+            expect(refused.context == nil && refused.state == .reauthenticationRequired && !refused.admitsLocalCapture(owner),
+                   "A refused session closes the profile that launch opened")
+            expect(await refusedStore.session == nil && refusedLifecycle.transitions == 2, "A refused session is erased and its profile is left")
+            await refused.shutdown()
+        }
 
         for status in [408, 429, 500, 502, 503] {
             LegacyHTTPFixtureProtocol.configure(meStatus: status)
