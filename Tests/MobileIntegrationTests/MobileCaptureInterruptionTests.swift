@@ -324,6 +324,24 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(finished.missingTranscriptReason, "Your captured audio is preserved")
     }
 
+    /// The page asks before it transcribes again, because the new text takes the person's edits with it.
+    func testTranscribingAgainReplacesEditsWithoutAnUndo() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+        let spoken = try XCTUnwrap(finished.transcriptSegments.first)
+        let edited = try await rig.coordinator.editTranscriptText(sessionID: finished.id, segmentID: spoken.id, text: "Corrected words.",
+                                                                  expectedRevision: spoken.revision)
+        XCTAssertEqual(edited.transcriptSegments.map(\.text), ["Corrected words."])
+        XCTAssertTrue(rig.coordinator.canUndoCorrection(sessionID: finished.id))
+
+        let repeated = try await rig.coordinator.retryProcessing(sessionID: finished.id)
+        XCTAssertEqual(repeated.transcriptSegments.map(\.text), ["Invented words."])
+        XCTAssertFalse(rig.coordinator.canUndoCorrection(sessionID: finished.id), "Nothing brings the edit back")
+    }
+
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
         let rig = try CoordinatorRig()
         rig.coordinator.transcribesAfterUnexpectedStop = true

@@ -12,6 +12,32 @@ enum MobileMeetingDeletionActions {
     }
 }
 
+/// What a confirmed action takes away for good: a recording, its audio, or the text with its edits.
+enum MobileRecordingConfirmation {
+    case meeting(MeetingSession), audio(MeetingSession), transcript(MeetingSession)
+    var title: String {
+        switch self {
+        case .meeting: return "Delete Recording"
+        case .audio: return "Delete Audio?"
+        case .transcript: return "Redo transcript"
+        }
+    }
+    var action: String {
+        switch self {
+        case .meeting: return "Delete"
+        case .audio: return "Delete Audio"
+        case .transcript: return "Transcribe"
+        }
+    }
+    var message: String {
+        switch self {
+        case .meeting: return "Delete this recording with its transcript and audio?"
+        case .audio: return "The transcript stays; the audio files are deleted."
+        case .transcript: return "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names."
+        }
+    }
+}
+
 /// One short action of the window at a time. Recognition can run for minutes after Stop and belongs
 /// to the coordinator, which refuses only work on the same meeting, so it never holds the window.
 @MainActor
@@ -173,7 +199,7 @@ struct MobileMeetingRoot: View {
     }
 
     /// Detail actions use a confirmation; the history swipe commits directly.
-    private typealias Deletion = MobilePrivatePresentationState.Deletion
+    private typealias Deletion = MobileRecordingConfirmation
 
     /// The meeting whose audio is being captured. It owns the whole window until capture ends:
     /// no sections, Settings or other meetings, as in restricted mode, but with its live text.
@@ -275,9 +301,15 @@ struct MobileMeetingRoot: View {
         ), titleVisibility: .visible, presenting: deletion) { item in
             Button(AppLocalization.text(item.action), role: .destructive) {
                 deletion = nil
+                if case .transcript(let session) = item {
+                    playback.stop()
+                    run(.recognition, session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
+                    return
+                }
                 run {
                     playback.stop()
                     switch item {
+                    case .transcript: break
                     case .meeting(let session):
                         try await deleteMeeting(session)
                     case .audio(let session):
@@ -860,10 +892,8 @@ struct MobileMeetingRoot: View {
                                 .accessibilityIdentifier("transcript.exportProtected")
                             if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
                                 if session.hasRetryableAudio {
-                                    Button(AppLocalization.text("Retry transcription")) {
-                                        playback.stop()
-                                        run(.recognition, session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
-                                    }.disabled(!coordinator.isQuiescent)
+                                    Button(AppLocalization.text("Retry transcription")) { deletion = .transcript(session) }
+                                        .disabled(!coordinator.isQuiescent)
                                 }
                                 Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
                                 Button(AppLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
@@ -1317,20 +1347,10 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var edit: MeetingEditDraft?
     @Published var participantEdit: MeetingParticipantEditDraft?
     @Published var speakerAssignment: MeetingSpeakerAssignmentDraft?
-    @Published var deletion: Deletion?
+    @Published var deletion: MobileRecordingConfirmation?
     @Published var share: MeetingSharePayload?
     @Published var transcriptReadingSource: MeetingTranscriptExporter.ReadingInput?
     @Published var transcriptReading: [MeetingTranscriptExporter.DisplayParagraph] = []
-    enum Deletion {
-        case meeting(MeetingSession), audio(MeetingSession)
-        var title: String { if case .audio = self { return "Delete Audio?" }; return "Delete Recording" }
-        var action: String { if case .audio = self { return "Delete Audio" }; return "Delete" }
-        var message: String {
-            if case .audio = self { return "The transcript stays; the audio files are deleted." }
-            return "Delete this recording with its transcript and audio?"
-        }
-    }
-
     let publications: MobilePrivatePublicationTasks
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.

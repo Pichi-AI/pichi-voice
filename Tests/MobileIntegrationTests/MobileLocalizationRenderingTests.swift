@@ -108,6 +108,20 @@ final class MobileLocalizationRenderingTests: XCTestCase {
         XCTAssertFalse(session.showsIncompleteTranscriptNotice)
     }
 
+    func testTranscribingAgainAsksInBothLanguagesBeforeItReplacesEdits() {
+        let question = MobileRecordingConfirmation.transcript(locationSession())
+        XCTAssertEqual(question.message,
+                       "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names.")
+        XCTAssertEqual(AppLocalization.text(question.title, language: .russian, bundle: .main), "Повторить расшифровку")
+        XCTAssertEqual(AppLocalization.text(question.action, language: .russian, bundle: .main), "Распознать")
+        XCTAssertEqual(AppLocalization.text(question.message, language: .russian, bundle: .main),
+                       "Сохранённое аудио будет расшифровано заново. Новый текст заменит эту расшифровку вместе с вашими правками и именами участников.")
+        // The three questions of the page stay distinct: none promises what another one removes.
+        let questions = [question, .audio(locationSession()), .meeting(locationSession())]
+        XCTAssertEqual(Set(questions.map(\.message)).count, 3)
+        XCTAssertEqual(Set(questions.map(\.action)).count, 3)
+    }
+
     func testFinishedRecordingWithoutTextExplainsWhyInBothLanguages() {
         func segment(_ text: String, echo: Bool = false) -> MeetingTranscriptSegment {
             var value = MeetingTranscriptSegment(id: UUID(), start: .init(value: 0, timescale: 1),

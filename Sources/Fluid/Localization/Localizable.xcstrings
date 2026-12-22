@@ -54378,6 +54378,23 @@
         }
       }
     },
+    "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved audio is transcribed again. The new text replaces this transcript, including your edits and speaker names."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённое аудио будет расшифровано заново. Новый текст заменит эту расшифровку вместе с вашими правками и именами участников."
+          }
+        }
+      }
+    },
     "The saved processing checkpoint is damaged. Keep the recording and restart processing.": {
       "localizations": {
         "en": {
