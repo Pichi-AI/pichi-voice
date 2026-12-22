@@ -616,8 +616,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
 
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
         let stop = Task { try await coordinator.stopAndTranscribe() }
-        try await self.waitForProcessing(coordinator)
-        XCTAssertEqual(page(), "processing of \(recorded.id), transcribing")
+        try await self.waitUntil("The page must show the transcription") { page() == "processing of \(recorded.id), transcribing" }
         XCTAssertTrue(canRename(recorded.id))
 
         processing.openGate()

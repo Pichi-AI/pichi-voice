@@ -353,6 +353,16 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTFail("No row can be renamed from \(title); saw \(seen)\n\(host.dump())")
     }
 
+    /// The page of a meeting being transcribed offers a new recording a moment after it appears: once the audio is saved.
+    private func offersNewRecording(whileProcessing session: MeetingSession, _ fixture: Fixture, in host: PichiMeetingUIHost) async -> Bool {
+        let offers = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && fixture.coordinator.canStartNewRecording
+                && AppServices.shared.meetingNotes?.sessionID == session.id
+        }
+        await host.settle(timeout: 0.3)
+        return offers
+    }
+
     private func recordAndStop(_ fixture: Fixture, title: String) async throws -> (MeetingSession, Task<MeetingSession, Error>) {
         fixture.processing.isHeld = true
         let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
@@ -433,9 +443,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         defer { host.close() }
         await host.settle(timeout: 3) { fixture.history.hasLoaded }
         let (started, stop) = try await self.recordAndStop(fixture, title: "Lost call")
-        let processingShown = await host.settle(timeout: 3) {
-            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == started.id
-        }
+        let processingShown = await self.offersNewRecording(whileProcessing: started, fixture, in: host)
         XCTAssertTrue(processingShown, host.dump())
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
         await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != started.id }
@@ -495,9 +503,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         defer { host.close() }
         await host.settle(timeout: 3) { fixture.history.hasLoaded }
         let (first, firstStop) = try await self.recordAndStop(fixture, title: "First call")
-        let processingShown = await host.settle(timeout: 3) {
-            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == first.id
-        }
+        let processingShown = await self.offersNewRecording(whileProcessing: first, fixture, in: host)
         XCTAssertTrue(processingShown, host.dump())
 
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45), "The processing page offers a new recording")
@@ -536,9 +542,7 @@ final class PichiMeetingPageUITests: XCTestCase {
     {
         await host.settle(timeout: 3) { fixture.history.hasLoaded }
         let (first, firstStop) = try await self.recordAndStop(fixture, title: "First call")
-        let processingShown = await host.settle(timeout: 3) {
-            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == first.id
-        }
+        let processingShown = await self.offersNewRecording(whileProcessing: first, fixture, in: host)
         XCTAssertTrue(processingShown, host.dump())
         XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
         let setup = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != first.id }
