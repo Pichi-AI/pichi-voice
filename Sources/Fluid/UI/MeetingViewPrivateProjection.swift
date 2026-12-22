@@ -21,6 +21,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var isShowingMeetingSettings = false
     @Published var actionErrorMessage: String?
     @Published var selectedHistorySessionID: MeetingSessionID?
+    /// The meeting still stopping or processing whose page the person left.
+    @Published var leftSessionID: MeetingSessionID?
     @Published var resumedSummarySession: MeetingSession?
     @Published var pendingDeleteSession: MeetingSession?
     @Published var pendingDeleteAudioSession: MeetingSession?
@@ -81,7 +83,7 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     func releasePanel() { panel = nil }
 
     func clearPayloads() {
-        selectedHistorySessionID = nil; resumedSummarySession = nil
+        selectedHistorySessionID = nil; leftSessionID = nil; resumedSummarySession = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
         renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
         isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
