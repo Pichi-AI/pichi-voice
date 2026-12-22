@@ -72887,6 +72887,23 @@
         }
       }
     },
+    "No speech was recognized in this file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech was recognized in this file."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этом файле не удалось распознать речь."
+          }
+        }
+      }
+    },
     "The transcript exceeds this summary model's input limit.": {
       "extractionState": "manual",
       "localizations": {
