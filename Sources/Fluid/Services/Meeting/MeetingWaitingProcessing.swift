@@ -23,9 +23,13 @@ nonisolated struct MeetingWaitingProcessing: Equatable, Sendable {
         self.entries.contains { $0.sessionID == sessionID }
     }
 
+    /// Asking again keeps the meeting's turn; a language chosen later replaces the earlier choice.
     mutating func add(_ entry: Entry) {
-        guard !self.contains(entry.sessionID) else { return }
-        self.entries.append(entry)
+        guard let index = self.entries.firstIndex(where: { $0.sessionID == entry.sessionID }) else {
+            self.entries.append(entry)
+            return
+        }
+        if entry.languageCode != nil { self.entries[index] = entry }
     }
 
     mutating func remove(_ sessionID: MeetingSessionID) {
