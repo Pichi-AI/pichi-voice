@@ -211,9 +211,148 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
         )
     }
 
+    func testFailedBufferedRecognitionIsLoggedWithCodeOnly() async throws {
+        let scenarios: [(speech: Double, silence: Double, message: String)] = [
+            (1.3, 0, "Buffered captions preview failed"),
+            (0.4, 0.75, "Buffered captions phrase failed"),
+        ]
+        for scenario in scenarios {
+            self.domain = "MeetingProbe-\(UUID().uuidString)"
+            let engine = PichiMeetingBufferedTrackEngine(kind: .microphone, recognizer: FailingCaptionRecognizer(error: self.makePrivateError()))
+            let degraded = expectation(description: scenario.message)
+            await engine.configure(
+                onPartial: { _, _, _, _, _ in },
+                onUtterance: { _, _, _, _, _ in },
+                onDegraded: { _, reason in
+                    XCTAssertEqual(reason, "Buffered captions hit an error and resynced.")
+                    degraded.fulfill()
+                },
+                onReady: { _ in }
+            )
+
+            await engine.consumeForTesting(try self.makeSample(start: 0, seconds: scenario.speech, value: 0.1))
+            if scenario.silence > 0 {
+                await engine.consumeForTesting(try self.makeSample(start: scenario.speech, seconds: scenario.silence, value: 0))
+            }
+            await fulfillment(of: [degraded], timeout: 5)
+            await engine.stop()
+
+            await self.assertSingleLine(
+                containing: self.domain,
+                endsWith: "\(scenario.message) track=microphone errorCode=\(self.domain).5"
+            )
+        }
+    }
+
+    func testDroppedBufferedAudioIsLogged() async throws {
+        let engine = PichiMeetingBufferedTrackEngine(kind: .microphone, recognizer: EmptyCaptionRecognizer(), storage: .memoryOnly)
+        let degraded = expectation(description: "dropped audio reported")
+        degraded.assertForOverFulfill = false
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in },
+            onUtterance: { _, _, _, _, _ in },
+            onDegraded: { _, _ in degraded.fulfill() },
+            onReady: { _ in }
+        )
+        let message = "Buffered captions dropped audio track=microphone dropped="
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+        for packet in 0..<2_000 {
+            engine.offer(try self.makeSample(start: Double(packet) / 10, seconds: 0.1, value: 0))
+        }
+
+        await engine.start()
+        await fulfillment(of: [degraded], timeout: 5)
+        await engine.stop()
+
+        let last = await MeetingDiagnosticsLog.lines(containing: message).last
+        XCTAssertNotNil(last)
+        XCTAssertNotEqual(last, before, "A new line is logged")
+    }
+
     #if arch(arm64)
+    func testFailedLiveCaptionsPhraseFlushIsLoggedWithCodeOnly() async throws {
+        let clock = CaptionClock()
+        let engine = MeetingLiveTrackEngine(
+            kind: .microphone,
+            recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .failsFinish),
+            uptime: { clock.now() }
+        )
+        let degraded = expectation(description: "flush failure reported")
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in },
+            onUtterance: { _, _, _, _, _ in },
+            onDegraded: { _, reason in
+                XCTAssertEqual(reason, "Live captions could not finish a phrase and resynced.")
+                degraded.fulfill()
+            },
+            onReady: { _ in }
+        )
+        await engine.diagnosticInstallCallbacks()
+
+        await engine.diagnosticConsume(try self.makeSample(start: 0, seconds: 0.02, value: 0))
+        clock.set(120)
+        await engine.diagnosticConsume(try self.makeSample(start: 1, seconds: 0.02, value: 0))
+        await fulfillment(of: [degraded], timeout: 5)
+        await engine.stop()
+
+        await self.assertSingleLine(
+            containing: self.domain,
+            endsWith: "Live captions phrase flush failed track=microphone errorCode=\(self.domain).5"
+        )
+    }
+
+    func testMissedLiveCaptionUpdatesAreLogged() async throws {
+        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .floodsUpdates))
+        let degraded = expectation(description: "missed updates reported")
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in },
+            onUtterance: { _, _, _, _, _ in },
+            onDegraded: { _, _ in degraded.fulfill() },
+            onReady: { _ in }
+        )
+        let message = "Live captions missed model updates track=microphone dropped="
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+        await engine.diagnosticInstallCallbacks()
+
+        await engine.diagnosticConsume(try self.makeSample(start: 0, seconds: 0.02, value: 0))
+        await fulfillment(of: [degraded], timeout: 5)
+        await engine.stop()
+
+        let last = await MeetingDiagnosticsLog.lines(containing: message).last
+        XCTAssertNotNil(last)
+        XCTAssertNotEqual(last, before, "A new line is logged")
+    }
+
+    func testDroppedLiveCaptionAudioIsLogged() async throws {
+        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .works))
+        let ready = expectation(description: "captions ready")
+        let degraded = expectation(description: "dropped audio reported")
+        degraded.assertForOverFulfill = false
+        await engine.configure(
+            onPartial: { _, _, _, _, _ in },
+            onUtterance: { _, _, _, _, _ in },
+            onDegraded: { _, _ in degraded.fulfill() },
+            onReady: { _ in ready.fulfill() }
+        )
+        let message = "Live captions dropped audio track=microphone dropped="
+        let before = await MeetingDiagnosticsLog.lines(containing: message).last
+        for packet in 0..<600 {
+            engine.offer(try self.makeSample(start: Double(packet) / 50, seconds: 0.02, value: 0))
+        }
+
+        await engine.start()
+        await fulfillment(of: [ready], timeout: 5)
+        engine.offer(try self.makeSample(start: 12, seconds: 0.02, value: 0))
+        await fulfillment(of: [degraded], timeout: 5)
+        await engine.stop()
+
+        let last = await MeetingDiagnosticsLog.lines(containing: message).last
+        XCTAssertNotNil(last)
+        XCTAssertNotEqual(last, before, "A new line is logged")
+    }
+
     func testFailedLiveCaptionsLoadIsLoggedWithCodeAndStillExplainedInTheInterface() async throws {
-        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: FailingLiveRecognizer(error: self.makePrivateError(), failsLoad: true))
+        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .failsLoad))
         let degraded = expectation(description: "failed load reported")
         await engine.configure(
             onPartial: { _, _, _, _, _ in },
@@ -236,7 +375,7 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
     }
 
     func testFailedLiveCaptionsWarmupIsLoggedWithCodeOnly() async throws {
-        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: FailingLiveRecognizer(error: self.makePrivateError(), failsLoad: false))
+        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .failsAppend))
         let ready = expectation(description: "captions start despite the warmup failure")
         await engine.configure(
             onPartial: { _, _, _, _, _ in },
@@ -256,7 +395,7 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
     }
 
     func testFailedLiveCaptionsProcessingIsLoggedWithCodeOnly() async throws {
-        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: FailingLiveRecognizer(error: self.makePrivateError(), failsLoad: false))
+        let engine = MeetingLiveTrackEngine(kind: .microphone, recognizer: ScriptedLiveRecognizer(error: self.makePrivateError(), script: .failsAppend))
         let degraded = expectation(description: "processing failure reported")
         await engine.configure(
             onPartial: { _, _, _, _, _ in },
@@ -267,16 +406,8 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
             },
             onReady: { _ in }
         )
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
-        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
-        pcm.frameLength = 320
-        try XCTUnwrap(pcm.floatChannelData?[0]).update(repeating: 0, count: 320)
 
-        await engine.diagnosticConsume(.init(
-            buffer: pcm,
-            pts: CMTime(value: 0, timescale: 16_000),
-            duration: CMTime(value: 320, timescale: 16_000)
-        ))
+        await engine.diagnosticConsume(try self.makeSample(start: 0, seconds: 0.02, value: 0))
         await fulfillment(of: [degraded], timeout: 5)
         await engine.stop()
 
@@ -295,6 +426,19 @@ final class MeetingDiagnosticErrorCodeTests: XCTestCase {
 
     private func makePrivateError() -> NSError {
         NSError(domain: self.domain, code: 5, userInfo: [NSLocalizedDescriptionKey: "Private /Users/someone/path"])
+    }
+
+    private func makeSample(start: Double, seconds: Double, value: Float) throws -> MeetingLiveSampleCopy.Sample {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let count = AVAudioFrameCount((seconds * 16_000).rounded())
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count))
+        buffer.frameLength = count
+        try XCTUnwrap(buffer.floatChannelData?[0]).update(repeating: value, count: Int(count))
+        return MeetingLiveSampleCopy.Sample(
+            buffer: buffer,
+            pts: CMTime(seconds: start, preferredTimescale: 16_000),
+            duration: CMTime(value: CMTimeValue(count), timescale: 16_000)
+        )
     }
 
     private func makeTempDirectory() -> URL {
@@ -362,22 +506,58 @@ private actor UnloadableCaptionRecognizer: PichiMeetingCaptionRecognizing {
     func unload() {}
 }
 
-#if arch(arm64)
-private actor FailingLiveRecognizer: MeetingLiveRecognizer {
+private actor FailingCaptionRecognizer: PichiMeetingCaptionRecognizing {
     private let error: NSError
-    private let failsLoad: Bool
 
-    init(error: NSError, failsLoad: Bool) {
+    init(error: NSError) { self.error = error }
+
+    func prepare() {}
+    func recognize(_ samples: [Float]) throws -> PichiMeetingCaptionRecognition { throw self.error }
+    func unload() {}
+}
+
+private actor EmptyCaptionRecognizer: PichiMeetingCaptionRecognizing {
+    func prepare() {}
+    func recognize(_ samples: [Float]) -> PichiMeetingCaptionRecognition { .init(text: "", endOfUtteranceProbability: nil) }
+    func unload() {}
+}
+
+#if arch(arm64)
+private final nonisolated class CaptionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Double = 0
+    func now() -> Double { self.lock.withLock { self.value } }
+    func set(_ value: Double) { self.lock.withLock { self.value = value } }
+}
+
+private actor ScriptedLiveRecognizer: MeetingLiveRecognizer {
+    nonisolated enum Script { case failsLoad, failsAppend, failsFinish, floodsUpdates, works }
+
+    private let error: NSError
+    private let script: Script
+    private var partial: (@Sendable (String) -> Void)?
+    private var calls = 0
+
+    init(error: NSError, script: Script) {
         self.error = error
-        self.failsLoad = failsLoad
+        self.script = script
     }
 
-    func prepareModels() async throws { if self.failsLoad { throw self.error } }
-    func appendAudio(_ buffer: AVAudioPCMBuffer) async throws { throw self.error }
-    func processBufferedAudio() async throws {}
-    func finish() async throws -> String { "" }
+    func prepareModels() async throws { if self.script == .failsLoad { throw self.error } }
+    func appendAudio(_ buffer: AVAudioPCMBuffer) async throws { if self.script == .failsAppend { throw self.error } }
+    func processBufferedAudio() async throws {
+        self.calls += 1
+        if self.script == .failsFinish, self.calls == 1 { self.partial?("hello") }
+        if self.script == .floodsUpdates { (0..<1_000).forEach { self.partial?("hello \($0)") } }
+    }
+
+    func finish() async throws -> String {
+        if self.script == .failsFinish { throw self.error }
+        return ""
+    }
+
     func reset() async {}
     func setEouCallback(_ callback: @escaping @Sendable (String) -> Void) async {}
-    func setPartialTranscriptCallback(_ callback: @escaping @Sendable (String) -> Void) async {}
+    func setPartialTranscriptCallback(_ callback: @escaping @Sendable (String) -> Void) async { self.partial = callback }
 }
 #endif

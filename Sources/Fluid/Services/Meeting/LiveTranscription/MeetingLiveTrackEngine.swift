@@ -246,6 +246,7 @@ actor MeetingLiveTrackEngine {
         if dropped > 0 {
             self.comparisonProbe?.recordEvent("recognizer-callbacks-dropped", track: self.kind, detail: String(dropped))
             await self.resetUtterance(reason: .callbackQueueOverflow)
+            DebugLogger.shared.warning("Live captions missed model updates track=\(self.kind.rawValue) dropped=\(dropped)", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions missed model updates and resynced.")
             return
         }
@@ -394,6 +395,7 @@ actor MeetingLiveTrackEngine {
             self.comparisonProbe?.recordEvent("recognizer-flush-complete", track: self.kind, pts: end.seconds, text: text)
         } catch {
             self.comparisonProbe?.recordEvent("recognizer-flush-failed", track: self.kind, detail: error.localizedDescription)
+            DebugLogger.shared.warning("Live captions phrase flush failed track=\(self.kind.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions could not finish a phrase and resynced.")
         }
         self.utteranceStartPTS = nil
@@ -563,6 +565,7 @@ actor MeetingLiveTrackEngine {
         self.pendingResync = false
         self.diag("queue saturated — resyncing after \(self.diagDrops) dropped samples")
         await self.resetUtterance(reason: .audioQueueOverflow)
+        DebugLogger.shared.warning("Live captions dropped audio track=\(self.kind.rawValue) dropped=\(self.diagDrops)", source: "MeetingLive")
         self.onDegraded?(self.kind, "Live captions dropped audio and resynced.")
     }
 

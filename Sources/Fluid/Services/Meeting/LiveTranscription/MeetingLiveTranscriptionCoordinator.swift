@@ -404,7 +404,7 @@ final nonisolated class MeetingLiveTranscriptionCoordinator: @unchecked Sendable
 
     private func handleDegraded(kind: MeetingAudioTrackKind, reason: String) {
         self.recordProbe("live-degraded", kind: kind, detail: reason)
-        DebugLogger.shared.warning("Live captions degraded: \(reason.prefix(while: { $0 != ":" }))", source: "MeetingLive")
+        DebugLogger.shared.warning("Live captions degraded track=\(kind.rawValue)", source: "MeetingLive")
         self.publish { $0.settingAvailability(.degraded(reason: reason)) }
     }
 
