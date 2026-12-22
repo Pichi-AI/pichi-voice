@@ -498,8 +498,11 @@ struct MeetingTranscriptionView: View {
             }
             .onChange(of: self.settings.selectedSpeechModel) { _, _ in
                 guard self.privateState.capture() != nil else { return }
-                if self.settings.meetingRecordingDefaults.languageCode == nil, self.coordinator.isQuiescent {
-                    self.privateState.setupDraft.languageCode = PichiMeetingProviderFactory.defaultLanguageCode(for: self.settings.selectedSpeechModel.rawValue) ?? "ru"
+                if self.coordinator.isQuiescent {
+                    self.privateState.setupDraft.languageCode = PichiMeetingProviderFactory.meetingLanguageCode(
+                        saved: self.settings.meetingRecordingDefaults.languageCode
+                            ?? PichiMeetingProviderFactory.defaultLanguageCode(for: self.settings.selectedSpeechModel.rawValue) ?? "ru",
+                        modelID: self.meetingModel.rawValue)
                 }
                 self.privateState.run { _ in await self.refreshModelReadiness() }
             }
@@ -908,7 +911,7 @@ struct MeetingTranscriptionView: View {
             let trackCount = MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode)
             blockingMessage = AppLocalization.format("Free at least %@ of storage before recording.", MeetingPCMStoragePolicy.requiredFreeSpaceDescription(trackCount: trackCount))
         } else if !CPUArchitecture.isAppleSilicon
-            && (!self.isRegisteredMeetingProviderSelected || self.settings.selectedSpeechModel.requiresAppleSilicon) {
+            && (!self.isRegisteredMeetingProviderSelected || self.meetingModel.requiresAppleSilicon) {
             blockingMessage = AppLocalization.text("Select a compatible meeting model for Intel.")
         } else {
             blockingMessage = nil
@@ -924,9 +927,9 @@ struct MeetingTranscriptionView: View {
             modelStatus: self.isRegisteredMeetingProviderSelected
                 ? (modelReady
                     ? (self.cachedSpeakerModelReady
-                        ? AppLocalization.format("%@ and speaker model installed", self.settings.selectedSpeechModel.displayName)
-                        : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.settings.selectedSpeechModel.displayName))
-                    : AppLocalization.format("Import %@ in Voice Engine before transcription", self.settings.selectedSpeechModel.displayName))
+                        ? AppLocalization.format("%@ and speaker model installed", self.meetingModel.displayName)
+                        : AppLocalization.format("%@ installed · automatic speaker separation unavailable", self.meetingModel.displayName))
+                    : AppLocalization.format("Import %@ in Voice Engine before transcription", self.meetingModel.displayName))
                 : (modelReady ? AppLocalization.text("Speaker model installed · transcription prepares after Stop") : AppLocalization.text("Speaker model downloads before transcription")),
             modelReady: modelReady,
             storageStatus: self.cachedStorageStatus.text(language: PichiInterfaceLanguage(rawValue: self.interfaceLocale.identifier) ?? .russian),
@@ -939,8 +942,14 @@ struct MeetingTranscriptionView: View {
         )
     }
 
+    /// The model meetings transcribe with, which differs from a dictation-only selection.
+    private var meetingModel: SettingsStore.SpeechModel {
+        SettingsStore.SpeechModel(rawValue: PichiMeetingProviderFactory.meetingModelID(for: self.settings))
+            ?? self.settings.selectedSpeechModel
+    }
+
     private var isRegisteredMeetingProviderSelected: Bool {
-        PichiMeetingProviderFactory.registeredLanguageCodes(for: self.settings.selectedSpeechModel.rawValue) != nil
+        PichiMeetingProviderFactory.registeredLanguageCodes(for: self.meetingModel.rawValue) != nil
     }
 
     private func refreshSourcesFromUserAction() {
@@ -953,11 +962,13 @@ struct MeetingTranscriptionView: View {
         self.modelReadinessRevision += 1
         let revision = self.modelReadinessRevision
         let selectedModelID = self.settings.selectedSpeechModel.rawValue
-        let registered = PichiMeetingProviderFactory.registeredBackendDescriptor(for: selectedModelID) != nil
-        let requiresAppleSilicon = self.settings.selectedSpeechModel.requiresAppleSilicon
+        let meetingModel = self.meetingModel
+        let meetingModelID = meetingModel.rawValue
+        let registered = PichiMeetingProviderFactory.registeredBackendDescriptor(for: meetingModelID) != nil
+        let requiresAppleSilicon = meetingModel.requiresAppleSilicon
         let (ready, speakerReady) = await Task.detached(priority: .utility) {
             let speakerReady = CPUArchitecture.isAppleSilicon && (try? MeetingNemotronModelLocator().locate()) != nil
-            let providerReady = registered ? (await PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: selectedModelID) ?? false) : speakerReady
+            let providerReady = registered ? (await PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: meetingModelID) ?? false) : speakerReady
             return (providerReady && (!requiresAppleSilicon || CPUArchitecture.isAppleSilicon), speakerReady)
         }.value
         // An older check must not overwrite an import completion's newer result.

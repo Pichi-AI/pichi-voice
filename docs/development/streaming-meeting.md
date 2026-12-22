@@ -12,6 +12,9 @@ and multi-track PCM, progressive ASR observations and continuous speaker process
 adapters own language, artifact and inference differences. New providers must not introduce a
 separate capture loop, caption-only model substitution or a hidden full-recording pass at Stop.
 Explicit retained-file retries continue to use the saved recording's processing recipe.
+The one exception is a recipe that can never run: a language the saved model does not declare,
+or a speaker mode it does not support. Such a retry moves to a registered model that can
+process the recording. A dictation-only selection is replaced before capture, never inside it.
 
 ## Why continuous speaker state
 

@@ -32739,19 +32739,36 @@
         }
       }
     },
-    "Models with meeting captions show them in their supported languages. Other models show English live captions on Apple Silicon only.": {
+    "Meetings use %@. The list shows the languages it supports.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Models with meeting captions show them in their supported languages. Other models show English live captions on Apple Silicon only."
+            "value": "Meetings use %@. The list shows the languages it supports."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модели с субтитрами встреч показывают их на поддерживаемых языках. Остальные модели показывают субтитры только на английском и только на Apple Silicon."
+            "value": "Встречи расшифровывает %@. В списке только языки, которые она знает."
+          }
+        }
+      }
+    },
+    "%@ has no meeting mode, so meetings use %@. The list shows the languages it supports.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ has no meeting mode, so meetings use %@. The list shows the languages it supports."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У %@ нет режима встреч, поэтому встречи расшифровывает %@. В списке только языки, которые знает эта модель."
           }
         }
       }
