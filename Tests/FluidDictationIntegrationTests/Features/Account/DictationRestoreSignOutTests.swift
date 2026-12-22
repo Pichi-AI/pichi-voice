@@ -82,6 +82,13 @@ final class DictationRestoreSignOutTests: XCTestCase {
         }
     }
 
+    func testOrdinarySignOutCancelsTheRestoreOfAnEndedCapture() async throws {
+        try await self.assertSignOutCancelsTheRestore { services in
+            await services.privateProfiles.requestCaptureStop()
+            await services.logout()
+        }
+    }
+
     /// Runs the app's own sign-out. An account double notes whether the profile may change at that moment.
     private func assertSignOutCancelsTheRestore(
         _ signOut: @escaping @MainActor (AppServices) async -> Void

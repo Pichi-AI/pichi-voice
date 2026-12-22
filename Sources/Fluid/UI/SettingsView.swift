@@ -254,7 +254,8 @@ struct SettingsView: View {
                 if self.selectedSection == .general, self.appServices.accountSession.configuration != nil {
                     ThemedCard(style: .standard) {
                         DesktopAccountView(account: self.appServices.accountSession,
-                                           publication: self.appServices.cloudPublication)
+                                           publication: self.appServices.cloudPublication,
+                                           signOut: self.appServices.logout)
                     }
                 }
                 // App Settings Card

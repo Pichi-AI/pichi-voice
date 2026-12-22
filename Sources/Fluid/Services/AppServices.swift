@@ -149,6 +149,11 @@ final class AppServices: ObservableObject {
         if self._meetingSessionCoordinator?.isRecording == true {
             _ = try? await self._meetingSessionCoordinator?.stopAndTranscribe()
         } else { await privateProfiles.requestCaptureStop() }
+        await self.logout()
+    }
+
+    /// The dictation model may still be reloading after a recording. That must not refuse a sign-out.
+    func logout() async {
         await self._asr?.cancelDictationModelRestoreAndWait()
         await accountSession.logout()
     }
