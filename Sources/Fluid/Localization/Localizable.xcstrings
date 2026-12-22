@@ -27702,6 +27702,23 @@
         }
       }
     },
+    "Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст из файла остаётся таким, как распознан: слова-паразиты не удаляются, замены из словаря и пунктуация голосом не применяются."
+          }
+        }
+      }
+    },
     "Language": {
       "extractionState": "manual",
       "localizations": {
@@ -43291,19 +43308,19 @@
         }
       }
     },
-    "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions.": {
+    "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from dictation and Local API transcripts. Transcribed files and meetings keep every word.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from transcriptions."
+            "value": "Remove filler sounds like ‘um’, ‘uh’, and ‘er’ from dictation and Local API transcripts. Transcribed files and meetings keep every word."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Убирать из расшифровок слова-паразиты, указанные в списке."
+            "value": "Убирать слова-паразиты из списка при диктовке и в расшифровках через Local API. Расшифрованные файлы и встречи сохраняют все слова."
           }
         }
       }
@@ -45578,19 +45595,19 @@
         }
       }
     },
-    "Save transcriptions for stats tracking. Disable for privacy.": {
+    "Save dictation and file transcripts for history and stats. Disable for privacy.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save transcriptions for stats tracking. Disable for privacy."
+            "value": "Save dictation and file transcripts for history and stats. Disable for privacy."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранять расшифровки для статистики. Для конфиденциальности можно отключить."
+            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить."
           }
         }
       }
@@ -45814,6 +45831,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранено на этом Mac"
+          }
+        }
+      }
+    },
+    "Not saved: gone after you quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved: gone after you quit"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не сохранено: после выхода из приложения пропадёт"
+          }
+        }
+      }
+    },
+    "History is off: new results are not saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History is off: new results are not saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "История выключена: новые результаты не сохраняются"
           }
         }
       }
@@ -57557,19 +57608,19 @@
         }
       }
     },
-    "Try a different title, app, or speaker.": {
+    "Try different words, or a title, app, or speaker.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Try a different title, app, or speaker."
+            "value": "Try different words, or a title, app, or speaker."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Попробуйте другое название, приложение или имя участника."
+            "value": "Попробуйте другие слова, название, приложение или имя участника."
           }
         }
       }

@@ -951,7 +951,13 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(try self.snapshot(), before, "The read-only helper never rewrites saved sources")
         session.title = "Renamed fixture"
         try self.save(session)
+        // Renaming changes no words, so the summary is still served. New words outdate it.
+        XCTAssertEqual(FluidServeMeetings.savedSummaries(for: try XCTUnwrap(FluidServeMeetings.entries(root: self.root).first)).count, 1)
+        var corrected = session
+        corrected.transcriptSegments[0].text += " Another sentence."
+        try self.save(corrected)
         XCTAssertTrue(FluidServeMeetings.savedSummaries(for: try XCTUnwrap(FluidServeMeetings.entries(root: self.root).first)).isEmpty)
+        try self.save(session)
         var invalid = document
         invalid.summary[0].evidence = [.init(segmentID: UUID(), quote: "Invented quote")]
         try saveArtifact(invalid, hash: PichiMeetingSummaryInput.fingerprint(session))

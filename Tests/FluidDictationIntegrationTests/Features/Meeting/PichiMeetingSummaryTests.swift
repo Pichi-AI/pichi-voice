@@ -422,6 +422,82 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertNotEqual(language, PichiMeetingSummaryInput.fingerprint(session))
     }
 
+    func testRenamingTheMeetingKeepsTheSavedSummaryButAChangedTranscriptDoesNot() throws {
+        var session = self.session()
+        let artifact = PichiMeetingSummaryArtifact(version: 6,
+            transcriptHash: PichiMeetingSummaryInput.fingerprint(session), configurationIdentity: "fixture",
+            generatedAt: Date(), document: self.document())
+        session.title = "Новое название"
+        XCTAssertEqual(PichiMeetingSummaryInput.fingerprint(session), artifact.transcriptHash)
+        XCTAssertNoThrow(try artifact.validated(for: session))
+        session.transcriptSegments[0].text += " Ещё одна фраза."
+        XCTAssertThrowsError(try artifact.validated(for: session))
+    }
+
+    func testOlderSummaryFileIsRestampedForARenameOnlyWhileItStillMatches() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PichiMeetingSummaryRestamp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("pichi-meeting-summary.json")
+        var session = self.session()
+        session.startedAt = Date(timeIntervalSinceReferenceDate: 0)
+        session.endedAt = nil
+        // The exact bytes older builds hashed, so files already on disk stay readable.
+        let legacy = #"{"language":"ru","startedAt":0,"title":"Synthetic meeting","turns":[{"id":""#
+            + self.id.uuidString + #"","seconds":0,"speaker":"Иван","text":""# + self.turns[0].text + #""}]}"#
+        let legacyHash = SHA256.hash(data: Data(legacy.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(PichiMeetingSummaryInput.titledFingerprint(session), legacyHash)
+        func write(hash: String) throws {
+            try JSONEncoder().encode(PichiMeetingSummaryArtifact(version: 6, transcriptHash: hash,
+                configurationIdentity: "fixture", generatedAt: Date(), document: self.document()))
+                .write(to: url, options: .atomic)
+        }
+        func read() throws -> PichiMeetingSummaryArtifact {
+            try JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: Data(contentsOf: url))
+        }
+
+        XCTAssertNoThrow(try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "A meeting without a summary stays without one")
+
+        try write(hash: legacyHash)
+        XCTAssertNoThrow(try read().validated(for: session), "An older file is current before any rename")
+        try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session)
+        session.title = "Новое название"
+        XCTAssertNoThrow(try read().validated(for: session))
+
+        try write(hash: legacyHash)
+        let outdated = try Data(contentsOf: url)
+        try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session)
+        XCTAssertEqual(try Data(contentsOf: url), outdated, "A file that no longer matches is not made current")
+        XCTAssertThrowsError(try read().validated(for: session))
+    }
+
+    func testTheOwnerIsNamedInTheReadersLanguageWhileMachineFormatsStayEnglish() {
+        var session = self.session()
+        session.speakers[0].isLocalUser = true
+        let turns = PichiMeetingSummaryInput.turns(for: session)
+        XCTAssertEqual(turns.map(\.speaker), ["You"], "Model input and fingerprints stay stable")
+
+        // What copy and export on a Russian screen produce.
+        let text = MeetingTranscriptExporter.text(for: session, language: .russian)
+        XCTAssertTrue(text.contains("Вы: "), text)
+        XCTAssertFalse(text.contains("You"), text)
+        let markdown = MeetingTranscriptExporter.markdown(for: session, language: .russian)
+        XCTAssertTrue(markdown.contains("Вы"), markdown)
+        XCTAssertFalse(markdown.contains("You"), markdown)
+        let document = self.document(owner: "You")
+        let summary = document.copyMarkdown(language: .russian, sources: turns)
+        XCTAssertTrue(summary.contains("Вы"), summary)
+        XCTAssertFalse(summary.contains("You"), summary)
+        XCTAssertFalse(document.copyText(language: .russian).contains("You"))
+
+        // The Local API and the command-line tool call these without a language.
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: session).contains("You: "))
+        XCTAssertTrue(document.copyMarkdown(language: .english, sources: turns).contains("You"))
+        XCTAssertEqual(PichiMeetingSummaryDocument.readableName("Иван", language: .russian), "Иван")
+    }
+
     func testProvisionalAndEchoTurnsAreExcluded() {
         var session = self.session()
         XCTAssertEqual(PichiMeetingSummaryInput.turns(for: session).count, 1)

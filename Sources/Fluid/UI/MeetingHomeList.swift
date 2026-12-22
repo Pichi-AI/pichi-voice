@@ -32,6 +32,7 @@ struct MeetingHomeList: View {
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
     @State private var searchText = ""
+    @State private var transcriptSearch = MeetingListSearch.Found()
     @StateObject private var calendarConnection = MeetingCalendarConnection()
 
     @Environment(\.theme) private var theme
@@ -42,13 +43,13 @@ struct MeetingHomeList: View {
     }
 
     private var filteredSessions: [MeetingSession] {
-        let query = self.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return self.sessions }
-        return self.sessions.filter { session in
-            session.displayTitle.localizedCaseInsensitiveContains(query) ||
-                session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true ||
-                session.readableSpeakers.contains(where: { $0.displayName.localizedCaseInsensitiveContains(query) })
-        }
+        self.sessions.filter { MeetingListSearch.includes($0, query: self.searchText, found: self.transcriptSearch) }
+    }
+
+    /// Words said are still being looked up, so an empty list is not yet "no match".
+    private var isSearchingTranscripts: Bool {
+        let query = MeetingListSearch.normalized(self.searchText)
+        return !query.isEmpty && query != self.transcriptSearch.query
     }
 
     /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
@@ -112,6 +113,7 @@ struct MeetingHomeList: View {
             self.titleRow
             MeetingCalendarConnectBanner(connection: self.calendarConnection)
             self.searchField
+                .meetingTranscriptSearch(self.searchText, in: self.sessions, found: self.$transcriptSearch)
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(self.theme.typography.bodySmall)
@@ -192,6 +194,9 @@ struct MeetingHomeList: View {
         } else if self.isLoading, self.sessions.isEmpty {
             ProgressView("Loading meetings…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if self.filteredSessions.isEmpty, self.isSearchingTranscripts {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if self.filteredSessions.isEmpty {
             ContentUnavailableView(
                 self.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
@@ -199,7 +204,7 @@ struct MeetingHomeList: View {
                 description: Text(
                     self.searchText.isEmpty
                         ? AppLocalization.text("Completed meetings will appear here.")
-                        : AppLocalization.text("Try a different title, app, or speaker.")
+                        : AppLocalization.text("Try different words, or a title, app, or speaker.")
                 )
             )
         } else {

@@ -1778,7 +1778,7 @@ struct MeetingTranscriptionView: View {
 
     private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
         guard !session.isLocalContentConcealed, self.privateState.capture() != nil else { return }
-        let text = MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes)
+        let text = MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language)
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -1797,8 +1797,8 @@ struct MeetingTranscriptionView: View {
         do {
             let data: Data
             switch format {
-            case .text: data = Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes).utf8)
-            case .markdown: data = Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes).utf8)
+            case .text: data = Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
+            case .markdown: data = Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
             case .json: data = try MeetingTranscriptExporter.json(for: session)
             }
             try data.write(to: url, options: .atomic)

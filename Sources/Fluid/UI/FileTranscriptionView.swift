@@ -420,6 +420,9 @@ struct FileTranscriptionView: View {
                         .font(self.theme.typography.bodySmall)
                         .disabled(self.transcriptionService.isTranscribing)
                     }
+                    Text("Text from a file is kept as recognized: filler words are not removed, and saved replacements and spoken punctuation are not applied.")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 .padding(self.theme.metrics.spacing.lg)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
@@ -536,6 +539,11 @@ struct FileTranscriptionView: View {
                 }
                 .padding(self.theme.metrics.spacing.md)
                 .fluidDropdownSurface()
+                if !self.settings.saveTranscriptionHistory {
+                    Text("History is off: new results are not saved")
+                        .font(self.theme.typography.caption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, FluidPageLayout.inset)
@@ -693,6 +701,9 @@ struct FileTranscriptionView: View {
                 Image(systemName: "person.2")
                     .accessibilityLabel("Speaker labels")
                     .help("Speaker labels")
+            }
+            if entry.isSessionOnly {
+                Label("Not saved: gone after you quit", systemImage: "clock.badge.xmark")
             }
         }
         .font(self.theme.typography.caption)

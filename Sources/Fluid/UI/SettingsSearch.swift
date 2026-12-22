@@ -323,7 +323,7 @@ enum SettingsSearchIndex {
         .init(
             target: .transcriptionHistory,
             title: "Save Transcription History",
-            terms: ["stats tracking privacy remember transcript"]
+            terms: ["stats tracking privacy remember transcript file"]
         ),
         .init(
             target: .audioHistory,

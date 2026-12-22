@@ -58,8 +58,11 @@ nonisolated enum MeetingTranscriptExporter {
             ? AppLocalization.text("You", language: language, bundle: bundle) : speaker.displayName
     }
 
+    /// Copy and export from the screen pass the interface language; the Local API, the
+    /// command-line tool and summary inputs keep the stable English default.
     static func text(for session: MeetingSession, includeEchoes: Bool = false,
-                     segmentIDs: Set<MeetingTranscriptSegmentID>? = nil) -> String {
+                     segmentIDs: Set<MeetingTranscriptSegmentID>? = nil,
+                     language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
         let segments = session.transcriptSegments
             .filter { includeEchoes || !$0.isEcho }
@@ -73,13 +76,15 @@ nonisolated enum MeetingTranscriptExporter {
             // A selected excerpt stands on its own even when its full-session paragraph
             // would suppress a repeated participant heading.
             if segmentIDs != nil { headingParagraph.showsSpeakerLabel = true }
-            let speaker = Self.captionLabel(for: headingParagraph, in: session, speakerNames: speakerNames)
+            let speaker = Self.captionLabel(for: headingParagraph, in: session, speakerNames: speakerNames,
+                                            language: language, bundle: bundle)
             let heading = speaker.map { "\($0): " } ?? ""
             return "[\(Self.timestampText(segment.start.seconds))] \(heading)\(DisplayParagraph(segments: selected).text)"
         }.joined(separator: "\n\n")
     }
 
-    static func markdown(for session: MeetingSession, includeEchoes: Bool = false) -> String {
+    static func markdown(for session: MeetingSession, includeEchoes: Bool = false,
+                         language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
         let title = Self.markdownHeading(session.title)
         let segments = session.transcriptSegments
@@ -92,7 +97,8 @@ nonisolated enum MeetingTranscriptExporter {
         if let notes = session.notes { blocks += ["## Notes", notes] }
         blocks.append("## Transcript")
         for paragraph in self.displayParagraphs(for: segments, in: session) {
-            let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames)
+            let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames,
+                                            language: language, bundle: bundle)
                 .map(Self.markdownHeading)
             let heading = speaker.map { " \($0)" } ?? ""
             blocks.append("### [\(Self.timestampText(paragraph.firstSegment.start.seconds))]\(heading)")

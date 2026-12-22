@@ -2235,6 +2235,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             let snapshot = target
             try await Task.detached(priority: .utility) {
                 try MeetingSavedSummary.migrateLegacySummaries(in: directory, for: snapshot)
+                #if os(macOS)
+                    try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: snapshot)
+                #endif
             }.value
         }
 
