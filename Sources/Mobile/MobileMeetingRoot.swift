@@ -885,6 +885,19 @@ struct MobileMeetingRoot: View {
                     }
                     Text(AppLocalization.text("Transcript")).font(theme.typography.sectionTitle)
                     Divider()
+                    if session.showsIncompleteTranscriptNotice {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                            Label(AppLocalization.text("Some recorded audio was not transcribed."),
+                                  systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(theme.palette.warning)
+                            if let detail = MeetingTranscriptExporter.coverageDescription(in: session, language: AppLocalization.language) {
+                                Text(detail).foregroundStyle(theme.palette.secondaryText)
+                            }
+                        }
+                        .font(theme.typography.caption)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("transcript.incomplete")
+                    }
                     if !session.readableSpeakers.isEmpty {
                         Text(AppLocalization.text("Speaker labels are automatic and may not be exact. Tap a name to fix it."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -1627,4 +1640,7 @@ extension MeetingSession {
 
     /// Mobile capture and rename views share the canonical date-free title renderer.
     var mobileTitle: String { displayTitle }
+
+    /// Until processing ends the text is still arriving, so a gap is not yet a missing part.
+    var showsIncompleteTranscriptNotice: Bool { state == .completed && hasIncompleteTranscriptCoverage }
 }

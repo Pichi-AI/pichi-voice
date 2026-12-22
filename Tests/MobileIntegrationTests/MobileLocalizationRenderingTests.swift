@@ -87,6 +87,27 @@ final class MobileLocalizationRenderingTests: XCTestCase {
         XCTAssertTrue(session.hasDistinctMobileTitle)
     }
 
+    func testFinishedRecordingWarnsAboutAudioWithoutText() throws {
+        var session = locationSession()
+        session.transcriptIsComplete = false
+        for state in [MeetingSessionState.recording, .stopping, .processing] {
+            session.state = state
+            XCTAssertFalse(session.showsIncompleteTranscriptNotice, "\(state): the text is still arriving")
+        }
+        session.state = .completed
+        XCTAssertTrue(session.showsIncompleteTranscriptNotice)
+        XCTAssertEqual(AppLocalization.text("Some recorded audio was not transcribed.", language: .russian),
+                       "Часть записанного аудио не расшифрована.")
+        // Without measured gaps the notice stands alone; with them it names how much is missing.
+        XCTAssertNil(MeetingTranscriptExporter.coverageDescription(in: session, language: .russian))
+        session.transcriptCoverageGaps = [.init(trackID: UUID(), start: 2, end: 5, reason: .processingFailed)]
+        let detail = try XCTUnwrap(MeetingTranscriptExporter.coverageDescription(in: session, language: .russian))
+        XCTAssertTrue(detail.contains("3,0 с"), detail)
+        // A later retry that covered everything takes the warning away.
+        session.transcriptIsComplete = true
+        XCTAssertFalse(session.showsIncompleteTranscriptNotice)
+    }
+
     func testPlaceMetadataKeepsGeneratedLanguageAndRespectsMissingOrConcealedLocations() {
         var session = locationSession()
         session.automaticTitle = .init(algorithmVersion: MeetingAutomaticTitle.supportedAlgorithmVersion,

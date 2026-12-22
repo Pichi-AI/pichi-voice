@@ -297,6 +297,20 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertFalse(finished.stoppedRecordingByItself)
     }
 
+    func testAFinishedRecordingWithASkippedMomentSaysSoOnItsPage() async throws {
+        let rig = try CoordinatorRig()
+        addTeardownBlock { await rig.cleanup() }
+        _ = try await rig.coordinator.startRecording(configuration: rig.configuration)
+        rig.input.deliver(at: 1_000)
+        rig.input.deliver(at: 1_001, corrupt: true)
+        rig.input.deliver(at: 1_002)
+        let finished = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(finished.transcriptIsComplete, false)
+        XCTAssertTrue(finished.showsIncompleteTranscriptNotice)
+    }
+
     func testLostMicrophoneEndsTheRecordingAndTranscribesWhatWasCaptured() async throws {
         let rig = try CoordinatorRig()
         rig.coordinator.transcribesAfterUnexpectedStop = true
