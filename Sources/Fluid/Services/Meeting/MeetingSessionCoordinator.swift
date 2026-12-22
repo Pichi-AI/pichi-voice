@@ -1830,6 +1830,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             session.processingAttempts[index].completedAt = closedAt
             session.processingAttempts[index].errorCode = session.processingAttempts[index].errorCode ?? "interrupted"
         }
+        // Asked for again: an earlier dismissal no longer lets retention delete the audio if this run fails.
+        session.recoveryResolvedAt = nil
         // Record the language on the new attempt before the first save. A language change
         // otherwise leaves only the previous attempt's language, and persistence rejects the session.
         var attempt = Self.pendingProcessingAttempt()
@@ -4870,26 +4872,31 @@ extension MeetingSessionCoordinator {
         guard self.isFinishingHandback || self.yieldableSessionID != nil else { return }
         self.isYieldingProcessing = true
         defer { self.isYieldingProcessing = false }
-        let stop = self.stopTask, retry = self.retryTask
         if self.pipelineRun?.reusesLiveText == true {
             let deadline = ContinuousClock.now + self.liveTextFinishGrace
             while self.operationGeneration != nil, ContinuousClock.now < deadline, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
-        if let id = self.yieldableSessionID {
+        // Their callers release the meeting and save its last title before the new recording takes the slot.
+        // A handback can be followed by a second pass of the same task (a stale saved step), and a deletion can
+        // hold the chance to cancel for a moment, so the chance is looked for until nothing runs.
+        while let work = self.stopTask ?? self.retryTask {
+            guard let id = self.yieldableSessionID else {
+                try? await Task.sleep(for: .milliseconds(20))
+                await Task.yield()
+                continue
+            }
             self.waitingProcessing.add(.init(sessionID: id, languageCode: self.pipelineRun?.languageCode))
             self.resumedProcessing = nil
             self.processingLogger("Meeting processing yields_to_recording session=\(id)")
-            stop?.cancel(); retry?.cancel()
+            work.cancel()
             // It may have finished or failed on its own before noticing; then nothing waits.
-            if case let .failure(error)? = await (stop ?? retry)?.result, error is CancellationError {} else {
+            if case let .failure(error) = await work.result, error is CancellationError {} else {
                 self.waitingProcessing.remove(id)
             }
+            await Task.yield()
         }
-        // Their callers release the meeting and save its last title before the new recording takes the slot.
-        _ = await stop?.result; _ = await retry?.result
-        while self.stopTask != nil || self.retryTask != nil { await Task.yield() }
         while self.isMutatingSession {
             await withCheckedContinuation { self.mutationGateWaiters.append($0) }
         }

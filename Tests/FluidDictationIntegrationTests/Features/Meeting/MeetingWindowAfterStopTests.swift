@@ -952,7 +952,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         self.settings.meetingAudioRetentionPolicy = .never
         let store = MeetingSessionStore(rootDirectory: dir)
         let first = try await self.storeRetryable(in: store, title: "First")
-        var failing = try await self.storeRetryable(in: store, title: "Failing")
+        let failing = try await self.storeRetryable(in: store, title: "Failing")
+        XCTAssertNotNil(failing.recoveryResolvedAt, "Dismissed once, then asked for again")
         let last = try await self.storeRetryable(in: store, title: "Last")
         let processing = GatedProcessingController()
         processing.stageBeforeGate = .transcribing
@@ -963,9 +964,6 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         coordinator.setsAsideContinuedFailures = true
         let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
         try await self.waitForProcessing(coordinator)
-        // Undismissed only now: at launch it would be restored as the offer that this retry replaces.
-        failing.recoveryResolvedAt = nil
-        try await store.save(failing)
         XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
         XCTAssertTrue(coordinator.queueProcessing(sessionID: last.id))
         self.settings.meetingAudioRetentionPolicy = .afterTranscription
@@ -979,7 +977,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         await coordinator.sweepExpiredAudio()
         let failed = try await store.load(id: failing.id)
         XCTAssertEqual(failed?.state, .failed)
-        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it")
+        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it since it was asked for again")
         XCTAssertNil(failed?.retention.audioDeletedAt)
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
@@ -1045,6 +1043,46 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertTrue(coordinator.isRecording)
         XCTAssertEqual(coordinator.activeSession?.id, second.id)
         XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        processing.openGate()
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The first meeting must be transcribed afterwards") {
+            (try? await store.load(id: first.id))?.state == .completed
+        }
+    }
+
+    /// Start pressed while a refused saved step hands the microphone back: the same task then transcribes from
+    /// the start, and the recording must interrupt that second pass instead of waiting for its end.
+    func testStartInterruptsTheSecondPassAfterAStaleSavedStep() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let first = try await self.storeRetryable(in: store, title: "First")
+        let directory = try await store.sessionDirectory(for: first.id)
+        try Data("stale step".utf8).write(to: directory.appendingPathComponent(MeetingRetainedProcessingCheckpoint.fileName))
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        processing.failuresBeforeGate = [MeetingRetainedProcessingCheckpoint.Failure.changedInput]
+        let arbiter = GatedReleaseArbiter()
+        arbiter.isOpen = false
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing, arbiter: arbiter)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitUntil("The refused step must be handing the microphone back") { arbiter.isReleasing }
+        XCTAssertTrue(coordinator.canStartNewRecording)
+        let start = Task { try await coordinator.startRecording(configuration: self.makeRecordingConfiguration()) }
+        try await self.waitUntil("Start must be waiting for the microphone") { !coordinator.canStartNewRecording }
+        arbiter.open()
+        // The gate of the second pass is never opened here: only its cancellation lets the recording start.
+        try await self.waitUntil("The recording must not wait for the second pass") { coordinator.isRecording }
+        let second = try await start.value
+        XCTAssertEqual(coordinator.activeSession?.id, second.id)
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        _ = try await retry.value
+
         processing.openGate()
         _ = try await coordinator.stopAndTranscribe()
         try await self.waitUntil("The first meeting must be transcribed afterwards") {
@@ -1318,6 +1356,8 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     /// Builds each meeting's own result instead of the fixed `completedSegments`.
     var segments: ((MeetingSession) -> [MeetingTranscriptSegment])?
     private(set) var processedIDs: [MeetingSessionID] = []
+    /// Thrown one per run, before the gate.
+    var failuresBeforeGate: [Error] = []
     /// Thrown behind the gate instead of returning the result.
     var failure: Error?
     /// Limits `failure` to these meetings; nil fails every meeting.
@@ -1339,6 +1379,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
         self.didStart = true
         self.processedIDs.append(session.id)
         if let stageBeforeGate { progress(stageBeforeGate) }
+        if !self.failuresBeforeGate.isEmpty { throw self.failuresBeforeGate.removeFirst() }
         // Mirrors the real pipeline's convention of reusing the still-open attempt's id.
         let attemptID = session.processingAttempts.last(where: { $0.completedAt == nil })?.id ?? UUID()
         if !self.isOpen {
