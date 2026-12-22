@@ -239,10 +239,10 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             } catch let error as AccountError { throw error }
             catch is CancellationError { throw CancellationError() }
             catch let error as URLError {
-                if [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
-                    throw LegacyAccountConnectivityFailure.unavailable
-                }
-                throw AccountError.networkUnavailable
+                if error.code == .cancelled { throw CancellationError() }
+                // No answer from the server is never its refusal: a Wi-Fi sign-in page, mobile data
+                // turned off for the app or a wrong clock must not sign the person out.
+                throw LegacyAccountConnectivityFailure.unavailable
             }
             catch { throw AccountError.networkUnavailable }
         }
