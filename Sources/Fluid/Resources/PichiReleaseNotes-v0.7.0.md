@@ -23,6 +23,7 @@ Meetings have a page of their own with search, notes and names from your calenda
 - **It tells you why.** Transcribing a meeting again warns that your edits and speaker names are not kept. Floating captions and meeting summaries say why something is missing.
 - **A recording overlay that stays out of the way.** Drag it to another place or hide it. The recording continues.
 - **More room for the content.** Collapse the sidebar to icons. Your dictionary words are in one list with search.
+- **Exported audio is whole.** Some meetings lost fractions of a second when exported as M4A. The recording itself was not affected: if its audio is still stored, export it again.
 - **Spoken Send may now be off.** The Send Immediately switch is gone: Spoken Send now always sends by itself after a short wait. If you had Send Immediately off, Spoken Send is now off too, so that nothing is sent without you. To use it again, turn on **Spoken Send** in Settings.
 
 ### Install
@@ -56,6 +57,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 - **Приложение объясняет почему.** Перед повторной расшифровкой встречи оно предупреждает, что ваши правки и имена участников не сохранятся. Плавающие субтитры и резюме встречи говорят, почему чего-то нет.
 - **Индикатор записи не мешает.** Перетащите его в другое место или скройте. Запись продолжится.
 - **Больше места.** Боковую панель можно свернуть до значков. Слова словаря собраны в одном списке с поиском.
+- **Экспорт аудио без пропусков.** У некоторых встреч в файле M4A пропадали доли секунды. Сама запись не пострадала: если её звук ещё хранится, экспортируйте его ещё раз.
 - **Голосовая отправка могла выключиться.** Переключателя «Отправлять сразу» больше нет: голосовая отправка теперь всегда отправляет текст сама после короткого ожидания. Если «Отправлять сразу» было выключено, теперь выключена и она, чтобы ничего не ушло без вас. Чтобы вернуть её, включите в настройках **Голосовая отправка**.
 
 ### Установка

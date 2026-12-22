@@ -9364,6 +9364,70 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertGreaterThan(exportToneEnergy(samples, frequency: 440, interval: 35_200..<44_800), 0.1)
     }
 
+    func testMeetingAudioExportKeepsAllSoundWhenTheClockIsMeasuredInShortPieces() async throws {
+        // Two files of three seconds. Voice processing reports 30 ms at a time, each about two microseconds
+        // long or short; a microphone on its own clock adds the same difference to every piece.
+        for drift in [Int64(10), 30_000, -30_000] {
+            let source = makeTempDirectory(), destination = makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: destination) }
+            func host(_ nanoseconds: Int64) -> MeetingMediaTime { .init(value: nanoseconds, timescale: 1_000_000_000) }
+            var hostEnd: Int64 = 10_000_000_000
+            var chunks: [MeetingAudioChunk] = []
+            for file in 0..<2 {
+                var chunk = makeFinalizedChunk(sequence: file, path: "voice-\(file).caf")
+                let bytes = try writeExportTone(to: chunk.fileURL(relativeTo: source), duration: 3)
+                chunk.presentationStart = host(hostEnd)
+                let spans = (0..<100).map { index in
+                    let hostStart = hostEnd
+                    hostEnd += 30_000_000 + drift + (index.isMultiple(of: 2) ? 2_000 : -2_000)
+                    return MeetingAudioClockSpan(frameStart: Double(index * 480), frameEnd: Double((index + 1) * 480),
+                                                 hostStart: host(hostStart), hostEnd: host(hostEnd))
+                }
+                chunk.presentationEnd = host(hostEnd)
+                chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1, presence: .ready,
+                    relativeFilePath: chunk.relativeFilePath, byteCount: Int64(bytes.count), sha256: "synthetic", sampleRate: 16_000, channelCount: 1, frameCount: 48_000)
+                chunk.clockMapping = .init(frameCount: 48_000, spans: spans)
+                chunks.append(chunk)
+            }
+            var session = makeSession(state: .completed, audioTracks: [makeMicrophoneTrack(chunks: chunks)])
+            session.timebase.recordingTimePolicy = .hostMonotonicV1
+            session.timebase.startedHostTime = 10_000_000_000
+
+            let samples = try await exportSamples(MeetingAudioExporter.export(of: session, from: source, into: destination))
+
+            XCTAssertEqual(Double(samples.count), Double(hostEnd - 10_000_000_000) * 16_000 / 1_000_000_000, accuracy: 17,
+                           "The file lasts as long as the clock says, to a millisecond. Drift \(drift)")
+            // A window of 25 ms holds eleven whole periods, so an untouched tone of 0.3 measures 0.15 in each.
+            let quiet = stride(from: 400, to: samples.count - 800, by: 400).filter {
+                exportToneEnergy(samples, frequency: 440, interval: $0..<($0 + 400)) < 0.12
+            }
+            XCTAssertEqual(quiet.map { $0 / 16 }, [], "Sound is missing at these milliseconds, drift \(drift)")
+        }
+    }
+
+    func testMeetingAudioExportStartsEveryFileOnTimeWhateverLengthThePreviousOneHas() async throws {
+        let source = makeTempDirectory(), destination = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: destination) }
+        // A compressed file may decode to a little more than was recorded, and a damaged one to less.
+        let chunks = try [(440.0, 1.05), (880, 0.7), (660, 1)].enumerated().map { index, tone in
+            var chunk = makeFinalizedChunk(sequence: index, path: "chunk-\(index).caf")
+            chunk.presentationStart = .init(value: Int64(index) * 1_000, timescale: 1_000)
+            chunk.presentationEnd = .init(value: Int64(index + 1) * 1_000, timescale: 1_000)
+            _ = try writeExportTone(to: chunk.fileURL(relativeTo: source), frequency: tone.0, duration: tone.1)
+            return chunk
+        }
+        let session = makeSession(state: .completed, audioTracks: [makeMicrophoneTrack(chunks: chunks)])
+
+        let samples = try await exportSamples(MeetingAudioExporter.export(of: session, from: source, into: destination))
+
+        XCTAssertEqual(samples.count, 48_000)
+        XCTAssertGreaterThan(exportToneEnergy(samples, frequency: 440, interval: 800..<15_200), 0.14)
+        XCTAssertGreaterThan(exportToneEnergy(samples, frequency: 880, interval: 16_400..<26_400), 0.14)
+        XCTAssertLessThan(exportToneEnergy(samples, frequency: 440, interval: 16_400..<17_200), 0.02, "Extra sound is cut")
+        XCTAssertLessThan(samples[28_800..<30_400].map { abs($0) }.max() ?? 1, 0.005, "Lost sound stays silent")
+        XCTAssertGreaterThan(exportToneEnergy(samples, frequency: 660, interval: 32_400..<47_200), 0.14)
+    }
+
     func testMeetingAudioExportRefusesUnreadableEscapingDeletedAndConcealedSources() async throws {
         let source = makeTempDirectory(), destination = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: destination) }
