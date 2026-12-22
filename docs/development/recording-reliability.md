@@ -53,6 +53,15 @@ coalesced and yield to canonical checkpoints. If the text mailbox saturates,
 it drains the accepted checkpoints and defers the remaining inference. The PCM
 files are still authoritative.
 
+Every track reports its level four times a second for the whole recording. A
+plain level tick changes only `MeetingSessionCoordinator.trackLevels`, which the
+level bars observe through `MeetingTrackLevel`; the meeting takes one tick per
+five seconds. The app window follows `changesOutsideLiveText`, so words in
+progress redraw the meeting page and captions but no other page. Status, detail,
+loss and state changes reach everything at once. FluidVoice publishes each tick to
+the whole window, which kept a core busy for the length of a meeting. A new view of
+the level reads `trackLevels`, and a view that shows time keeps its own clock.
+
 ## Observable outcomes
 
 | Failure | Capture | Transcript and recovery |
