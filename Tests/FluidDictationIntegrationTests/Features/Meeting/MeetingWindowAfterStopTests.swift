@@ -145,6 +145,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         try await self.waitUntil("The title is on disk before the retry releases the session") {
             (try? await store.load(id: session.id))?.title == "Renamed during handback"
         }
+        let beforeRelease = try await store.load(id: session.id)
 
         arbiter.open()
         do {
