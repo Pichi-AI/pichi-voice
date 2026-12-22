@@ -1073,7 +1073,7 @@ final class ASRService: ObservableObject {
     @Published var showError: Bool = false
     let audioCaptureFailurePresented = PassthroughSubject<Void, Never>()
 
-    private func presentAudioCaptureFailure(title: String, message: String) {
+    func presentAudioCaptureFailure(title: String, message: String) {
         self.errorTitle = title
         self.errorMessage = message
         self.showError = true
@@ -3292,9 +3292,7 @@ final class ASRService: ObservableObject {
             }
         } catch {
             let message = error.localizedDescription
-            self.errorTitle = "Dictation Unavailable"
-            self.errorMessage = message
-            self.showError = true
+            self.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }

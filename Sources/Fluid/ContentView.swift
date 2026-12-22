@@ -5172,10 +5172,8 @@ struct ContentView: View {
 
     private func presentExclusiveActivityBlockIfNeeded() -> Bool {
         guard let activity = self.asr.activeExclusiveActivity else { return false }
-        let message = "Wait for the active \(activity.displayName) to finish."
-        self.asr.errorTitle = "Dictation Unavailable"
-        self.asr.errorMessage = message
-        self.asr.showError = true
+        let message = ASRActivityError.activityInProgress(activity).localizedDescription
+        self.asr.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
         AccessibilityNotification.Announcement("Dictation unavailable. \(message)").post()
         DebugLogger.shared.info(
             "ContentView: dictation start blocked by \(activity.rawValue)",
@@ -5939,7 +5937,7 @@ extension ContentView {
 
     private func clearOwnCaptureBlockErrorIfNeeded() {
         if self.asr.showError, self.asr.errorTitle == "Dictation Unavailable",
-           self.asr.errorMessage == "Wait for the active dictation to finish."
+           self.asr.errorMessage == ASRActivityError.activityInProgress(.dictation).localizedDescription
         { self.asr.showError = false }
     }
 
