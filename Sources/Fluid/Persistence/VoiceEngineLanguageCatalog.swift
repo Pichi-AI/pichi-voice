@@ -337,11 +337,11 @@ enum VoiceEngineLanguageCatalog {
         VoiceEngineLanguageRoute(language: language, model: model, binding: binding)
     }
 
-    private static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
+    fileprivate static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
         self.cohereLanguageMap[languageID]
     }
 
-    private static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {
+    fileprivate static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {
         self.nemotronLanguageMap[languageID]
     }
 
@@ -622,5 +622,25 @@ enum VoiceEngineLanguageCatalog {
             aliases: aliases,
             isPopular: self.popularLanguageIDs.contains(id)
         )
+    }
+}
+
+extension SettingsStore {
+    /// Nemotron and Cohere have their own language setting, which starts at English. One that was
+    /// never set takes the language named at first setup instead. A saved language never changes.
+    /// Cohere has no Russian, so it keeps English there; Nemotron detects a language it lacks.
+    func adoptOnboardingLanguage(for model: SpeechModel) {
+        guard let languageID = self.defaults.string(forKey: Keys.onboardingSelectedLanguageID) else { return }
+        switch model {
+        case .nemotronOffline, .nemotronStreaming:
+            guard self.defaults.object(forKey: Keys.selectedNemotronLanguage) == nil else { return }
+            self.selectedNemotronLanguage = VoiceEngineLanguageCatalog.nemotronLanguage(for: languageID) ?? .auto
+        case .cohereTranscribeSixBit:
+            guard self.defaults.object(forKey: Keys.selectedCohereLanguage) == nil,
+                  let language = VoiceEngineLanguageCatalog.cohereLanguage(for: languageID) else { return }
+            self.selectedCohereLanguage = language
+        default:
+            break
+        }
     }
 }
