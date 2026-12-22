@@ -9,6 +9,7 @@ enum NotificationService {
     enum Kind {
         static let aiProcessingFallback = "aiProcessingFallback"
         static let commandModeFailure = "commandModeFailure"
+        static let meetingRecordingInterrupted = "meetingRecordingInterrupted"
     }
 
     static func showAIProcessingFallback(error: String) {

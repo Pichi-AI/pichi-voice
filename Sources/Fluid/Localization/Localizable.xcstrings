@@ -31343,6 +31343,23 @@
         }
       }
     },
+    "The meeting is no longer being recorded. Click to see what was saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting is no longer being recorded. Click to see what was saved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Встреча больше не записывается. Нажмите, чтобы посмотреть, что сохранилось."
+          }
+        }
+      }
+    },
     "Meeting setup and language redo": {
       "localizations": {
         "ru": {

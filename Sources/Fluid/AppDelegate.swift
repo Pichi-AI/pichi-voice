@@ -304,6 +304,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 AppNavigationRouter.shared.request(.history)
                 self.bringMainWindowToFront()
             }
+        } else if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.meetingRecordingInterrupted {
+            DispatchQueue.main.async {
+                AppNavigationRouter.shared.request(.meetingTranscription)
+                self.bringMainWindowToFront()
+            }
         }
 
         completionHandler()
