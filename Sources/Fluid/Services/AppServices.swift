@@ -382,6 +382,7 @@ final class AppServices: ObservableObject {
             },
             activityReporter: { report in
                 AnalyticsService.shared.recordMeetingActivity(report)
+                PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
             }
         )
         self._meetingSessionCoordinator = coordinator

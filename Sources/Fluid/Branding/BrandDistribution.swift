@@ -15,6 +15,10 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
     var feedbackEmail: String?
     /// PostHog API survey that Feedback form messages answer. Only used when analytics is configured.
     var feedbackSurveyID: String?
+    /// PostHog API survey that the in-app recommendation (NPS) question answers. Only used when analytics is configured.
+    var npsSurveyID: String?
+    /// PostHog API survey that the question after a crash answers. Only used when analytics is configured.
+    var crashSurveyID: String?
     var privacyPolicyURL: String?
     var account: AccountConfiguration?
     var legacyAccount: LegacyAccountConfiguration?
@@ -55,6 +59,9 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
         }
         if let feedbackSurveyID, UUID(uuidString: feedbackSurveyID) == nil {
             throw BrandProfile.ValidationError.invalid("The feedback survey must be one PostHog survey ID.")
+        }
+        for surveyID in [self.npsSurveyID, self.crashSurveyID].compactMap({ $0 }) where UUID(uuidString: surveyID) == nil {
+            throw BrandProfile.ValidationError.invalid("Each in-app survey must be one PostHog survey ID.")
         }
         if let privacyPolicyURL { try BrandProfile.validateHTTPS(privacyPolicyURL) }
         if let expectedSigningTeam {
