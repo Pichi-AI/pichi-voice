@@ -255,6 +255,42 @@ final class MobileFirstUseModelTests: XCTestCase {
 
     /// Setup renders preparation errors through the catalog. The vendor text is the key,
     /// so the Russian interface must not fall back to the English GigaAM message.
+    func testACancelledActionShowsNoAlert() {
+        XCTAssertNil(MobileMeetingRoot.alertText(for: CancellationError()))
+        XCTAssertEqual(MobileMeetingRoot.alertText(for: MeetingOwnerVoiceCaptureError.interrupted),
+                       MeetingOwnerVoiceCaptureError.interrupted.localizedDescription)
+    }
+
+    func testWhisperDownloadErrorsAreInTheInterfaceLanguage() {
+        for code in [NSURLErrorNotConnectedToInternet, NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorBadServerResponse] {
+            let error = NSError(domain: NSURLErrorDomain, code: code)
+            XCTAssertNotEqual(WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .russian),
+                              WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .english))
+        }
+        XCTAssertEqual(WhisperProvider.downloadFailureMessage(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet),
+            modelName: "Tiny", language: .russian), "Нет подключения к интернету. Подключитесь к нему, чтобы загрузить Tiny.")
+    }
+
+    func testFirstDownloadWithoutSpaceDoesNotTalkAboutAnInstalledModel() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        do {
+            _ = try await ParakeetArchiveDownloader.ensurePresent(descriptor: ParakeetSpeechModelCatalog.v3, in: directory,
+                transport: { _, _ in XCTFail("Space is checked before the network"); throw CancellationError() },
+                capacityReader: { _ in 0 })
+            XCTFail("There is no space")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text(
+                "There is not enough free disk space to download this voice model. Free some space and try again."))
+        }
+    }
+
+    func testDataCleanupModelHasTimeToArriveOnASlowConnection() {
+        let configuration = PichiTranscriptPrivacyModelStore.downloadConfiguration()
+        XCTAssertEqual(configuration.timeoutIntervalForResource, 3600)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60, "A stalled connection still ends soon")
+    }
+
     func testGigaAMMemoryErrorResolvesThroughTheInterfaceCatalog() {
         let message = GigaAMError.memoryBudgetExceeded.localizedDescription
         XCTAssertEqual(AppLocalization.text(message, language: .russian, bundle: .main),

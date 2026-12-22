@@ -263,6 +263,8 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
             XCTAssertFalse(message.contains("MeetingOwnerVoiceProfileError"))
             XCTAssertFalse(message.contains("error 1"))
         }
+        XCTAssertEqual(MeetingOwnerVoiceEnrollmentModel.message(for: MeetingOwnerVoiceCaptureError.interrupted),
+                       AppLocalization.text("Voice enrollment was interrupted. Please record a new sample."))
     }
 
 #if os(iOS) && DEBUG

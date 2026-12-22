@@ -49849,13 +49849,13 @@
         }
       }
     },
-    "Speaker labels are automatic and may not be exact. Click a name to fix it.": {
+    "Speaker labels are automatic and may not be exact. Tap a name to fix it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic and may not be exact. Click a name to fix it."
+            "value": "Speaker labels are automatic and may not be exact. Tap a name to fix it."
           }
         },
         "ru": {
@@ -65296,7 +65296,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Новые завершённые защищённые расшифровки, имена участников и время автоматически отправляются в выбранную учётную запись и рабочее пространство. Метаданные могут содержать персональные сведения. В этом режиме аудио не сохраняется. Перед записью включите обезличивание данных."
+            "value": "Новые завершённые защищённые расшифровки, имена участников и время автоматически отправляются в выбранную учётную запись и рабочее пространство. Метаданные могут содержать персональные сведения. В этом режиме аудио не сохраняется. Перед записью включите очистку данных."
           }
         }
       }
@@ -65381,7 +65381,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перед записью с автоматической отправкой включите обезличивание данных."
+            "value": "Перед записью с автоматической отправкой включите очистку данных."
           }
         }
       }
@@ -71744,6 +71744,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Архив модели речи содержит некорректные или небезопасные файлы."
+          }
+        }
+      }
+    },
+    "No internet connection. Please connect to the internet to download %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No internet connection. Please connect to the internet to download %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подключения к интернету. Подключитесь к нему, чтобы загрузить %@."
+          }
+        }
+      }
+    },
+    "Download timed out. Please check your internet connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download timed out. Please check your internet connection and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка заняла слишком много времени. Проверьте подключение к интернету и попробуйте снова."
+          }
+        }
+      }
+    },
+    "Cannot reach download server. Please check your internet connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot reach download server. Please check your internet connection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось связаться с сервером загрузки. Проверьте подключение к интернету."
+          }
+        }
+      }
+    },
+    "%@ model file is missing or corrupted. Please re-download the model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ model file is missing or corrupted. Please re-download the model."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файл модели %@ отсутствует или повреждён. Загрузите модель заново."
+          }
+        }
+      }
+    },
+    "There is not enough free disk space to download this voice model. Free some space and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is not enough free disk space to download this voice model. Free some space and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недостаточно свободного места, чтобы загрузить модель речи. Освободите место и попробуйте снова."
           }
         }
       }

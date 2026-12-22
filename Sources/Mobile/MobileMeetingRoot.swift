@@ -859,7 +859,7 @@ struct MobileMeetingRoot: View {
                     Text(AppLocalization.text("Transcript")).font(theme.typography.sectionTitle)
                     Divider()
                     if !session.readableSpeakers.isEmpty {
-                        Text(AppLocalization.text("Speaker labels are automatic and may not be exact. Click a name to fix it."))
+                        Text(AppLocalization.text("Speaker labels are automatic and may not be exact. Tap a name to fix it."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                         Text(AppLocalization.text("The You label applies only to this recording."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -1100,7 +1100,7 @@ struct MobileMeetingRoot: View {
             }
             do { try await operation() }
             catch {
-                guard let admission, privatePresentation.publications.canPublish(admission), !(error is CancellationError) else { return }
+                guard let admission, privatePresentation.publications.canPublish(admission) else { return }
                 report(error)
             }
         }
@@ -1119,15 +1119,20 @@ struct MobileMeetingRoot: View {
         privatePresentation.publications.start(report: report, operation: operation)
     }
 
+    /// What the alert says. A cancelled action, such as a stopped download, is not an error.
+    static func alertText(for failure: Error) -> String? {
+        failure is CancellationError ? nil : AppLocalization.text(failure.localizedDescription)
+    }
+
     private func report(_ failure: Error) {
-        guard privateProfile.isPrivateDataVisible else { return }
+        guard privateProfile.isPrivateDataVisible, let text = Self.alertText(for: failure) else { return }
         showMicrophoneSettings = false
         if let captureError = failure as? MeetingCaptureError, case .microphonePermissionDenied = captureError {
             showMicrophoneSettings = true
         }
         error = coordinator.currentSession?.isLocalContentConcealed == true
             ? AppLocalization.text("recording.protection.operationFailed")
-            : AppLocalization.text(failure.localizedDescription)
+            : text
         showError = true
     }
     private func acceptCommittedSession(_ session: MeetingSession) {
