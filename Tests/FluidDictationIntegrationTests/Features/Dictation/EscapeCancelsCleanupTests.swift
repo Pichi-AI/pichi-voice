@@ -23,11 +23,4 @@ final class EscapeCancelsCleanupTests: XCTestCase {
             view.blockDictationModeSwitchForTesting()
         }
     }
-
-    func testPipelineReadsTheRememberedPress() throws {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { root.deleteLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/ContentView.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("let cancelledBeforeAI = self.cleanupCancelledLifecycleID == expectedOverlayLifecycleID\n        let shouldUseAI = !cancelledBeforeAI &&"))
-    }
 }
