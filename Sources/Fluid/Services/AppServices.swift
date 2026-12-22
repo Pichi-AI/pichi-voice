@@ -37,6 +37,11 @@ final class AppServices: ObservableObject {
                     || self._fileTranscriptionService?.isTranscribing == true
                     || PrivateProfileService.shared.hasRetainedCaptureStopHandler
                     || TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0
+            }, isCapturing: { [weak self] in
+                guard let self else { return false }
+                return self._meetingSessionCoordinator?.isQuiescent == false || self._asr?.isRunningOrStarting == true
+                    || PrivateProfileService.shared.hasRetainedCaptureStopHandler
+                    || TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
                 await self._localAIModelResidency?.shutdown(); self._localAIModelResidency = nil

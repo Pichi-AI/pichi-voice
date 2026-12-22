@@ -831,6 +831,10 @@ extension AccountSessionService {
             } catch where error is CancellationError || Task.isCancelled {
                 // Cancellation of one connectivity check does not erase local capture. A
                 // cancelled request can also report a network error instead.
+            } catch where self.lifecycle?.isCapturing == true {
+                // The session ends as after a refused request: nothing more is sent, and the next launch
+                // opens signed out. A recording started meanwhile stays visible and is saved where it began.
+                await self.invalidateLegacyRestoration(for: expected, failure: self.sanitized(error))
             } catch {
                 if self.generation == captured {
                     await self.failedAdmission(error, generation: captured)

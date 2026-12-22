@@ -57,6 +57,7 @@ private nonisolated struct LegacyUnusedOIDC: AccountTransporting {
 }
 @MainActor private final class LegacyLifecycle: AccountSessionLifecycle {
     var isAccountIsolationReady = true
+    var isCapturing = false
     var transitions = 0
     var activatedIdentities: [AccountIdentity] = []
     var activatedContexts: [AccountContext] = []
@@ -507,6 +508,19 @@ extension AccountLegacySessionChecks {
                    "A refused session closes the profile that launch opened")
             expect(await refusedStore.session == nil && refusedLifecycle.transitions == 2, "A refused session is erased and its profile is left")
             await refused.shutdown()
+
+            // A recording started before the answer keeps its profile, not the session.
+            let recordingStore = LegacyMemorySessionStore(saved), recordingLifecycle = LegacyLifecycle()
+            let recording = try make(recordingStore, lifecycle: recordingLifecycle)
+            await recording.restore(deferringServerValidation: true)
+            let recordingOwner = recording.context!
+            recordingLifecycle.isCapturing = true
+            await recording.restoreAfterConnectivity()
+            expect(recording.context == recordingOwner && recording.admitsLocalCapture(recordingOwner) && recordingLifecycle.transitions == 1,
+                   "A refused session does not take the profile from a running recording")
+            expect(await recordingStore.session == nil && recording.state == .reauthenticationRequired
+                && !recording.isCurrent(recordingOwner), "It is still erased and admits no request")
+            await recording.shutdown()
         }
 
         for status in [408, 429, 500, 502, 503] {
