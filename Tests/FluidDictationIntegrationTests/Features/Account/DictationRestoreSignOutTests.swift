@@ -64,7 +64,7 @@ final class DictationRestoreSignOutTests: XCTestCase {
         provider.hasFiles = false
         provider.release() // An unexpected load then fails the count below instead of hanging.
         try await self.recordMeeting(with: service)
-        await service.cancelDictationModelRestoreAndWait()
+        await service.waitForDictationModelRestoreForTesting()
 
         XCTAssertEqual(provider.prepareCalls, 0)
         XCTAssertNil(service.modelPreparationPhase)
@@ -92,7 +92,7 @@ final class DictationRestoreSignOutTests: XCTestCase {
         // The first read of the account services closes admission until the app restores an account.
         PrivateProfileStorage.select(PrivateProfileStorage.current)
         let isIdle = await self.waitUntil { asr.canBeginPrivateProfileTransition }
-        XCTAssertTrue(isIdle, "The shared recognizer must be idle before a test borrows it")
+        guard isIdle else { return XCTFail("The shared recognizer must be idle before a test borrows it") }
 
         let provider = StalledProvider()
         let recorder = TransitionRecorder(asr: asr)
@@ -106,6 +106,8 @@ final class DictationRestoreSignOutTests: XCTestCase {
             services.accountSession = account
             asr.modelProvidersForTesting = providers
             asr.modelsExistOnDisk = modelsExistOnDisk
+            // A test that ended early never unloaded the provider it marked as ready.
+            asr.isAsrReady = false
         }
         services.accountSession = AccountSessionService(
             configuration: nil,
@@ -116,10 +118,14 @@ final class DictationRestoreSignOutTests: XCTestCase {
         )
         // Ending the capture starts the restore. The registered handler also keeps the retry off the history file.
         let isRegistered = services.privateProfiles.installCaptureStopHandler(id: captureID) {
-            try? await self.recordMeeting(with: asr)
+            do {
+                try await self.recordMeeting(with: asr)
+            } catch {
+                return XCTFail("The recording must end normally: \(error)")
+            }
             _ = await self.waitUntil { provider.prepareCalls == 1 }
         }
-        XCTAssertTrue(isRegistered)
+        guard isRegistered else { return XCTFail("Another capture still owns the stop handler") }
         try await self.makeResident(provider, in: asr)
 
         let signingOut = Task { await signOut(services) }
@@ -140,11 +146,16 @@ final class DictationRestoreSignOutTests: XCTestCase {
         try await service.ensureAsrReady()
     }
 
-    /// The capture lease lifecycle without audio.
+    /// The capture lease lifecycle without audio. Like the app, it also hands the models back after a failed start.
     private func recordMeeting(with service: ASRService) async throws {
         let meeting = try service.acquireExclusiveActivity(.meeting)
         defer { service.releaseExclusiveActivity(meeting) }
-        try await service.suspendDictationModelsForMeetingCapture(meeting)
+        do {
+            try await service.suspendDictationModelsForMeetingCapture(meeting)
+        } catch {
+            await service.finishDictationModelsAfterMeetingCapture(meeting)
+            throw error
+        }
         await service.finishDictationModelsAfterMeetingCapture(meeting)
     }
 
@@ -169,7 +180,15 @@ final class DictationRestoreSignOutTests: XCTestCase {
 
     func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
         self.prepareCalls += 1
-        if !self.isReleased { await withCheckedContinuation { self.waiters.append($0) } }
+        if !self.isReleased {
+            // Test runs have no time limit per test: code that waits for this load must fail, not hang the run.
+            let limit = Task {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+                self.release()
+            }
+            await withCheckedContinuation { self.waiters.append($0) }
+            limit.cancel()
+        }
         self.loadWasCancelled = Task.isCancelled
         throw CancellationError()
     }
