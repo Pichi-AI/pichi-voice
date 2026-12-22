@@ -77887,6 +77887,57 @@
           }
         }
       }
+    },
+    "Speaker labels were kept, but 1 short audio section totaling %.1f seconds produced no text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker labels were kept, but 1 short audio section totaling %.1f seconds produced no text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метки говорящих сохранены, но один короткий фрагмент (%.1f с) не дал текста."
+          }
+        }
+      }
+    },
+    "Speaker labels were kept, but %lld short audio sections totaling %.1f seconds produced no text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker labels were kept, but %lld short audio sections totaling %.1f seconds produced no text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метки говорящих сохранены, но часть коротких фрагментов не дала текста (фрагментов: %lld, всего %.1f с)."
+          }
+        }
+      }
+    },
+    "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker labeling was unavailable for this file. The transcript was completed without speaker labels."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Определить говорящих в этом файле не удалось. Расшифровка готова без меток говорящих."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
