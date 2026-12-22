@@ -292,7 +292,7 @@ final class MobileFirstUseModelTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         do {
-            _ = try await ParakeetArchiveDownloader.ensurePresent(descriptor: ParakeetSpeechModelCatalog.v3, in: directory,
+            _ = try await ParakeetArchiveDownloader.ensurePresent(descriptor: ParakeetSpeechModelCatalog.mini, in: directory,
                 transport: { _, _ in XCTFail("Space is checked before the network"); throw CancellationError() },
                 capacityReader: { _ in 0 })
             XCTFail("There is no space")
