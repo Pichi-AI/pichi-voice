@@ -548,6 +548,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         App profile code: F2B19E9A
         \(FeedbackSubmission.appDetails)
         """)
+        XCTAssertNotNil(sent["app_version"] as? String)
         let distinctID = try XCTUnwrap(sent["distinct_id"] as? String)
         XCTAssertNotNil(UUID(uuidString: distinctID))
         XCTAssertNotEqual(distinctID.lowercased(), self.profileID.lowercased())
@@ -565,7 +566,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
             PostHogBatchProtocol.reset(status: status)
             form.message = "Example"
             await form.submit()
-            XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
+            let sent = try self.sentProperties()
+            XCTAssertEqual(sent["feedback_text"] as? String, "Example")
+            XCTAssertNil(sent["app_version"])
             XCTAssertFalse(form.includeProfileCode)
             XCTAssertFalse(form.includeDetails)
         }

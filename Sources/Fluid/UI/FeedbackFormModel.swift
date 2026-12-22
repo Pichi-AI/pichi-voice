@@ -140,7 +140,12 @@ final class FeedbackFormModel: ObservableObject {
         self.sending = true
         self.error = nil
         defer { self.sending = false }
-        switch await self.delivery.perform(submission, session: self.session, composeEmail: self.composeEmail) {
+        switch await self.delivery.perform(
+            submission,
+            includesAppVersion: self.includeDetails,
+            session: self.session,
+            composeEmail: self.composeEmail
+        ) {
         case .received:
             self.sent = true
             self.message = ""

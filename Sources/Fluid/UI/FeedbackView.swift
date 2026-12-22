@@ -226,7 +226,7 @@ struct FeedbackView: View {
                         Text("Include the app code for finding the error")
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.theme.palette.primaryText)
-                        Text("The log itself is not sent.")
+                        Text("The log is not attached to this message.")
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.tertiaryText)
                     }

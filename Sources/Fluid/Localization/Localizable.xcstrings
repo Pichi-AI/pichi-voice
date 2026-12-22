@@ -19583,36 +19583,36 @@
         }
       }
     },
-    "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.": {
+    "Each message carries a new random ID, so it is not linked to your installation or profile. Answers to the short questions also carry the app version. It does not depend on the detailed analytics setting.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting."
+            "value": "Each message carries a new random ID, so it is not linked to your installation or profile. Answers to the short questions also carry the app version. It does not depend on the detailed analytics setting."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. От настройки подробной аналитики это не зависит."
+            "value": "В каждом сообщении есть новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. В ответах на короткие вопросы есть ещё версия приложения. От настройки подробной аналитики это не зависит."
           }
         }
       }
     },
-    "Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting.": {
+    "Each message carries a new random ID. Answers to the short questions also carry the app version. It does not depend on the detailed analytics setting.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each message carries the app version and a new random ID. It does not depend on the detailed analytics setting."
+            "value": "Each message carries a new random ID. Answers to the short questions also carry the app version. It does not depend on the detailed analytics setting."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор. От настройки подробной аналитики это не зависит."
+            "value": "В каждом сообщении есть новый случайный идентификатор. В ответах на короткие вопросы есть ещё версия приложения. От настройки подробной аналитики это не зависит."
           }
         }
       }
@@ -26777,19 +26777,19 @@
         }
       }
     },
-    "The log itself is not sent.": {
+    "The log is not attached to this message.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The log itself is not sent."
+            "value": "The log is not attached to this message."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сам журнал не отправляется."
+            "value": "Журнал к отзыву не прикладывается."
           }
         }
       }
