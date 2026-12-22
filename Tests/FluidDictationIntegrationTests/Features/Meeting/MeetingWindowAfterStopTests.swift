@@ -1033,6 +1033,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let processing = GatedProcessingController()
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
         let first = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        try await self.writeFinalizedChunkFiles(of: first, in: store)
         let stop = Task { try await coordinator.stopAndTranscribe() }
         try await self.waitUntil("Processing must be preparing") { processing.didStart }
         XCTAssertEqual(coordinator.state, .processing(first.id, .pending))
