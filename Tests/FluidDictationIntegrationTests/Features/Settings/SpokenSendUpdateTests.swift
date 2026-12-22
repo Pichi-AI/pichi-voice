@@ -2,44 +2,58 @@
 import Foundation
 import XCTest
 
-/// "Send Immediately" of 0.5.3 is gone. Whoever switched it off must not get the shorter default countdown.
+/// "Send Immediately" of 0.5.3 is gone, and Spoken Send always sends by itself now.
+/// Whoever switched it off must not have messages sent for them after the update.
 @MainActor
 final class SpokenSendUpdateTests: XCTestCase {
-    private func withSettings(_ body: (SettingsStore, UserDefaults) throws -> Void) throws {
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suite = "pichi-test-spoken-send-update-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        try body(SettingsStore(defaults: defaults, initializeDesktop: false), defaults)
+        try body(defaults)
     }
 
-    func testSwitchedOffSendImmediatelyBecomesTheLongestWait() throws {
-        try self.withSettings { settings, defaults in
-            XCTAssertEqual(settings.spokenSendWait, .normal, "A new installation keeps the usual wait")
-            defaults.set(true, forKey: "SpokenSendImmediatelyEnabled")
-            XCTAssertEqual(settings.spokenSendWait, .normal)
-            defaults.set(false, forKey: "SpokenSendImmediatelyEnabled")
-            XCTAssertEqual(settings.spokenSendWait, .long)
-            XCTAssertEqual(settings.makeBackupPayload().spokenSendWait, .long, "A new backup carries the kept choice")
+    /// Opens the settings the way the app does at launch.
+    private func settings(_ defaults: UserDefaults) -> SettingsStore {
+        SettingsStore(defaults: defaults)
+    }
 
-            settings.spokenSendWait = .short
-            XCTAssertEqual(settings.spokenSendWait, .short, "A choice made after the update wins")
+    func testSwitchedOffSendImmediatelyTurnsSpokenSendOffOnce() throws {
+        try self.withDefaults { defaults in
+            defaults.set(true, forKey: "SpokenSendEnabled")
+            defaults.set(false, forKey: "SpokenSendImmediatelyEnabled")
+            XCTAssertFalse(self.settings(defaults).spokenSendEnabled)
+
+            self.settings(defaults).spokenSendEnabled = true
+            XCTAssertTrue(self.settings(defaults).spokenSendEnabled, "The next launch keeps a choice made after the update")
         }
     }
 
-    func testOldBackupKeepsSwitchedOffSendImmediately() throws {
-        for (oldValue, expected) in [(false, SettingsStore.SpokenSendWait.long), (true, .short)] {
-            try self.withSettings { settings, _ in
+    func testOtherSpokenSendChoicesSurviveTheUpdate() throws {
+        for (enabled, immediately) in [(true, true), (true, nil), (false, false)] as [(Bool, Bool?)] {
+            try self.withDefaults { defaults in
+                defaults.set(enabled, forKey: "SpokenSendEnabled")
+                defaults.set(immediately, forKey: "SpokenSendImmediatelyEnabled")
+                XCTAssertEqual(self.settings(defaults).spokenSendEnabled, enabled)
+            }
+        }
+    }
+
+    func testOldBackupWithSendImmediatelyOffRestoresSpokenSendOff() throws {
+        for (immediately, expected) in [(false, false), (true, true), (nil, true)] as [(Bool?, Bool)] {
+            try self.withDefaults { defaults in
+                let settings = self.settings(defaults)
+                settings.spokenSendEnabled = true
                 let current = try JSONEncoder().encode(settings.makeBackupPayload())
                 var old = try XCTUnwrap(JSONSerialization.jsonObject(with: current) as? [String: Any])
-                old["spokenSendWait"] = nil
-                old["spokenSendImmediatelyEnabled"] = oldValue
+                XCTAssertNil(old["spokenSendImmediatelyEnabled"], "A new backup does not carry the old switch")
+                old["spokenSendImmediatelyEnabled"] = immediately
                 let payload = try JSONDecoder().decode(
                     SettingsBackupPayload.self,
                     from: JSONSerialization.data(withJSONObject: old)
                 )
-                settings.spokenSendWait = .short
                 settings.restore(from: payload)
-                XCTAssertEqual(settings.spokenSendWait, expected)
+                XCTAssertEqual(settings.spokenSendEnabled, expected)
             }
         }
     }

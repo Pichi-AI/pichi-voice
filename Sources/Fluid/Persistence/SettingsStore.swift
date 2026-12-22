@@ -133,6 +133,7 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
+        Self.migrateSpokenSendImmediatelyIfNeeded(defaults: self.defaults)
         // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
         if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
@@ -4231,7 +4232,7 @@ final class SettingsStore: ObservableObject {
         self.copyTranscriptionToClipboard = payload.copyTranscriptionToClipboard
         self.textInsertionMode = payload.textInsertionMode
         if let spokenSendEnabled = payload.spokenSendEnabled {
-            self.spokenSendEnabled = spokenSendEnabled
+            self.spokenSendEnabled = spokenSendEnabled && payload.spokenSendImmediatelyEnabled != false
         }
         if let spokenSendPhrase = payload.spokenSendPhrase {
             self.spokenSendPhrase = spokenSendPhrase
@@ -4241,8 +4242,6 @@ final class SettingsStore: ObservableObject {
         }
         if let spokenSendWait = payload.spokenSendWait {
             self.spokenSendWait = spokenSendWait
-        } else if payload.spokenSendImmediatelyEnabled == false {
-            self.spokenSendWait = .long
         }
         self.preferredInputDeviceUID = payload.preferredInputDeviceUID
         self.suppressedMicrophoneUIDs = Set(payload.suppressedMicrophoneUIDs ?? [])
@@ -6843,8 +6842,7 @@ extension SettingsStore {
             guard let raw = self.defaults.string(forKey: Keys.spokenSendWait),
                   let wait = SpokenSendWait(rawValue: raw)
             else {
-                // "Send Immediately" switched off before the update: keep the longest time to stop the sending.
-                return self.defaults.object(forKey: Keys.spokenSendImmediatelyEnabled) as? Bool == false ? .long : .normal
+                return .normal
             }
             return wait
         }
