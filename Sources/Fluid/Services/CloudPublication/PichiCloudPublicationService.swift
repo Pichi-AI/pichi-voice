@@ -22,10 +22,10 @@ nonisolated enum PichiCloudPublicationStatus: Equatable, Sendable {
 }
 
 nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
-    let availability: PichiCloudPublicationAvailability
-    let cloudSyncEnabled: Bool
+    var availability: PichiCloudPublicationAvailability
+    var cloudSyncEnabled: Bool
     /// A bounded current-profile projection. status(for:) loads any known history ID.
-    let items: [MeetingSessionID: PichiCloudPublicationStatus]
+    var items: [MeetingSessionID: PichiCloudPublicationStatus]
     var deleteLocalAfterAcceptance: Bool = false
     var automaticRecordingIDs: Set<MeetingSessionID> = []
 }
@@ -238,10 +238,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     private func waitForProtectedData() {
         userPaused = true
         workerDelay?.cancel()
-        snapshot = .init(availability: .protectedDataUnavailable,
-            cloudSyncEnabled: snapshot.cloudSyncEnabled, items: snapshot.items,
-            deleteLocalAfterAcceptance: snapshot.deleteLocalAfterAcceptance,
-            automaticRecordingIDs: snapshot.automaticRecordingIDs)
+        snapshot.availability = .protectedDataUnavailable
     }
 
     func refresh() async throws { try await self.command { try await self.refreshBody() } }
@@ -266,7 +263,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             try await self.sendBody(id)
         }
     }
-    func retry(_ id: MeetingSessionID) async throws { try await self.command { try await self.retryBody(id) } }
+    func retry(_ id: MeetingSessionID) async throws { try await self.command { try await self.sendBody(id, retrying: true) } }
     func resume() async throws { try await self.command { try await self.resumeBody() } }
     func activateCurrentProfile() async throws { try await self.command { try await self.activateBody(resumeUserPauses: false) } }
     func reconcile(_ id: MeetingSessionID) async throws { try await self.command { try await self.reconcileBody(id) } }
@@ -287,9 +284,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         let recoveringStorage = self.offLatch?.profileID == profile.id && self.offLatch?.failed == true
         if !enabled {
             self.offLatch = (profile.id, false); self.userPaused = true
-            self.snapshot = .init(availability: .pausing, cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: self.snapshot.items,
-                deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+            self.snapshot.availability = .pausing
         }
         let task = Task { @MainActor in
             do {
@@ -311,10 +306,10 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 }
             } catch is ProtectedDataAccessError {
                 if self.scope == profile, PrivateProfileStorage.isReadable(profile) {
-                    self.snapshot = .init(availability: .protectedDataUnavailable,
-                        cloudSyncEnabled: enabled, items: self.snapshot.items,
-                        deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                        automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+                    var current = self.snapshot
+                    current.availability = .protectedDataUnavailable
+                    current.cloudSyncEnabled = enabled
+                    self.snapshot = current
                 }
                 self.userPaused = true
                 throw ProtectedDataAccessError.temporarilyUnavailable
@@ -322,10 +317,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 self.userPaused = true; self.offLatch = (profile.id, true)
                 await self.joinOwnedWork(excludingToggle: id)
                 if self.scope == profile, PrivateProfileStorage.isReadable(profile) {
-                    self.snapshot = .init(availability: .storageUnavailable,
-                        cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: self.snapshot.items,
-                deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+                    self.snapshot.availability = .storageUnavailable
                 }
                 throw error
             }
@@ -398,7 +390,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     /// Only an existing recording-time admission can be sent. This cannot claim guest
     /// history or grant historical consent. The worker reuses any frozen first payload.
-    private func sendBody(_ id: MeetingSessionID) async throws {
+    private func sendBody(_ id: MeetingSessionID, retrying: Bool = false) async throws {
         let (profile, context, store, _) = try self.currentScope()
         guard let record = try await store.record(id: id), record.automaticConsent else { throw PichiPublicationOutboxFailure.notAdmitted }
         try self.check(profile, context: context)
@@ -409,28 +401,12 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         }
         if self.account.isLegacySession, record.legacySelection == nil, record.automaticAccountContext != true { throw PichiPublicationOutboxFailure.notAdmitted }
         if record.transcriptBytes == nil { await self.prepareSource(id: id, admission: .init(profile: profile), store: store) }
+        else if retrying { _ = try await store.explicitRetry(id: id) }
         try self.check(profile, context: context)
-        guard let prepared = try await store.record(id: id), prepared.transcriptBytes != nil else { throw PichiPublicationOutboxFailure.invalidSource }
-        if prepared.state == .paused || prepared.state == .retryScheduled { _ = try await store.explicitRetry(id: id) }
-        let pending = try await store.record(id: id)
-        if pending?.state == .queued || (pending?.state == .retryScheduled && (pending?.nextAttemptAt ?? .distantFuture) <= Date()) {
-            await self.deliver(id: id, profile: profile, context: context, store: store)
+        if !retrying {
+            guard let prepared = try await store.record(id: id), prepared.transcriptBytes != nil else { throw PichiPublicationOutboxFailure.invalidSource }
+            if prepared.state == .paused || prepared.state == .retryScheduled { _ = try await store.explicitRetry(id: id) }
         }
-    }
-
-    private func retryBody(_ id: MeetingSessionID) async throws {
-        let (profile, context, store, _) = try self.currentScope()
-        guard let record = try await store.record(id: id), record.automaticConsent else { throw PichiPublicationOutboxFailure.notAdmitted }
-        try self.check(profile, context: context)
-        try await self.requireNetworkAdmission(profile: profile, context: context)
-        if record.receipt != nil {
-            if !savesDraftsOnly { try await self.reconcile(id) }
-            return
-        }
-        if self.account.isLegacySession, record.legacySelection == nil, record.automaticAccountContext != true { throw PichiPublicationOutboxFailure.notAdmitted }
-        if record.transcriptBytes == nil { await self.prepareSource(id: id, admission: .init(profile: profile), store: store) }
-        else { _ = try await store.explicitRetry(id: id) }
-        try self.check(profile, context: context)
         let pending = try await store.record(id: id)
         if pending?.state == .queued || (pending?.state == .retryScheduled && (pending?.nextAttemptAt ?? .distantFuture) <= Date()) {
             await self.deliver(id: id, profile: profile, context: context, store: store)
@@ -446,9 +422,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 try await consent.setDeliveryPaused(true, for: context)
                 try await store.pauseAll(reason: .userRequested)
                 if self.scope == profile, PrivateProfileStorage.isReadable(profile) {
-                    self.snapshot = .init(availability: .paused, cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: self.snapshot.items,
-                deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+                    self.snapshot.availability = .paused
                     if self.snapshot.deleteLocalAfterAcceptance {
                         self.startWorker(profile: profile, context: context, store: store)
                     }
@@ -1186,10 +1160,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 } catch {
                     self.storageFailed(profile: profile, because: error)
                     if self.scope == profile, !self.closing, PrivateProfileStorage.isReadable(profile) {
-                        self.snapshot = .init(availability: .storageUnavailable,
-                            cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: self.snapshot.items,
-                            deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                            automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+                        self.snapshot.availability = .storageUnavailable
                     }
                 }
             }
@@ -1209,10 +1180,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
               PrivateProfileStorage.isReadable(profile), let context = profile.context,
               self.account.isCurrent(context) else { return }
         self.offLatch = (profile.id, true); self.userPaused = true
-        self.snapshot = .init(availability: .storageUnavailable,
-            cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: self.snapshot.items,
-                deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-                automaticRecordingIDs: self.snapshot.automaticRecordingIDs)
+        self.snapshot.availability = .storageUnavailable
         self.workerDelay?.cancel()
         self.worker?.task.cancel()
         let requests = Array(self.requests.values)
@@ -1249,18 +1217,16 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     private func project(_ id: MeetingSessionID, _ status: PichiCloudPublicationStatus, profile: PrivateProfileSnapshot, automatic: Bool? = nil) {
         guard !self.closing, !self.shutDown, self.scope == profile, PrivateProfileStorage.isReadable(profile) else { return }
-        var items = self.snapshot.items; items[id] = status
-        var automaticIDs = self.snapshot.automaticRecordingIDs
-        if let automatic { if automatic { automaticIDs.insert(id) } else { automaticIDs.remove(id) } }
+        var current = self.snapshot
+        current.items[id] = status
+        if let automatic { if automatic { current.automaticRecordingIDs.insert(id) } else { current.automaticRecordingIDs.remove(id) } }
         if !savesDraftsOnly, case let .accepted(receipt) = status, [.queued, .running].contains(receipt.analysisState) {
             if self.analysisPolls[id] == nil { self.analysisPolls[id] = (0, Date().addingTimeInterval(1)) }
         } else { self.analysisPolls.removeValue(forKey: id) }
         self.itemOrder.removeAll { $0 == id }; self.itemOrder.append(id)
-        let visibleItems = self.bounded(items)
-        self.snapshot = .init(availability: self.snapshot.availability,
-            cloudSyncEnabled: self.snapshot.cloudSyncEnabled, items: visibleItems,
-            deleteLocalAfterAcceptance: self.snapshot.deleteLocalAfterAcceptance,
-            automaticRecordingIDs: automaticIDs.intersection(Set(visibleItems.keys)))
+        current.items = self.bounded(current.items)
+        current.automaticRecordingIDs.formIntersection(current.items.keys)
+        self.snapshot = current
     }
 
     private func bounded(_ items: [MeetingSessionID: PichiCloudPublicationStatus]) -> [MeetingSessionID: PichiCloudPublicationStatus] {
