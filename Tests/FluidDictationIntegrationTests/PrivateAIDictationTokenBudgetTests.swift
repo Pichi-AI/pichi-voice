@@ -36,24 +36,26 @@ private struct PrivateAITestIntegrationProvider: PrivateAIIntegrationProviding {
     let delayNanoseconds: UInt64
     let shouldFail: Bool
     let onEnter: (@Sendable () -> Void)?
+    let isLocalRuntimeConfigured: Bool
 
     init(
         probe: PrivateAIEnhancementProbe,
         delayNanoseconds: UInt64,
         shouldFail: Bool,
-        onEnter: (@Sendable () -> Void)? = nil
+        onEnter: (@Sendable () -> Void)? = nil,
+        isLocalRuntimeConfigured: Bool = true
     ) {
         self.probe = probe
         self.delayNanoseconds = delayNanoseconds
         self.shouldFail = shouldFail
         self.onEnter = onEnter
+        self.isLocalRuntimeConfigured = isLocalRuntimeConfigured
     }
 
     var configuredModelID: String { "test-private-model" }
     var selectedModel: PrivateAIRegisteredModel { .unavailable }
     var configuredLocalModelPath: String? { nil }
     var modelDirectoryURL: URL { FileManager.default.temporaryDirectory }
-    var isLocalRuntimeConfigured = true
 
     func expectedLocalModelURL(for _: PrivateAIRegisteredModel) -> URL {
         self.modelDirectoryURL.appendingPathComponent("test-private-model")

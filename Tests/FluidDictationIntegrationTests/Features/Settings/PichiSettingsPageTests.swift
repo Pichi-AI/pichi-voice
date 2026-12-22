@@ -5,7 +5,8 @@ import XCTest
 
 /// Pichi: two settings rows that Pichi restyled. Spoken Send reveals its phrase and wait controls, and
 /// a typed phrase is saved; each dictation shortcut row carries its own cleanup style and Auto-send
-/// switch. Switches are native controls, so they are flipped directly; no menu is opened.
+/// switch. Switches are drawn by the app, so they are read and pressed the way an assistive app does;
+/// no menu is opened.
 @MainActor
 final class PichiSettingsPageTests: XCTestCase {
     private final class ClickWindow: NSWindow {
@@ -111,13 +112,17 @@ final class PichiSettingsPageTests: XCTestCase {
                                                            userInfo: ["NSFieldEditor": editor]))
     }
 
-    /// What a click on a switch does: flip its state and send its action to the SwiftUI binding.
-    private func flip(_ control: NSSwitch) {
-        control.state = control.state == .on ? .off : .on
-        XCTAssertTrue(control.sendAction(control.action, to: control.target), "The switch reaches its binding")
+    private func switchStates(in host: NSView) -> [Bool] {
+        AccessibilityTree.switches(under: host).map(AccessibilityTree.isOn)
+    }
+
+    /// The places of the switches that were off before and are on now.
+    private func turnedOn(since before: [Bool], in host: NSView) -> [Int] {
+        zip(before, self.switchStates(in: host)).enumerated().filter { !$0.element.0 && $0.element.1 }.map(\.offset)
     }
 
     func testSpokenSendRevealsItsPhraseWhichTypingSavesAndItsSwitchHidesAgain() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let settings = SettingsStore.shared
         let (enabled, phrase) = (settings.spokenSendEnabled, settings.spokenSendPhrase)
         defer {
@@ -128,8 +133,7 @@ final class PichiSettingsPageTests: XCTestCase {
         let (window, host) = self.settingsPage(.dictation, dictationKeys: settings.primaryDictationShortcuts, theme: .light)
         defer { self.close(window) }
         try await self.settle(host, timeout: 0.6)
-        // States, not views: SwiftUI keeps updating the same switch views.
-        let statesOff = self.ordered(NSSwitch.self, in: host).map(\.state)
+        let statesOff = self.switchStates(in: host)
         let fieldsOff = self.editableFields(in: host)
         XCTAssertFalse(statesOff.isEmpty, "Dictation options are switches")
 
@@ -140,11 +144,9 @@ final class PichiSettingsPageTests: XCTestCase {
         XCTAssertEqual(fieldsOn.count, fieldsOff.count + 1, "Spoken Send adds one phrase field")
         let phraseField = try XCTUnwrap(fieldsOn.first { field in !fieldsOff.contains { $0 === field } })
         XCTAssertEqual(phraseField.stringValue, settings.spokenSendPhrase, "The field shows the saved phrase")
-        let switchesOn = self.ordered(NSSwitch.self, in: host)
+        let switchesOn = AccessibilityTree.switches(under: host)
         XCTAssertEqual(switchesOn.count, statesOff.count, "The phrase and wait controls bring no other switch")
-        let turnedOn = zip(statesOff, switchesOn.map(\.state)).enumerated()
-            .filter { $0.element == (.off, .on) }
-            .map(\.offset)
+        let turnedOn = self.turnedOn(since: statesOff, in: host)
         XCTAssertEqual(turnedOn.count, 1, "Only the Spoken Send switch turned on")
 
         let typed = "over to you \(UUID().uuidString.prefix(4).lowercased())"
@@ -154,13 +156,14 @@ final class PichiSettingsPageTests: XCTestCase {
 
         let spokenSend = try XCTUnwrap(turnedOn.first.map { switchesOn[$0] })
         window.makeFirstResponder(nil)
-        self.flip(spokenSend)
+        AccessibilityTree.press(spokenSend)
         try await self.settle(host) { !settings.spokenSendEnabled && self.editableFields(in: host).count == fieldsOff.count }
         XCTAssertFalse(settings.spokenSendEnabled, "Its switch turns Spoken Send off")
         XCTAssertEqual(self.editableFields(in: host).count, fieldsOff.count, "The phrase field goes away with it")
     }
 
     func testEachDictationShortcutRowHasItsOwnAutoSendSwitch() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let settings = SettingsStore.shared
         let key = try XCTUnwrap(settings.primaryDictationShortcuts.first, "A dictation shortcut is configured")
         let other = HotkeyShortcut(keyCode: 109, modifierFlags: []) // F10, never a default dictation key
@@ -180,20 +183,18 @@ final class PichiSettingsPageTests: XCTestCase {
         let (twoWindow, two) = self.settingsPage(.shortcuts, dictationKeys: [key, other], theme: .dark)
         defer { self.close(twoWindow) }
         try await self.settle(two, timeout: 0.6)
-        let statesBefore = self.ordered(NSSwitch.self, in: one).map(\.state)
-        XCTAssertEqual(self.ordered(NSSwitch.self, in: two).count, statesBefore.count + 1,
+        let statesBefore = self.switchStates(in: one)
+        XCTAssertFalse(statesBefore.isEmpty, "Shortcut rows have switches")
+        XCTAssertEqual(self.switchStates(in: two).count, statesBefore.count + 1,
                        "A second dictation shortcut brings its own Auto-send switch")
 
         // Turned on in settings, the key's own switch follows; its click turns it off again.
         settings.setAutoSendEnabled(true, for: key)
-        try await self.settle(one) { self.ordered(NSSwitch.self, in: one).map(\.state) != statesBefore }
-        let switchesAfter = self.ordered(NSSwitch.self, in: one)
-        let flipped = zip(statesBefore, switchesAfter.map(\.state)).enumerated()
-            .filter { $0.element == (.off, .on) }
-            .map(\.offset)
+        try await self.settle(one) { self.switchStates(in: one) != statesBefore }
+        let flipped = self.turnedOn(since: statesBefore, in: one)
         XCTAssertEqual(flipped.count, 1, "Only that key's Auto-send switch follows")
-        let keySwitch = try XCTUnwrap(flipped.first.map { switchesAfter[$0] })
-        self.flip(keySwitch)
+        let keySwitch = try XCTUnwrap(flipped.first.map { AccessibilityTree.switches(under: one)[$0] })
+        AccessibilityTree.press(keySwitch)
         try await self.settle(one) { !settings.autoSendEnabled(for: key) }
         XCTAssertFalse(settings.autoSendEnabled(for: key), "The row's switch turns Auto-send off for its key")
     }

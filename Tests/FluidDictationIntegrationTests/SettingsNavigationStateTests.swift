@@ -739,7 +739,7 @@ final class SettingsNavigationStateTests: XCTestCase {
                 savesTranscriptionHistory: false,
                 savesAudioWithTranscriptionHistory: false,
                 overlayAtBottom: false,
-                privateAIAvailable: false
+                dictationScreenContextAvailable: false
             )
             for query in ["Share daily usage", "Share Analytics", "Share Detailed Analytics", "detailed anonymous analytics", "GeoIP", "RAM", "approximate location"] {
                 XCTAssertTrue(

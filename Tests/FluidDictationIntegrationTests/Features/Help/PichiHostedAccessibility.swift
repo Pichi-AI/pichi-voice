@@ -33,6 +33,27 @@ enum AccessibilityTree {
         return nil
     }
 
+    /// The switches of the page from top to bottom. The app draws them itself, so there is no native control to
+    /// find; to assistive apps each is a checkbox of the toggle kind with its state as the value.
+    static func switches(under root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
+        var visited = 0
+        func walk(_ node: NSObject) {
+            visited += 1
+            guard visited < 10_000 else { return }
+            if self.string(node, "accessibilitySubrole") == "AXToggle" { found.append(node) }
+            self.children(of: node).forEach(walk)
+        }
+        walk(root)
+        return found
+    }
+
+    static func isOn(_ toggle: NSObject) -> Bool {
+        let selector = NSSelectorFromString("accessibilityValue")
+        guard toggle.responds(to: selector) else { return false }
+        return (toggle.perform(selector)?.takeUnretainedValue() as? NSNumber)?.boolValue == true
+    }
+
     static func press(_ element: NSObject) {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }

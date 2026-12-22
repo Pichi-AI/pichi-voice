@@ -192,7 +192,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))
             var destinations: [ReleaseHighlightsContent.Destination?] = []
-            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+            let view = ReleaseHighlightsView(canExplore: eligible, showsIllustrations: true, content: release) { destinations.append($0) }
                 .appTheme(.light)
                 .environment(\.locale, Locale(identifier: "en"))
             let host = NSHostingView(rootView: view)
@@ -267,7 +267,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
             var destinations: [ReleaseHighlightsContent.Destination?] = []
-            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+            let view = ReleaseHighlightsView(canExplore: eligible, showsIllustrations: true, content: release) { destinations.append($0) }
                 .appTheme(.light)
             let host = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
