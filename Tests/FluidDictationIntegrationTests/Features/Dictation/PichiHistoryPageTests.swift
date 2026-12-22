@@ -86,9 +86,11 @@ final class PichiHistoryPageTests: XCTestCase {
                 window.contentView = nil
                 window.close()
             }
-            func row() -> String? { AccessibilityTree.texts(under: host).first { $0.contains(tag) && $0.contains(expected) } }
-            try await self.settle(host, timeout: 4) { row() != nil }
-            XCTAssertNotNil(row(), "\(language): the row does not say \(expected)\n\(AccessibilityTree.texts(under: host).filter { $0.contains(tag) })")
+            // A row may be one element or a few, depending on the system.
+            func says(_ words: String) -> Bool { AccessibilityTree.texts(under: host).contains { $0.contains(words) } }
+            try await self.settle(host, timeout: 4) { says(tag) && says(expected) }
+            XCTAssertTrue(says(tag), "\(language): the note is not in the list")
+            XCTAssertTrue(says(expected), "\(language): the row does not say \(expected)\n\(AccessibilityTree.texts(under: host).filter { $0.contains(tag) })")
         }
     }
 

@@ -73,9 +73,10 @@ struct PichiDictionaryRowDetails: View {
     let actions: PichiDictionaryRowActions
     @Environment(\.theme) private var theme
 
-    /// The parent's row names two spellings and cuts a long one. Only then the full list stands below it.
+    /// The parent's row names two spellings and cuts one wider than 92 points. Only then the full list stands below it.
     static func showsTriggers(of entry: SettingsStore.CustomDictionaryEntry) -> Bool {
-        entry.triggers.count > 2 || entry.triggers.contains { $0.count > 12 }
+        let font = NSFont.fluidSystemFont(ofSize: 12)
+        return entry.triggers.count > 2 || entry.triggers.contains { ($0 as NSString).size(withAttributes: [.font: font]).width > 92 }
     }
 
     var body: some View {

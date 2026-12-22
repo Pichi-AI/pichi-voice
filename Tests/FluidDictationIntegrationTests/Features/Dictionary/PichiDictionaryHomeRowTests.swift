@@ -135,6 +135,8 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
                 // The row above names both spellings of the first word, but only two of the three of the last one.
                 let details = PichiDictionaryRowDetails.self
                 XCTAssertEqual([Self.learned, Self.plain, Self.long].map { details.showsTriggers(of: $0) }, [false, false, true])
+                let wide = SettingsStore.CustomDictionaryEntry(triggers: ["жмымшщюфжмюш"], replacement: "Слово")
+                XCTAssertTrue(details.showsTriggers(of: wide), "The row above cuts twelve wide letters")
                 XCTAssertEqual(try [Self.learned, Self.plain, Self.long].map {
                     try XCTUnwrap(recorder.frames[self.key(.spellings, $0)]).height > 5
                 }, [true, false, true], "\(language.rawValue): recognized spellings, nothing, and the full list of replaced ones")
