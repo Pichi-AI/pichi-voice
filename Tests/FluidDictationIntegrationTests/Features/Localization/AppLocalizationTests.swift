@@ -437,7 +437,6 @@ final class AppLocalizationTests: XCTestCase {
 
         let descriptions = [
             "Automatically copy transcribed text to clipboard as a backup.",
-            "Save dictation and file transcripts for history and stats. Disable for privacy.",
             "Store actual microphone audio locally with dictation history. Disabled by default.",
             "Skip Saturday and Sunday when calculating usage streaks. Perfect for weekday-only users.",
             "Avoid transcription when a recording up to four seconds contains only clear silence. Disabled by default to preserve quiet speech.",
@@ -449,9 +448,22 @@ final class AppLocalizationTests: XCTestCase {
             XCTAssertNotEqual(AppLocalization.text(description, language: .russian, bundle: .main), description)
             XCTAssertEqual(AppLocalization.text(description, language: .english, bundle: .main), description)
         }
+        // Turning history off leaves the Command Mode chats in place, so the privacy setting says so.
+        let historyDescription = "Save dictation and file transcripts for history and stats. Disable for privacy."
+        XCTAssertTrue(AppLocalization.text(historyDescription, language: .english, bundle: .main).contains("Command Mode chats"))
+        XCTAssertTrue(AppLocalization.text(historyDescription, language: .russian, bundle: .main).contains("Чаты режима команд"))
         let privacyCopy = AppLocalization.text("For privacy questions, contact our support team.", language: .russian, bundle: .main)
         XCTAssertEqual(privacyCopy, "По вопросам конфиденциальности обратитесь в службу поддержки.")
         XCTAssertNotNil(privacyCopy.range(of: AppLocalization.text("support team", language: .russian, bundle: .main)))
+    }
+
+    /// The settings page, its rows and the search name the recording indicator with one word.
+    func testOverlayPageAndItsRowsUseOneRussianName() {
+        func russian(_ key: String) -> String { AppLocalization.text(key, language: .russian, bundle: .main).lowercased() }
+        XCTAssertEqual(russian("Overlay Position"), russian("Overlay position"))
+        for row in ["Overlay Position", "Overlay size", "Dictation Overlay Size", "Meeting Overlay", "Animate overlay closing"] {
+            XCTAssertTrue(russian(row).contains(russian("Overlay")), "\(row): \(russian(row))")
+        }
     }
 
     func testCompiledSettingsAlertsPreserveBrandPathAndDateArgumentsAndUseNativePlurals() {
@@ -478,10 +490,18 @@ final class AppLocalizationTests: XCTestCase {
             "Apply and Prune": "Применить и удалить старые записи",
             "Delete saved audio?": "Удалить сохранённые аудиозаписи?",
             "This removes saved dictation audio only. Transcript history stays intact.": "Будут удалены только сохранённые аудиозаписи диктовок. История расшифровок останется.",
-            "Your settings, prompt profiles, and stats were restored successfully.": "Настройки, профили запросов и статистика успешно восстановлены.",
         ] {
             XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), expected)
             XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
+        }
+        // Import replaces the dictionary and every dictation too, which the parent's texts leave out.
+        for key in ["This replaces your current settings, prompt profiles, and stats history.",
+                    "Your settings, prompt profiles, and stats were restored successfully."] {
+            for (language, parts) in [(PichiInterfaceLanguage.english, ["prompt profiles", "dictionary", "dictation history", "stats"]),
+                                      (.russian, ["профили промптов", "словарь", "история диктовок", "статистика"])] {
+                let text = AppLocalization.text(key, language: language, bundle: .main)
+                for part in parts { XCTAssertTrue(text.contains(part), "\(part): \(text)") }
+            }
         }
         for (key, prefix) in [
             "Deleted oldest saved audio from %lld history entries.": "Удалено старое аудио из",

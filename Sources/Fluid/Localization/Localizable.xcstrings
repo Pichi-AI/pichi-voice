@@ -3891,7 +3891,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ошибки ИИ-обработки"
+            "value": "Ошибки обработки ИИ"
           }
         }
       }
@@ -4282,7 +4282,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для ИИ-обработки нужен API-ключ"
+            "value": "Для обработки ИИ нужен API-ключ"
           }
         }
       }
@@ -4401,6 +4401,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Акцентный цвет"
+          }
+        }
+      }
+    },
+    "appearance theme tint colour preset custom wheel picker": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "appearance theme tint colour preset custom wheel picker"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "оформление тема оттенок цвет набор свой палитра выбор"
           }
         }
       }
@@ -6400,6 +6417,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Анимация закрытия индикатора"
+          }
+        }
+      }
+    },
+    "transition motion dismiss recording indicator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "transition motion dismiss recording indicator"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "переход движение скрытие запись индикатор"
           }
         }
       }
@@ -11712,13 +11746,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose an OpenAI-compatible provider in AI Enhancement settings, such as Ollama, LM Studio or OpenRouter."
+            "value": "Choose an OpenAI-compatible provider in AI Settings, such as Ollama, LM Studio or OpenRouter."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выберите провайдера с API, совместимым с OpenAI, в настройках улучшения текста ИИ: например, Ollama, LM Studio или OpenRouter."
+            "value": "Выберите в разделе «Настройки ИИ» провайдера с API, совместимым с OpenAI: например, Ollama, LM Studio или OpenRouter."
           }
         }
       }
@@ -20444,6 +20478,23 @@
         }
       }
     },
+    "experimental loopback http server endpoint port 47733 browser extension integration transcribe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "experimental loopback http server endpoint port 47733 browser extension integration transcribe"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "эксперимент локальный http сервер адрес порт 47733 браузер расширение интеграция расшифровка"
+          }
+        }
+      }
+    },
     "Enable hold-Space mute to skip background speech. Button clicks now match their visible shapes.": {
       "extractionState": "manual",
       "localizations": {
@@ -21638,13 +21689,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export or import settings, prompt profiles, history, and stats. API keys excluded."
+            "value": "Export or import settings, prompt profiles, dictionary, history, and stats. API keys excluded."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Экспорт и импорт настроек, профилей промптов, истории и статистики. API-ключи не включаются."
+            "value": "Экспорт и импорт настроек, профилей промптов, словаря, истории и статистики. API-ключи не включаются."
           }
         }
       }
@@ -25713,13 +25764,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How many recent characters appear in the notch/pill preview"
+            "value": "How many recent characters the live preview shows"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сколько последних символов показывать в панели диктовки"
+            "value": "Сколько последних символов показывать в предпросмотре текста"
           }
         }
       }
@@ -27117,6 +27168,23 @@
         }
       }
     },
+    "Russian English locale translation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Russian English locale translation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "русский английский локаль перевод"
+          }
+        }
+      }
+    },
     "Interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -28072,6 +28140,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Учиться на моих исправлениях"
+          }
+        }
+      }
+    },
+    "automatic corrections learn words custom dictionary frequency ignore prompt delay timing seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "automatic corrections learn words custom dictionary frequency ignore prompt delay timing seconds"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "автоматические исправления обучение слова словарь частота пропустить подсказка задержка время секунды"
           }
         }
       }
@@ -30680,6 +30765,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Индикатор встречи"
+          }
+        }
+      }
+    },
+    "FluidMeet pill captions recording indicator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidMeet pill captions recording indicator"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidMeet панель субтитры запись индикатор"
           }
         }
       }
@@ -36423,13 +36525,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notify when AI Enhancement fails and raw transcription is typed."
+            "value": "Notify when AI Enhancement fails and raw transcription is typed, or when the model rejects a Command Mode request."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Уведомлять, если обработка ИИ не удалась и вставлен исходный распознанный текст."
+            "value": "Уведомлять, если обработка ИИ не удалась и вставлен исходный распознанный текст или если модель отклонила запрос в режиме команд."
           }
         }
       }
@@ -38520,7 +38622,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Панель диктовки"
+            "value": "Индикатор"
           }
         }
       }
@@ -38537,7 +38639,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расположение индикатора"
+            "value": "Положение индикатора"
           }
         }
       }
@@ -45646,6 +45748,23 @@
         }
       }
     },
+    "stats tracking privacy remember transcript file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "stats tracking privacy remember transcript file"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "статистика учёт приватность запоминать расшифровка файл"
+          }
+        }
+      }
+    },
     "Save Word": {
       "extractionState": "manual",
       "localizations": {
@@ -45839,13 +45958,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save dictation and file transcripts for history and stats. Disable for privacy."
+            "value": "Save dictation and file transcripts for history and stats. Disable for privacy. Command Mode chats are saved separately."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить."
+            "value": "Сохранять расшифровки диктовки и файлов для истории и статистики. Для конфиденциальности можно отключить. Чаты режима команд сохраняются отдельно."
           }
         }
       }
@@ -48235,23 +48354,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройки"
-          }
-        }
-      }
-    },
-    "Settings are disabled during active recording": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings are disabled during active recording"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Во время записи настройки недоступны"
           }
         }
       }
@@ -56352,13 +56454,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces your current settings, prompt profiles, and stats history.\n\nExported: %@\nAPI keys are not included and will not be changed."
+            "value": "This replaces your current settings, prompt profiles, dictionary, dictation history, and stats.\n\nExported: %@\nAPI keys are not included and will not be changed."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текущие настройки, профили запросов и история статистики будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
+            "value": "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены.\n\nДата экспорта: %@\nКлючи API не входят в резервную копию и не будут изменены."
           }
         }
       }
@@ -57549,6 +57651,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Длина предпросмотра текста"
+          }
+        }
+      }
+    },
+    "Turn on Live Preview to use this setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Live Preview to use this setting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы настройка действовала, включите «Предпросмотр текста»."
+          }
+        }
+      }
+    },
+    "This overlay size has no room for text. Choose a larger one to see it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This overlay size has no room for text. Choose a larger one to see it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В индикаторе этого размера текст не помещается. Чтобы видеть текст, выберите размер больше."
           }
         }
       }
@@ -59330,6 +59466,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Использовать активное окно для повышения точности диктовки"
+          }
+        }
+      }
+    },
+    "experimental local context OCR screen words window capture recording permission accessibility cursor names spelling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "experimental local context OCR screen words window capture recording permission accessibility cursor names spelling"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "эксперимент локальный контекст OCR экран слова окно снимок запись разрешение универсальный доступ курсор имена написание"
           }
         }
       }
@@ -62955,13 +63108,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your settings, prompt profiles, and stats were restored successfully."
+            "value": "Your settings, prompt profiles, dictionary, dictation history, and stats were restored successfully."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Настройки, профили запросов и статистика успешно восстановлены."
+            "value": "Настройки, профили промптов, словарь, история диктовок и статистика успешно восстановлены."
           }
         }
       }
@@ -75222,13 +75375,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This replaces your current settings, prompt profiles, and stats history."
+            "value": "This replaces your current settings, prompt profiles, dictionary, dictation history, and stats."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текущие настройки, профили запросов и история статистики будут заменены."
+            "value": "Текущие настройки, профили промптов, словарь, история диктовок и статистика будут заменены."
           }
         }
       }
