@@ -2724,7 +2724,7 @@ private extension SettingsView {
         confirm.informativeText = AppBrand.text("This will restore a previous app version and relaunch FluidVoice.")
         confirm.alertStyle = .warning
         confirm.addButton(withTitle: AppLocalization.text("Roll Back"))
-        confirm.addButton(withTitle: "Cancel")
+        confirm.addButton(withTitle: AppLocalization.text("Cancel"))
 
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
