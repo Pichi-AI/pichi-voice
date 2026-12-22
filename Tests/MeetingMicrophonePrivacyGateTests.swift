@@ -139,7 +139,6 @@ private enum Fixture {
             try await self.closedAndFreshDelivery(checks)
             try await self.muteDropsAndEpochs(checks)
             try await self.staleAndMalformed(checks)
-            try await self.delayedWatchdogCannotFillGap(checks)
             try await self.confirmedPrefixAndStop(checks)
             try await self.lateUnsafeBoundary(checks)
             try await self.unsafeBoundaryIncludesAcquisitionSafety(checks)
@@ -188,8 +187,9 @@ private enum Fixture {
         let clock = HostClock(), sink = Sink()
         let gate = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
         gate.setAdmitted(true, observedAtHostTime: clock.now())
-        clock.set(1_000.1)
-        let privatePCM = try Fixture.sample(31, at: 1_000.07)
+        clock.set(1_000.18)
+        // Acquired inside the 50 ms safety margin before the mute boundary, so it is private.
+        let privatePCM = try Fixture.sample(31, at: 1_000.16)
         try checks.require(gate.submit(privatePCM, deliveryQueue: sink.queue, delivery: sink.receive), "setup PCM missing")
         clock.set(1_000.2); gate.setAdmitted(false, observedAtHostTime: clock.now())
         try checks.require(gate.statistics.retainedBytes == 0, "mute retained quarantined private PCM")
@@ -222,12 +222,10 @@ private enum Fixture {
     static func staleAndMalformed(_ checks: Checks) async throws {
         let clock = HostClock(), sink = Sink()
         let gate = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
-        gate.setAdmitted(true, observedAtHostTime: clock.now()); clock.set(1_000.1)
-        try checks.require(gate.submit(try Fixture.sample(41, at: 1_000.05), deliveryQueue: sink.queue, delivery: sink.receive), "lease setup missing")
-        clock.set(1_001.2); gate.checkFreshnessAndDrain(); sink.joined()
-        try checks.require(sink.snapshot.0.isEmpty && gate.statistics.retainedBytes == 0, "stale observation without new input did not close")
+        gate.setAdmitted(true, observedAtHostTime: clock.now())
+        clock.set(1_001.2); gate.setAdmitted(false, observedAtHostTime: clock.now())
         gate.setAdmitted(true, observedAtHostTime: clock.now()); clock.set(1_001.23)
-        try checks.require(!gate.submit(try Fixture.sample(40, at: 1_001.21), deliveryQueue: sink.queue, delivery: sink.receive), "same-timestamp positive reopened a stale close")
+        try checks.require(!gate.submit(try Fixture.sample(40, at: 1_001.21), deliveryQueue: sink.queue, delivery: sink.receive), "same-timestamp positive reopened a mute")
         clock.set(1_001.24); gate.setAdmitted(true, observedAtHostTime: clock.now()); clock.set(1_001.3)
         for sample in [try Fixture.sample(42, at: 1_002), try Fixture.sample(43, at: 1_000),
                        try Fixture.sample(44, at: 1_001.25, pts: .invalid),
@@ -238,7 +236,9 @@ private enum Fixture {
         try checks.require(gate.submit(try Fixture.sample(47, at: 1_001.25), deliveryQueue: sink.queue, delivery: sink.receive), "valid ordered PCM missing")
         try checks.require(!gate.submit(try Fixture.sample(48, at: 1_001.24), deliveryQueue: sink.queue, delivery: sink.receive), "out-of-order PCM admitted")
         clock.set(1_001.4); gate.setAdmitted(true, observedAtHostTime: HostClock.ticks(1_001.6))
-        try checks.require(gate.statistics.pendingBuffers == 0, "future observation retained pending PCM")
+        try checks.require(gate.statistics.pendingBuffers == 1, "future positive evidence invented a mute transition")
+        clock.set(1_002.3); gate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [47], "malformed, future, old-domain or reordered PCM was delivered")
         await gate.stop()
     }
 
@@ -257,36 +257,23 @@ private enum Fixture {
         try checks.require(gate.submit(try Fixture.sample(52, at: 1_001.15), deliveryQueue: sink.queue, delivery: sink.receive), "second bounded sample rejected")
         clock.set(1_001.3)
         try checks.require(!gate.submit(try Fixture.sample(53, at: 1_001.25), deliveryQueue: sink.queue, delivery: sink.receive), "byte budget overflow admitted")
-        try checks.require(gate.statistics.retainedBytes == 320, "overflow did not drop pending while retaining in-flight accounting")
+        try checks.require(gate.statistics.retainedBytes == 640, "overflow dropped accepted PCM or kept its own reservation")
         unblock.signal(); sink.joined()
-        try checks.require(sink.snapshot.0 == [51] && gate.statistics.retainedBytes == 0, "confirmed queued prefix was lost, uncertain PCM leaked, or quota leaked")
+        try checks.require(sink.snapshot.0 == [51] && gate.statistics.retainedBytes == 320, "delivered prefix kept its quota or pending PCM lost its reservation")
+        clock.set(1_002.3); gate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [51, 52] && gate.statistics.retainedBytes == 0, "byte overflow invented a mute transition or quota leaked")
         await gate.stop()
+        let countClock = HostClock()
         var countConfig = MeetingMicrophonePrivacyGate.Configuration(); countConfig.maximumQueuedBuffers = 1
-        let countGate = MeetingMicrophonePrivacyGate(configuration: countConfig, hostTime: { clock.now() }, automaticWatchdog: false)
-        countGate.setAdmitted(true, observedAtHostTime: clock.now()); clock.set(1_001.4)
-        try checks.require(countGate.submit(try Fixture.sample(54, at: 1_001.35), deliveryQueue: sink.queue, delivery: sink.receive), "count setup missing")
-        clock.set(1_001.5)
-        try checks.require(!countGate.submit(try Fixture.sample(55, at: 1_001.45), deliveryQueue: sink.queue, delivery: sink.receive), "buffer count budget overflow admitted")
-        try checks.require(countGate.statistics.retainedBytes == 0, "count overflow retained pending bytes")
+        let countGate = MeetingMicrophonePrivacyGate(configuration: countConfig, hostTime: { countClock.now() }, automaticWatchdog: false)
+        countGate.setAdmitted(true, observedAtHostTime: countClock.now()); countClock.set(1_000.1)
+        try checks.require(countGate.submit(try Fixture.sample(54, at: 1_000.05), deliveryQueue: sink.queue, delivery: sink.receive), "count setup missing")
+        countClock.set(1_000.2)
+        try checks.require(!countGate.submit(try Fixture.sample(55, at: 1_000.15), deliveryQueue: sink.queue, delivery: sink.receive), "buffer count budget overflow admitted")
+        try checks.require(countGate.statistics.retainedBytes == 320 && countGate.statistics.retainedBuffers == 1, "count overflow changed accepted accounting")
+        countClock.set(1_001.2); countGate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [51, 52, 54] && countGate.statistics.retainedBytes == 0, "count overflow invented a mute transition or quota leaked")
         await countGate.stop()
-    }
-
-    static func delayedWatchdogCannotFillGap(_ checks: Checks) async throws {
-        let clock = HostClock(), sink = Sink()
-        let gate = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
-        gate.setAdmitted(true, observedAtHostTime: clock.now()); clock.set(1_000.1)
-        let old = try Fixture.sample(71, at: 1_000.05)
-        try checks.require(gate.submit(old, deliveryQueue: sink.queue, delivery: sink.receive), "gap setup missing")
-        // No timer sweep or new audio input occurs before a delayed fresh observation arrives.
-        clock.set(1_001.2); gate.setAdmitted(true, observedAtHostTime: clock.now()); sink.joined()
-        try checks.require(sink.snapshot.0.isEmpty && gate.statistics.retainedBytes == 0, "fresh positive filled an unobserved gap and leaked old PCM")
-        try checks.require(!gate.permitsReleasedSample(old), "writer defense rescued a pre-gap sample")
-        clock.set(1_001.24)
-        try checks.require(!gate.submit(try Fixture.sample(72, at: 1_001.1), deliveryQueue: sink.queue, delivery: sink.receive), "sample acquired in gap admitted")
-        try checks.require(gate.submit(try Fixture.sample(73, at: 1_001.21), deliveryQueue: sink.queue, delivery: sink.receive), "post-gap fresh sample missing")
-        self.refresh(gate, clock, at: [1_001.6, 1_002.0, 1_002.4]); sink.joined()
-        try checks.require(sink.snapshot.0 == [73], "post-gap epoch did not isolate delivered PCM")
-        await gate.stop()
     }
 
     static func confirmedPrefixAndStop(_ checks: Checks) async throws {

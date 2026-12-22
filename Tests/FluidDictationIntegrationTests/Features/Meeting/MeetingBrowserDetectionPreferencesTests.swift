@@ -2,18 +2,19 @@
 import Foundation
 import XCTest
 
-/// Browser-tab meeting detection starts on only for a new installation. Installations that ran
-/// before keep it off, and an explicit choice in a profile always wins.
+/// Browser-tab meeting detection follows upstream: a choice that was never made counts as on, on
+/// new and earlier installations alike, and an explicit choice always wins. The default is never
+/// written, so no launch decides it again and an opt-out is the only value ever recorded.
 @MainActor
 final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
+    private typealias Launch = (isTrueFirstOpen: Bool, hasLegacyUsageSignals: Bool)
+
+    /// A new installation, an installation that opened before, and one with earlier usage.
+    private let launches: [Launch] = [(true, false), (false, false), (true, true)]
+
     func testFreshInstallationEnablesBrowserDetectionInMeetingSetup() throws {
-        try self.withSettings { defaults, settings in
-            SettingsStore.bootstrapOnboardingState(
-                in: defaults,
-                isTrueFirstOpen: true,
-                hasLegacyUsageSignals: false,
-                defaultLanguageID: "ru"
-            )
+        try self.withSettings { defaults, settings, _ in
+            Self.bootstrap(defaults, isTrueFirstOpen: true, hasLegacyUsageSignals: false)
 
             XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
             XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled))
@@ -21,22 +22,57 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         }
     }
 
+    func testPreviouslyLaunchedInstallationWithoutBrowserChoiceDetectsBrowserMeetings() throws {
+        for launch in self.launches.dropFirst() {
+            try self.withSettings { defaults, settings, _ in
+                Self.bootstrap(defaults, isTrueFirstOpen: launch.isTrueFirstOpen, hasLegacyUsageSignals: launch.hasLegacyUsageSignals)
+                XCTAssertEqual(defaults.object(forKey: SettingsStore.Keys.onboardingCompleted) as? Bool, true, "\(launch)")
+
+                XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "\(launch)")
+                XCTAssertTrue(MeetingTranscriptionSetupDraft(settings: settings).browserDetectionEnabled, "\(launch)")
+                XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled), "\(launch)")
+            }
+        }
+    }
+
+    func testUpdatedInstallationReadsOnWithoutRecordingTheDefaultAtLaunch() throws {
+        // An earlier version already ran the first-launch bootstrap, finished or still in onboarding.
+        for onboardingCompleted in [true, false] {
+            try self.withSettings { defaults, _, suite in
+                defaults.set(onboardingCompleted, forKey: SettingsStore.Keys.onboardingCompleted)
+                for _ in 0 ..< 2 {
+                    Self.bootstrap(defaults, isTrueFirstOpen: true, hasLegacyUsageSignals: false)
+                    let relaunched = SettingsStore(defaults: defaults, initializeDesktop: false)
+                    XCTAssertTrue(relaunched.meetingAutoDetectBrowserEnabled, "onboarding completed: \(onboardingCompleted)")
+                    XCTAssertTrue(MeetingTranscriptionSetupDraft(settings: relaunched).browserDetectionEnabled)
+                    XCTAssertEqual(Self.browserKeys(defaults, suite: suite), [], "no launch records or decides the default")
+                }
+            }
+        }
+    }
+
+    func testEarlierExplicitOptOutIsNeverFlippedByAnyLaunch() throws {
+        for launch in self.launches {
+            try self.withSettings { defaults, _, _ in
+                // An off saved by an earlier version, before or after its first-launch bootstrap.
+                defaults.set(false, forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled)
+                for _ in 0 ..< 2 {
+                    Self.bootstrap(defaults, isTrueFirstOpen: launch.isTrueFirstOpen, hasLegacyUsageSignals: launch.hasLegacyUsageSignals)
+                    let relaunched = SettingsStore(defaults: defaults, initializeDesktop: false)
+                    XCTAssertFalse(relaunched.meetingAutoDetectBrowserEnabled, "\(launch)")
+                    XCTAssertFalse(MeetingTranscriptionSetupDraft(settings: relaunched).browserDetectionEnabled, "\(launch)")
+                }
+                XCTAssertEqual(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled) as? Bool, false)
+            }
+        }
+    }
+
     func testExplicitOptOutSurvivesRelaunchAndOnboardingReplay() throws {
-        try self.withSettings { defaults, settings in
-            SettingsStore.bootstrapOnboardingState(
-                in: defaults,
-                isTrueFirstOpen: true,
-                hasLegacyUsageSignals: false,
-                defaultLanguageID: "ru"
-            )
+        try self.withSettings { defaults, settings, _ in
+            Self.bootstrap(defaults, isTrueFirstOpen: true, hasLegacyUsageSignals: false)
             settings.meetingAutoDetectBrowserEnabled = false
             SettingsStore.resetOnboardingProgress(in: defaults)
-            SettingsStore.bootstrapOnboardingState(
-                in: defaults,
-                isTrueFirstOpen: false,
-                hasLegacyUsageSignals: false,
-                defaultLanguageID: "ru"
-            )
+            Self.bootstrap(defaults, isTrueFirstOpen: false, hasLegacyUsageSignals: false)
             let reopened = SettingsStore(defaults: defaults, initializeDesktop: false)
 
             XCTAssertFalse(reopened.meetingAutoDetectBrowserEnabled)
@@ -44,79 +80,40 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         }
     }
 
-    func testPreviouslyLaunchedInstallationWithoutBrowserChoiceKeepsDetectionOff() throws {
-        try self.withSettings { defaults, settings in
-            SettingsStore.bootstrapOnboardingState(
-                in: defaults,
-                isTrueFirstOpen: false,
-                hasLegacyUsageSignals: false,
-                defaultLanguageID: "ru"
-            )
+    func testOptOutOnEarlierInstallationRecordsOnlyThatChoice() throws {
+        try self.withSettings { defaults, settings, suite in
+            Self.bootstrap(defaults, isTrueFirstOpen: false, hasLegacyUsageSignals: false)
+            XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
+            let before = Self.storedKeys(defaults, suite: suite)
 
-            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
-            XCTAssertFalse(MeetingTranscriptionSetupDraft(settings: settings).browserDetectionEnabled)
+            settings.meetingAutoDetectBrowserEnabled = false
+            Self.bootstrap(defaults, isTrueFirstOpen: false, hasLegacyUsageSignals: false)
+
+            let after = Self.storedKeys(defaults, suite: suite)
+            let choice: Set = [SettingsStore.Keys.meetingAutoDetectBrowserEnabled]
+            XCTAssertEqual(after.subtracting(before), choice)
+            XCTAssertEqual(Self.browserKeys(defaults, suite: suite), choice, "no marker beside the choice itself")
+            XCTAssertFalse(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
+            settings.meetingAutoDetectBrowserEnabled = true
+            XCTAssertTrue(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
         }
     }
 
-    func testUpdateDoesNotRecordTheDefaultOnAnInstallationThatAlreadyStarted() throws {
-        // An earlier version already ran the first-launch bootstrap, finished or still in onboarding.
-        for onboardingCompleted in [true, false] {
-            try self.withSettings { defaults, settings in
-                defaults.set(onboardingCompleted, forKey: SettingsStore.Keys.onboardingCompleted)
-                SettingsStore.bootstrapOnboardingState(
-                    in: defaults,
-                    isTrueFirstOpen: true,
-                    hasLegacyUsageSignals: false,
-                    defaultLanguageID: "ru"
-                )
+    func testLaunchBootstrapLeavesTheBrowserChoiceUnrecorded() throws {
+        // The entry point AppDelegate calls, with its own legacy usage detection.
+        for earlierProvider in [String?.none, "custom-provider"] {
+            try self.withSettings { defaults, settings, _ in
+                if let earlierProvider { defaults.set(earlierProvider, forKey: SettingsStore.Keys.selectedProviderID) }
+                settings.bootstrapOnboardingState(isTrueFirstOpen: true)
 
-                XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
-                XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled, "onboarding completed: \(onboardingCompleted)")
-                XCTAssertFalse(MeetingTranscriptionSetupDraft(settings: settings).browserDetectionEnabled)
+                XCTAssertEqual(defaults.object(forKey: SettingsStore.Keys.onboardingCompleted) as? Bool, earlierProvider != nil)
+                XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserEnabled))
+                XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "earlier provider: \(earlierProvider ?? "none")")
             }
         }
     }
 
-    func testLegacyUsagePreventsEnablingBrowserInspectionOnFirstRecordedOpen() throws {
-        try self.withSettings { defaults, settings in
-            SettingsStore.bootstrapOnboardingState(
-                in: defaults,
-                isTrueFirstOpen: true,
-                hasLegacyUsageSignals: true,
-                defaultLanguageID: "ru"
-            )
-
-            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
-        }
-    }
-
-    func testLaunchBootstrapDetectsEarlierUsageItself() throws {
-        // The entry point AppDelegate calls, with its own legacy usage detection.
-        try self.withSettings { defaults, settings in
-            settings.bootstrapOnboardingState(isTrueFirstOpen: true)
-            XCTAssertEqual(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled) as? Bool, true)
-            XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled)
-        }
-        try self.withSettings { defaults, settings in
-            defaults.set("custom-provider", forKey: SettingsStore.Keys.selectedProviderID)
-            settings.bootstrapOnboardingState(isTrueFirstOpen: true)
-            XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
-            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
-        }
-    }
-
-    func testExplicitChoiceOnEarlierInstallationSurvivesRelaunch() throws {
-        try self.withSettings { defaults, settings in
-            XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
-            settings.meetingAutoDetectBrowserEnabled = true
-            XCTAssertTrue(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
-            settings.meetingAutoDetectBrowserEnabled = false
-            XCTAssertFalse(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
-            XCTAssertNil(defaults.object(forKey: SettingsStore.Keys.meetingAutoDetectBrowserDefaultEnabled))
-        }
-    }
-
-    func testNewInstallationDefaultReachesSignedInProfileWhileItsChoiceStaysPrivate() throws {
+    func testEarlierInstallationSignedInProfileDetectsUntilItsOwnOptOut() throws {
         let originalProfile = PrivateProfileStorage.current
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingBrowserDetectionPreferences-\(UUID().uuidString)", isDirectory: true)
@@ -142,14 +139,9 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
 
         PrivateProfileStorage.select(guest)
-        SettingsStore.bootstrapOnboardingState(
-            in: defaults,
-            isTrueFirstOpen: true,
-            hasLegacyUsageSignals: false,
-            defaultLanguageID: "ru"
-        )
+        Self.bootstrap(defaults, isTrueFirstOpen: false, hasLegacyUsageSignals: false)
         PrivateProfileStorage.select(account)
-        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "the installation default reaches a signed-in profile")
+        XCTAssertTrue(settings.meetingAutoDetectBrowserEnabled, "a signed-in profile without a choice detects browser meetings")
         settings.meetingAutoDetectBrowserEnabled = false
         XCTAssertFalse(settings.meetingAutoDetectBrowserEnabled)
 
@@ -161,11 +153,29 @@ final class MeetingBrowserDetectionPreferencesTests: XCTestCase {
         XCTAssertFalse(SettingsStore(defaults: defaults, initializeDesktop: false).meetingAutoDetectBrowserEnabled)
     }
 
-    private func withSettings(_ check: (UserDefaults, SettingsStore) -> Void) throws {
+    private static func bootstrap(_ defaults: UserDefaults, isTrueFirstOpen: Bool, hasLegacyUsageSignals: Bool) {
+        SettingsStore.bootstrapOnboardingState(
+            in: defaults,
+            isTrueFirstOpen: isTrueFirstOpen,
+            hasLegacyUsageSignals: hasLegacyUsageSignals,
+            defaultLanguageID: "ru"
+        )
+    }
+
+    /// Keys stored in the isolated suite itself, without registered or global values.
+    private static func storedKeys(_ defaults: UserDefaults, suite: String) -> Set<String> {
+        Set((defaults.persistentDomain(forName: suite) ?? [:]).keys)
+    }
+
+    private static func browserKeys(_ defaults: UserDefaults, suite: String) -> Set<String> {
+        self.storedKeys(defaults, suite: suite).filter { $0.localizedCaseInsensitiveContains("browser") }
+    }
+
+    private func withSettings(_ check: (UserDefaults, SettingsStore, String) -> Void) throws {
         let suite = "MeetingBrowserDetectionPreferences.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        check(defaults, SettingsStore(defaults: defaults, initializeDesktop: false))
+        check(defaults, SettingsStore(defaults: defaults, initializeDesktop: false), suite)
     }
 }
 
