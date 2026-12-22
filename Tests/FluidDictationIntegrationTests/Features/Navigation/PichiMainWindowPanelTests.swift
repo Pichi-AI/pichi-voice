@@ -51,6 +51,41 @@ final class PichiMainWindowPanelTests: XCTestCase {
         XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
     }
 
+    /// Every page lies on the window's one card and has the card's color. The window color, which the sidebar shares,
+    /// would make the card around a page disappear.
+    func testPagesHaveTheColorOfTheirCard() async throws {
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let files = FileTranscriptionService(asrService: asr)
+        let commands = CommandModeService()
+        let actions = MeetingHomeActions(
+            openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
+            exportTranscript: { _, _ in }, requestAudioDeletion: { _ in }, requestDeletion: { _ in }, rename: { _, _ in },
+            recordAgain: { _ in }, openIntegrations: {}, openSettings: {}
+        )
+        let transcript = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed))
+        for scheme in [ColorScheme.light, .dark] {
+            let theme = AppTheme.adaptive(accent: .fluidGreen, colorScheme: scheme)
+            func corner(_ page: some View) async throws -> [Int] {
+                let host = PichiMeetingUIHost(page.appTheme(theme), size: NSSize(width: 900, height: 700), dark: scheme == .dark)
+                defer { host.close() }
+                await host.settle(timeout: 0.4)
+                return try host.rgb(at: NSPoint(x: 6, y: 6))
+            }
+            let card = try await corner(theme.palette.contentBackground)
+            let sidebar = try await corner(theme.palette.sidebarBackground)
+            XCTAssertNotEqual(card, sidebar, "\(scheme): the card is visible beside the sidebar")
+            let meetings = try await corner(MeetingHomeList(
+                sessions: [transcript], historyErrorMessage: nil, actionErrorMessage: nil, isLoading: false,
+                isQuiescent: true, canStartRecording: true, actions: actions
+            ))
+            XCTAssertEqual(meetings, card, "\(scheme): the meeting list")
+            let filePage = try await corner(FileTranscriptionView(asrService: asr, transcriptionService: files))
+            XCTAssertEqual(filePage, card, "\(scheme): the file page")
+            let commandPage = try await corner(CommandModeView(service: commands, isActive: false).environmentObject(AppServices.shared))
+            XCTAssertEqual(commandPage, card, "\(scheme): the command page")
+        }
+    }
+
     /// The configurator applies its changes on the next turn of the main queue.
     private func nextMainQueueTurn() async {
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }

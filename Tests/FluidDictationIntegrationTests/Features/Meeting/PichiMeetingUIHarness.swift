@@ -21,6 +21,7 @@ final class PichiMeetingUIHost {
     let window: NSWindow
     let view: NSView
     private var eventNumber = 0
+    private var isPointerInside = false
 
     init(_ content: some View, size: NSSize, dark: Bool = false) {
         let view = HostingView(rootView: AnyView(content
@@ -140,6 +141,53 @@ final class PichiMeetingUIHost {
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         }
         return true
+    }
+
+    /// Moves the pointer to a point in window coordinates. SwiftUI's hover starts when the hosting view's tracking
+    /// area reports that the pointer entered, and then follows the moves the view gets; a move sent to the window
+    /// alone reaches no `onHover`.
+    func movePointer(to point: NSPoint) {
+        self.eventNumber += 1
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        if !self.isPointerInside, let area = self.view.trackingAreas.first,
+           let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: point, modifierFlags: [], timestamp: timestamp,
+                                                windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                                                trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil)
+        {
+            self.isPointerInside = true
+            self.view.mouseEntered(with: entered)
+        }
+        guard let moved = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: timestamp,
+                                             windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                                             clickCount: 0, pressure: 0) else { return }
+        self.view.mouseMoved(with: moved)
+        for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    /// Whether anything is drawn over the plain background of this part of the window.
+    func hasInk(in area: NSRect) throws -> Bool {
+        let bounds = self.view.convert(area, from: nil)
+        let image = try XCTUnwrap(self.view.bitmapImageRepForCachingDisplay(in: bounds))
+        self.view.cacheDisplay(in: bounds, to: image)
+        let background = try XCTUnwrap(image.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+        for y in stride(from: 0, to: image.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: image.pixelsWide, by: 2) {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let difference = max(abs(color.redComponent - background.redComponent), abs(color.greenComponent - background.greenComponent),
+                                     abs(color.blueComponent - background.blueComponent))
+                if difference > 0.05 { return true }
+            }
+        }
+        return false
+    }
+
+    /// The color this point of the window is drawn in, from 0 to 255 for red, green and blue.
+    func rgb(at point: NSPoint) throws -> [Int] {
+        let area = self.view.convert(NSRect(x: point.x, y: point.y, width: 1, height: 1), from: nil)
+        let image = try XCTUnwrap(self.view.bitmapImageRepForCachingDisplay(in: area))
+        self.view.cacheDisplay(in: area, to: image)
+        let color = try XCTUnwrap(image.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+        return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
     }
 
     private static func isInsidePopUp(_ view: NSView) -> Bool {

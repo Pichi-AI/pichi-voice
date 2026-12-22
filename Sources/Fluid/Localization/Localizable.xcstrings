@@ -37843,23 +37843,6 @@
         }
       }
     },
-    "Open question": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open question"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открытый вопрос"
-          }
-        }
-      }
-    },
     "Open release history": {
       "extractionState": "manual",
       "localizations": {
@@ -52489,23 +52472,6 @@
         }
       }
     },
-    "Task status not specified": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Task status not specified"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Статус задачи не указан"
-          }
-        }
-      }
-    },
     "Teach %@ by speaking it.": {
       "extractionState": "manual",
       "localizations": {
@@ -52639,23 +52605,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Команды терминала или результаты режима команд."
-          }
-        }
-      }
-    },
-    "Test %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить %@"
           }
         }
       }
@@ -59213,23 +59162,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обновления"
-          }
-        }
-      }
-    },
-    "Urgency not specified": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Urgency not specified"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Срочность не указана"
           }
         }
       }
@@ -76345,13 +76277,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text."
+            "value": "Speaker labels are automatic. Name speakers above. Point at a paragraph to fix its text or hear the recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определяются автоматически. Укажите их имена выше, а текст абзаца исправьте кнопкой «Изменить»."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Наведите указатель на абзац, чтобы исправить текст или послушать запись."
           }
         }
       }

@@ -251,3 +251,15 @@ struct MeetingTrackLevel<Meter: View>: View {
         var body: some View { self.meter(self.levels.values[self.kind] ?? 0) }
     }
 }
+
+extension View {
+    /// Reports the pointer over a transcript paragraph and over the gap above it, so the pointer
+    /// reaches buttons drawn in that gap without leaving the paragraph.
+    func pichiPointedParagraph(_ isPointed: Binding<Bool>, gap: CGFloat) -> some View {
+        self.padding(.top, gap)
+            .contentShape(Rectangle())
+            .onHover { isPointed.wrappedValue = $0 }
+            .onDisappear { isPointed.wrappedValue = false }
+            .padding(.top, -gap)
+    }
+}

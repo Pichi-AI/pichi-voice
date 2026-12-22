@@ -43,7 +43,7 @@ final class PichiDictionaryPageTests: XCTestCase {
         let learnedID = Self.learned.id
         return PichiDictionaryRowActions(
             audioSummary: { $0.id == learnedID ? DictionarySavedAudioSummary(count: 2, heardVariants: []) : nil },
-            isTestDisabled: true, canRecordPronunciation: canRecord, test: { _ in },
+            canRecordPronunciation: canRecord,
             recordPronunciation: { recorder.recorded.append($0.id) }, openRecordings: { recorder.opened.append($0.id) }
         )
     }
@@ -194,6 +194,9 @@ final class PichiDictionaryPageTests: XCTestCase {
         XCTAssertEqual(recorder.recorded, [Self.learned.id], "Record pronunciation records the row's own word")
         XCTAssertEqual(recorder.opened, [Self.learned.id], "Saved recordings opens the row's own recordings")
         XCTAssertEqual(recorder.edited, [], "Pichi commands never open the word editor")
+        menu.performActionForItem(at: 0)
+        try await self.settle(host, timeout: 0.5) { !recorder.edited.isEmpty }
+        XCTAssertEqual(recorder.edited, [Self.learned.id], "Edit opens the word, where it is also tested")
 
         let blocked = Recorder()
         let (other, otherHost) = self.host(self.list([Self.plain], self.actions(blocked, pichi: self.pichi(blocked, canRecord: false))),

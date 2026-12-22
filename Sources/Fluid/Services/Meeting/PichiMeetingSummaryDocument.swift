@@ -46,11 +46,12 @@ nonisolated enum PichiMeetingSummaryActionStatus: String, Codable, CaseIterable,
 nonisolated enum PichiMeetingSummaryActionUrgency: String, Codable, CaseIterable, Sendable {
     case urgent, normal, unspecified
 
-    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
+    /// Nothing for an urgency the meeting did not state: a summary does not repeat that on every task.
+    func text(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String? {
         switch self {
         case .urgent: AppLocalization.text("Urgent", language: language, bundle: bundle)
         case .normal: AppLocalization.text("Not urgent", language: language, bundle: bundle)
-        case .unspecified: AppLocalization.text("Urgency not specified", language: language, bundle: bundle)
+        case .unspecified: nil
         }
     }
 }
@@ -427,17 +428,12 @@ extension PichiMeetingSummaryDocument {
                     + (item.resolved == true ? AppLocalization.text("[Answered] ", language: language, bundle: bundle) : "")
                 lines.append(literal(marker + item.text))
                 if actions {
-                    if item.superseded != true {
-                        let status = item.status.map { AppLocalization.format("Status: %@", language: language, bundle: bundle,
-                            arguments: [$0.text(language: language, bundle: bundle)]) }
-                            ?? AppLocalization.text("Task status not specified", language: language, bundle: bundle)
-                        lines.append("- " + literal(status))
+                    if item.superseded != true, let status = item.status?.text(language: language, bundle: bundle) {
+                        lines.append("- " + literal(AppLocalization.format("Status: %@", language: language, bundle: bundle, arguments: [status])))
                     }
-                    let urgency = item.urgency.flatMap { urgency in urgency == .unspecified ? nil
-                        : AppLocalization.format("Urgency: %@", language: language, bundle: bundle,
-                            arguments: [urgency.text(language: language, bundle: bundle)]) }
-                        ?? PichiMeetingSummaryActionUrgency.unspecified.text(language: language, bundle: bundle)
-                    lines.append("- " + literal(urgency))
+                    if let urgency = item.urgency?.text(language: language, bundle: bundle) {
+                        lines.append("- " + literal(AppLocalization.format("Urgency: %@", language: language, bundle: bundle, arguments: [urgency])))
+                    }
                 }
                 if let owner = item.owner {
                     lines.append("- " + literal(AppLocalization.text("Owner: ", language: language, bundle: bundle)

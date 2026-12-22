@@ -43,6 +43,69 @@ final class PichiMeetingSummaryUITests: XCTestCase {
                             providerID: "synthetic-provider", providerName: "Synthetic", configurationHash: "synthetic")
     }
 
+    // MARK: - A point of the summary with sources
+
+    private func summaryFacts(_ item: PichiMeetingSummaryItem, isAction: Bool = false, isQuestion: Bool = false,
+                              language: PichiInterfaceLanguage = .english) -> String {
+        let row = PichiMeetingSummaryItemRow(item: item, isAction: isAction, isQuestion: isQuestion, language: language) { _ in EmptyView() }
+        return String(row.facts(AppTheme.light.palette).characters)
+    }
+
+    /// A point says what the meeting stated, on one line, and nothing about what it left out.
+    func testASummaryPointNamesOnlyWhatTheMeetingStated() {
+        let evidence = [PichiMeetingSummaryEvidence(segmentID: UUID(), quote: "Synthetic")]
+        var task = PichiMeetingSummaryItem(text: "Send the report", evidence: evidence, urgency: .unspecified)
+        XCTAssertEqual(self.summaryFacts(task, isAction: true), "", "No status, urgency, owner or date was stated")
+        XCTAssertEqual(self.summaryFacts(task, isQuestion: true), "", "The section already says that it is a question")
+        task.status = .agreed
+        task.owner = "Ada"
+        task.deadline = "Friday"
+        XCTAssertEqual(self.summaryFacts(task, isAction: true), "Status: Agreed · Owner: Ada · Due: Friday")
+        XCTAssertEqual(self.summaryFacts(task, isAction: true, language: .russian), "Статус: Согласована · Ответственный: Ada · Срок: Friday")
+        task.urgency = .urgent
+        task.superseded = true
+        XCTAssertEqual(self.summaryFacts(task, isAction: true), "Updated later · Urgency: Urgent · Owner: Ada · Due: Friday",
+                       "A replaced task does not advertise its old status")
+        task.status = .completed
+        XCTAssertTrue(self.summaryFacts(task, isAction: true).hasPrefix("Completed later · "))
+        XCTAssertEqual(self.summaryFacts(.init(text: "When?", evidence: evidence, resolved: true), isQuestion: true), "Answered later")
+    }
+
+    /// The sources open and close from the button beside the text; closed, they take no line of their own.
+    func testTheSourcesOfASummaryPointOpenFromItsButton() async throws {
+        final class Shown { var quotes: Set<String> = [] }
+        let evidence = [PichiMeetingSummaryEvidence(segmentID: UUID(), quote: "First quote"),
+                        PichiMeetingSummaryEvidence(segmentID: UUID(), quote: "Second quote")]
+        for dark in [false, true] {
+            let shown = Shown()
+            func row(_ source: @escaping (PichiMeetingSummaryEvidence) -> Text) -> some View {
+                PichiMeetingSummaryItemRow(item: .init(text: "Point", evidence: evidence), language: .english, source: source)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            let host = PichiMeetingUIHost(row { evidence in
+                shown.quotes.insert(evidence.quote)
+                return Text(verbatim: evidence.quote)
+            }, size: NSSize(width: 500, height: 300), dark: dark)
+            defer { host.close() }
+            await host.settle(timeout: 0.4)
+            XCTAssertEqual(shown.quotes, [], "dark \(dark): closed")
+            XCTAssertFalse(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark): one line of text and nothing below it")
+
+            // The button is the only control, at the end of the first line.
+            var button: NSPoint?
+            for point in host.candidatePoints(in: NSRect(x: 460, y: 270, width: 40, height: 30), step: 8) where button == nil {
+                host.click(point)
+                await host.settle(timeout: 0.3) { !shown.quotes.isEmpty }
+                if !shown.quotes.isEmpty { button = point }
+            }
+            XCTAssertEqual(shown.quotes, ["First quote", "Second quote"], "dark \(dark): every source is shown")
+            XCTAssertTrue(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark)")
+            host.click(try XCTUnwrap(button))
+            await host.settle(timeout: 0.4)
+            XCTAssertFalse(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark): closed again")
+        }
+    }
+
     func testShowingARunningJobsTypeKeepsTheSavedTypeUntilTheUserChooses() {
         UserDefaults.standard.set(MeetingSummaryKind.executive.rawValue, forKey: "MeetingSummaryKind")
         let shown = MeetingSummaryPreferences()

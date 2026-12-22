@@ -747,7 +747,7 @@ struct MeetingResultCanvas: View {
                             if !activeSpeakers.isEmpty {
                                 self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
                                     .padding(.vertical, self.theme.metrics.spacing.sm)
-                                    .background(self.theme.palette.windowBackground)
+                                    .background(self.theme.palette.contentBackground)
                                     .overlay(alignment: .bottom) {
                                         Rectangle()
                                             .fill(self.theme.palette.separator)
@@ -1721,9 +1721,16 @@ private struct MeetingTranscriptSegmentRow: View {
     let onCancelEditText: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @State private var isPointed = false
 
     private var segment: MeetingTranscriptSegment { self.paragraph.firstSegment }
     private var isEditingText: Bool { self.editingSegment != nil }
+    /// Pichi: the buttons appear on the paragraph under the pointer, as in the history list, so a long meeting
+    /// does not repeat them on every row. Whoever moves through the window without a pointer sees them all.
+    private var showsActions: Bool {
+        self.isPointed || self.isAudioExpanded || self.isVoiceOverOn || NSApp.isFullKeyboardAccessEnabled
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {
@@ -1731,7 +1738,7 @@ private struct MeetingTranscriptSegmentRow: View {
                 .font(self.theme.typography.codeCaption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(width: 58, alignment: .leading)
-                .frame(height: 28)
+                .frame(height: self.showsSpeakerLabel ? 28 : 20)
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     if self.showsSpeakerLabel { self.speakerLabel }
@@ -1750,6 +1757,7 @@ private struct MeetingTranscriptSegmentRow: View {
                             Label("Assign speaker", systemImage: "tag")
                         }
                         .fluidGlassAction()
+                        .opacity(self.showsActions ? 1 : 0)
                         .disabled(!self.isQuiescent || self.isEditingText)
                         .help("Tag this unknown paragraph with a speaker")
                         .accessibilityLabel("Assign speaker to unknown paragraph")
@@ -1757,6 +1765,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     // Pichi: the verb key, since "Edit" alone is translated as a noun.
                     Button(AppLocalization.text("action.edit", defaultValue: "Edit"), systemImage: "pencil", action: self.beginEditing)
                         .fluidGlassAction()
+                        .opacity(self.showsActions ? 1 : 0)
                         .disabled(!self.isQuiescent || self.isEditingText)
                         .help("Edit this paragraph's text")
                         .accessibilityLabel(AppLocalization.format("Edit text for %@'s paragraph", self.speakerName))
@@ -1767,11 +1776,15 @@ private struct MeetingTranscriptSegmentRow: View {
                             .frame(minWidth: 54)
                     }
                     .fluidGlassAction()
+                    .opacity(self.showsActions ? 1 : 0)
                     .disabled(!self.canPlayAudio && !self.isAudioExpanded)
                     .help(self.isAudioExpanded ? AppLocalization.text("Close audio player") : (self.canPlayAudio ? AppLocalization.text("Play this speaker chunk") : AppLocalization.text("Audio unavailable")))
                     .accessibilityLabel(self.isAudioExpanded ? AppLocalization.text("Close audio player") : AppLocalization.format("Play audio chunk for %@", self.speakerName))
                 }
                 .frame(minHeight: 28)
+                // Pichi: a paragraph without a name keeps no empty line; its buttons appear in the gap above it.
+                .frame(height: self.showsSpeakerLabel ? nil : 0, alignment: .bottom)
+                .padding(.bottom, self.showsSpeakerLabel ? 0 : -self.theme.metrics.spacing.sm)
                 if let editing = self.editingSegment {
                     MeetingTranscriptTextEditor(
                         text: editing.text,
@@ -1796,9 +1809,12 @@ private struct MeetingTranscriptSegmentRow: View {
                 }
             }
         }
+        .pichiPointedParagraph(self.$isPointed, gap: self.theme.metrics.spacing.xxl)
         .contextMenu {
             Button("Edit text", systemImage: "pencil") { self.beginEditing() }
                 .disabled(!self.isQuiescent || self.isEditingText)
+            Button(AppLocalization.text("Audio"), systemImage: "play.fill", action: self.onPlayAudio)
+                .disabled(!self.canPlayAudio || self.isAudioExpanded)
             if let onRenameSpeakerTapped = self.onRenameSpeakerTapped {
                 Button("Rename Speaker", systemImage: "person.crop.circle", action: onRenameSpeakerTapped)
                     .disabled(!self.isQuiescent)
