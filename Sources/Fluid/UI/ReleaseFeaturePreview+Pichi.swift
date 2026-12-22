@@ -36,7 +36,7 @@ struct PichiReleaseFeaturePreview: View {
             Divider()
             HStack(spacing: 8) {
                 self.symbol("person.2")
-                Text(self.text("Interview")).font(.fluidSystem(size: 11, weight: .semibold))
+                Text(self.text("Lecture")).font(.fluidSystem(size: 11, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     Image(systemName: "pencil")
