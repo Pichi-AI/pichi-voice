@@ -81,8 +81,10 @@ struct PichiMeetingRatingQuestion: View {
             }
             if self.layout == .stacked { self.ratingButtons }
             if let rating = self.model.rating {
-                self.commentField(for: rating)
-                self.footer
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    self.commentField(for: rating)
+                    self.footer
+                }
             }
         }
         .disabled(self.model.sending)
@@ -154,17 +156,17 @@ struct PichiMeetingRatingQuestion: View {
     }
 
     private var footer: some View {
-        HStack(spacing: self.theme.metrics.spacing.lg) {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             self.status
-                .font(self.theme.typography.caption)
+                .font(self.theme.typography.captionSmall)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
             Button(self.model.error == nil ? AppLocalization.text("Send") : AppLocalization.text("Try again")) {
                 Task { await self.model.submit() }
             }
             .fluidGlassAction(prominent: true)
             .disabled(!self.model.canSend)
             .accessibilityIdentifier("pichi-meeting-rating-send")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 

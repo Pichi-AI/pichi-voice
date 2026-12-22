@@ -51,7 +51,7 @@ struct PichiMeetingRatingTrigger {
 final class PichiMeetingRatingPromptController: ObservableObject {
     static let shared = PichiMeetingRatingPromptController()
     static let maximumProcessingTime: TimeInterval = 600
-    static let width: CGFloat = 380
+    static let width: CGFloat = 420
 
     /// Brings the main window forward with its meetings page.
     var onOpenMeetings: (() -> Void)?
