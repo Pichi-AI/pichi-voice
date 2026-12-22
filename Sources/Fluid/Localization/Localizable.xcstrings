@@ -64859,40 +64859,6 @@
         }
       }
     },
-    "cloud.assessment.confirmSummary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@. Selected criteria: %lld."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@. Количество выбранных критериев: %lld."
-          }
-        }
-      }
-    },
-    "cloud.assessment.confirmTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submit this selection for assessment?"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправить выбранные параметры для оценки?"
-          }
-        }
-      }
-    },
     "cloud.assessment.criteria": {
       "extractionState": "manual",
       "localizations": {
@@ -64923,23 +64889,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Текущая оценка"
-          }
-        }
-      }
-    },
-    "cloud.assessment.currentCriteria": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previously selected criteria: %lld"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Количество ранее выбранных критериев: %lld"
           }
         }
       }
@@ -64978,23 +64927,6 @@
         }
       }
     },
-    "cloud.assessment.explicitChoices": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Existing choices are shown for reference. Choose a participant and criteria explicitly below."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Существующие параметры показаны для справки. Явно выберите участника и критерии ниже."
-          }
-        }
-      }
-    },
     "cloud.assessment.limit": {
       "extractionState": "manual",
       "localizations": {
@@ -65008,23 +64940,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Можно выбрать не более 100 критериев."
-          }
-        }
-      }
-    },
-    "cloud.assessment.loadMore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Load more criteria"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Загрузить ещё критерии"
           }
         }
       }
@@ -65093,23 +65008,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Нет доступных представляемых участников."
-          }
-        }
-      }
-    },
-    "cloud.assessment.notPending": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This upload cannot accept an assessment selection now."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сейчас для этой загрузки нельзя выбрать параметры оценки."
           }
         }
       }
@@ -65199,40 +65097,6 @@
         }
       }
     },
-    "cloud.assessment.selectionLimit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select up to 100 criteria."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Можно выбрать не более 100 критериев."
-          }
-        }
-      }
-    },
-    "cloud.assessment.submit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Submit selection"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправить выбор"
-          }
-        }
-      }
-    },
     "cloud.assessment.title": {
       "extractionState": "manual",
       "localizations": {
@@ -65280,40 +65144,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Текущий выбор показан для справки. Загрузка параметров не меняет его."
-          }
-        }
-      }
-    },
-    "cloud.automatic.compactTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send to account"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправлять в аккаунт"
-          }
-        }
-      }
-    },
-    "cloud.automatic.consent": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New completed protected transcripts, participant names and timing are sent to your selected account and workspace automatically. Metadata may contain personal information. Audio is not retained in this mode. Turn on Data cleanup before recording."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новые завершённые защищённые расшифровки, имена участников и время автоматически отправляются в выбранную учётную запись и рабочее пространство. Метаданные могут содержать персональные сведения. В этом режиме аудио не сохраняется. Перед записью включите обезличивание данных."
           }
         }
       }
@@ -65403,23 +65233,6 @@
         }
       }
     },
-    "cloud.automatic.retention": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies to new recordings. The local recording is deleted only after the server confirms receipt. While the server is unavailable, an encrypted local copy is kept and delivery is retried."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Применяется к новым записям. Локальная запись удаляется только после подтверждения приёма сервером. Пока сервер недоступен, зашифрованная копия остаётся на устройстве, а отправка повторяется."
-          }
-        }
-      }
-    },
     "cloud.automatic.runtime": {
       "extractionState": "manual",
       "localizations": {
@@ -65433,40 +65246,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Отправка возобновляется автоматически, когда приложение работает и сервер доступен."
-          }
-        }
-      }
-    },
-    "cloud.automatic.summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New protected transcripts, names and timing. Audio is not retained."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новые защищённые расшифровки, имена и время. Аудио не сохраняется."
-          }
-        }
-      }
-    },
-    "cloud.automatic.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send protected transcripts automatically"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправлять защищённые расшифровки автоматически"
           }
         }
       }
@@ -65790,142 +65569,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Существующие записи не отправляются автоматически. Вход в аккаунт сам по себе не включает синхронизацию с облаком."
-          }
-        }
-      }
-    },
-    "cloud.legacy.accountID": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Account ID"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ID учётной записи"
-          }
-        }
-      }
-    },
-    "cloud.legacy.confirm": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send this protected transcript to the selected account and workspace?"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправить защищённый транскрипт в выбранную учётную запись и рабочее пространство?"
-          }
-        }
-      }
-    },
-    "cloud.legacy.consent": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable protected delivery before starting a new recording. Each completed recording requires a separate Send action."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включите отправку защищённого текста до начала новой записи. Для каждой завершённой записи нужно отдельно нажать «Отправить»."
-          }
-        }
-      }
-    },
-    "cloud.legacy.destination": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Destination"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Куда отправляем"
-          }
-        }
-      }
-    },
-    "cloud.legacy.employee": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Employee to assess"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сотрудник для оценки"
-          }
-        }
-      }
-    },
-    "cloud.legacy.protectedOnly": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only the completed protected text and metadata, including participant names and timing, are sent. Check the destination, employee, source participant and criteria before sending."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправляются только завершённый защищённый текст и метаданные, включая имена участников и время. Проверьте адрес, сотрудника, участника записи и критерии перед отправкой."
-          }
-        }
-      }
-    },
-    "cloud.legacy.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send protected transcript"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отправить защищённый транскрипт"
-          }
-        }
-      }
-    },
-    "cloud.legacy.workspaceID": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workspace ID"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ID рабочего пространства"
           }
         }
       }
