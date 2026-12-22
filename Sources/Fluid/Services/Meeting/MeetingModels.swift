@@ -1601,6 +1601,11 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         return self.capturedApplication?.displayName ?? "Meeting audio"
     }
 
+    /// What was recorded, ready to show: the app keeps its own name, the other sources are interface words.
+    var captureSourceName: String {
+        self.capturedApplication?.displayName ?? AppLocalization.text(self.audioSourceDisplayName)
+    }
+
     var duration: TimeInterval {
         if self.timebase.recordingTimePolicy == .hostMonotonicV1,
            let end = self.timebase.endedHostTime, end >= self.timebase.startedHostTime,

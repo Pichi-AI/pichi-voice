@@ -480,7 +480,7 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var statusText: String {

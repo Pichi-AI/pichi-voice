@@ -209,7 +209,7 @@ struct MeetingRecordingCanvas: View {
     private var sourceSummary: String {
         let microphoneName = self.session.selectedMicrophone.displayName
         guard self.session.mode.capturesComputerAudio else { return microphoneName }
-        let applicationName = self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        let applicationName = self.session.captureSourceName
         return "\(applicationName) · \(microphoneName)"
     }
 
@@ -1216,7 +1216,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var sourceName: String {
-        self.session.capturedApplication?.displayName ?? AppLocalization.text(self.session.audioSourceDisplayName)
+        self.session.captureSourceName
     }
 
     private var emptyTranscriptDescription: String {
