@@ -166,6 +166,57 @@ final class PichiMeetingCanvasUITests: XCTestCase {
 
     // MARK: - Assign speakers sheet
 
+    func testSpeakerSheetShowsTheOwnerTranslatedWithoutTurningTheMarkIntoAName() {
+        var owner = MeetingSessionSpeaker(id: UUID(), displayName: "You", diarizationClusterID: nil, trackKind: .microphone,
+                                          isLocalUser: true, identityCandidates: [])
+        let guest = MeetingSessionSpeaker(id: UUID(), displayName: "Ada", diarizationClusterID: nil, trackKind: .microphone,
+                                          isLocalUser: false, identityCandidates: [])
+        var edits = MeetingSpeakerEdits(names: [owner.id: "You", guest.id: "Ada"])
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Вы")
+        XCTAssertEqual(edits.shownName(of: guest, language: .russian), "Ada")
+        // The field writes back what it shows; the saved marker must not become the typed name "Вы".
+        edits.setShownName("Вы", of: owner, language: .russian)
+        XCTAssertEqual(edits.names[owner.id], "You")
+        edits.setShownName("Alex", of: owner, language: .russian)
+        XCTAssertEqual(edits.names[owner.id], "Alex")
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Alex")
+        // A name the person gave themself is theirs, even when it reads like the marker.
+        owner.usesCustomDisplayName = true
+        edits.names[owner.id] = "You"
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "You")
+    }
+
+    func testAFailedMeetingIsRenamedOnItsPageLikeAnyOther() async throws {
+        let session = PichiMeetingUIFixtures.session("Lost call", state: .failed)
+        var renamed: [String] = []
+        let canvas = MeetingFailureCanvas(session: session, message: "Synthetic failure", isRetrying: false, onRetrySession: { _ in },
+                                          onRevealAudio: { _ in }, onRecordAgain: { _ in }, onClose: nil,
+                                          notes: MeetingNotesModel { _, _ in throw CancellationError() }, onRename: { renamed.append($0) })
+        let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
+        defer { host.close() }
+        await host.settle()
+        let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
+            .compactMap { host.contextMenu(at: NSPoint(x: 60, y: $0)) }.first { !$0.items.isEmpty }
+        let menu = try XCTUnwrap(titleMenu, "The title offers Rename in a context menu\n\(host.dump())")
+        XCTAssertTrue(menu.items[0].isEnabled)
+        menu.performActionForItem(at: 0)
+        await host.settle(timeout: 2) { host.textView(showing: session.displayTitle, editable: true) != nil }
+        try host.type("Budget call", into: XCTUnwrap(host.textView(showing: session.displayTitle, editable: true), host.dump()))
+        host.pressReturn()
+        await host.settle(timeout: 1) { !renamed.isEmpty }
+        XCTAssertEqual(renamed, ["Budget call"])
+    }
+
+    func testRedoSheetSaysThatEditsAndNamesAreNotKept() async {
+        PichiHostedAccessibility.turnOn(for: self)
+        let sheet = MeetingRetranscriptionLanguageSheet(languages: MeetingRetranscriptionLanguage.choices, currentLanguageCode: "en",
+                                                        selection: .constant("en"), isBusy: false, onCancel: {}, onConfirm: {})
+        let host = PichiMeetingUIHost(sheet, size: NSSize(width: 460, height: 320))
+        defer { host.close() }
+        let shown = await host.settle(timeout: 3) { AccessibilityTree.element("meeting.redo.losses", under: host.view) != nil }
+        XCTAssertTrue(shown, host.dump())
+    }
+
     func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
         // Playback reads from the profile that is current when it is made.
         let profile = try PichiMeetingGuestProfile()

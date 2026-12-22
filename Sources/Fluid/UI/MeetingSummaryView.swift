@@ -209,7 +209,14 @@ struct MeetingSummaryView: View {
         }
         guard let route else { return AppLocalization.text("Choose a configured provider and model to continue.") }
         let host = URL(string: route.baseURL)?.host ?? route.providerName
-        return AppLocalization.format("Transcript sent to %@ (%@) · Audio stays on your Mac", route.providerName, host)
+        return Self.destination(provider: route.providerName, host: host, notes: self.session?.notes)
+    }
+
+    /// A template reads the notes too, so the line names everything the provider receives.
+    static func destination(provider: String, host: String, notes: String?) -> String {
+        AppLocalization.format(MeetingSummaryInput.notesSection(notes).isEmpty
+            ? "Transcript sent to %@ (%@) · Audio stays on your Mac"
+            : "Transcript and notes sent to %@ (%@) · Audio stays on your Mac", provider, host)
     }
 
     /// Every model a summary can use: the one on this Mac first, then each verified provider's.

@@ -429,6 +429,40 @@
         }
       }
     },
+    "This audio chunk could not be played.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This audio chunk could not be played."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось воспроизвести этот фрагмент записи."
+          }
+        }
+      }
+    },
+    "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот фрагмент записи недоступен. Возможно, аудио удалено или его время не удалось проверить."
+          }
+        }
+      }
+    },
     "This model does not support weight updates.": {
       "extractionState": "manual",
       "localizations": {
@@ -527,6 +561,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "GigaAM использует одни и те же веса для промежуточного текста, временных меток слов и примеров произношения."
+          }
+        }
+      }
+    },
+    "Transcript and notes sent to %@ (%@) · Audio stays on your Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcript and notes sent to %@ (%@) · Audio stays on your Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка и заметки отправляются в %@ (%@) · Аудио остаётся на этом Mac"
           }
         }
       }
@@ -62453,6 +62504,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ваш словарь"
+          }
+        }
+      }
+    },
+    "Your edits and speaker names are not kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your edits and speaker names are not kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши правки и имена участников не сохранятся."
           }
         }
       }
