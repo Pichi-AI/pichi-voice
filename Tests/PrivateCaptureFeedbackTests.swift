@@ -259,6 +259,16 @@
         transcribing.waitingProcessing = [putAside]
         processing.configure(meetingCoordinator: transcribing)
         check(processing.meetingMenuPresentation.activity == .processing, "A put-aside transcription is still being finished")
+        let following = MenuBarFeedbackProbe(), repeated = MeetingSessionCoordinator()
+        repeated.waitingProcessing = [putAside]
+        repeated.state = .completed(putAside)
+        following.configure(meetingCoordinator: repeated)
+        await drainMenuQueue()
+        check(following.meetingMenuPresentation.activity == .processing, "A put-aside repeated transcription is not ready yet")
+        repeated.waitingProcessing = []
+        await drainMenuQueue()
+        check(following.meetingMenuPresentation.activity == .completed && repeated.state == .completed(putAside),
+              "The menu follows the queue without a new meeting state")
         PrivateProfileStorage.conceal(generation: UUID())
         NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
         await drainMenuQueue()

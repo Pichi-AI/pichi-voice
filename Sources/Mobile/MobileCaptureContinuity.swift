@@ -6,14 +6,6 @@ nonisolated extension MeetingSession {
     var isCapturePaused: Bool {
         self.events.last { $0.kind == .sourceLost || $0.kind == .sourceRecovered }?.kind == .sourceLost
     }
-
-    /// Capture ended without Stop and nothing has been transcribed since, so the recording,
-    /// not the transcription, is what was interrupted.
-    var stoppedRecordingByItself: Bool {
-        self.state == .interrupted
-            && self.events.contains { $0.kind == .captureStoppedUnexpectedly }
-            && !self.processingAttempts.contains { $0.stage != .pending }
-    }
 }
 
 extension MeetingSessionCoordinator {

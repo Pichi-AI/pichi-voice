@@ -2111,7 +2111,7 @@ enum MeetingTranscriptionCanvasState {
     /// interruption never reads as a transcription one.
     static func interruptedMessage(for session: MeetingSession?) -> String {
         guard let session else { return "Transcription was interrupted." }
-        let transcription = session.endedAt != nil && !session.processingAttempts.isEmpty
+        let transcription = !session.stoppedRecordingByItself && session.endedAt != nil && !session.processingAttempts.isEmpty
         if session.hasRetryableAudio {
             return transcription
                 ? "Transcription was interrupted. Captured audio is ready to retry."

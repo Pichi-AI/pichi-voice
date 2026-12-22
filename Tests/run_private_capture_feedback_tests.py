@@ -232,7 +232,7 @@ struct MeetingSession {
     var captureGate: MenuStartGate?
     var captureWasCancelled = false
     var canStartNewRecording = true
-    var waitingProcessing: Set<UUID> = []
+    @Published var waitingProcessing: Set<UUID> = []
     func stopAndTranscribe() async throws { stops += 1 }
     func startRecording(configuration: MeetingCaptureConfiguration) async throws {
         starts += 1; configurationOwners.append(configuration.owner); configurationLanguages.append(configuration.languageCode)

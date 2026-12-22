@@ -458,6 +458,34 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertEqual(stored?.hasRetryableAudio, true, "Retry still has the audio")
     }
 
+    /// The notification about an interrupted recording asks for `.home`. Before, its click showed the meeting
+    /// that was open when the recording started.
+    func testHomeRouteShowsTheInterruptedMeetingInsteadOfTheOneOpenedEarlier() async throws {
+        let fixture = try await self.makeFixture()
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.hasLoaded }
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == fixture.planning.id }
+        XCTAssertTrue(opened, host.dump())
+
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Lost call", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        let emit = try XCTUnwrap(fixture.capture.emit)
+        emit(.interrupted(kind: .captureStoppedUnexpectedly, trackID: nil, detail: "Synthetic stop"))
+        let returned = await host.settle(timeout: 3) {
+            fixture.coordinator.state == .interrupted(started.id) && fixture.coordinator.isQuiescent
+                && AppServices.shared.meetingNotes?.sessionID == fixture.planning.id
+        }
+        XCTAssertTrue(returned, "The page goes back to the meeting opened from the list\n\(host.dump())")
+
+        model.route = .home
+        let shown = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == started.id }
+        XCTAssertTrue(shown, "The interrupted meeting is on the page\n\(host.dump())")
+        XCTAssertFalse(self.isShowingParagraph("Hello there.", in: host))
+    }
+
     /// Command-N on the processing page opens the setup, and the recording started meanwhile takes the
     /// microphone; the transcription continues by itself after it, behind the new meeting's result.
     func testNewRecordingStartsFromTheProcessingPage() async throws {
