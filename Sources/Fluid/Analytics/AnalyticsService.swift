@@ -6,6 +6,7 @@ final class AnalyticsService {
 
     private let detailedConsentGate: DetailedAnalyticsConsentGate
     private let core: AnalyticsCore
+    var detailedAnalyticsChanged: ((Bool) -> Void)?
     lazy var installation = InstallationAnalytics(
         databaseURL: AppBrand.applicationSupportDirectory
             .appendingPathComponent("Analytics/installation-v1.sqlite3"),
@@ -39,6 +40,7 @@ final class AnalyticsService {
         if enabled, !self.detailedConsentGate.canEnableDetails(for: profile) { return }
         let consentGeneration = self.detailedConsentGate.advance(revoking: enabled ? nil : profile)
         persist()
+        self.detailedAnalyticsChanged?(enabled)
         let context = Self.context(
             detailedAnalyticsEnabled: enabled,
             detailedConsentGeneration: consentGeneration

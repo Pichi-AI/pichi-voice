@@ -43,10 +43,23 @@ Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal, error
 and crash reports and any enabled beta signal continue.
 
-Usage analytics contains no audio, transcripts, prompts, file names, account
+An analytics-enabled build may also send technical log entries about meetings to
+Grafana Cloud in the EU. When recording, processing or summarizing a meeting
+fails, or after a crash, an entry names the step, the error code and the app
+version. By default the app also sends entries about how recording and processing
+went: capture, microphone and mute states, durations, and when a call was
+detected and a recording suggested, including calls you do not record. A call
+app is named only if it is a supported call service. Entries carry the same random
+profile ID as usage analytics and a shortened random meeting ID. They contain no
+error text, device names, file paths or links. Turning off **Share Detailed
+Anonymous Analytics** leaves only the failure and crash entries and removes the
+others that are waiting on this Mac. Entries that cannot be sent are deleted after
+six days.
+
+Usage analytics and meeting log entries contain no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.
 
-When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, if you turn that option on, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
+When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, unless you turn that option off, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. Each message gets a new random ID. In a build that sends meeting log entries, the message also carries a short app profile code, the first eight characters of the random profile ID. The form shows the code and includes it by default. With it the team can link your message to the usage analytics, meeting log entries and other coded messages of the same app profile. Turn off **Include the app code for finding the error** in the form to send the message without this link. The log itself is never attached. The in-app analytics privacy panel shows whether the
 distribution sends analytics and identifies its configured destination.
 
 An analytics-enabled build may also ask two short questions: how likely you are to recommend Pichi Voice and, after a crash, what you were doing when the app stopped working. Nothing is sent unless you press **Send**. An answer goes to the same PostHog project and contains only your score or text, the app version and the platform. It gets a new random ID and is not linked to your usage analytics. The questions do not depend on **Share Detailed Anonymous Analytics**. The number of your recordings and the time a question was last shown, which decide when to ask, stay on your Mac.

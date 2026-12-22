@@ -99,6 +99,7 @@ struct FeedbackView: View {
                     if self.model.showsEmailField { self.emailRow }
                     self.meetingRow
                     self.detailsRow
+                    self.profileCodeRow
                 }
             }
             .padding(self.theme.metrics.spacing.xl)
@@ -203,24 +204,41 @@ struct FeedbackView: View {
     }
 
     private var detailsRow: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Toggle(isOn: self.$model.includeDetails) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Text("Include app version, macOS and models")
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.primaryText)
-                    Text("No recordings or logs.")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                }
+        Toggle(isOn: self.$model.includeDetails) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Text("Include app version, macOS and models")
+                    .font(self.theme.typography.bodySmall)
+                    .foregroundStyle(self.theme.palette.primaryText)
+                Text("No recordings or logs.")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            if self.model.includeDetails {
-                Text(FeedbackSubmission.appDetails)
-                    .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .textSelection(.enabled)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder private var profileCodeRow: some View {
+        if let code = self.model.profileCode {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Toggle(isOn: self.$model.includeProfileCode) {
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        Text("Include the app code for finding the error")
+                            .font(self.theme.typography.bodySmall)
+                            .foregroundStyle(self.theme.palette.primaryText)
+                        Text("The log is not attached to this message.")
+                            .font(self.theme.typography.caption)
+                            .foregroundStyle(self.theme.palette.tertiaryText)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                if self.model.includeProfileCode {
+                    Text(verbatim: code)
+                        .font(self.theme.typography.codeCaption)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .textSelection(.enabled)
+                }
             }
         }
     }

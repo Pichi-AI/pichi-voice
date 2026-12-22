@@ -53,7 +53,8 @@ final class FeedbackFormModel: ObservableObject {
     @Published var category: FeedbackCategory = .issue
     @Published var message = ""
     @Published var email = ""
-    @Published var includeDetails = false
+    @Published var includeDetails = true
+    @Published var includeProfileCode = true
     @Published var meetingPlatform: FeedbackMeetingPlatform = .notAboutMeeting
     @Published private(set) var recentMeeting: FeedbackMeetingContext?
     @Published private(set) var sending = false
@@ -65,23 +66,30 @@ final class FeedbackFormModel: ObservableObject {
     private let session: URLSession?
     private let composeEmail: FeedbackDelivery.MailComposer
     private let loadRecentMeeting: @MainActor () async -> FeedbackMeetingContext?
+    private let loadProfileCode: @MainActor () -> String?
 
     init(
         delivery: FeedbackDelivery? = nil,
         session: URLSession? = nil,
         meetingPlatforms: [FeedbackMeetingPlatformOption]? = nil,
         loadRecentMeeting: @escaping @MainActor () async -> FeedbackMeetingContext? = FeedbackMeetingContext.loadToday,
+        loadProfileCode: @escaping @MainActor () -> String? = { FeedbackSubmission.profileCode() },
         composeEmail: @escaping FeedbackDelivery.MailComposer = FeedbackDelivery.openMailDraft
     ) {
         self.delivery = delivery ?? FeedbackDelivery.configured
         self.session = session
         self.meetingPlatforms = meetingPlatforms ?? FeedbackMeetingPlatformOption.available
         self.loadRecentMeeting = loadRecentMeeting
+        self.loadProfileCode = loadProfileCode
         self.composeEmail = composeEmail
     }
 
     var draft: FeedbackSubmission {
-        let details = [self.meetingDetails, self.includeDetails ? FeedbackSubmission.appDetails : nil].compactMap { $0 }
+        let details = [
+            self.meetingDetails,
+            self.includeProfileCode ? self.profileCode.map { "App profile code: \($0)" } : nil,
+            self.includeDetails ? FeedbackSubmission.appDetails : nil,
+        ].compactMap { $0 }
         return FeedbackSubmission(
             email: self.email,
             message: self.message,
@@ -102,6 +110,8 @@ final class FeedbackFormModel: ObservableObject {
         } ?? "no recording today"
         return "Meeting platform: \(selected)\nDetected: \(detected)"
     }
+
+    var profileCode: String? { self.loadProfileCode() }
 
     func prefillMeetingPlatform() async {
         guard self.recentMeeting == nil, let meeting = await self.loadRecentMeeting() else { return }
@@ -130,12 +140,16 @@ final class FeedbackFormModel: ObservableObject {
         self.sending = true
         self.error = nil
         defer { self.sending = false }
-        switch await self.delivery.perform(submission, session: self.session, composeEmail: self.composeEmail) {
+        switch await self.delivery.perform(
+            submission,
+            includesAppVersion: self.includeDetails,
+            session: self.session,
+            composeEmail: self.composeEmail
+        ) {
         case .received:
             self.sent = true
             self.message = ""
             self.email = ""
-            self.includeDetails = false
         case .handedToMail:
             break
         case let .failed(message):
