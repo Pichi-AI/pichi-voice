@@ -402,6 +402,12 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         }
     }
 
+    /// Escape: stop waiting for the model. A terminal command that already runs keeps its real result.
+    func cancelActiveRequest() {
+        if case .executing = self.currentStep { return }
+        self.privateOperations.cancelCurrentWork()
+    }
+
     private func processUserCommandBound(
         _ text: String,
         image: CommandImageAttachment?,

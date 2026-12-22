@@ -61,6 +61,9 @@ nonisolated enum DictationAIFailurePresentationPolicy {
     }
 }
 
+/// The person pressed Escape while the model worked. This is their choice, not an AI failure.
+nonisolated struct DictationAICancelledByPerson: Error {}
+
 nonisolated enum DictationStreamingFallbackPolicy {
     static func shouldRetryWithoutStreaming(after error: Error, baseURL: String? = nil) -> Bool {
         // Native chat explicitly supports streaming. Re-running local inference
@@ -304,6 +307,8 @@ struct ContentView: View {
     @State private var pendingVoiceCommandLifecycleID: UInt64?
     @State private var cancelledOutputLifecycleID: UInt64?
     @State private var isSavingCancelledRecording = false
+    /// Stops only the model request of the current stop, so Escape frees the shortcuts at once.
+    @State private var cancelOutputAI: (@MainActor () -> Void)?
 
     @State private var appear = false
     @State private var accessibilityEnabled = false
@@ -3459,6 +3464,8 @@ struct ContentView: View {
                 descriptor: self.settings.selectedSpeechModel.analyticsDescriptor
             )
             let appInfo = self.recordingAppInfo ?? self.getCurrentAppInfo()
+            self.cancelOutputAI = { self.rewriteModeService.cancelActiveRequest() }
+            defer { self.cancelOutputAI = nil }
             await self.processRewriteWithVoiceInstruction(transcribedText, appInfo: appInfo, lifecycleID: expectedOverlayLifecycleID)
             return
         }
@@ -3472,6 +3479,8 @@ struct ContentView: View {
                 mode: .command,
                 descriptor: self.settings.selectedSpeechModel.analyticsDescriptor
             )
+            self.cancelOutputAI = { self.commandModeService.cancelActiveRequest() }
+            defer { self.cancelOutputAI = nil }
             await self.processCommandWithVoice(transcribedText, lifecycleID: expectedOverlayLifecycleID)
             return
         }
@@ -3513,7 +3522,9 @@ struct ContentView: View {
 
         let practiceModelID = route == .onboardingSandbox && self.settings.onboardingCurrentStep == 5
             ? PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) : nil
-        let shouldUseAI = !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
+        // Escape during recognition: the text goes to History as it is, without waiting for the model.
+        let cancelledBeforeAI = !cancelledAtASRStop && self.cancelledOutputLifecycleID == expectedOverlayLifecycleID
+        let shouldUseAI = !cancelledBeforeAI && !sendsExistingDraft && (practiceModelID != nil || (stopSnapshot?.usesAI ?? DictationAIPostProcessingGate.isConfigured(
             for: activeDictationSlot ?? .primary,
             appBundleID: appInfo.bundleId
         )))
@@ -3533,6 +3544,7 @@ struct ContentView: View {
             let processingFeedback = self.makeAIProcessingFeedback(lifecycleID: expectedOverlayLifecycleID)
             let refiningStatusTask = processingFeedback.statusTask
             defer { refiningStatusTask.cancel() }
+            var cancelledAI = false
 
             let streamPreview = processingFeedback.streamPreview
             let streamHandler: PrivateAIStreamHandler = { chunk in
@@ -3541,7 +3553,7 @@ struct ContentView: View {
 
             do {
                 self.logAIProcessCall(pipelineID, postProcessingModelInfo, postProcessingInputChars)
-                let result = try await self.privateOutputOperations.perform {
+                let result = try await self.performCancellableOutputAI {
                     try await self.processTextWithAIMetrics(
                         normalizedTranscribedText,
                         overrideSystemPrompt: promptOverride,
@@ -3559,6 +3571,12 @@ struct ContentView: View {
                 aiTokensPerSecond = result.tokensPerSecond
                 streamPreview.flush()
                 self.appBench("ai_preview_flushed id=\(pipelineID)")
+            } catch is DictationAICancelledByPerson {
+                refiningStatusTask.cancel()
+                self.appBench("ai_process_cancelled id=\(pipelineID)")
+                cancelledAI = true
+                postProcessingModel = nil
+                finalText = normalizedTranscribedText
             } catch {
                 refiningStatusTask.cancel()
                 self.appBench("ai_process_fail id=\(pipelineID)")
@@ -3575,13 +3593,13 @@ struct ContentView: View {
             let postProcessingLatencyMs = Int(
                 ((ProcessInfo.processInfo.systemUptime - postProcessingStart) * 1000).rounded()
             )
-            aiProcessingDurationMilliseconds = postProcessingLatencyMs
+            if !cancelledAI { aiProcessingDurationMilliseconds = postProcessingLatencyMs }
             let postProcessingProviderName = postProcessingModelInfo.provider ?? "unknown"
             let postProcessingModelName = postProcessingModelInfo.model ?? "unknown"
             DebugLogger.shared.info(
                 "Dictation AI post-processing finished in \(postProcessingLatencyMs)ms "
                     + "provider=\(postProcessingProviderName) model=\(postProcessingModelName) "
-                    + "inputChars=\(postProcessingInputChars) fallback=\(aiFallbackReason != nil)",
+                    + "inputChars=\(postProcessingInputChars) fallback=\(aiFallbackReason != nil) cancelled=\(cancelledAI)",
                 source: "ContentView"
             )
         } else {
@@ -3942,13 +3960,15 @@ struct ContentView: View {
             let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
             let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: transcribedText)
             let preparedText = textNormalizer.normalize(transcribedText, phase: .beforeCleanup)
-            let result = try await self.processTextWithAI(
-                preparedText,
-                overrideSystemPrompt: promptTest.usesBuiltInPrompt ? nil : promptTest.draftPromptText,
-                overrideProviderID: promptTest.draftProviderID,
-                overrideModel: promptTest.draftModel,
-                dictationSlot: promptTest.usesBuiltInPrompt ? .primary : nil
-            )
+            let result = try await self.performCancellableOutputAI {
+                try await self.processTextWithAI(
+                    preparedText,
+                    overrideSystemPrompt: promptTest.usesBuiltInPrompt ? nil : promptTest.draftPromptText,
+                    overrideProviderID: promptTest.draftProviderID,
+                    overrideModel: promptTest.draftModel,
+                    dictationSlot: promptTest.usesBuiltInPrompt ? .primary : nil
+                )
+            }
             let appInfo = self.recordingAppInfo ?? self.getCurrentAppInfo()
             let literalFormattedResult = ASRService.applyDictationLiteralFormatting(
                 textNormalizer.normalize(textNormalizer.preservingLiteralCommands(in: result, from: preparedText), phase: .afterCleanup),
@@ -3974,6 +3994,22 @@ struct ContentView: View {
         }
         await self.processDictationPromptTest(text, initialDictionaryRule: initialDictionaryRule, lifecycleID: lifecycleID)
         return true
+    }
+
+    /// Runs one model request of a stopped dictation so that Escape can end it without waiting for the answer.
+    private func performCancellableOutputAI<Value: Sendable>(_ operation: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        var cancelledByPerson = false
+        let request = Task { try await self.privateOutputOperations.perform(operation) }
+        self.cancelOutputAI = {
+            cancelledByPerson = true
+            request.cancel()
+        }
+        defer { self.cancelOutputAI = nil }
+        do {
+            return try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
+        } catch {
+            throw cancelledByPerson ? DictationAICancelledByPerson() : error
+        }
     }
 
     private func makeAIProcessingFeedback(
@@ -5657,6 +5693,8 @@ struct ContentView: View {
     }
 
     private func handleCancelShortcutResult() -> GlobalHotkeyManager.CancelHandlingResult {
+        // A second Escape also ends the cleanup of a recording that the first one sent to History.
+        if self.isSavingCancelledRecording { self.cancelOutputAI?() }
         if self.isSavingCancelledRecording { return .cancelled }
         var handled = false
 
@@ -5680,6 +5718,7 @@ struct ContentView: View {
             self.cancelDictationContextCapture()
             // A stop already owns the audio; suppress its pending output without stopping again.
             self.cancelledOutputLifecycleID = lifecycleID
+            self.cancelOutputAI?()
             handled = true
         } else if self.privateCaptureStopID == nil,
                   let captureID = PrivateProfileService.shared.captureStopHandlerID {
