@@ -36525,13 +36525,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notify when AI Enhancement fails and raw transcription is typed."
+            "value": "Notify when AI Enhancement fails and raw transcription is typed, or when the model rejects a Command Mode request."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Уведомлять, если обработка ИИ не удалась и вставлен исходный распознанный текст."
+            "value": "Уведомлять, если обработка ИИ не удалась и вставлен исходный распознанный текст или если модель отклонила запрос в режиме команд."
           }
         }
       }
