@@ -2613,10 +2613,9 @@ struct ContentView: View {
             "Spoken Send skipped because delivery safety checks did not pass",
             source: "ContentView"
         )
-        let message = outcome.didInsert
-            ? "Text inserted — send skipped"
-            : sendsExistingDraft ? "Couldn't send" : "Couldn't insert or send"
-        NotchOverlayManager.shared.updateTranscriptionText(message)
+        NotchOverlayManager.shared.updateTranscriptionText(
+            DictationAutoSendPolicy.unsentStatus(didInsert: outcome.didInsert, sendsExistingDraft: sendsExistingDraft)
+        )
         try? await Task.sleep(nanoseconds: 650_000_000)
         return outcome
     }
@@ -3870,7 +3869,7 @@ struct ContentView: View {
                     source: "ContentView"
                 )
                 if aiFallbackReason == nil {
-                    NotchOverlayManager.shared.updateTranscriptionText("Text inserted — send skipped")
+                    NotchOverlayManager.shared.updateTranscriptionText(DictationAutoSendPolicy.unsentStatus(didInsert: true))
                     try? await Task.sleep(nanoseconds: 650_000_000)
                 }
             }
@@ -4537,7 +4536,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
 
         self.menuBarManager.setProcessing(true)
-        NotchOverlayManager.shared.updateTranscriptionText("Inserting")
+        NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Inserting"))
         let typingTarget = self.resolveTypingTargetPID(returnToStartingField: true, context: targetContext, fallbackOriginalPID: fallbackTargetPID)
         let focusTarget = targetContext.flatMap { context -> TypingService.CapturedFocusTarget? in
             guard context.pid == typingTarget.pid, let element = context.element else { return nil }
@@ -4737,7 +4736,7 @@ struct ContentView: View {
         guard isOutputValid() else { return }
         self.setActiveRecordingMode(.dictate)
         self.menuBarManager.setProcessing(true)
-        NotchOverlayManager.shared.updateTranscriptionText("Reprocessing...")
+        NotchOverlayManager.shared.updateTranscriptionText("Refining")
 
         var aiFallbackReason: String?
         var postProcessingModel: String?

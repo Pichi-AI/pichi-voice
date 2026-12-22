@@ -41,4 +41,10 @@ enum DictationAutoSendPolicy {
     static func shouldSend(enabled: Bool, route: ContentView.DictationOutputRoute, cancelled: Bool, text: String) -> Bool {
         enabled && route == .normal && !cancelled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    /// The overlay's words for a message that was not sent.
+    static func unsentStatus(didInsert: Bool, sendsExistingDraft: Bool = false, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        let status = didInsert ? "Text inserted, send skipped" : sendsExistingDraft ? "Couldn't send" : "Couldn't insert or send"
+        return AppLocalization.text(status, language: language, bundle: .main)
+    }
 }
