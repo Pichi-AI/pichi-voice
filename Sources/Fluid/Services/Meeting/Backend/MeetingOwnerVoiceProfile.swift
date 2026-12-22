@@ -128,17 +128,8 @@ nonisolated enum MeetingOwnerVoiceVerifier {
     static func confirmedTokens(
         owner: MeetingOwnerVoiceProfileSnapshot?, profiles: [MeetingSpeakerVoiceProfile],
         identityLinks: [MeetingSpeakerIdentityLink] = [], policy: Policy = .legacy,
-        clipFramesByToken: [MeetingBackendSpeakerToken: [Int]] = [:]
-    ) -> Set<MeetingBackendSpeakerToken> {
-        self.confirmedTokens(owner: owner, profiles: profiles, identityLinks: identityLinks, policy: policy,
-                             clipFramesByToken: clipFramesByToken, diagnostics: nil)
-    }
-
-    static func confirmedTokens(
-        owner: MeetingOwnerVoiceProfileSnapshot?, profiles: [MeetingSpeakerVoiceProfile],
-        identityLinks: [MeetingSpeakerIdentityLink] = [], policy: Policy = .legacy,
         clipFramesByToken: [MeetingBackendSpeakerToken: [Int]] = [:],
-        diagnostics: ((Diagnostics) -> Void)?
+        diagnostics: ((Diagnostics) -> Void)? = nil
     ) -> Set<MeetingBackendSpeakerToken> {
         var report = Diagnostics(policy: policy, profileCount: profiles.count)
         func finish(_ outcome: Diagnostics.Outcome, tokens: Set<MeetingBackendSpeakerToken> = []) -> Set<MeetingBackendSpeakerToken> {

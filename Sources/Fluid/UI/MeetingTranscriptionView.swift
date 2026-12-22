@@ -1640,8 +1640,8 @@ struct MeetingTranscriptionView: View {
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
         validatePublication: @escaping @Sendable () throws -> Void = {}
     ) async throws -> URL {
-        try await MeetingAudioExporter.exportAudioFiles(of: session, from: sourceDirectory, into: destinationFolder,
-                                                       copyItem: copyItem, validatePublication: validatePublication)
+        try await MeetingAudioExporter.export(of: session, from: sourceDirectory, into: destinationFolder,
+                                              copyItem: copyItem, validatePublication: validatePublication)
     }
 
     private nonisolated static func sanitizedExportName(_ title: String) -> String {

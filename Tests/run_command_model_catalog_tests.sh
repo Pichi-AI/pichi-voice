@@ -44,7 +44,7 @@ xcrun swiftc -parse-as-library \
     "$task_test_dir/CatalogProfileDefaults.swift" \
     "$task_test_dir/ModelRepository.swift" \
     Sources/Fluid/Localization/AppLocalization.swift \
-    Sources/Fluid/Services/CloudTextProvider.swift \
+    Sources/Fluid/Networking/RedirectRefusal.swift Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
     Sources/Fluid/UI/ModelDisplayName.swift \
     Sources/Fluid/Views/CommandModelCatalog.swift \
@@ -394,7 +394,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/Persistence/KeychainService.swift \
     Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift \
     Sources/Fluid/Persistence/SettingsStore+CommandMode.swift \
-    Sources/Fluid/Services/CloudTextProvider.swift \
+    Sources/Fluid/Networking/RedirectRefusal.swift Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/Services/LocalTextModelCatalog.swift \
     Sources/Fluid/Services/ModelImageSupport.swift \
     Sources/Fluid/Services/ModelImageSupport+Pichi.swift \

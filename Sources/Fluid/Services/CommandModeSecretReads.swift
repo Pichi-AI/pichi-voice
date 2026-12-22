@@ -376,15 +376,9 @@ nonisolated enum CommandModeSecretReads {
         guard name == "grep" || name == "ls" else { return false }
         if arguments.contains(where: self.mayExpandToOption) { return true }
         let options = arguments.map(\.text).filter { $0.hasPrefix("-") }
-        switch name {
-        case "grep":
-            return options.contains { option in
-                option.hasPrefix("--") ? option.hasPrefix("--r") || option.hasPrefix("--d") : option.contains { "rRd".contains($0) }
-            }
-        case "ls":
-            return options.contains { $0.hasPrefix("--") ? $0.hasPrefix("--r") : $0.contains("R") }
-        default:
-            return false
+        let (long, short) = name == "grep" ? (["--r", "--d"], "rRd") : (["--r"], "R")
+        return options.contains { option in
+            option.hasPrefix("--") ? long.contains(where: option.hasPrefix) : option.contains(where: short.contains)
         }
     }
 

@@ -210,15 +210,8 @@ nonisolated enum MeetingReadingSpeakerResolver {
                 let a = timing(segments[$0]), b = timing(segments[$1])
                 return (a.start, a.end, $0) < (b.start, b.end, $1)
             }
-            let barriers = try MeetingSpeakerAttribution.unionedIntervals(barriersByTrack[scope.trackID] ?? [])
-            func crossesBarrier(_ start: Double, _ end: Double) -> Bool {
-                var low = 0, high = barriers.count
-                while low < high {
-                    let middle = low + (high - low) / 2
-                    if barriers[middle].end <= start { low = middle + 1 } else { high = middle }
-                }
-                return low < barriers.count && barriers[low].start < end
-            }
+            let barriers = try MeetingSpeakerAttribution.ContextBarrierIndex(
+                intervals: MeetingSpeakerAttribution.unionedIntervals(barriersByTrack[scope.trackID] ?? []))
             // Barrier rows have their own region. Hidden rows are supplied by callers too, so
             // filtering an echo or a private interval cannot accidentally reconnect context.
             var regions: [[Int]] = []
@@ -227,7 +220,7 @@ nonisolated enum MeetingReadingSpeakerResolver {
             for index in indices {
                 let source = segments[index], time = timing(source)
                 let safe = isContextSafe(source) && !contextualBarrierEpochIDs.contains(scope)
-                if !safe || resetBeforeIDs.contains(source.id) || previous.map({ crossesBarrier($0.start, time.end) }) == true {
+                if !safe || resetBeforeIDs.contains(source.id) || previous.map({ barriers.intersects(start: $0.start, end: time.end) }) == true {
                     if !region.isEmpty { regions.append(region); region = [] }
                 }
                 region.append(index)

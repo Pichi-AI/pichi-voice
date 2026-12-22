@@ -34,7 +34,7 @@ run_case() {
     mkdir -p "$task_test_dir/$task_case"
     xcrun swiftc -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND_ONLY "$@" -module-cache-path "$task_test_dir/$task_case/ModuleCache" \
         Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Account/PrivateProfileDefaults.swift \
-        Sources/Fluid/Persistence/KeychainService.swift Sources/Fluid/Services/CloudTextProvider.swift \
+        Sources/Fluid/Persistence/KeychainService.swift Sources/Fluid/Networking/RedirectRefusal.swift Sources/Fluid/Services/CloudTextProvider.swift \
         Sources/Fluid/Services/ModelTemperatureSupport.swift Sources/Fluid/UI/AISettings/ProviderModelVerificationStore.swift \
         "$task_test_dir/Synthetic.swift" "$task_test_dir/DesktopOnboardingStepProjection.swift" \
         Tests/Support/SyntheticPreferences.swift Tests/Standalone/PrivateProfileDefaultsTests.swift \

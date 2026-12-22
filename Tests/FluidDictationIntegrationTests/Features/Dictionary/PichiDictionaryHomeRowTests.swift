@@ -31,7 +31,7 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         let learnedID = Self.learned.id
         var actions = PichiDictionaryRowActions(
             audioSummary: { entry in
-                entry.id == learnedID ? DictionarySavedAudioSummary(count: 2, latestCapture: nil, heardVariants: ["пичи войс"]) : nil
+                entry.id == learnedID ? DictionarySavedAudioSummary(count: 2, heardVariants: ["пичи войс"]) : nil
             },
             isTestDisabled: testDisabled,
             canRecordPronunciation: canRecord,
@@ -104,6 +104,16 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         }
         setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
         try await body()
+    }
+
+    func testAudioSummaryExcludesFeatureOnlyReferences() {
+        let legacy = PronunciationEnrollmentCapture(values: [1], sourceFrameCount: 1, modelKey: "fixture")
+        var inspection = legacy
+        inspection.inspectionID = UUID()
+        var original = legacy
+        original.originalAudioID = UUID()
+        XCTAssertEqual(DictionarySavedAudioSummary.from([legacy, inspection, original]).count, 2)
+        XCTAssertEqual(DictionarySavedAudioSummary.from([legacy]).count, 0)
     }
 
     func testRowsShowSpellingsRecordingsAndTestWordAndRunTheirActions() async throws {

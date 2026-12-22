@@ -303,7 +303,7 @@ final class MobileFirstUseModelTests: XCTestCase {
     }
 
     func testDataCleanupModelHasTimeToArriveOnASlowConnection() {
-        let configuration = PichiTranscriptPrivacyModelStore.downloadConfiguration()
+        let configuration = PichiStagedModelDirectory.downloadConfiguration()
         XCTAssertEqual(configuration.timeoutIntervalForResource, 3600)
         XCTAssertEqual(configuration.timeoutIntervalForRequest, 60, "A stalled connection still ends soon")
     }

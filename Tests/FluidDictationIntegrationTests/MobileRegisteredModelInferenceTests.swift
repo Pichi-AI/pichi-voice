@@ -561,7 +561,8 @@ final class MobileRegisteredModelInferenceTests: XCTestCase {
             },
             install: { progress in try await MeetingDiarizationModelStore.downloadAndInstall(to: package, progress: progress) },
             validateVoice: { try MeetingSpeakerVoiceModelArtifacts.validate(at: voicePackage) },
-            installVoice: { progress in try await MeetingSpeakerVoiceModelArtifacts.ensureInstalled(at: voicePackage, progress: progress) }
+            installVoice: { progress in try await MeetingSpeakerVoiceModelArtifacts.ensureInstalledStaged(at: voicePackage, progress: progress,
+                publication: .alreadyAdmitted) }
         )
         // Same common resource preflight used by the mobile settings/start owner.
         try await store.prepare(dependencies: [.speakerSeparation, .voiceMatching])
@@ -645,7 +646,7 @@ final class MobileRegisteredModelInferenceTests: XCTestCase {
             canDownload: { true }, validate: { try MeetingModelInstaller.validate(package) },
             install: { try await MeetingDiarizationModelStore.downloadAndInstall(to: package, progress: $0) },
             validateVoice: { try MeetingSpeakerVoiceModelArtifacts.validate(at: voicePackage) },
-            installVoice: { try await MeetingSpeakerVoiceModelArtifacts.ensureInstalled(at: voicePackage, progress: $0) }
+            installVoice: { try await MeetingSpeakerVoiceModelArtifacts.ensureInstalledStaged(at: voicePackage, progress: $0, publication: .alreadyAdmitted) }
         )
         try await store.prepare(dependencies: [.speakerSeparation, .voiceMatching])
         var report: [[String: Any]] = []

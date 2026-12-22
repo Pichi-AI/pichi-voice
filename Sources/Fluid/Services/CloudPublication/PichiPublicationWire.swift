@@ -1,4 +1,3 @@
-import CryptoKit
 import CoreFoundation
 import Foundation
 
@@ -144,7 +143,7 @@ nonisolated struct PichiPublicationRequest: Sendable {
         try self.validate(configuration: configuration, context: context)
         let represented = try self.validateProtectedBytes(transcriptBytes)
         guard sourceSHA256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              SHA256.hash(data: transcriptBytes).map({ String(format: "%02x", $0) }).joined() == sourceSHA256,
+              PichiProtectedPublicationSource.digest(transcriptBytes) == sourceSHA256,
               boundary.range(of: "^[A-Za-z0-9-]{1,70}$", options: .regularExpression) != nil else {
             throw PichiPublicationWireFailure.invalidRequest
         }
@@ -466,8 +465,8 @@ nonisolated struct PichiPublicationRequest: Sendable {
     }
 }
 
-/// Legacy imports select an employee and assessment before the first POST. These IDs
-/// are server data, never inferred from a display name or a local speaker flag.
+/// The employee and assessment an earlier build let a person choose before the first POST.
+/// No screen creates one now; the queue still delivers a record that already holds it.
 nonisolated struct LegacyPublicationSelection: Codable, Equatable, Sendable {
     let userID: String
     let participantID: UUID
@@ -481,16 +480,6 @@ nonisolated struct LegacyPublicationSelection: Codable, Equatable, Sendable {
             throw PichiPublicationWireFailure.invalidRequest
         }
     }
-}
-
-nonisolated struct LegacyPublicationOptions: Equatable, Sendable {
-    struct Employee: Equatable, Sendable { let id: String; let name: String }
-    struct Criterion: Equatable, Sendable { let id: String; let name: String }
-    struct Participant: Equatable, Sendable { let id: UUID; let displayName: String }
-    let employees: [Employee]
-    let criteria: [Criterion]
-    let participants: [Participant]
-    let title: String
 }
 
 nonisolated enum PichiPublicationBillingState: String, Codable, Sendable {
@@ -527,22 +516,12 @@ nonisolated enum PichiLegacyPublicationRequest {
                            selection: LegacyPublicationSelection) throws -> Data {
         let represented = try PichiProtectedPublicationPayload.validate(transcriptBytes)
         try selection.validate(represented: represented)
-        guard let workspace = context.workspaceID.flatMap(databaseID),
-              let object = try JSONSerialization.jsonObject(with: transcriptBytes) as? [String: Any],
-              let title = object["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw PichiPublicationWireFailure.invalidRequest
-        }
+        let (workspace, title) = try self.workspaceAndTitle(context: context, transcriptBytes: transcriptBytes)
+        guard let user = databaseID(selection.userID) else { throw PichiPublicationWireFailure.invalidRequest }
         struct Binding: Encodable { let title: String; let workspaceId: Int; let userId: Int; let managerSpeakerId: String; let criteriaIds: [Int] }
-        let binding = Binding(title: title, workspaceId: workspace, userId: databaseID(selection.userID)!,
-            managerSpeakerId: selection.participantID.uuidString,
-            criteriaIds: selection.criteriaIDs.map { databaseID($0)! })
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var body = try encoder.encode(binding)
-        guard body.last == 125 else { throw PichiPublicationWireFailure.invalidRequest }
-        body.removeLast(); body.append(Data(",\"transcriptImport\":".utf8))
-        body.append(transcriptBytes); body.append(125)
-        guard body.count <= PichiPublicationRequest.maximumMultipartBytes else { throw PichiPublicationWireFailure.invalidRequest }
-        return body
+        return try self.embed(transcriptBytes, in: Binding(title: title, workspaceId: workspace,
+            userId: user, managerSpeakerId: selection.participantID.uuidString,
+            criteriaIds: selection.criteriaIDs.compactMap(databaseID)))
     }
 
     /// Account ownership comes from the authenticated session. The source is embedded
@@ -550,20 +529,29 @@ nonisolated enum PichiLegacyPublicationRequest {
     static func accountContextBody(context: AccountContext, transcriptBytes: Data,
                                    managerSpeakerID: UUID?) throws -> Data {
         let represented = try PichiProtectedPublicationPayload.validate(transcriptBytes)
-        guard managerSpeakerID.map({ represented.contains($0) }) != false,
-              let workspace = context.workspaceID.flatMap(databaseID),
-              let object = try JSONSerialization.jsonObject(with: transcriptBytes) as? [String: Any],
-              let title = object["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw PichiPublicationWireFailure.invalidRequest
-        }
+        guard managerSpeakerID.map({ represented.contains($0) }) != false else { throw PichiPublicationWireFailure.invalidRequest }
+        let (workspace, title) = try self.workspaceAndTitle(context: context, transcriptBytes: transcriptBytes)
         struct Binding: Encodable {
             let title: String; let workspaceId: Int
             let assessmentMode = "account_context"; let assessmentPolicyVersion = 1
             let managerSpeakerId: String?
         }
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var body = try encoder.encode(Binding(title: title, workspaceId: workspace,
+        return try self.embed(transcriptBytes, in: Binding(title: title, workspaceId: workspace,
             managerSpeakerId: managerSpeakerID?.uuidString))
+    }
+
+    private static func workspaceAndTitle(context: AccountContext, transcriptBytes: Data) throws -> (Int, String) {
+        guard let workspace = context.workspaceID.flatMap(databaseID),
+              let object = try JSONSerialization.jsonObject(with: transcriptBytes) as? [String: Any],
+              let title = object["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PichiPublicationWireFailure.invalidRequest
+        }
+        return (workspace, title)
+    }
+
+    private static func embed(_ transcriptBytes: Data, in binding: some Encodable) throws -> Data {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var body = try encoder.encode(binding)
         guard body.last == 125 else { throw PichiPublicationWireFailure.invalidRequest }
         body.removeLast(); body.append(Data(",\"transcriptImport\":".utf8))
         body.append(transcriptBytes); body.append(125)
@@ -577,7 +565,7 @@ nonisolated enum PichiLegacyPublicationRequest {
         _ = try PichiProtectedPublicationPayload.validate(bytes)
         let object = try JSONSerialization.jsonObject(with: bytes)
         let canonical = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
-        return SHA256.hash(data: canonical).map { String(format: "%02x", $0) }.joined()
+        return PichiProtectedPublicationSource.digest(canonical)
     }
 
     static func confirmedLocalUserHint(in bytes: Data) throws -> UUID? {
@@ -661,11 +649,7 @@ nonisolated enum PichiLegacyPublicationRequest {
 
     static func draftBody(context: AccountContext, transcriptBytes: Data) throws -> Data {
         _ = try PichiProtectedPublicationPayload.validate(transcriptBytes)
-        guard let workspace = context.workspaceID.flatMap(databaseID),
-              let source = try JSONSerialization.jsonObject(with: transcriptBytes) as? [String: Any],
-              let title = source["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw PichiPublicationWireFailure.invalidRequest
-        }
+        let (workspace, title) = try self.workspaceAndTitle(context: context, transcriptBytes: transcriptBytes)
         var body = Data("{\"title\":".utf8)
         body.append(try JSONEncoder().encode(title))
         body.append(Data(",\"workspaceId\":\(workspace),\"transcriptImport\":".utf8))

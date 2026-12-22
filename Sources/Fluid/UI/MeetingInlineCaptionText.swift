@@ -107,23 +107,6 @@ private extension DynamicTypeSize {
 }
 #endif
 
-/// Immutable, bounded correlation between the accepted attributed text and its native layout.
-/// Only lengths and visual token IDs cross the logger queue, never caption contents.
-private nonisolated struct InlineCaptionRenderReceipt: Equatable, Sendable {
-    let rendererID: UUID
-    let sequence: UInt64
-    let pendingRevision: UInt64
-    let rowCount: Int
-    let visibleUTF16: Int
-    let pendingCount: Int
-    let pendingIDs: [UInt64]
-
-    var fields: String {
-        "renderer=\(rendererID.uuidString) renderSequence=\(sequence) pendingRevision=\(pendingRevision) " +
-            "rows=\(rowCount) visibleUTF16=\(visibleUTF16) pendingCount=\(pendingCount) pendingIDs=\(pendingIDs)"
-    }
-}
-
 /// SwiftUI proposes the same few widths to a caption on every pass over the page. Laying the paragraph
 /// out again for each of them was a sixth of the main thread's work in a live meeting.
 struct MeetingCaptionMeasurements {
@@ -145,9 +128,6 @@ struct MeetingCaptionMeasurements {
 private final class InlineCaptionContent {
     private var attachments: [UInt64: InlineCaptionAttachment] = [:]
     private var previousText: NSAttributedString?
-    private let rendererID = UUID()
-    private var renderSequence: UInt64 = 0
-    private(set) var renderReceipt: InlineCaptionRenderReceipt?
 
     func attributedText(_ configuration: InlineCaptionConfiguration) -> NSAttributedString? {
         let font = configuration.font
@@ -187,34 +167,9 @@ private final class InlineCaptionContent {
             run.addAttributes(attributes, range: NSRange(location: 0, length: run.length))
             result.append(run)
         }
-        let changed = boundsChanged || previousText?.isEqual(to: result) != true
-        if changed { renderSequence &+= 1 }
-        if DebugLogger.diagnosticsEnabled {
-            renderReceipt = InlineCaptionRenderReceipt(rendererID: rendererID, sequence: renderSequence,
-                pendingRevision: configuration.pending.revision, rowCount: configuration.rows.count,
-                visibleUTF16: configuration.rows.reduce(0) { $0 + $1.text.utf16.count },
-                pendingCount: configuration.pending.tokens.count,
-                pendingIDs: Array(configuration.pending.tokens.prefix(MeetingPendingSpeechProjection.maximumTokens).map(\.id)))
-        }
-        guard changed else { return nil }
+        guard boundsChanged || previousText?.isEqual(to: result) != true else { return nil }
         previousText = result.copy() as? NSAttributedString
         return result
-    }
-
-    func logAcceptedText() {
-        guard let receipt = renderReceipt else { return }
-        let eventTime = ProcessInfo.processInfo.systemUptime
-        DebugLogger.shared.logLazy(level: .debug, source: "MeetingPendingSpeech") {
-            "inline_text.accepted t=\(eventTime) \(receipt.fields)"
-        }
-    }
-
-    func logDismantled() {
-        guard let receipt = renderReceipt else { return }
-        let eventTime = ProcessInfo.processInfo.systemUptime
-        DebugLogger.shared.logLazy(level: .debug, source: "MeetingPendingSpeech") {
-            "inline_view.dismantled t=\(eventTime) \(receipt.fields)"
-        }
     }
 }
 
@@ -287,24 +242,10 @@ private final class InlineCaptionAttachment: NSTextAttachment {
 
 @MainActor
 private final class InlineCaptionWavePlacement {
-    private nonisolated struct Placement: Equatable, Sendable {
-        let id: UInt64
-        let bounds: CGRect
-    }
-    private nonisolated struct LayoutReceipt: Equatable, Sendable {
-        let input: InlineCaptionRenderReceipt
-        let ready: Bool
-        let bounds: CGRect
-        let placements: [Placement]
-        let missingIDs: [UInt64]
-    }
     private var displayed: [UInt64: InlineCaptionAttachment] = [:]
-    private var lastLayoutReceipt: LayoutReceipt?
 
-    func layout(in view: InlineCaptionNativeView, manager: NSTextLayoutManager?, text: NSAttributedString?,
-                receipt: InlineCaptionRenderReceipt?) {
+    func layout(in view: InlineCaptionNativeView, manager: NSTextLayoutManager?, text: NSAttributedString?) {
         guard let text, let manager, let content = manager.textContentManager else {
-            var removedIDs: [UInt64] = []
             if let text {
                 var present: [UInt64: InlineCaptionAttachment] = [:]
                 text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
@@ -312,52 +253,25 @@ private final class InlineCaptionWavePlacement {
                           displayed[attachment.tokenID] === attachment else { return }
                     present[attachment.tokenID] = attachment
                 }
-                removedIDs = displayed.keys.filter { present[$0] == nil }.sorted()
-                for id in removedIDs { displayed[id]?.waveformView.removeFromSuperview() }
-                displayed = present
-            }
-            if let receipt {
-                // An unavailable layout keeps only still-present hosts. Report those
-                // mounted views separately from attachment removal and missing geometry.
-                let mounted = displayed.sorted { $0.key < $1.key }
-                    .prefix(MeetingPendingSpeechProjection.maximumTokens)
-                    .map { Placement(id: $0.key, bounds: $0.value.waveformView.frame) }
-                logLayout(receipt: receipt, ready: false, bounds: view.bounds, placements: mounted,
-                    missingIDs: receipt.pendingIDs.filter { displayed[$0] == nil },
-                    removedIDs: Array(removedIDs.prefix(MeetingPendingSpeechProjection.maximumTokens)))
+                retain(present)
             }
             return
         }
         manager.ensureLayout(for: content.documentRange)
         var retained: [UInt64: InlineCaptionAttachment] = [:]
-        var placements: [Placement] = []
-        var missingIDs: [UInt64] = []
-        let captureDiagnostics = receipt != nil
         func retainExistingPlacement(_ attachment: InlineCaptionAttachment) {
             // A transient TextKit miss is not text replacement. Preserve only the
             // exact host still represented by this attachment, never a reused ID.
             guard displayed[attachment.tokenID] === attachment,
                   attachment.waveformView.superview === view else { return }
             retained[attachment.tokenID] = attachment
-            if captureDiagnostics, placements.count < MeetingPendingSpeechProjection.maximumTokens {
-                placements.append(Placement(id: attachment.tokenID, bounds: attachment.waveformView.frame))
-            }
         }
         text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let attachment = value as? InlineCaptionAttachment else { return }
             guard let location = content.location(content.documentRange.location, offsetBy: range.location),
-                  let fragment = manager.textLayoutFragment(for: location) else {
-                if captureDiagnostics, missingIDs.count < MeetingPendingSpeechProjection.maximumTokens {
-                    missingIDs.append(attachment.tokenID)
-                }
-                retainExistingPlacement(attachment)
-                return
-            }
-            let local = fragment.frameForTextAttachment(at: location)
-            guard local.width > 0, local.height > 0 else {
-                if captureDiagnostics, missingIDs.count < MeetingPendingSpeechProjection.maximumTokens {
-                    missingIDs.append(attachment.tokenID)
-                }
+                  let fragment = manager.textLayoutFragment(for: location),
+                  case let local = fragment.frameForTextAttachment(at: location),
+                  local.width > 0, local.height > 0 else {
                 retainExistingPlacement(attachment)
                 return
             }
@@ -367,40 +281,18 @@ private final class InlineCaptionWavePlacement {
             if waveform.superview !== view { view.addSubview(waveform) }
             if waveform.frame != rect { waveform.frame = rect }
             retained[attachment.tokenID] = attachment
-            if captureDiagnostics, placements.count < MeetingPendingSpeechProjection.maximumTokens {
-                placements.append(Placement(id: attachment.tokenID, bounds: rect))
-            }
         }
-        let removedIDs = displayed.compactMap { id, attachment in
-            retained[id] !== attachment ? id : nil
-        }.sorted()
-        for id in removedIDs {
-            guard let attachment = displayed[id] else { continue }
-            attachment.waveformView.removeFromSuperview()
-        }
-        displayed = retained
-        logLayout(receipt: receipt, ready: true, bounds: view.bounds, placements: placements,
-            missingIDs: missingIDs, removedIDs: Array(removedIDs.prefix(MeetingPendingSpeechProjection.maximumTokens)))
+        retain(retained)
     }
 
-    private func logLayout(receipt: InlineCaptionRenderReceipt?, ready: Bool, bounds: CGRect,
-                           placements: [Placement], missingIDs: [UInt64], removedIDs: [UInt64] = []) {
-        guard let receipt else { return }
-        let current = LayoutReceipt(input: receipt, ready: ready, bounds: bounds,
-            placements: placements, missingIDs: missingIDs)
-        guard current != lastLayoutReceipt || !removedIDs.isEmpty else { return }
-        lastLayoutReceipt = current
-        let eventTime = ProcessInfo.processInfo.systemUptime
-        DebugLogger.shared.logLazy(level: .debug, source: "MeetingPendingSpeech") {
-            let mounted = placements.map { "\($0.id):\($0.bounds)" }.joined(separator: ",")
-            return "inline_layout.changed t=\(eventTime) \(receipt.fields) layoutReady=\(ready) " +
-                "viewBounds=\(bounds) mountedIDs=\(placements.map(\.id)) mountedBounds=[\(mounted)] " +
-                "missingIDs=\(missingIDs) removedIDs=\(removedIDs)"
+    private func retain(_ attachments: [UInt64: InlineCaptionAttachment]) {
+        for (id, attachment) in displayed where attachments[id] !== attachment {
+            attachment.waveformView.removeFromSuperview()
         }
+        displayed = attachments
     }
 }
 
-#if os(iOS)
 /// SwiftUI can probe several widths before assigning the final frame. Measuring
 /// on the displayed container leaves it wrapped at the last probe, which can be
 /// wider than the actual cell. This TextKit-only owner never mounts wave hosts.
@@ -409,6 +301,7 @@ private final class InlineCaptionTextMeasurement {
     private let storage = NSTextContentStorage()
     private let manager = NSTextLayoutManager()
     private let container = NSTextContainer(size: .zero)
+    private var measured = MeetingCaptionMeasurements()
 
     init() {
         container.lineFragmentPadding = 0
@@ -416,29 +309,25 @@ private final class InlineCaptionTextMeasurement {
         storage.addTextLayoutManager(manager)
     }
 
-    func usedBounds(for text: NSAttributedString, width: CGFloat) -> CGRect {
-        storage.textStorage?.setAttributedString(text)
-        container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        manager.ensureLayout(for: storage.documentRange)
-        return manager.usageBoundsForTextContainer
-    }
-}
-
-@MainActor
-private final class InlineCaptionTextView: UITextView {
-    var retainedTextContentStorage: NSTextContentStorage?
-    var renderReceipt: InlineCaptionRenderReceipt?
-    private let waves = InlineCaptionWavePlacement()
-    private let measurement = InlineCaptionTextMeasurement()
-
-    private var measured = MeetingCaptionMeasurements()
-
-    func measuredBounds(width: CGFloat) -> CGRect {
-        measured.bounds(width: width) { measurement.usedBounds(for: attributedText, width: width) }
+    func usedBounds(for text: @autoclosure () -> NSAttributedString, width: CGFloat) -> CGRect {
+        measured.bounds(width: width) {
+            storage.textStorage?.setAttributedString(text())
+            container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+            manager.ensureLayout(for: storage.documentRange)
+            return manager.usageBoundsForTextContainer
+        }
     }
 
     /// Follows every accepted change of the words or of a waveform's size.
-    func forgetMeasurements() { measured = MeetingCaptionMeasurements() }
+    func forget() { measured = MeetingCaptionMeasurements() }
+}
+
+#if os(iOS)
+@MainActor
+private final class InlineCaptionTextView: UITextView {
+    var retainedTextContentStorage: NSTextContentStorage?
+    private let waves = InlineCaptionWavePlacement()
+    let measurement = InlineCaptionTextMeasurement()
 
     override func layoutSubviews() {
         // The enclosing caption table is the sole viewport/height owner. Its
@@ -449,47 +338,15 @@ private final class InlineCaptionTextView: UITextView {
             if textContainer.size != size { textContainer.size = size }
         }
         super.layoutSubviews()
-        waves.layout(in: self, manager: textLayoutManager, text: attributedText, receipt: renderReceipt)
+        waves.layout(in: self, manager: textLayoutManager, text: attributedText)
     }
 }
 #else
-/// Fitting proposals must not rewrap the displayed paragraph or move its waves.
-/// This TextKit owner measures only; it never mounts native waveform hosts.
-@MainActor
-private final class InlineCaptionTextMeasurement {
-    private let storage = NSTextContentStorage()
-    private let manager = NSTextLayoutManager()
-    private let container = NSTextContainer(size: .zero)
-
-    init() {
-        container.lineFragmentPadding = 0
-        manager.textContainer = container
-        storage.addTextLayoutManager(manager)
-    }
-
-    func usedBounds(for text: NSAttributedString, width: CGFloat) -> CGRect {
-        storage.textStorage?.setAttributedString(text)
-        container.size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        manager.ensureLayout(for: storage.documentRange)
-        return manager.usageBoundsForTextContainer
-    }
-}
-
 @MainActor
 private final class InlineCaptionTextView: NSTextView {
     var retainedTextContentStorage: NSTextContentStorage?
-    var renderReceipt: InlineCaptionRenderReceipt?
     private let waves = InlineCaptionWavePlacement()
-    private let measurement = InlineCaptionTextMeasurement()
-
-    private var measured = MeetingCaptionMeasurements()
-
-    func measuredBounds(width: CGFloat) -> CGRect {
-        measured.bounds(width: width) { measurement.usedBounds(for: attributedString(), width: width) }
-    }
-
-    /// Follows every accepted change of the words or of a waveform's size.
-    func forgetMeasurements() { measured = MeetingCaptionMeasurements() }
+    let measurement = InlineCaptionTextMeasurement()
 
     override func layout() {
         // SwiftUI may reject a fitting proposal. Only the assigned native frame
@@ -499,7 +356,7 @@ private final class InlineCaptionTextView: NSTextView {
             if textContainer?.size != size { textContainer?.size = size }
         }
         super.layout()
-        waves.layout(in: self, manager: textLayoutManager, text: attributedString(), receipt: renderReceipt)
+        waves.layout(in: self, manager: textLayoutManager, text: attributedString())
     }
 }
 #endif
@@ -533,24 +390,17 @@ private struct InlineCaptionNativeText: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        let text = context.coordinator.attributedText(configuration)
-        (view as? InlineCaptionTextView)?.renderReceipt = context.coordinator.renderReceipt
-        if let text {
+        if let text = context.coordinator.attributedText(configuration) {
             view.attributedText = text
-            (view as? InlineCaptionTextView)?.forgetMeasurements()
-            context.coordinator.logAcceptedText()
+            (view as? InlineCaptionTextView)?.measurement.forget()
         }
         view.setNeedsLayout()
-    }
-
-    static func dismantleUIView(_ view: UITextView, coordinator: InlineCaptionContent) {
-        coordinator.logDismantled()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0,
               let view = view as? InlineCaptionTextView else { return nil }
-        let used = view.measuredBounds(width: width)
+        let used = view.measurement.usedBounds(for: view.attributedText, width: width)
         let fittedWidth = configuration.documentStyle ? width : min(width, ceil(max(1, used.maxX)))
         return CGSize(width: fittedWidth, height: ceil(max(configuration.font.lineHeight, used.maxY)))
     }
@@ -585,24 +435,17 @@ private struct InlineCaptionNativeText: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
-        let text = context.coordinator.attributedText(configuration)
-        (view as? InlineCaptionTextView)?.renderReceipt = context.coordinator.renderReceipt
-        if let text, let storage = view.textStorage {
+        if let text = context.coordinator.attributedText(configuration), let storage = view.textStorage {
             storage.setAttributedString(text)
-            (view as? InlineCaptionTextView)?.forgetMeasurements()
-            context.coordinator.logAcceptedText()
+            (view as? InlineCaptionTextView)?.measurement.forget()
         }
         view.needsLayout = true
-    }
-
-    static func dismantleNSView(_ view: NSTextView, coordinator: InlineCaptionContent) {
-        coordinator.logDismantled()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0,
               let view = view as? InlineCaptionTextView else { return nil }
-        let used = view.measuredBounds(width: width)
+        let used = view.measurement.usedBounds(for: view.attributedString(), width: width)
         let font = configuration.font
         let fittedWidth = configuration.documentStyle ? width : min(width, ceil(max(1, used.maxX)))
         return CGSize(width: fittedWidth, height: ceil(max(font.ascender - font.descender + font.leading, used.maxY)))

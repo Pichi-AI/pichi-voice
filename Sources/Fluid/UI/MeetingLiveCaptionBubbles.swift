@@ -53,7 +53,6 @@ struct MeetingLiveBubbleScrollList: View {
     @State var isPinnedToBottom = true
     @State var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
     @State var renderedParagraphRevision: UInt64 = 0
-    @Namespace var scrollViewport
     let bottomAnchor = "meeting.liveTranscript.bottom"
 
     enum PresentationKey: Equatable {

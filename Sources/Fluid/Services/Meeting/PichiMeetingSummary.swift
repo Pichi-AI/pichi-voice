@@ -251,9 +251,10 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             : PichiMeetingSummaryInput.evidenceChoices(turns)
         let sources = try self.sources(evidence, turns: turns)
         let prepared = try self.preparedInput(reducing ? ["recap": JSONSerialization.jsonObject(with: Data(input.utf8))] : ["context": input], sources: sources)
+        let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: sources.map(\.sourceIndex), recapOnly: reducing)
         let response: String
         do {
-            response = try await self.completion(self.config(prompt: prompt, input: prepared, configuration: configuration, sources: sources, recapOnly: reducing),
+            response = try await self.completion(self.config(prompt: prompt, input: prepared, configuration: configuration, schema: schema),
                                                  remainingRequests: &remainingRequests)
         } catch PichiMeetingSummaryError.outputLimit {
             // Retry only an explicitly truncated first response, never evidence/schema
@@ -271,44 +272,31 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             }
             return results
         }
-        try Task.checkCancellation()
         let candidate: PichiMeetingSummaryDocument
-        let repairInstruction: String
         do {
             candidate = try PichiMeetingSummaryDocument.decode(self.resolvedResponse(response, sources: sources, recapOnly: reducing),
                                                                turns: turns, recapOnly: reducing)
-        } catch let issue as PichiMeetingSummaryValidationIssue {
-            repairInstruction = issue.repairInstruction
-            return try await self.regenerate(prompt: prompt, input: input, prepared: prepared, repairInstruction: repairInstruction,
-                                             configuration: configuration, turns: turns, sources: sources, reducing: reducing,
-                                             remainingRequests: &remainingRequests)
-        } catch PichiMeetingSummaryError.invalidOutput {
-            repairInstruction = "The output did not satisfy the required JSON structure or item limits. Return only the required object with all six array fields and their required item fields."
-                + (reducing ? " This is recap reduction: return 1 to 8 summary items and EMPTY decisions, actions, openQuestions, changes and answers arrays. The application preserves the existing validated ledgers separately; never create or replace their items during reduction." : "")
-            return try await self.regenerate(prompt: prompt, input: input, prepared: prepared, repairInstruction: repairInstruction,
-                                             configuration: configuration, turns: turns, sources: sources, reducing: reducing,
-                                             remainingRequests: &remainingRequests)
-        }
-        return [try await self.review(candidate, context: input, configuration: configuration, turns: turns,
-                                      sources: sources, reducing: reducing, remainingRequests: &remainingRequests)]
-    }
-
-    private func regenerate(prompt: String, input: String, prepared: String, repairInstruction: String,
-                            configuration: PichiMeetingSummaryConfiguration, turns: [PichiMeetingSummaryTurn],
-                            sources: [PichiMeetingSummarySource], reducing: Bool,
-                            remainingRequests: inout Int) async throws -> [PichiMeetingSummaryDocument] {
-        // One regeneration addresses a model copying mistake without accepting it,
-        // changing provider/model selection or doubling context with invalid output.
-        // Transport failures and cancellation are not a reason to regenerate.
-        try Task.checkCancellation()
-        let repaired = try await self.completion(self.config(
-            prompt: prompt + "\nThe previous result was rejected by validation. " + repairInstruction
-                + " Regenerate the complete result from the same supplied input. Every claim still requires valid evidence.",
-            input: prepared, configuration: configuration, sources: sources, recapOnly: reducing
-        ), remainingRequests: &remainingRequests)
-        try Task.checkCancellation()
-        let candidate = try PichiMeetingSummaryDocument.decode(self.resolvedResponse(repaired, sources: sources, recapOnly: reducing),
+        } catch {
+            let repairInstruction: String
+            switch error {
+            case let issue as PichiMeetingSummaryValidationIssue:
+                repairInstruction = issue.repairInstruction
+            case PichiMeetingSummaryError.invalidOutput:
+                repairInstruction = "The output did not satisfy the required JSON structure or item limits. Return only the required object with all six array fields and their required item fields."
+                    + (reducing ? " This is recap reduction: return 1 to 8 summary items and EMPTY decisions, actions, openQuestions, changes and answers arrays. The application preserves the existing validated ledgers separately; never create or replace their items during reduction." : "")
+            default: throw error
+            }
+            // One regeneration addresses a model copying mistake without accepting it,
+            // changing provider/model selection or doubling context with invalid output.
+            // Transport failures and cancellation are not a reason to regenerate.
+            let repaired = try await self.completion(self.config(
+                prompt: prompt + "\nThe previous result was rejected by validation. " + repairInstruction
+                    + " Regenerate the complete result from the same supplied input. Every claim still requires valid evidence.",
+                input: prepared, configuration: configuration, schema: schema
+            ), remainingRequests: &remainingRequests)
+            candidate = try PichiMeetingSummaryDocument.decode(self.resolvedResponse(repaired, sources: sources, recapOnly: reducing),
                                                                turns: turns, recapOnly: reducing)
+        }
         return [try await self.review(candidate, context: input, configuration: configuration, turns: turns,
                                       sources: sources, reducing: reducing, remainingRequests: &remainingRequests)]
     }
@@ -345,9 +333,9 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
         let input = try self.preparedInput(["context": context, "candidate": fields], sources: reviewSources)
         // No recursive review or retry: an invalid/truncated review fails the entire
         // attempt. The caller never publishes an extraction-only fallback or prefix.
-        let response = try await self.completion(self.config(prompt: prompt, input: input, configuration: configuration, sources: reviewSources),
+        let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: reviewSources.map(\.sourceIndex))
+        let response = try await self.completion(self.config(prompt: prompt, input: input, configuration: configuration, schema: schema),
                                                  remainingRequests: &remainingRequests)
-        try Task.checkCancellation()
         return try PichiMeetingSummaryDocument.decode(self.resolvedResponse(response, sources: reviewSources), turns: turns)
     }
 
@@ -362,9 +350,7 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
     }
 
     private func config(prompt: String, input: String, configuration: PichiMeetingSummaryConfiguration,
-                        sources: [PichiMeetingSummarySource]? = nil, candidateIndexes: [Int]? = nil,
-                        candidateSourceIndexes: [Int: [Int]]? = nil, actionStates: Bool = false,
-                        recapOnly: Bool = false) throws -> LLMClient.Config {
+                        schema: [String: Any]) throws -> LLMClient.Config {
         var config = LLMClient.Config(messages: [["role": "system", "content": prompt], ["role": "user", "content": input]],
                                       model: configuration.inferenceModelID ?? configuration.modelID, baseURL: configuration.baseURL,
                                       apiKey: configuration.apiKey, streaming: false, maxTokens: configuration.execution.outputTokens)
@@ -380,11 +366,7 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             config.extraParameters["options"] = ["num_ctx": configuration.execution.contextTokens]
             if let artifact = configuration.modelArtifactID { config.extraParameters["summary_artifact_id"] = artifact }
         }
-        if let sources, PichiMeetingSummaryTransport.usesNativeOllama(config)
-            || CloudTextProvider.descriptor(forEndpoint: config.baseURL) != nil {
-            guard sources.count <= 128 else { throw PichiMeetingSummaryError.tooManyChunks }
-            let schema = PichiMeetingSummaryTransport.schema(ledger: prompt.contains("Reconcile meeting"), sourceIndexes: sources.map(\.sourceIndex),
-                                                            candidateIndexes: candidateIndexes, candidateSourceIndexes: candidateSourceIndexes, actionStates: actionStates, recapOnly: recapOnly)
+        if PichiMeetingSummaryTransport.usesNativeOllama(config) || CloudTextProvider.descriptor(forEndpoint: config.baseURL) != nil {
             guard try JSONSerialization.data(withJSONObject: schema).count <= 64_000 else { throw PichiMeetingSummaryError.tooManyChunks }
             config.extraParameters["response_format"] = ["type": "json_schema", "json_schema": [
                 "name": "meeting_summary", "strict": true,
@@ -597,31 +579,21 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             if !pending.isEmpty { batches.append(pending) }
             for indexes in batches {
                 let batch = try self.ledgerBatch(indexes: indexes, state: result, events: events, turns: turns, times: times, actionStates: actionStates)
-                try Task.checkCancellation()
                 let stateBeforeUpdates = result
-                var config = try self.config(prompt: prompt, input: batch.input, configuration: configuration)
-                if PichiMeetingSummaryTransport.usesNativeOllama(config) || CloudTextProvider.descriptor(forEndpoint: config.baseURL) != nil {
-                    config.extraParameters["response_format"] = ["type": "json_schema", "json_schema": ["name": "meeting_summary", "strict": true, "schema": batch.schema]]
-                }
-                var raw = try await self.completion(config, remainingRequests: &remainingRequests)
+                var raw = try await self.completion(self.config(prompt: prompt, input: batch.input, configuration: configuration, schema: batch.schema),
+                                                    remainingRequests: &remainingRequests)
                 for attempt in 0..<2 {
-                    try Task.checkCancellation()
                     do {
-                        let plan = try self.validatedLedger(raw, batch: batch, times: times, stateBeforeUpdates: stateBeforeUpdates,
+                        result = try self.validatedLedger(raw, batch: batch, times: times, stateBeforeUpdates: stateBeforeUpdates,
                             actionVersions: actionVersions, resolvingQuestions: resolvingQuestions, actionStates: actionStates)
-                        try Task.checkCancellation()
-                        result = plan
                         break
                     } catch {
                         guard attempt == 0, let instruction = self.ledgerRepairInstruction(error) else { throw error }
-                        try Task.checkCancellation()
                         // Same immutable input/schema/configuration; no rejected prefix enters repair.
-                        var repairedConfig = try self.config(
+                        raw = try await self.completion(self.config(
                             prompt: prompt + "\nThe previous ledger response was rejected. " + instruction,
-                            input: batch.input, configuration: configuration
-                        )
-                        repairedConfig.extraParameters = config.extraParameters
-                        raw = try await self.completion(repairedConfig, remainingRequests: &remainingRequests)
+                            input: batch.input, configuration: configuration, schema: batch.schema
+                        ), remainingRequests: &remainingRequests)
                     }
                 }
             }
@@ -653,7 +625,7 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
                     source.seconds > last && scopedEvents.contains { $0.sourceSeconds > last && $0.item.evidence.contains(source.evidence) }
                 }.map(\.sourceIndex))
         }
-        let schema = PichiMeetingSummaryTransport.schema(ledger: true, sourceIndexes: catalog.map(\.sourceIndex), candidateIndexes: indexes,
+        let schema = PichiMeetingSummaryTransport.ledgerSchema(candidateIndexes: indexes,
             candidateSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0.index, $0.laterSourceIndexes) }),
             candidateOriginalSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0.index, $0.originalSourceIndexes) }),
             changeSourceIndexes: Dictionary(uniqueKeysWithValues: scopedEvents.map { ($0.changeIndex, $0.sourceIndexes) }), actionStates: actionStates)

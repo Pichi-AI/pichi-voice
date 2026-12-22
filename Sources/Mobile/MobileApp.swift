@@ -218,6 +218,10 @@ final class AppServices: ObservableObject {
                 return (publicationStore != nil && self.cloudPublicationActivation?.isInstalled != true)
                     || !self.meetingSessionCoordinator.isQuiescent || !self.asr.canBeginPrivateProfileTransition
                     || self.privateProfiles.hasRetainedCaptureStopHandler
+            }, isCapturing: { [weak self] in
+                guard let self else { return false }
+                return !self.meetingSessionCoordinator.isQuiescent || self.asr.isRunningOrStarting
+                    || self.privateProfiles.hasRetainedCaptureStopHandler
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
                 self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
@@ -311,11 +315,9 @@ final class AppServices: ObservableObject {
                 guard !Task.isCancelled else { return }
                 let current = PrivateProfileStorage.current
                 if current.isReadable { PrivateProfileStorage.select(current) }
-                do { try await cloudPublication?.restoreEncryptedLocalStorage() }
-                catch {
-                    // Keep private UI/recovery closed instead of silently skipping
-                    // encrypted guest manifests while their key is unavailable.
-                    PrivateProfileStorage.closeAdmission()
+                // Keep private UI/recovery closed instead of silently skipping
+                // encrypted guest manifests while their key is unavailable.
+                guard await cloudPublication?.openEncryptedLocalStorage() ?? true else {
                     DebugLogger.shared.warning("Local recording encryption key unavailable", source: "MobileAppServices")
                     return
                 }
@@ -334,11 +336,8 @@ final class AppServices: ObservableObject {
         let profile = PrivateProfileStorage.current
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
-        do { try await cloudPublication?.restoreEncryptedLocalStorage() }
-        catch {
-            PrivateProfileStorage.closeAdmission()
-            return
-        }
+        guard await cloudPublication?.openEncryptedLocalStorage() ?? true,
+              PrivateProfileStorage.isReadable(profile) else { return }
         await meetingSessionCoordinator.ensureRestored()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
@@ -507,14 +506,6 @@ struct PichiVoiceMobileApp: App {
                 // UI-test application runs in another process and retains real startup.
                 if NSClassFromString("XCTestCase") != nil { return }
                 if ProcessInfo.processInfo.environment["PICHI_UI_CAPTION_REVIEW"] == "1" { return }
-                // The production Live Activity request with a synthetic session, without a
-                // microphone, model preparation or stored meeting.
-                if ProcessInfo.processInfo.environment["PICHI_UI_LIVE_ACTIVITY_REVIEW"] == "1" {
-                    await services.restoreAccountBeforePrivateUI()
-                    await services.recordingActivity?.resumeAfterProfileCommit()
-                    services.recordingActivity?.showReviewSample()
-                    return
-                }
                 #if targetEnvironment(simulator)
                 // Saved-meeting presentation tests use the normal root/store while
                 // skipping unrelated launch-time artifact installation and inference.

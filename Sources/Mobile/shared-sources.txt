@@ -28,6 +28,7 @@ Sources/Fluid/Networking/CompactSpeechModelArchiveTransport.swift
 Sources/Fluid/Networking/ModelDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveInstaller.swift
+Sources/Fluid/Networking/RedirectRefusal.swift
 Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift
 Sources/Fluid/Persistence/SettingsStore+NemotronLanguage.swift
 Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift
@@ -80,7 +81,6 @@ Sources/Fluid/Services/Meeting/Backend/MeetingLegacyCompatibilityBackend.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingModelInstaller.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingNemotronCompiledModelOwner.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingFast32NemotronDiarizer.swift
-Sources/Fluid/Services/Meeting/Backend/MeetingCoreMLComputeDiagnostics.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingResumableNemotronDiarizerSession.swift
 Sources/Fluid/Services/Meeting/Backend/Nemotron3/Nemotron3Diarizer.swift
 Sources/Fluid/Services/Meeting/Backend/Nemotron3/Nemotron3Models.swift

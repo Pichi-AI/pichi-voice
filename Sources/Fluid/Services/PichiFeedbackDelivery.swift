@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import SwiftUI
 
 /// Chooses how the native feedback form reaches the team. A distribution with an HTTPS collector keeps
 /// the upstream POST. A build with analytics sends the message as one PostHog event. One with only a
@@ -127,24 +126,28 @@ enum FeedbackDelivery: Equatable {
     /// (text first, category second), so it appears in PostHog Surveys; otherwise a `feedback_submitted` event.
     /// Both keep the plain feedback fields that the Slack destination reads.
     static func analyticsItem(for submission: FeedbackSubmission, appVersion: String, surveyID: String? = nil) throws -> AnalyticsOutboxItem {
-        let eventID = UUID().uuidString.lowercased()
-        var properties: [String: Any] = [
-            "distinct_id": UUID().uuidString.lowercased(),
-            "platform": "macos",
-            "$os": "macOS",
-            "app_version": appVersion,
-            "feedback_category": submission.category.rawValue,
-            "feedback_text": submission.body,
-        ]
-        var event = AnalyticsEvent.feedbackSubmitted
-        if let surveyID {
-            event = .surveySent
-            properties["$survey_id"] = surveyID
+        var properties: [String: Any] = ["feedback_category": submission.category.rawValue, "feedback_text": submission.body]
+        if surveyID != nil {
             properties["$survey_response"] = submission.body
             properties["$survey_response_1"] = submission.category.rawValue
+        }
+        return try Self.analyticsItem(properties, appVersion: appVersion, surveyID: surveyID)
+    }
+
+    /// Adds the fields every such event carries: new random IDs, the platform and, for an answer, its survey.
+    static func analyticsItem(_ answer: [String: Any], appVersion: String, surveyID: String?) throws -> AnalyticsOutboxItem {
+        let eventID = UUID().uuidString.lowercased()
+        var properties = answer
+        properties["distinct_id"] = UUID().uuidString.lowercased()
+        properties["platform"] = "macos"
+        properties["$os"] = "macOS"
+        properties["app_version"] = appVersion
+        if let surveyID {
+            properties["$survey_id"] = surveyID
             properties["$survey_submission_id"] = eventID
             properties["$survey_completed"] = true
         }
+        let event: AnalyticsEvent = surveyID == nil ? .feedbackSubmitted : .surveySent
         let payload: [String: Any] = ["uuid": eventID, "event": event.rawValue, "properties": properties]
         return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
     }

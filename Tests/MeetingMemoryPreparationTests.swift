@@ -50,7 +50,7 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
 }
 nonisolated struct MeetingLivePartial: Sendable { var start: Double; var end: Double? }
 nonisolated struct MeetingProcessingResult: Sendable {}
-nonisolated final class MeetingMemoryAudioArchive: Sendable {}
+nonisolated final class MeetingMemoryAudioArchive: Sendable { func clear() {} }
 nonisolated protocol MeetingMemoryAudioConsuming: Sendable {}
 nonisolated final class MeetingArchivedMemoryAudioConsumer: Sendable {}
 nonisolated final class MeetingStreamingPCMController: Sendable { func cancelAndWait() async {} }

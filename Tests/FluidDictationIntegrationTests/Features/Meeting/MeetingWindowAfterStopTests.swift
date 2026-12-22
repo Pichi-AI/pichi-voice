@@ -171,7 +171,6 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         let processing = GatedProcessingController()
-        // Stop shows processing at the pipeline's first progress report, as the real one sends.
         processing.stageBeforeGate = .transcribing
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
         let started = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
@@ -945,6 +944,114 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
     }
 
+    /// iPhone and iPad have no page that shows a continued transcription's failure, so it leaves the slot at
+    /// once: the queue goes on, and the next recording neither dismisses the meeting nor costs its audio.
+    func testContinuedFailureNobodySawKeepsItsAudioAndTheQueue() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .never
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let first = try await self.storeRetryable(in: store, title: "First")
+        var failing = try await self.storeRetryable(in: store, title: "Failing")
+        let last = try await self.storeRetryable(in: store, title: "Last")
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        processing.failure = CocoaError(.fileReadCorruptFile)
+        processing.failingIDs = [failing.id]
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        coordinator.setsAsideContinuedFailures = true
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        // Undismissed only now: at launch it would be restored as the offer that this retry replaces.
+        failing.recoveryResolvedAt = nil
+        try await store.save(failing)
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: failing.id))
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: last.id))
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        processing.openGate()
+        _ = try await retry.value
+        try await self.waitUntil("The queue must go on after the failure") {
+            (try? await store.load(id: last.id))?.state == .completed
+        }
+        try await self.waitUntil("Nothing may be left waiting") { coordinator.isQuiescent && coordinator.waitingProcessing.isEmpty }
+        XCTAssertNil(coordinator.activeSession, "The failure is not an offer that the next Start answers")
+        await coordinator.sweepExpiredAudio()
+        let failed = try await store.load(id: failing.id)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertNil(failed?.recoveryResolvedAt, "Nobody dismissed it")
+        XCTAssertNil(failed?.retention.audioDeletedAt)
+        XCTAssertEqual(failed?.hasRetryableAudio, true)
+    }
+
+    /// A recording that starts while the finished result is being saved puts the meeting aside with its old
+    /// transcript. A completed attempt left in it would show the meeting as done after a restart.
+    func testMeetingPutAsideDuringTheSaveOfItsResultIsNotRecordedAsTranscribed() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: inner)
+        let first = try await self.storeRetryable(in: inner, title: "First")
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        await store.holdCompletedSaves()
+        processing.openGate()
+        try await self.waitUntil("The result must be inside its save") { await store.isHolding }
+        let start = Task { try await coordinator.startRecording(configuration: self.makeRecordingConfiguration()) }
+        try await self.waitUntil("Start must put the meeting aside") { coordinator.waitingProcessing.contains(first.id) }
+        await store.openGate()
+        _ = try await start.value
+        _ = try await retry.value
+
+        let putAside = try await inner.load(id: first.id)
+        XCTAssertEqual(putAside?.state, .interrupted)
+        XCTAssertEqual(putAside?.processingAttempts.isEmpty, false)
+        XCTAssertEqual(putAside?.processingAttempts.contains { $0.completedAt != nil && $0.errorCode == nil }, false,
+                       "No attempt may claim a transcript that was not kept")
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The meeting must be transcribed after the recording") {
+            (try? await inner.load(id: first.id))?.state == .completed
+        }
+    }
+
+    /// Once the microphone is closed the next recording can start, even while the saved audio is still being
+    /// prepared and no transcription stage was reported.
+    func testNextRecordingStartsBeforeTheFirstTranscriptionStage() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        let capture = StubCaptureController()
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        let first = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        let stop = Task { try await coordinator.stopAndTranscribe() }
+        try await self.waitUntil("Processing must be preparing") { processing.didStart }
+        XCTAssertEqual(coordinator.state, .processing(first.id, .pending))
+        XCTAssertTrue(coordinator.canStartNewRecording)
+
+        let second = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
+        _ = try await stop.value
+        XCTAssertTrue(coordinator.isRecording)
+        XCTAssertEqual(coordinator.activeSession?.id, second.id)
+        XCTAssertTrue(coordinator.waitingProcessing.contains(first.id))
+        processing.openGate()
+        _ = try await coordinator.stopAndTranscribe()
+        try await self.waitUntil("The first meeting must be transcribed afterwards") {
+            (try? await store.load(id: first.id))?.state == .completed
+        }
+    }
+
     /// The result is saved and only the microphone is being returned: transcribing the same meeting again
     /// takes its turn instead of being refused.
     func testTheFinishedMeetingCanBeAskedForAgainDuringHandback() async throws {
@@ -1213,6 +1320,8 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     private(set) var processedIDs: [MeetingSessionID] = []
     /// Thrown behind the gate instead of returning the result.
     var failure: Error?
+    /// Limits `failure` to these meetings; nil fails every meeting.
+    var failingIDs: Set<MeetingSessionID>?
     private var isOpen = false
     private var continuation: CheckedContinuation<Void, Never>?
 
@@ -1245,7 +1354,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
             }
             try Task.checkCancellation()
         }
-        if let failure { throw failure }
+        if let failure, self.failingIDs?.contains(session.id) != false { throw failure }
         return MeetingProcessingResult(
             speakers: self.completedSpeakers,
             segments: self.segments?(session) ?? self.completedSegments,
