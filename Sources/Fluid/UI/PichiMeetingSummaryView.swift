@@ -148,7 +148,7 @@ struct PichiMeetingSummaryView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
             } else if !self.controller.generating, !self.controller.checking {
-                Text(AppLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
+                Text(self.controller.savedMismatch?.text ?? AppLocalization.text(self.session == nil ? "Record or open a meeting to generate its summary."
                      : "Finish the transcript, choose a model, then generate a summary. Russian is the default output language."))
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)

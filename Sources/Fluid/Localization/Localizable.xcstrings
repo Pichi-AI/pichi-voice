@@ -53032,6 +53032,23 @@
         }
       }
     },
+    "The saved summary was made with another model or settings. Switch back to see it, or generate a new one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved summary was made with another model or settings. Switch back to see it, or generate a new one."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые итоги подготовлены с другой моделью или настройками. Верните их, чтобы увидеть эти итоги, или подготовьте новые."
+          }
+        }
+      }
+    },
     "The You label applies only to this meeting.": {
       "extractionState": "manual",
       "localizations": {

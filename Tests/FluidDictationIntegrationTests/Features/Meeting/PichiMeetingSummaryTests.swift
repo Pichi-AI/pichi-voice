@@ -3607,6 +3607,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
             let changed = PichiMeetingSummaryController(generator: .init(complete: { _ in "" }, prepare: { .init(configuration: $0, release: {}) }, resolveArtifact: { _ in ArtifactServer.changedDigest }))
             await changed.refresh(session: session, configuration: current)
             XCTAssertNil(changed.document, "Online retag must invalidate cache")
+            XCTAssertEqual(changed.savedMismatch, .settings, "The page says why the saved summary is gone")
             let offline = PichiMeetingSummaryController(generator: .init(complete: { _ in "" }, prepare: { .init(configuration: $0, release: {}) }, resolveArtifact: { _ in throw URLError(.cannotConnectToHost) }))
             await offline.refresh(session: session, configuration: current)
             XCTAssertEqual(offline.document, self.document())
@@ -3616,6 +3617,12 @@ final class PichiMeetingSummaryTests: XCTestCase {
             await matching.refresh(session: session, configuration: current)
             XCTAssertEqual(matching.document, self.document())
             XCTAssertFalse(matching.documentIsHistorical)
+            XCTAssertNil(matching.savedMismatch)
+            var edited = session
+            edited.transcriptSegments[0].text += " Edited."
+            await matching.refresh(session: edited, configuration: current)
+            XCTAssertNil(matching.document, "Edited words no longer support the saved conclusions")
+            XCTAssertEqual(matching.savedMismatch, .meeting)
         } catch { try await store.delete(id: session.id); throw error }
         try await store.delete(id: session.id)
     }
