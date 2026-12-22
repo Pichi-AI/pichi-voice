@@ -133,7 +133,7 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
             if captureRecorded, chunk.finalizationState == .finalized {
                 do { try self.hook?(.terminal); try self.ledger.publishReadyTerminal(for: chunk) }
                 catch {
-                    DebugLogger.shared.warning("Ready terminal for chunk \(chunk.sequence) was not published: \(error)",
+                    DebugLogger.shared.warning("Ready terminal for chunk \(chunk.sequence) was not published: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                                                source: "MeetingAudioRecordingJournal")
                 }
             }

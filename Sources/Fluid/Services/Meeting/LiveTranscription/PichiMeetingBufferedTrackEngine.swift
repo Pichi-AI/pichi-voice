@@ -359,6 +359,7 @@ actor PichiMeetingBufferedTrackEngine {
         self.drainTask?.cancel()
         await self.queue.close()
         guard !self.isStopped else { return }
+        DebugLogger.shared.warning("Buffered captions model load failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "PichiMeetingBufferedTrackEngine")
         self.onDegraded?(self.kind, "Buffered captions could not load: \(error.localizedDescription)")
     }
 
