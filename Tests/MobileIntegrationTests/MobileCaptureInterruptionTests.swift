@@ -300,7 +300,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         rig.loseMicrophone()
         try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
         XCTAssertEqual(rig.processing.runs, 1)
-        let events = try XCTUnwrap(rig.coordinator.activeSession?.events.map(\.kind))
+        let events = try XCTUnwrap(rig.coordinator.latestCompletedSession?.events.map(\.kind))
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
     }
 
