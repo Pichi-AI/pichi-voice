@@ -2234,6 +2234,7 @@ struct MeetingTranscriptionCanvas: View {
     var resumingSummarySessionID: MeetingSessionID? = nil
 
     @Environment(\.theme) private var theme
+    @State private var titleDraft = EditableTitleDraft()
 
     var body: some View {
         Group {
@@ -2255,6 +2256,9 @@ struct MeetingTranscriptionCanvas: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(self.theme.palette.windowBackground)
+        // A title being typed stays open while saving, transcription and the result replace each other.
+        .environment(\.editableTitleDraft, self.titleDraft)
+        .onChange(of: self.state.editableTitleID) { _, id in self.titleDraft.discard(unlessFor: id) }
     }
 
     private var concealedSettledSession: MeetingSession? {

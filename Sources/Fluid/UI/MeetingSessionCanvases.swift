@@ -51,7 +51,7 @@ struct MeetingRecordingCanvas: View {
                         .lineLimit(2)
                         .editableTitle(
                             self.session.title,
-                            id: String(describing: self.session.id),
+                            id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             singleClickEnabled: true,
@@ -315,7 +315,7 @@ struct MeetingProcessingCanvas: View {
                     MeetingDocumentTitle(title: self.session.displayTitle)
                         .editableTitle(
                             self.session.displayTitle,
-                            id: String(describing: self.session.id),
+                            id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                             onRename: { self.onRename?($0) }
@@ -971,7 +971,7 @@ struct MeetingResultCanvas: View {
                 MeetingDocumentTitle(title: self.session.displayTitle)
                     .editableTitle(
                         self.session.displayTitle,
-                        id: "\(self.session.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.session.id)",
+                        id: self.session.editableTitleID,
                         enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                         onRename: self.onRenameSession
@@ -1357,7 +1357,7 @@ struct MeetingFailureCanvas: View {
             MeetingDocumentTitle(title: self.session?.displayTitle ?? AppLocalization.text("Recording setup"))
                 .editableTitle(
                     self.session?.displayTitle ?? "",
-                    id: String(describing: self.session?.id),
+                    id: self.session?.editableTitleID ?? "",
                     enabled: self.onRename != nil,
                     editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
                     onRename: { self.onRename?($0) }

@@ -13,6 +13,18 @@ extension MeetingTranscriptionView {
     }
 }
 
+extension MeetingTranscriptionCanvasState {
+    /// The title field this page offers.
+    var editableTitleID: String? {
+        switch self {
+        case .setup: nil
+        case let .recording(session, _, _), let .stopping(session, _, _), let .processing(session, _), let .result(session):
+            session.editableTitleID
+        case let .failed(session, _): session?.editableTitleID
+        }
+    }
+}
+
 /// What the coordinator works on by itself, read in one change so the page answers it in one order.
 struct MeetingPageWork: Equatable {
     let resumed: MeetingWaitingProcessing.Resumed?

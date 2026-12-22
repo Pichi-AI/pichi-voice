@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+extension MeetingSession {
+    /// Names this meeting's title field on every page and in the list. Scoped to the owning profile, so a profile
+    /// switch ends an inline rename even for the same meeting id.
+    var editableTitleID: String {
+        "\(self.profileOwnership?.profileID ?? MeetingProfileOwnership.guest.profileID):\(self.id)"
+    }
+}
+
 /// A cached reading projection keeps the original correction/playback members while the
 /// desktop renders one row per readable turn. Its source stamp rejects a retired session/edit.
 nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
