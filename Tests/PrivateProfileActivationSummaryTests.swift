@@ -19,7 +19,7 @@
         let b = try PrivateProfileStorage.proposed(context: .init(identity: .init(issuer: "https://synthetic.invalid", subject: "B", internalUserID: "B"),
             organizationID: "org", workspaceID: "workspace", generation: UUID()), generation: UUID(), legacyRootDirectory: root)
         let only = ProcessInfo.processInfo.environment["PICHI_PROFILE_LIFECYCLE_ONLY"] ?? "all"
-        if only != "summary" { await activation(a: a, b: b) }
+        if only != "summary" { await activation(a: a, b: b); await mobileActivation(a: a, b: b) }
         if only != "activation" { try summary(a: a, b: b) }
         print("PASS: \(checks) actual profile restoration and summary-entry admission checks")
     }
@@ -99,6 +99,37 @@
         terminating.isTerminating = true
         await terminating.restorePrivateSourcesAfterCommit()
         check(terminating._meetingSessionCoordinator?.restores == 0, "Termination cannot admit restoration")
+    }
+
+    @MainActor static func mobileActivation(a: PrivateProfileSnapshot, b: PrivateProfileSnapshot) async {
+        PrivateProfileStorage.select(a)
+        let waiting = MobileRestorationProbe(), server = Gate()
+        waiting.cloudPublicationActivation?.gate = server
+        let operation = Task { await waiting.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(server)
+        check(waiting.meetingSessionCoordinator.restores == 1 && waiting.recordingActivity?.resumes == 1,
+              "A recording reaches the Lock Screen while publication still waits for the server")
+        server.open()
+        await operation.value
+
+        PrivateProfileStorage.select(a)
+        let replaced = MobileRestorationProbe(), restoring = Gate()
+        replaced.meetingSessionCoordinator.gate = restoring
+        let old = Task { await replaced.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(restoring)
+        PrivateProfileStorage.conceal(generation: UUID())
+        PrivateProfileStorage.select(b)
+        restoring.open()
+        await old.value
+        check(replaced.recordingActivity?.resumes == 0 && replaced.cloudPublicationActivation?.activations == 0,
+              "A held old-profile restoration shows no recording and starts no publication under B")
+
+        PrivateProfileStorage.select(a)
+        let locked = MobileRestorationProbe()
+        locked.cloudPublication?.opens = false
+        await locked.restorePrivateSourcesAfterCommit()
+        check(locked.meetingSessionCoordinator.restores == 0 && locked.recordingActivity?.resumes == 0,
+              "A missing recording key keeps mobile private sources closed")
     }
 
     @MainActor static func allActions(_ controller: SummaryAdmissionProbe) {

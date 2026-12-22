@@ -540,6 +540,60 @@ extension PichiPublicationOutboxTests {
         return checks
     }
 
+    /// The launch order of the app: open the saved profile, then ask the server, which refuses the
+    /// session. The guest that follows starts and keeps a recording through the store the recorder uses.
+    static func checkRefusedLaunch(root: URL) async throws -> Int {
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        var checks = 0
+        func check(_ condition: Bool, _ message: String) { precondition(condition, message); checks += 1 }
+        let configuration = LegacyAccountConfiguration(apiBaseURL: URL(string: "https://automatic.example")!, bundleIdentifier: "ai.synthetic.voice")
+        let transport = AutomaticFixtureTransport(configuration: configuration)
+        let credentials = AutomaticStoredSession(.init(schemaVersion: 1, configuration: configuration,
+            cookie: try await transport.sessionCookie()!, snapshot: try await transport.account(), verifiedAt: Date(),
+            organizationID: "17", workspaceID: "9"))
+        let profiles = PrivateProfileService()
+        try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in })
+        let account = AccountSessionService(configuration: nil, browser: AutomaticFixtureBrowser(),
+            transport: AutomaticFixtureOIDC(), credentials: AutomaticFixtureCredentials(), lifecycle: profiles,
+            legacyConfiguration: configuration, legacyTransport: transport, legacyCredentials: credentials)
+        let meetings = PrivateProfileMeetingStore()
+        let service = PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles,
+            recordingCipher: { try MeetingRecordingCipher(profileID: $0.id, key: Data(repeating: 0xA7, count: 32)) })
+        try await service.install()
+
+        await transport.setSessionEnded(true)
+        await account.restore(deferringServerValidation: true)
+        let opened = await service.openEncryptedLocalStorage()
+        let saved = PrivateProfileStorage.current
+        check(opened && !saved.isGuest && account.isAwaitingLegacyServerValidation, "The launch opens the saved profile before the server answers")
+        await account.restoreAfterConnectivity()
+        let guest = PrivateProfileStorage.current
+        check(guest.isGuest && guest.generation == saved.generation && account.state == .reauthenticationRequired,
+              "The refusal leaves for the guest within the same generation")
+
+        let openedGuest = await service.openEncryptedLocalStorage()
+        check(openedGuest, "The guest opens its private content")
+        let policy = try await meetings.prepareCapturePersistencePolicy()
+        var capture = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic guest after refusal",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"))
+        capture.requiresEncryptedPersistence = policy.requiresEncryptedPersistence
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var recording = MeetingSession(configuration: capture, timebase: timebase)
+        recording.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic",
+            format: nil, timebase: timebase, health: .waiting, chunks: [])]
+        recording.profileOwnership = try await meetings.captureOwnership(for: recording.id, configuration: capture)
+        recording.state = .recording
+        try await meetings.create(recording)
+        let kept = try await meetings.loadTranscript(id: recording.id)
+        check(kept?.state == .recording && kept?.profileOwnership?.matches(guest) == true,
+              "The guest starts a recording in the same launch, and it belongs to the guest")
+        await service.shutdown(); await account.shutdown()
+        return checks
+    }
+
     static func checkConnectivityRestorationRace(root: URL, restorationFinishesFirst: Bool = false,
         failure: ConnectivityRaceFailure = .stale, control: ConnectivityRaceControl = .none) async throws -> Int {
         let previous = PrivateProfileStorage.current

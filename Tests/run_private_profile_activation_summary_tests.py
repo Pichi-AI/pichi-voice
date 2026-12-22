@@ -55,6 +55,7 @@ def main():
     app = source("Sources/Fluid/Services/AppServices.swift")
     summary = source("Sources/Fluid/Services/Meeting/MeetingSummaryController.swift")
     restoration = declaration(app, "    func restorePrivateSourcesAfterCommit()")
+    mobile_restoration = declaration(source("Sources/Mobile/MobileApp.swift"), "    func restorePrivateSourcesAfterCommit()")
     profile = next(line for line in summary.splitlines() if line.strip() == "private let privateProfile = PrivateProfileStorage.current") + "\n"
     # Preserve each actual method signature and its admission statements unchanged.
     # The heavy effect is recorded only once the production admission has passed.
@@ -125,6 +126,21 @@ def main():
         }
     }
 ''' + restoration + r'''
+}
+@MainActor final class RecordingActivityDouble {
+    var resumes = 0
+    func resumeAfterProfileCommit() async { resumes += 1 }
+}
+@MainActor final class LocalKeyDouble {
+    var opens = true
+    func openEncryptedLocalStorage() async -> Bool { opens }
+}
+@MainActor final class MobileRestorationProbe {
+    let meetingSessionCoordinator = CoordinatorDouble()
+    var cloudPublication: LocalKeyDouble? = LocalKeyDouble()
+    var cloudPublicationActivation: CloudDouble? = CloudDouble()
+    var recordingActivity: RecordingActivityDouble? = RecordingActivityDouble()
+''' + mobile_restoration + r'''
 }
 struct MeetingSession {}
 enum MeetingSummaryKind { case executive }
