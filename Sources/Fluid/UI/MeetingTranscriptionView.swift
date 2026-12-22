@@ -609,16 +609,16 @@ struct MeetingTranscriptionView: View {
 
     private var deleteMeetingIsPresented: Binding<Bool> {
         Binding(
-                        get: { self.privateState.pendingDeleteSession != nil },
-                        set: { if !$0 { self.privateState.pendingDeleteSession = nil } }
-                    )
+            get: { self.privateState.pendingDeleteSession != nil },
+            set: { if !$0 { self.privateState.pendingDeleteSession = nil } }
+        )
     }
 
     private var deleteAudioIsPresented: Binding<Bool> {
         Binding(
-                        get: { self.privateState.pendingDeleteAudioSession != nil },
-                        set: { if !$0 { self.privateState.pendingDeleteAudioSession = nil } }
-                    )
+            get: { self.privateState.pendingDeleteAudioSession != nil },
+            set: { if !$0 { self.privateState.pendingDeleteAudioSession = nil } }
+        )
     }
 
     @ViewBuilder

@@ -2509,38 +2509,38 @@ private extension SettingsView {
     }
 
     @ViewBuilder private var updateSwitches: some View {
-            self.switchRow(
-                title: "Automatic update checks",
-                description: "Check for new versions once per hour.",
-                isOn: Binding(
-                    get: { self.settings.autoUpdateCheckEnabled },
-                    set: { self.settings.autoUpdateCheckEnabled = $0 }
-                )
+        self.switchRow(
+            title: "Automatic update checks",
+            description: "Check for new versions once per hour.",
+            isOn: Binding(
+                get: { self.settings.autoUpdateCheckEnabled },
+                set: { self.settings.autoUpdateCheckEnabled = $0 }
             )
-            self.switchRow(
-                title: "Download updates automatically",
-                description: "Download verified updates in the background. Installation and restart require your approval.",
-                isOn: Binding(
-                    get: { self.settings.automaticUpdateDownloads },
-                    set: { self.settings.automaticUpdateDownloads = $0 }
-                )
+        )
+        self.switchRow(
+            title: "Download updates automatically",
+            description: "Download verified updates in the background. Installation and restart require your approval.",
+            isOn: Binding(
+                get: { self.settings.automaticUpdateDownloads },
+                set: { self.settings.automaticUpdateDownloads = $0 }
             )
-            self.switchRow(
-                title: "Show update pop-ups",
-                description: "When off, available updates still appear in the top bar and here.",
-                isOn: Binding(
-                    get: { self.settings.showUpdatePopups },
-                    set: { self.settings.showUpdatePopups = $0 }
-                )
+        )
+        self.switchRow(
+            title: "Show update pop-ups",
+            description: "When off, available updates still appear in the top bar and here.",
+            isOn: Binding(
+                get: { self.settings.showUpdatePopups },
+                set: { self.settings.showUpdatePopups = $0 }
             )
-            self.switchRow(
-                title: "Include beta releases",
-                description: "Check stable and preview releases. Preview builds may be less reliable.",
-                isOn: Binding(
-                    get: { self.settings.betaReleasesEnabled },
-                    set: { self.settings.betaReleasesEnabled = $0 }
-                )
+        )
+        self.switchRow(
+            title: "Include beta releases",
+            description: "Check stable and preview releases. Preview builds may be less reliable.",
+            isOn: Binding(
+                get: { self.settings.betaReleasesEnabled },
+                set: { self.settings.betaReleasesEnabled = $0 }
             )
+        )
     }
 
     private var lastUpdateCheckLabel: String {

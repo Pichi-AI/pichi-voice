@@ -553,9 +553,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
-                    if self.settings.fluidMeetEnabled {
                     self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
-                }
                 } else if !self.settings.fluidMeetEnabled, self.selectedSidebarItem == .meetingTranscription {
                     self.selectedSidebarItem = .welcome
                 }
@@ -1906,9 +1904,7 @@ struct ContentView: View {
                 self.playgroundUsed = false
             }
             .disabled(self.asr.isRunning || self.asr.isStarting || NotchContentState.shared.isProcessing)
-
         }
-
     }
 
     private var isHelpHighlighted: Bool {
@@ -1970,10 +1966,10 @@ struct ContentView: View {
             ),
             prewarmPages: SidebarItem.prewarmedPages,
             canPrewarm: {
-                    !self.asr.isRunningOrStarting
-                        // Pichi: no new private page readers while the profile is concealed or closing.
-                        && PichiPageRoot<EmptyView>.admitsPrewarm(privateOutputIsCurrent: self.privateOutputOperations.isCurrent)
-                },
+                !self.asr.isRunningOrStarting
+                    // Pichi: no new private page readers while the profile is concealed or closing.
+                    && PichiPageRoot<EmptyView>.admitsPrewarm(privateOutputIsCurrent: self.privateOutputOperations.isCurrent)
+            },
             content: self.pageContent(for:prewarmState:)
         )
         .navigationTitle((self.selectedSidebarItem ?? .welcome).title)
