@@ -5,10 +5,10 @@ import XCTest
 extension XCTestCase {
     /// Runs `body` with the main window's real dictation state, without its pages and hardware observers.
     @MainActor
-    func withDictationContentView(asr: ASRService, overlay: MenuBarManager? = nil,
+    func withDictationContentView(asr: ASRService, hasActiveMode: Bool = false, overlay: MenuBarManager? = nil,
                                   body: (ContentView) async throws -> Void) async throws {
         var ready: ContentView?
-        let root = ContentView.dictationModeSwitchFixture(asr: asr, hasActiveMode: false) { ready = $0 }
+        let root = ContentView.dictationModeSwitchFixture(asr: asr, hasActiveMode: hasActiveMode) { ready = $0 }
             .environmentObject(overlay ?? MenuBarManager())
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(x: 0, y: 0, width: 120, height: 80)

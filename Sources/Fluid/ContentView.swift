@@ -472,9 +472,9 @@ struct ContentView: View {
         return view
     }
 
-    func beginDictationModeSwitchForTesting(selection: SettingsStore.DictationPromptSelection? = nil) -> Task<Void, Never>? {
-        if let selection { return self.beginDictationRecording(for: selection, mode: .promptMode) }
-        return self.beginDictationRecording(for: .primary, mode: .dictate)
+    func beginDictationModeSwitchForTesting(selection: SettingsStore.DictationPromptSelection? = nil, autoSend: Bool = false) -> Task<Void, Never>? {
+        if let selection { return self.beginDictationRecording(for: selection, mode: .promptMode, autoSend: autoSend) }
+        return self.beginDictationRecording(for: .primary, mode: .dictate, autoSend: autoSend)
     }
 
     func beginCommandModeSwitchForTesting() async {
@@ -505,6 +505,8 @@ struct ContentView: View {
     func pressCancelShortcutForTesting() -> GlobalHotkeyManager.CancelHandlingResult {
         self.handleCancelShortcutResult()
     }
+
+    var isAutoSendActiveForTesting: Bool { self.activeDictationAutoSend }
 
     var dictationModeSwitchStateForTesting: (mode: String, slot: SettingsStore.DictationShortcutSlot?, generation: UInt64) {
         (self.activeRecordingMode.rawValue, self.activeDictationShortcutSlot, self.overlayLifecycleID)
@@ -6024,10 +6026,9 @@ extension ContentView {
         guard self.canBeginDictationRecording() else { return nil }
         let switchesOwnedCapture = self.canSwitchActiveDictationCaptureMode
         let previousMode = self.activeRecordingMode
-        if !switchesOwnedCapture {
-            self.activeDictationAutoSend = autoSend
-            NotchContentState.shared.isAutoSendArmed = autoSend
-        }
+        // Auto-send belongs to a key, so a switch takes it from the key that was pressed last.
+        self.activeDictationAutoSend = autoSend
+        NotchContentState.shared.isAutoSendArmed = autoSend
         DebugLogger.shared.debug("Begin dictation recording for slot \(slot.rawValue)", source: "ContentView")
         DebugLogger.shared.debug("CLOSE_DETAIL nextStartRequested uptime=\(ProcessInfo.processInfo.systemUptime)", source: "StopTiming")
         self.appBench("begin_recording slot=\(slot.rawValue) mode=\(mode.rawValue)")
