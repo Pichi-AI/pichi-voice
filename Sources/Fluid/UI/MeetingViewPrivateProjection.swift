@@ -1,8 +1,5 @@
 import AppKit
-import AVFoundation
 import Combine
-import CoreGraphics
-import SwiftUI
 
 /// Owns only this view's transient payloads and readers, never the capture/coordinator lifetime.
 @MainActor
