@@ -175,11 +175,15 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
 #if DEBUG
         if let substituteInput { audioInput = substituteInput.input; notifications = substituteInput.notifications }
 #endif
+        // Without files the audio exists only in its consumer, and only streaming recognition takes
+        // the jump in time a pause leaves. The other refuses the first sample after it, so such a
+        // recording ends at the interruption instead of claiming that it resumed.
+        let resumes = writer != nil || configuration.effectiveSpeakerProcessingMode == .streaming
         func microphoneRuntime() throws -> IOSMeetingMicrophoneRuntime {
             try IOSMeetingMicrophoneRuntime(trackID: track.id, microphone: configuration.microphone,
                 writer: writer, memoryConsumer: memoryConsumer,
                 eventHandler: eventHandler, liveAudioHandler: liveAudioHandler,
-                resumesAfterInterruption: true, input: audioInput, notifications: notifications)
+                resumesAfterInterruption: resumes, input: audioInput, notifications: notifications)
         }
         func makeRuntime() throws -> any IOSMeetingCaptureRuntime {
 #if DEBUG
