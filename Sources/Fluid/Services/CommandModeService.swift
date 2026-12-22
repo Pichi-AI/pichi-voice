@@ -481,6 +481,8 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
             aiModel: SettingsStore.shared.analyticsAIModelDescriptor(for: .command)
         )
 
+        // The step limit bounds one request, not the whole conversation.
+        self.currentTurnCount = 0
         // Add to both histories
         self.conversationHistory.append(Message(role: .user, content: text))
         if self.shouldSyncCommandNotchState {

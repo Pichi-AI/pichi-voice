@@ -187,6 +187,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     var sourceSession: MeetingSession? { self.activeSourceSession ?? self.documentSourceSession }
     private var activeConfiguration: PichiMeetingSummaryConfiguration?
     private var activeSourceSession: MeetingSession?
+    private var failedConfigurationIdentity: String?
     private(set) var documentConfiguration: PichiMeetingSummaryConfiguration?
     private(set) var documentSourceSession: MeetingSession?
     private var operation: Task<Void, Never>?
@@ -232,11 +233,12 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         guard !self.generating, self.sessionID == nil || session?.id == self.sessionID else { return }
         let generationID = UUID()
         self.generationID = generationID
+        // Returning to the page keeps the failure of the last attempt; another meeting or model clears it.
+        if self.failedConfigurationIdentity != configuration?.baseCacheIdentity || session == nil { self.failure = nil }
         self.documentConfiguration = configuration
         self.documentSourceSession = session
         self.document = nil
         self.documentIsHistorical = false
-        self.failure = nil
         self.checking = false
         guard let session, let configuration else { return }
         self.checking = true
@@ -278,6 +280,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
               let lock = MeetingSummaryActivityCoordinator.shared.lockSelection() else { return }
         self.activeConfiguration = configuration
         self.activeSourceSession = session
+        self.failedConfigurationIdentity = configuration.baseCacheIdentity
         self.generating = true
         self.generationStateChanged?(self)
         self.failure = nil

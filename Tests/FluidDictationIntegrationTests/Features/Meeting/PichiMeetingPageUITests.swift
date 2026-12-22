@@ -38,6 +38,7 @@ final class PichiMeetingPageUITests: XCTestCase {
     private struct Fixture {
         let store: MeetingSessionStore
         let capture: PichiMeetingUIStubCapture
+        let processing: PichiMeetingUIStubProcessing
         let coordinator: MeetingSessionCoordinator
         let history: MeetingHistorySnapshot
         let loads: LoadCounter
@@ -98,14 +99,15 @@ final class PichiMeetingPageUITests: XCTestCase {
         let microphone = PichiMeetingUICoordinators.microphoneTrack()
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
-        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture, calendar: calendar)
+        let processing = PichiMeetingUIStubProcessing()
+        let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture, processing: processing, calendar: calendar)
         self.coordinators.append(coordinator)
         let loads = LoadCounter()
         let history = MeetingHistorySnapshot {
             loads.increment()
             return try await store.loadHistory()
         }
-        return Fixture(store: store, capture: capture, coordinator: coordinator, history: history, loads: loads,
+        return Fixture(store: store, capture: capture, processing: processing, coordinator: coordinator, history: history, loads: loads,
                        planning: planning, failed: failed)
     }
 
@@ -323,5 +325,177 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(completed, "Stop transcribes the recording\n\(host.dump())")
         let result = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == started.id && !self.isShowingHome(host) }
         XCTAssertTrue(result, "The page shows the stopped meeting's result, not the list")
+    }
+
+    // MARK: - While a meeting is transcribed
+
+    /// Renames the row whose menu carries this title through the menu, the alert and its button.
+    private func renameRow(titled title: String, to newTitle: String, in host: PichiMeetingUIHost) async throws {
+        let width = host.view.bounds.width
+        var seen: [String] = []
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) {
+            guard let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3,
+                  menu.items[0].isEnabled else { continue }
+            menu.performActionForItem(at: 0)
+            let sheet = await host.presentedSheet()
+            let alert = try XCTUnwrap(sheet, "Rename opens an alert\n\(host.dump())")
+            let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first { $0.isEditable })
+            seen.append(field.stringValue)
+            let isTarget = field.stringValue == title
+            if isTarget { try host.type(newTitle, into: field) }
+            let button = isTarget
+                ? PichiMeetingUIHost.actionButton(in: alert)
+                : PichiMeetingUIHost.alertButtons(in: alert).first { $0.keyEquivalent == "\u{1b}" }
+            try XCTUnwrap(button, PichiMeetingUIHost.describeButtons(in: alert)).performClick(nil)
+            await host.settle(timeout: 2) { host.window.attachedSheet == nil }
+            if isTarget { return }
+        }
+        XCTFail("No row can be renamed from \(title); saw \(seen)\n\(host.dump())")
+    }
+
+    private func recordAndStop(_ fixture: Fixture, title: String) async throws -> (MeetingSession, Task<MeetingSession, Error>) {
+        fixture.processing.isHeld = true
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: title, microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        // A put-aside meeting is read back from the store, which checks its audio files.
+        let directory = try await fixture.store.sessionDirectory(for: started.id)
+        for chunk in fixture.capture.stopResult?.tracks.flatMap(\.chunks) ?? [] {
+            let file = chunk.fileURL(relativeTo: directory)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 7, count: Int(chunk.byteCount)).write(to: file)
+        }
+        return (started, Task { try await fixture.coordinator.stopAndTranscribe() })
+    }
+
+    /// The owner's complaint: after Stop the window must stay usable until the transcript is ready. Everything
+    /// here is done in the window while transcription is held, and read back from the store.
+    func testWindowStaysUsableWhileTheStoppedMeetingIsTranscribed() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let (started, stop) = try await self.recordAndStop(fixture, title: "Budget call")
+        let processingShown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == started.id && !self.isShowingHome(host)
+        }
+        XCTAssertTrue(processingShown, "The page follows the stopped meeting\n\(host.dump())")
+
+        // Back leaves the transcription running and shows the list.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The processing page can be left")
+        let back = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(back, "The list is reachable during transcription\n\(host.dump())")
+        XCTAssertTrue(fixture.coordinator.isProcessing)
+
+        // Both the meeting being transcribed and another one are renamed from the list and saved at once.
+        try await self.renameRow(titled: "Budget call", to: "Budget for the quarter", in: host)
+        try await self.renameRow(titled: "Planning", to: "Planning, second round", in: host)
+        var savedBusy: MeetingSession?, savedOther: MeetingSession?
+        for _ in 0..<200 {
+            savedBusy = try await fixture.store.load(id: started.id)
+            savedOther = try await fixture.store.load(id: fixture.planning.id)
+            if savedBusy?.title == "Budget for the quarter", savedOther?.title == "Planning, second round" { break }
+            await host.settle(timeout: 0.02)
+        }
+        XCTAssertEqual(savedBusy?.title, "Budget for the quarter", "The title is on disk before the transcript is ready")
+        XCTAssertEqual(savedOther?.title, "Planning, second round")
+        XCTAssertTrue(fixture.coordinator.isProcessing, "Renaming never touches the transcription")
+
+        // Another meeting opens and is read.
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { self.isShowingParagraph("Hello there.", in: host) }
+        XCTAssertTrue(opened, "Another meeting opens during transcription\n\(host.dump())")
+
+        // The finished transcription is saved without taking the page away.
+        fixture.processing.finish()
+        let finished = try await stop.value
+        XCTAssertEqual(finished.title, "Budget for the quarter")
+        await host.settle(timeout: 0.6)
+        XCTAssertTrue(self.isShowingParagraph("Hello there.", in: host), "The result does not replace the open meeting\n\(host.dump())")
+        let stored = try await fixture.store.load(id: started.id)
+        XCTAssertEqual(stored?.state, .completed)
+        XCTAssertEqual(stored?.title, "Budget for the quarter")
+        host.keyEquivalent("[", keyCode: 33)
+        let homeAgain = await host.settle(timeout: 2) {
+            self.isShowingHome(host) && fixture.history.sessions.contains { $0.id == started.id && $0.state == .completed }
+        }
+        XCTAssertTrue(homeAgain, "The list holds the finished meeting\n\(host.dump())")
+    }
+
+    /// A transcription that fails behind the setup was never shown, so Back and New Recording must not
+    /// dismiss it: retention deletes the audio of a dismissed meeting, here right away.
+    func testFailureBehindAnotherPageKeepsTheOnlyAudio() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.hasLoaded }
+        let (started, stop) = try await self.recordAndStop(fixture, title: "Lost call")
+        let processingShown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == started.id
+        }
+        XCTAssertTrue(processingShown, host.dump())
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID != started.id }
+
+        fixture.processing.failure = CocoaError(.fileReadCorruptFile)
+        fixture.processing.finish()
+        _ = try? await stop.value
+        await host.settle(timeout: 2) { fixture.coordinator.isQuiescent && fixture.coordinator.activeSession == nil }
+        XCTAssertNil(fixture.coordinator.activeSession, "The unseen failure waits in the list, not under the page")
+        host.keyEquivalent("[", keyCode: 33)
+        let home = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        host.keyEquivalent("n", keyCode: 45)
+        await host.settle(timeout: 0.5)
+
+        let stored = try await fixture.store.load(id: started.id)
+        XCTAssertEqual(stored?.state, .failed)
+        XCTAssertNil(stored?.recoveryResolvedAt, "Nobody dismissed the failure")
+        XCTAssertNil(stored?.retention.audioDeletedAt)
+        XCTAssertEqual(stored?.hasRetryableAudio, true, "Retry still has the audio")
+    }
+
+    /// Command-N on the processing page opens the setup, and the recording started meanwhile takes the
+    /// microphone; the transcription continues by itself after it, behind the new meeting's result.
+    func testNewRecordingStartsFromTheProcessingPage() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.hasLoaded }
+        let (first, firstStop) = try await self.recordAndStop(fixture, title: "First call")
+        let processingShown = await host.settle(timeout: 3) {
+            fixture.coordinator.isProcessing && AppServices.shared.meetingNotes?.sessionID == first.id
+        }
+        XCTAssertTrue(processingShown, host.dump())
+
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45), "The processing page offers a new recording")
+        let setup = await host.settle(timeout: 2) {
+            AppServices.shared.meetingNotes?.sessionID != first.id && !self.isShowingHome(host)
+        }
+        XCTAssertTrue(setup, "The setup replaces the processing page\n\(host.dump())")
+        XCTAssertTrue(fixture.coordinator.isProcessing, "Opening the setup does not stop the transcription")
+
+        let second = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Second call", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.contains(first.id))
+        _ = try await firstStop.value
+        let recordingShown = await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == second.id }
+        XCTAssertTrue(recordingShown, "The page shows the live recording\n\(host.dump())")
+
+        fixture.processing.finish()
+        let secondResult = try await fixture.coordinator.stopAndTranscribe()
+        XCTAssertEqual(secondResult.state, .completed)
+        var stored: MeetingSession?
+        for _ in 0..<500 where stored?.state != .completed {
+            stored = try await fixture.store.load(id: first.id)
+            await host.settle(timeout: 0.02)
+        }
+        XCTAssertEqual(stored?.state, .completed, "The first meeting is finished without anybody asking")
+        XCTAssertTrue(fixture.coordinator.waitingProcessing.isEmpty)
     }
 }

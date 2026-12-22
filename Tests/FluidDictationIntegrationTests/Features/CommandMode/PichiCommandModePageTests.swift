@@ -94,4 +94,13 @@ final class PichiCommandModePageTests: XCTestCase {
         try await self.settle(host) { service.enableNotchOutput }
         XCTAssertTrue(service.enableNotchOutput)
     }
+
+    func testSpokenCommandContinuesTheTypedDraft() {
+        var drafts = CommandSessionDrafts()
+        drafts.set("Look at this screenshot: ", for: "chat")
+        drafts.appendSpoken("what is wrong here", for: "chat")
+        XCTAssertEqual(drafts.text(for: "chat"), "Look at this screenshot: what is wrong here")
+        drafts.appendSpoken("list my files", for: "empty chat")
+        XCTAssertEqual(drafts.text(for: "empty chat"), "list my files")
+    }
 }

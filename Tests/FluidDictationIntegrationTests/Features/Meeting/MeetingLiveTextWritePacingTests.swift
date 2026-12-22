@@ -11,26 +11,26 @@ final class MeetingLiveTextWritePacingTests: XCTestCase {
         let queue = MeetingSessionPersistenceQueue(store: store, liveTextPause: { await pause.wait() })
         var session = self.makeSession()
         for count in 1...50 {
-            session.notes = "words \(count)"
+            session.title = "words \(count)"
             queue.enqueueLiveText(session)
             await pause.started(1)
         }
-        await self.settle { await store.notes == ["words 1"] }
-        var saved = await store.notes
+        await self.settle { await store.titles == ["words 1"] }
+        var saved = await store.titles
         XCTAssertEqual(saved, ["words 1"], "The first words are stored at once, the next ones wait together")
 
         await pause.finish()
-        await self.settle { await store.notes.count == 2 }
-        saved = await store.notes
+        await self.settle { await store.titles.count == 2 }
+        saved = await store.titles
         XCTAssertEqual(saved, ["words 1", "words 50"], "One write carries everything recognized during the pause")
 
         // Nothing new during the second pause: it ends without a write, and later words are still stored.
         await pause.started(2)
         await pause.finish()
-        session.notes = "words 51"
+        session.title = "words 51"
         queue.enqueueLiveText(session)
-        await self.settle { await store.notes.count == 3 }
-        saved = await store.notes
+        await self.settle { await store.titles.count == 3 }
+        saved = await store.titles
         XCTAssertEqual(saved, ["words 1", "words 50", "words 51"])
         await pause.started(3)
         await pause.finish()
@@ -40,25 +40,25 @@ final class MeetingLiveTextWritePacingTests: XCTestCase {
         let store = CountingSaveStore(), pause = ManualPause()
         let queue = MeetingSessionPersistenceQueue(store: store, liveTextPause: { await pause.wait() })
         var session = self.makeSession()
-        session.notes = "first"
+        session.title = "first"
         queue.enqueueLiveText(session)
         await pause.started(1)
-        session.notes = "held"
+        session.title = "held"
         queue.enqueueLiveText(session)
-        session.notes = "status with held words"
+        session.title = "status with held words"
         queue.enqueue(session)
-        await self.settle { await store.notes.count == 2 }
-        var saved = await store.notes
+        await self.settle { await store.titles.count == 2 }
+        var saved = await store.titles
         XCTAssertEqual(saved, ["first", "status with held words"], "Another update carries the held words and replaces them")
 
-        session.notes = "last words"
+        session.title = "last words"
         queue.enqueueLiveText(session)
         await queue.flush()
-        saved = await store.notes
+        saved = await store.titles
         XCTAssertEqual(saved.last, "last words", "Stop writes the newest words before it goes on")
         await pause.finish()
         await queue.flush()
-        saved = await store.notes
+        saved = await store.titles
         XCTAssertEqual(saved.count, 3, "An ended pause cannot write older words over a newer state")
     }
 
@@ -100,9 +100,9 @@ private actor ManualPause {
 }
 
 private actor CountingSaveStore: MeetingSessionStoring {
-    private(set) var notes: [String] = []
+    private(set) var titles: [String] = []
 
-    func save(_ session: MeetingSession) async throws { self.notes.append(session.notes ?? "") }
+    func save(_ session: MeetingSession) async throws { self.titles.append(session.title) }
     func create(_ session: MeetingSession) async throws {}
     func load(id: MeetingSessionID) async throws -> MeetingSession? { nil }
     func loadAll() async throws -> [MeetingSession] { [] }

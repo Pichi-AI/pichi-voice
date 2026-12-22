@@ -196,10 +196,10 @@ struct MeetingRecordingCanvas: View {
     @ViewBuilder
     private var sourceHealth: some View {
         if self.session.mode.capturesComputerAudio {
-            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", health: self.trackHealth[.applicationAudio] ?? .waiting)
+            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting)
         }
         MeetingTrackHealthRow(
-            title: AppLocalization.text("Microphone"), systemImage: "mic",
+            title: AppLocalization.text("Microphone"), systemImage: "mic", kind: .microphone,
             health: self.trackHealth[.microphone] ?? .waiting,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
@@ -406,7 +406,7 @@ struct MeetingProcessingCanvas: View {
         return AppLocalization.text("waiting")
     }
 
-    private static func title(for stage: MeetingProcessingStage) -> String {
+    static func title(for stage: MeetingProcessingStage) -> String {
         switch stage {
         case .pending: return AppLocalization.text("Waiting")
         case .saving: return AppLocalization.text("Saving")
@@ -557,6 +557,8 @@ struct MeetingResultCanvas: View {
     var canRename: Bool? = nil
     /// Transcript edits, speakers and undo wait only for work on this meeting.
     var canEdit: Bool? = nil
+    /// Transcribing again waits its turn when another meeting is being finished.
+    var canRetranscribe: Bool? = nil
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
@@ -632,7 +634,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var canPlayAudio: Bool {
-        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isQuiescent
+        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isEditEnabled
     }
 
     private var hasEchoSegments: Bool {
@@ -685,7 +687,7 @@ struct MeetingResultCanvas: View {
 
                 switch self.visibleDocumentSection {
                 case .summary:
-                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isQuiescent)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isEditEnabled)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
@@ -828,7 +830,7 @@ struct MeetingResultCanvas: View {
                 self.isRenamingSession = false
             }
             .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
-            .onChange(of: self.isQuiescent) { _, value in if !value { self.playback.stop() } }
+            .onChange(of: self.isEditEnabled) { _, value in if !value { self.playback.stop() } }
             .onChange(of: self.documentSection) { _, _ in
                 self.playback.stop()
                 self.copied = false
@@ -1116,7 +1118,7 @@ struct MeetingResultCanvas: View {
                 self.retranscriptionLanguageCode = self.session.languageCode
                 self.isChoosingRetranscriptionLanguage = true
             }
-            .disabled(self.onRetranscribe == nil || !self.isQuiescent || !self.session.hasRetryableAudio || self.isRetranscribing)
+            .disabled(self.onRetranscribe == nil || !(self.canRetranscribe ?? self.isQuiescent) || !self.session.hasRetryableAudio || self.isRetranscribing)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.onUndo() } }
                 .disabled(!self.canUndo || !self.isEditEnabled)
             if self.hasEchoSegments {
@@ -1549,6 +1551,7 @@ private struct MeetingAudioTranscriptNotice: View {
 private struct MeetingTrackHealthRow: View {
     let title: String
     let systemImage: String
+    let kind: MeetingAudioTrackKind
     let health: MeetingTrackHealth
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
@@ -1609,10 +1612,12 @@ private struct MeetingTrackHealthRow: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize()
-                ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(self.health.level), 0), 1))
-                    .progressViewStyle(.linear)
-                    .frame(width: 44)
-                    .accessibilityLabel("\(self.title) level")
+                MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
+                    ProgressView(value: self.mutePresentation.blocksMicrophone ? 0 : min(max(Double(level), 0), 1))
+                        .progressViewStyle(.linear)
+                        .frame(width: 44)
+                        .accessibilityLabel("\(self.title) level")
+                }
                 Image(systemName: self.statusIcon)
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.statusColor)

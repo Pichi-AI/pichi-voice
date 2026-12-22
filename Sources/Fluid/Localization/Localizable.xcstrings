@@ -62162,7 +62162,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подробную аналитику можно отключить в любое время в настройках: «Отправлять подробную анонимную аналитику»."
+            "value": "Подробную аналитику можно отключить в любое время в настройках: «Делиться подробной анонимной аналитикой»."
           }
         }
       }
@@ -72526,6 +72526,754 @@
           "stringUnit": {
             "state": "translated",
             "value": "В сохранённом аудио встречи речь не обнаружена."
+          }
+        }
+      }
+    },
+    "No speech was recognized in this file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech was recognized in this file."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этом файле не удалось распознать речь."
+          }
+        }
+      }
+    },
+    "Primary Dictation Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primary Dictation Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетание основной диктовки"
+          }
+        }
+      }
+    },
+    "Secondary Dictation Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secondary Dictation Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетание дополнительной диктовки"
+          }
+        }
+      }
+    },
+    "Prompt Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетание промпта"
+          }
+        }
+      }
+    },
+    "New Prompt Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Prompt Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетание нового промпта"
+          }
+        }
+      }
+    },
+    "Setup Isn't Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Setup Isn't Complete"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройка не завершена"
+          }
+        }
+      }
+    },
+    "Finish %@ to continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish %@ to continue."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы продолжить, завершите настройку: %@."
+          }
+        }
+      }
+    },
+    "microphone access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "microphone access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "доступ к микрофону"
+          }
+        }
+      }
+    },
+    "Accessibility access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "доступ к Универсальному доступу"
+          }
+        }
+      }
+    },
+    "AI choice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI choice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "выбор ИИ"
+          }
+        }
+      }
+    },
+    "test or skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "test or skip"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "проверка диктовки или её пропуск"
+          }
+        }
+      }
+    },
+    "Dictation Unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation Unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диктовка недоступна"
+          }
+        }
+      }
+    },
+    "Microphone Unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone Unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Микрофон недоступен"
+          }
+        }
+      }
+    },
+    "Recording Error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording Error"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка записи"
+          }
+        }
+      }
+    },
+    "Recording Stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording Stopped"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись остановлена"
+          }
+        }
+      }
+    },
+    "The microphone could not recover after the audio device changed. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone could not recover after the audio device changed. %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Микрофон не удалось восстановить после смены аудиоустройства. %@"
+          }
+        }
+      }
+    },
+    "Failed to start audio recording: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start audio recording: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось начать запись звука: %@"
+          }
+        }
+      }
+    },
+    "Failed to start audio recording. The audio device may be in use by another application or unavailable. Please check your audio settings and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start audio recording. The audio device may be in use by another application or unavailable. Please check your audio settings and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось начать запись звука. Аудиоустройство недоступно или занято другим приложением. Проверьте настройки звука и попробуйте снова."
+          }
+        }
+      }
+    },
+    "Failed to start audio recording after multiple attempts. Please check your audio device and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start audio recording after multiple attempts. Please check your audio device and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось начать запись звука после нескольких попыток. Проверьте аудиоустройство и попробуйте снова."
+          }
+        }
+      }
+    },
+    "No usable microphone is available. Open your MacBook or connect a microphone, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No usable microphone is available. Open your MacBook or connect a microphone, then try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет доступного микрофона. Откройте MacBook или подключите микрофон и попробуйте снова."
+          }
+        }
+      }
+    },
+    "Speech recognition needs recovery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition needs recovery"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распознавание речи восстанавливается"
+          }
+        }
+      }
+    },
+    "The speech model has recovered. Please record your dictation again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The speech model has recovered. Please record your dictation again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Модель речи восстановилась. Продиктуйте ещё раз."
+          }
+        }
+      }
+    },
+    "Command Awaiting Approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Awaiting Approval"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда ждёт подтверждения"
+          }
+        }
+      }
+    },
+    "Approve or cancel the pending command before sending a follow-up. Your text has been kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve or cancel the pending command before sending a follow-up. Your text has been kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтвердите или отмените ожидающую команду, затем отправьте уточнение. Ваш текст сохранён."
+          }
+        }
+      }
+    },
+    "Typed raw transcription instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Typed raw transcription instead."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вставлен исходный текст без обработки."
+          }
+        }
+      }
+    },
+    "Command Mode needs setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command Mode needs setup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нужно настроить режим команд"
+          }
+        }
+      }
+    },
+    "Model Activation Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Activation Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось включить модель"
+          }
+        }
+      }
+    },
+    "Language Change Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language Change Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сменить язык"
+          }
+        }
+      }
+    },
+    "Model Download Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Download Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить модель"
+          }
+        }
+      }
+    },
+    "Model Deletion Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Deletion Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить модель"
+          }
+        }
+      }
+    },
+    "Download Failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Failed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить"
+          }
+        }
+      }
+    },
+    "Summary in Progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summary in Progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создаётся резюме"
+          }
+        }
+      }
+    },
+    "Recording never started — no audio was captured.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording never started — no audio was captured."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись не началась, звук не записан."
+          }
+        }
+      }
+    },
+    "Some tracks are missing, but captured audio was preserved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some tracks are missing, but captured audio was preserved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часть дорожек отсутствует, но записанный звук сохранён."
+          }
+        }
+      }
+    },
+    "No finalized audio survived.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No finalized audio survived."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записанный звук не сохранился."
+          }
+        }
+      }
+    },
+    "The title could not be saved yet. Recording can continue; try renaming again to retry.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The title could not be saved yet. Recording can continue; try renaming again to retry."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Название пока не удалось сохранить. Запись продолжается; попробуйте переименовать ещё раз."
+          }
+        }
+      }
+    },
+    "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда включён микрофон Bluetooth-наушников, звук в них может стать хуже. Если есть возможность, выберите проводной микрофон, USB-микрофон или микрофон монитора."
+          }
+        }
+      }
+    },
+    "Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mouse clicks can only be assigned to Primary Dictation or Paste Last Transcription"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кнопки мыши можно назначить только основной диктовке или вставке последнего распознанного текста"
+          }
+        }
+      }
+    },
+    "Duplicate with Primary Dictation Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate with Primary Dictation Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадает с сочетанием основной диктовки"
+          }
+        }
+      }
+    },
+    "Overlaps Primary Dictation Shortcut — use a different modifier key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overlaps Primary Dictation Shortcut — use a different modifier key"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пересекается с сочетанием основной диктовки, выберите другую клавишу-модификатор"
+          }
+        }
+      }
+    },
+    "Duplicate with %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate with %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадает с сочетанием «%@»"
+          }
+        }
+      }
+    },
+    "Overlaps %@ — use a different modifier key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overlaps %@ — use a different modifier key"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пересекается с сочетанием «%@», выберите другую клавишу-модификатор"
+          }
+        }
+      }
+    },
+    "Duplicate with Prompt Shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate with Prompt Shortcut"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадает с сочетанием промпта"
+          }
+        }
+      }
+    },
+    "Overlaps Prompt Shortcut — use a different modifier key": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overlaps Prompt Shortcut — use a different modifier key"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пересекается с сочетанием промпта, выберите другую клавишу-модификатор"
           }
         }
       }

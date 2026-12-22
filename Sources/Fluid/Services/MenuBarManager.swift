@@ -51,6 +51,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     private var openMeetingTranscriptionMenuItem: NSMenuItem?
     private var meetingMenuSeparator: NSMenuItem?
     private var meetingMenuPresentation = MeetingMenuPresentation()
+    private var drawnMeetingMenuPresentation: MeetingMenuPresentation?
+    private var meetingMenuClock: Timer? { didSet { oldValue?.invalidate() } }
     private var meetingStopRequested = false
     private var stopMeetingRecordingHandler: (() -> Void)?
 
@@ -1013,12 +1015,16 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     private func updateMenuBarIcon() {
-        guard let statusItem = statusItem, statusItem.button?.image == nil else { return }
+        let presentation = self.meetingMenuPresentation
+        guard let statusItem = statusItem,
+              statusItem.button?.image == nil || presentation.activity != self.drawnMeetingMenuPresentation?.activity
+              || presentation.attentionStatus != self.drawnMeetingMenuPresentation?.attentionStatus else { return }
 
-        // The template icon is identical in every state. Assigning a fresh
+        // Dictation leaves the icon as it is; only a meeting changes it. Assigning a fresh
         // NSImage on each recording change forced a status item redraw plus a
         // WindowServer fence (about 200 ms measured) on every start and stop.
         if let image = BrandMarkView.menuBarIcon {
+            self.drawnMeetingMenuPresentation = presentation
             switch self.meetingMenuPresentation.activity {
             case .recording, .stopping:
                 statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .recording)
@@ -1339,7 +1345,17 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             AnalyticsService.shared.recordAppActivity()
             self.updateMenuItemsText()
             self.refreshMicrophoneMenu()
+            // The recording time counts on in the open menu, which runs only the common modes.
+            let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMeetingMenuItemsText() }
+            }
+            RunLoop.main.add(clock, forMode: .common)
+            self.meetingMenuClock = clock
         }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === self.menu { self.meetingMenuClock = nil }
     }
 
     private func refreshMicrophoneMenu() {
@@ -1626,7 +1642,10 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         switch self.meetingMenuPresentation.activity {
         case .inactive, .completed, .interrupted, .failed:
             return true
-        case .preparing, .recording, .stopping, .processing:
+        case .processing:
+            // Pichi: a transcription makes room for the next recording.
+            return self.meetingCoordinator?.canStartNewRecording == true
+        case .preparing, .recording, .stopping:
             return false
         }
     }
@@ -1635,6 +1654,16 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     func configureMeetingShortcutForTesting(state: MeetingCoordinatorState, onStop: @escaping () -> Void) {
         self.applyMeetingPresentation(state: state, activeSession: nil, latestCompletedSession: nil)
         self.stopMeetingRecordingHandler = onStop
+    }
+
+    var menuBarIconForTesting: (image: NSImage?, label: String?) {
+        if !self.isSetup { self.setupMenuBarSafely() }
+        return (self.statusItem?.button?.image, self.statusItem?.button?.accessibilityLabel())
+    }
+
+    var menuForTesting: NSMenu? {
+        if !self.isSetup { self.setupMenuBarSafely() }
+        return self.menu
     }
     #endif
 
@@ -1645,7 +1674,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             self.stopMeetingRecording()
             return
         }
-        guard self.asrService?.activeExclusiveActivity == nil,
+        let activity = self.asrService?.activeExclusiveActivity
+        guard activity == nil || (activity == .meeting && self.canStartMeetingRecording),
               self.asrService?.isRunningOrStarting != true else { return }
         await self.startMeetingRecordingInBackground(using: operation)
     }

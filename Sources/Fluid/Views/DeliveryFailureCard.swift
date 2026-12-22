@@ -72,7 +72,7 @@ struct DeliveryFailureCard: View {
                 .background(Circle().fill(Color.white.opacity(0.08)))
         }
         .buttonStyle(.plain)
-        .help(AppLocalization.text("Dismiss"))
+        .help("Dismiss")
     }
 
     private func copyButton(fullWidth: Bool) -> some View {
@@ -92,7 +92,7 @@ struct DeliveryFailureCard: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(AppLocalization.text("Copy transcript"))
+        .help("Copy transcript")
     }
 
     private func copy() {

@@ -115,8 +115,11 @@ private final nonisolated class CloseAfterResponse: ChannelOutboundHandler, Remo
 
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
         if case .end = self.unwrapOutboundIn(data) {
-            context.writeAndFlush(data, promise: promise)
-            context.close(promise: nil)
+            // Close only once the whole answer has left: a close drops what the socket has not taken yet.
+            let written = promise ?? context.eventLoop.makePromise(of: Void.self)
+            let channel = context.channel
+            written.futureResult.whenComplete { _ in channel.close(promise: nil) }
+            context.writeAndFlush(data, promise: written)
         } else {
             context.write(data, promise: promise)
         }

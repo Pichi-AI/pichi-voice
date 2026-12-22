@@ -68,6 +68,8 @@ struct MobileMeetingRoot: View {
     @State private var transcriptSearch = MeetingListSearch.Found()
     @State private var isDomainBusy = false
     private var isBusy: Bool { isDomainBusy || privatePresentation.publications.busyCount > 0 }
+    /// Transcribing one meeting never locks another; the processed one waits only for its own result.
+    private func canChange(_ session: MeetingSession) -> Bool { !isBusy && coordinator.canMutateSession(session.id) }
     private var error: String? {
         get { privatePresentation.error }
         nonmutating set { privatePresentation.error = newValue }
@@ -233,7 +235,7 @@ struct MobileMeetingRoot: View {
         }
         .sheet(item: $privatePresentation.speakerAssignment) { draft in
             MeetingSpeakerAssignmentSheet(draft: draft, cancel: { speakerAssignment = nil }) { segmentIDs, speakerID in
-                guard coordinator.isQuiescent, !isBusy else { return }
+                guard canChange(draft.session) else { return }
                 speakerAssignment = nil
                 run(session: draft.session) {
                     let result: MeetingSession
@@ -245,7 +247,7 @@ struct MobileMeetingRoot: View {
                     acceptCommittedSession(result)
                 }
             }
-            .disabled(!coordinator.isQuiescent || isBusy)
+            .disabled(!canChange(draft.session))
         }
         .confirmationDialog(AppLocalization.text(deletion?.title ?? ""), isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
@@ -489,7 +491,7 @@ struct MobileMeetingRoot: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.recording")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button { run(requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
+            Button { run(requiresVisibleProfile: false, holdsPage: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
                 Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
                     .foregroundStyle(theme.palette.foreground(on: .red))
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -537,8 +539,19 @@ struct MobileMeetingRoot: View {
         VStack(alignment: .leading, spacing: 24) {
             Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
                 .font(theme.typography.sectionTitle)
-            if canPresent(session) {
-                Text(session.mobileTitle).font(theme.typography.title)
+            if canPresent(session), !session.transcriptSegments.isEmpty {
+                ProgressView(AppLocalization.text(stageTitle(stage)))
+                    .accessibilityIdentifier("meeting.processing")
+            } else if canPresent(session) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.sm) {
+                    Text(session.mobileTitle).font(theme.typography.title)
+                        .accessibilityIdentifier("meeting.processing.title")
+                    Button { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) } label: {
+                        Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.disabled(isBusy || !coordinator.canRenameSession(session.id))
+                        .accessibilityLabel(AppLocalization.text("Rename"))
+                        .accessibilityIdentifier("meeting.processing.rename")
+                }
                 if let place = session.savedLocationLabel(language: AppLocalization.language) {
                     Text(verbatim: place)
                         .accessibilityLabel(place)
@@ -547,10 +560,15 @@ struct MobileMeetingRoot: View {
                         .accessibilityIdentifier("meeting.processing.location")
                 }
             }
-            ProgressView(AppLocalization.text(stageTitle(stage)))
-                .accessibilityIdentifier("meeting.processing")
-            Spacer()
-        }.padding(24).frame(maxWidth: 840, alignment: .leading).frame(maxWidth: .infinity)
+            if !canPresent(session) || session.transcriptSegments.isEmpty {
+                ProgressView(AppLocalization.text(stageTitle(stage)))
+                    .accessibilityIdentifier("meeting.processing")
+                Spacer()
+            } else {
+                // Text recognized so far, or the previous transcript, stays readable meanwhile.
+                transcript(session).padding(.horizontal, -24)
+            }
+        }.padding(24).frame(maxWidth: session.transcriptSegments.isEmpty ? 840 : 1000, alignment: .leading).frame(maxWidth: .infinity)
     }
 
     private func sessionStatus(_ state: MeetingSessionState) -> String {
@@ -598,17 +616,15 @@ struct MobileMeetingRoot: View {
                     if session.hasRetryableAudio {
                         Button(AppLocalization.text("Retry transcription")) {
                             playback.stop()
-                            run(session: session) {
+                            run(session: session, holdsPage: false) {
                                 _ = try await coordinator.retryProcessing(sessionID: session.id)
-                                if canPresent(session) { destination = .meetings }
                             }
                         }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.retry")
                         if session.audioStorageMode == .retainedFiles {
                             Button(AppLocalization.text("Start processing again")) {
                                 playback.stop()
-                                run(session: session) {
+                                run(session: session, holdsPage: false) {
                                     _ = try await coordinator.restartProcessing(sessionID: session.id)
-                                    if canPresent(session) { destination = .meetings }
                                 }
                             }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.restartProcessing")
                             Text(AppLocalization.text("Retry continues from the last saved step. Starting again discards processing progress and keeps your audio."))
@@ -667,7 +683,7 @@ struct MobileMeetingRoot: View {
                         }
                         .buttonStyle(.automatic)
                         .tint(.red)
-                        .disabled(isBusy || !coordinator.isQuiescent || !canPresent(session))
+                        .disabled(!canChange(session) || !canPresent(session))
                         .accessibilityIdentifier("history.delete.\(session.id)")
                     }
                 }
@@ -722,8 +738,8 @@ struct MobileMeetingRoot: View {
     private var startBar: MobileMeetingStartBar {
         MobileMeetingStartBar(
             floating: usesFloatingStart,
-            preparing: isStarting && coordinator.isQuiescent,
-            startDisabled: isBusy || !coordinator.isQuiescent, start: beginMeeting)
+            preparing: isStarting,
+            startDisabled: isBusy || !coordinator.canStartNewRecording, start: beginMeeting)
     }
 
     /// A meeting's own page: its progress while processing, then its transcript or recovery.
@@ -751,7 +767,9 @@ struct MobileMeetingRoot: View {
         if !session.readableSpeakers.isEmpty {
             parts.append(AppLocalization.format("%lld speakers", Int64(session.readableSpeakers.count)))
         }
-        if session.state != .completed { parts.append(AppLocalization.text(sessionStatus(session.state))) }
+        if case .processing(session.id, let stage) = coordinator.state {
+            parts.append(AppLocalization.text(stageTitle(stage)))
+        } else if session.state != .completed { parts.append(AppLocalization.text(sessionStatus(session.state))) }
         return parts.joined(separator: " · ")
     }
 
@@ -814,11 +832,12 @@ struct MobileMeetingRoot: View {
                                 if session.hasRetryableAudio {
                                     Button(AppLocalization.text("Retry transcription")) {
                                         playback.stop()
-                                        run(session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
+                                        run(session: session, holdsPage: false) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
                                     }.disabled(!coordinator.isQuiescent)
                                 }
                                 Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
                                 Button(AppLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
+                                    .disabled(!coordinator.canDeleteAudio(of: session))
                             }
                             Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
                             if coordinator.canUndoCorrection(sessionID: session.id) {
@@ -827,10 +846,11 @@ struct MobileMeetingRoot: View {
                                         let updated = try await coordinator.undoTranscriptCorrection(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest)
                                         acceptCommittedSession(updated)
                                     }
-                                }.disabled(!coordinator.isQuiescent || isBusy)
+                                }.disabled(!canChange(session))
                                     .accessibilityIdentifier("transcript.undo")
                             }
                             Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
+                                .disabled(!coordinator.canMutateSession(session.id))
                         } label: { Label(AppLocalization.text("More"), systemImage: "ellipsis").frame(minHeight: 44) }
                             .accessibilityIdentifier("transcript.more")
                         Spacer()
@@ -928,7 +948,7 @@ struct MobileMeetingRoot: View {
                 .frame(maxWidth: expands ? .infinity : nil, minHeight: 44, alignment: .leading)
         }.accessibilityIdentifier("transcript.speaker.\(speaker.id)")
             .accessibilityHint(AppLocalization.text("Speaker name"))
-            .disabled(!coordinator.isQuiescent || isBusy)
+            .disabled(!canChange(session))
     }
 
     /// The same inline editor serves the roster and a fragment's resolved reading owner.
@@ -938,14 +958,14 @@ struct MobileMeetingRoot: View {
                                    segments: [MeetingTranscriptSegment]? = nil) -> some View {
         MeetingParticipantInlineEditor(name: draft.name, isLocalUser: speaker.isLocalUser,
             save: { name in
-                guard coordinator.isQuiescent, !isBusy else { return }
+                guard canChange(session) else { return }
                 run(session: session) {
                     let updated = try await coordinator.renameSpeaker(sessionID: session.id, speakerID: speaker.id, to: name, expectedOwnership: session.profileOwnership ?? .guest)
                     acceptCommittedSession(updated)
                     if canPresent(session) { participantEdit = nil }
                 }
             }, cancel: { participantEdit = nil }, designate: {
-                guard coordinator.isQuiescent, !isBusy else { return }
+                guard canChange(session) else { return }
                 run(session: session) {
                     let updated = try await coordinator.setLocalUserSpeaker(sessionID: session.id,
                         speakerID: speaker.isLocalUser ? nil : speaker.id, expectedOwnership: session.profileOwnership ?? .guest)
@@ -959,7 +979,7 @@ struct MobileMeetingRoot: View {
                 }
             })
             .id(draft.id)
-            .disabled(!coordinator.isQuiescent || isBusy)
+            .disabled(!canChange(session))
     }
 
     private func transcriptParagraph(_ paragraph: MeetingTranscriptExporter.DisplayParagraph, session: MeetingSession,
@@ -990,14 +1010,14 @@ struct MobileMeetingRoot: View {
                             .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: presentation.participantIndex,
                                 theme: theme, colorScheme: colorScheme))
                             .frame(minHeight: 44, alignment: .leading)
-                    }.disabled(!coordinator.isQuiescent || isBusy)
+                    }.disabled(!canChange(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 } else if !names.isEmpty {
                     Button(AppLocalization.text("Change speaker")) {
                         speakerAssignment = MeetingSpeakerAssignmentDraft(session: session, segments: paragraph.segments)
                     }.font(theme.typography.captionStrong)
                         .frame(minHeight: 44)
-                        .disabled(!coordinator.isQuiescent || isBusy)
+                        .disabled(!canChange(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 }
                 Spacer(minLength: 0)
@@ -1008,7 +1028,7 @@ struct MobileMeetingRoot: View {
                     } label: {
                         Image(systemName: isAudioExpanded ? "xmark" : "play.fill")
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.disabled(!coordinator.isQuiescent).accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
+                    }.disabled(!coordinator.canMutateSession(session.id)).accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
                         .accessibilityIdentifier("transcript.audio.\(segment.id)")
                 }
                 Button {
@@ -1017,7 +1037,7 @@ struct MobileMeetingRoot: View {
                         text: paragraph.text)
                 } label: {
                     Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(!coordinator.isQuiescent).accessibilityLabel(AppLocalization.text("Edit"))
+                }.disabled(!coordinator.canMutateSession(session.id)).accessibilityLabel(AppLocalization.text("Edit"))
                     .accessibilityIdentifier("transcript.edit.\(segment.id)")
             }.buttonStyle(.borderless)
             if let participant, let draft = participantEdit, draft.sessionID == session.id,
@@ -1055,7 +1075,7 @@ struct MobileMeetingRoot: View {
             defer { isStarting = false }
             // The previous completed meeting stays in the list. A recovery offer is not resolved
             // here: the start resolves it once capture runs and restores it if the start fails.
-            if case .completed = coordinator.state { try coordinator.resetForNewMeeting() }
+            if case .completed = coordinator.state, coordinator.isQuiescent { try coordinator.resetForNewMeeting() }
             await refreshMicrophones()
             // Both surfaces use the same preparation, while retaining their original
             // profile admission across every suspension before capture.
@@ -1066,7 +1086,9 @@ struct MobileMeetingRoot: View {
         }
     }
 
-    private func run(session: MeetingSession? = nil, requiresVisibleProfile: Bool = true,
+    /// Stop and Retry pass `holdsPage: false`: once the coordinator owns the work, transcription
+    /// goes on in the background and the rest of the app stays usable.
+    private func run(session: MeetingSession? = nil, requiresVisibleProfile: Bool = true, holdsPage: Bool = true,
                      _ operation: @escaping @MainActor () async throws -> Void) {
         guard (requiresVisibleProfile ? !isBusy : !isDomainBusy) else { return }
         let admission = privatePresentation.publications.admit()
@@ -1074,11 +1096,14 @@ struct MobileMeetingRoot: View {
         if let session, !canPresent(session) { return }
         isDomainBusy = true
         Task { @MainActor in
-            defer { isDomainBusy = false }
+            var ownsPage = true
+            defer { if ownsPage { isDomainBusy = false } }
             if requiresVisibleProfile {
                 guard let admission, privatePresentation.publications.canPublish(admission) else { return }
                 if let session, !canPresent(session) { return }
             }
+            // The coordinator takes the work over before the operation first suspends.
+            if !holdsPage { ownsPage = false; isDomainBusy = false }
             do { try await operation() }
             catch {
                 guard let admission, privatePresentation.publications.canPublish(admission) else { return }

@@ -203,6 +203,8 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let service = FileTranscriptionService(asrService: asr, historyStore: history)
         do {
             let result = try await service.transcribeFile(fileURL)
+            // An empty transcript is still a result for the Local API; the page has to name it.
+            XCTAssertEqual(service.error, recognized.isEmpty ? AppLocalization.text("No speech was recognized in this file.") : nil)
             XCTAssertEqual(service.currentFileURL, fileURL)
             XCTAssertFalse(service.isTranscribing)
             XCTAssertNil(asr.activeExclusiveActivity)

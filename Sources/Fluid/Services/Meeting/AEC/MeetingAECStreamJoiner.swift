@@ -207,16 +207,24 @@ nonisolated struct MeetingAECStreamJoiner {
             if let previousPTS = track.previousPresentationTime, block.presentationTime <= previousPTS {
                 return .failure(.timestampMovedBackward)
             }
-            if block.clockPacket == nil {
-                let expectedPTS = CMTimeAdd(anchorPTS,
-                    CMTime(value: CMTimeValue(track.cumulativeSamples), timescale: 48_000))
-                let residualTime = CMTimeSubtract(block.presentationTime, expectedPTS)
-                guard residualTime.isValid, residualTime.isNumeric else { return .failure(.invalidTimestamp) }
-                let residualSamples = CMTimeGetSeconds(residualTime) * Double(MeetingAECConstants.sampleRateHz)
-                guard residualSamples.isFinite else { return .failure(.invalidTimestamp) }
-                let tolerance = Double(MeetingAECConstants.maximumClockResidualSamples) + 1e-9
-                if residualSamples > tolerance { return .failure(.timestampGap) }
-                if residualSamples < -tolerance { return .failure(.timestampOverlap) }
+            // A block with its own clock mapping was already checked against that mapping above.
+            let expectedPTS = block.clockPacket != nil ? block.presentationTime : CMTimeAdd(
+                anchorPTS,
+                CMTime(value: CMTimeValue(track.cumulativeSamples), timescale: 48_000)
+            )
+            let residualTime = CMTimeSubtract(block.presentationTime, expectedPTS)
+            guard residualTime.isValid, residualTime.isNumeric else {
+                return .failure(.invalidTimestamp)
+            }
+            let residualSamples = CMTimeGetSeconds(residualTime)
+                * Double(MeetingAECConstants.sampleRateHz)
+            guard residualSamples.isFinite else { return .failure(.invalidTimestamp) }
+            let tolerance = Double(MeetingAECConstants.maximumClockResidualSamples) + 1e-9
+            if residualSamples > tolerance {
+                return .failure(.timestampGap)
+            }
+            if residualSamples < -tolerance {
+                return .failure(.timestampOverlap)
             }
             startGrid = anchorGrid + track.cumulativeSamples
         } else {

@@ -65,6 +65,35 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     }
 
     @MainActor
+    func testFailureOfABackgroundSummaryIsShownOnReturningToTheMeeting() async throws {
+        let session = self.session()
+        let services = AppServices.shared
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        asr.meetingModelParticipantsForTesting = []
+        // Nothing listens on the discard port, so the attempt fails without a model.
+        let configuration = PichiMeetingSummaryConfiguration(providerID: "fixture", modelID: "fixture-model",
+            baseURL: "http://127.0.0.1:9/v1", apiKey: "", language: "ru")
+        var controller: PichiMeetingSummaryController? = services.meetingSummaryController(for: session.id)
+        weak var retained = controller
+        controller?.summarize(session: session, configuration: configuration, asr: asr)
+        // The person opens another page before the attempt fails.
+        controller = nil
+        for _ in 0..<1000 where retained?.generating == true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        controller = services.meetingSummaryController(for: session.id)
+        let message = try XCTUnwrap(controller?.error, "The failure vanished with the page")
+        await controller?.refresh(session: session, configuration: configuration)
+        XCTAssertEqual(controller?.error, message, "Opening the page must not clear the failure")
+        await controller?.refresh(session: session, configuration: self.configuration(model: "another-model"))
+        XCTAssertNil(controller?.error, "The failure belongs to the model that failed")
+        controller = nil
+        _ = services.meetingSummaryController(for: UUID())
+        XCTAssertNil(retained, "A cleared failure must not keep the controller alive")
+    }
+
+    @MainActor
     func testRefreshAndSettingsChangesCannotRetargetAnActiveAttempt() async throws {
         let session = self.session()
         let config = self.configuration()

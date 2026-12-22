@@ -544,13 +544,43 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
     func shutdownForTermination() async {}
 }
 
+@MainActor
 final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
+    /// While true, transcription waits in its first stage until `finish()` or cancellation.
+    var isHeld = false
+    var failure: Error?
+    private var held: CheckedContinuation<Void, Never>?
+
+    func finish() {
+        self.isHeld = false
+        self.held?.resume()
+        self.held = nil
+    }
+
+    private func waitWhileHeld() async throws {
+        guard self.isHeld else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { self.held = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.held?.resume()
+                self.held = nil
+            }
+        }
+        try Task.checkCancellation()
+    }
+
     func process(
         session: MeetingSession,
         sessionDirectory: URL,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
-        MeetingProcessingResult(
+        progress(.transcribing)
+        try await self.waitWhileHeld()
+        if let failure = self.failure { throw failure }
+        return MeetingProcessingResult(
             speakers: [],
             segments: [],
             attempt: MeetingProcessingAttempt(
@@ -616,10 +646,11 @@ enum PichiMeetingEnglishSpeechSettings {
 enum PichiMeetingUICoordinators {
     /// A coordinator over a temporary store whose capture, processing and calendar are doubles.
     static func make(store: MeetingSessionStore, capture: PichiMeetingUIStubCapture = PichiMeetingUIStubCapture(),
+                     processing: PichiMeetingUIStubProcessing? = nil,
                      calendar: PichiMeetingUIFakeCalendar? = nil) throws -> MeetingSessionCoordinator {
         let calendarEnabled = calendar != nil
         return MeetingSessionCoordinator(
-            store: store, capture: capture, processing: PichiMeetingUIStubProcessing(), audioArbiter: PichiMeetingUIStubArbiter(),
+            store: store, capture: capture, processing: processing ?? PichiMeetingUIStubProcessing(), audioArbiter: PichiMeetingUIStubArbiter(),
             settings: try PichiMeetingEnglishSpeechSettings.make(),
             prepareRegisteredSpeakerResources: { _ in },
             registeredModelsExistOnDisk: { _ in nil },
