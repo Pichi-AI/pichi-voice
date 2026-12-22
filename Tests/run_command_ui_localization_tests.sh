@@ -111,6 +111,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Theme/Components/EditableTitle.swift Sources/Fluid/Theme/Components/EditableTitle+Pichi.swift \
     Sources/Fluid/Theme/Components/FluidScrollView.swift \
     "$task_test_dir/CommandMarkdownContent.swift" Sources/Fluid/Views/CommandMessageView.swift \
-    Sources/Fluid/Views/CommandSessionSidebar.swift Sources/Fluid/Views/CommandWorkspacePresentation.swift Tests/CommandUILocalizationTests.swift \
+    Sources/Fluid/Views/CommandSessionSidebar.swift Sources/Fluid/Views/CommandWorkspacePresentation.swift \
+    Sources/Fluid/Views/CommandWorkspacePresentation+Pichi.swift Tests/CommandUILocalizationTests.swift \
     -o "$task_bundle_dir/Contents/MacOS/tests"
 "$task_bundle_dir/Contents/MacOS/tests" "$task_test_dir" "$(git rev-parse --short=8 HEAD)"

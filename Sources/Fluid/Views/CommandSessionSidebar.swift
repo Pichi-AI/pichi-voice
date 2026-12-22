@@ -440,7 +440,7 @@ struct CommandSessionSidebar: View {
                 id: session.id,
                 title: session.title,
                 preview: preview.isEmpty ? AppLocalization.text("No messages yet") : preview,
-                failureSummary: message.flatMap { $0.stepType == .failure ? CommandFailurePresentation.summary(for: $0.content).map { AppLocalization.text($0) } : nil },
+                failureSummary: message.flatMap { $0.stepType == .failure ? CommandFailurePresentation.interfaceSummary(for: $0.content).map { AppLocalization.text($0) } : nil },
                 relativeTime: formatter.localizedString(for: session.updatedAt, relativeTo: now),
                 group: group,
                 isArchived: session.isArchived

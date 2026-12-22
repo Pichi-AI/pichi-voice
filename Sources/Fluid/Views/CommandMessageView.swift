@@ -71,7 +71,7 @@ struct CommandMessageView: View {
                 self.command(tool)
             } else {
                 if !self.message.content.isEmpty {
-                    if self.message.stepType == .failure, let summary = CommandFailurePresentation.summary(for: self.message.content) {
+                    if self.message.stepType == .failure, let summary = CommandFailurePresentation.interfaceSummary(for: self.message.content) {
                         self.disclosure(title: AppLocalization.text(summary), symbol: "exclamationmark.circle", expanded: self.$failureExpanded, failed: true)
                         if self.failureExpanded {
                             CommandMarkdownContent(text: self.message.displayContent)
