@@ -102,6 +102,47 @@ final class LaunchModelLoadTests: XCTestCase {
         XCTAssertTrue(isReady)
     }
 
+    func testAMeetingEndsTheLoadAndTheModelReturnsAfterIt() async throws {
+        let provider = Provider(), service = self.makeService(provider)
+        provider.isHeld = true
+        service.startInstalledModelLoadBeforeAudio()
+        let isLoading = await self.waitUntil { provider.prepareCalls == 1 }
+        XCTAssertTrue(isLoading)
+        let lease = try service.acquireExclusiveActivity(.meeting)
+        defer { service.releaseExclusiveActivity(lease) }
+
+        try await service.suspendDictationModelsForMeetingCapture(lease)
+        XCTAssertTrue(provider.loadWasCancelled)
+        XCTAssertFalse(service.isAsrReady)
+        XCTAssertEqual(provider.prepareCalls, 1, "Nothing loads the dictation model during the meeting")
+
+        provider.isHeld = false
+        await service.finishDictationModelsAfterMeetingCapture(lease)
+        await service.waitForDictationModelRestoreForTesting()
+        XCTAssertEqual(provider.prepareCalls, 2)
+        XCTAssertTrue(service.isAsrReady, "The load the meeting cut short is finished after it")
+    }
+
+    func testAMeetingStillWaitsForAModelThePersonPrepares() async throws {
+        let provider = Provider(), service = self.makeService(provider)
+        provider.isHeld = true
+        let preparation = Task { try await service.ensureAsrReady() }
+        let isLoading = await self.waitUntil { provider.prepareCalls == 1 }
+        XCTAssertTrue(isLoading)
+        let lease = try service.acquireExclusiveActivity(.meeting)
+        defer { service.releaseExclusiveActivity(lease) }
+
+        do {
+            try await service.suspendDictationModelsForMeetingCapture(lease)
+            XCTFail("A preparation somebody asked for keeps its place")
+        } catch MeetingModelResidencyError.busy {}
+        XCTAssertFalse(provider.loadWasCancelled)
+        provider.isHeld = false
+        try await preparation.value
+        await service.finishDictationModelsAfterMeetingCapture(lease)
+        XCTAssertTrue(service.isAsrReady)
+    }
+
     func testSystemRecognizersWaitForTheAudioGate() async {
         SettingsStore.shared.selectedSpeechModel = .appleSpeech
         let provider = Provider(), service = self.makeService(provider, model: .appleSpeech)
