@@ -620,8 +620,8 @@ nonisolated enum MeetingSpeakerAttribution {
 
     /// Unioned intervals are disjoint and ordered by both start and end. Every cue path needs
     /// only one lower-bound search, independent of how many earlier coverage gaps exist.
-    private struct ContextBarrierIndex {
-        let intervals: [Interval]
+    struct ContextBarrierIndex {
+        let intervals: [MeetingSpeakerAttributionInterval]
 
         func intersects(start: Double, end: Double) -> Bool {
             var low = 0, high = self.intervals.count
