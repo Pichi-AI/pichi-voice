@@ -90,6 +90,12 @@ struct MobileMeetingRoot: View {
     private var isBusy: Bool { isDomainBusy || privatePresentation.publications.busyCount > 0 }
     /// Transcribing one meeting never locks another; the processed one waits only for its own result.
     private func canChange(_ session: MeetingSession) -> Bool { !isBusy && coordinator.canMutateSession(session.id) }
+    private func canCorrect(_ session: MeetingSession) -> Bool { !isBusy && coordinator.canCorrectTranscript(session.id) }
+    /// The sheet stays open with its text while the meeting cannot take the edit.
+    private func canSave(_ draft: MeetingEditDraft) -> Bool {
+        if case .title = draft.kind { return !isBusy && coordinator.canRenameSession(draft.session.id) }
+        return canCorrect(draft.session)
+    }
     private var error: String? {
         get { privatePresentation.error }
         nonmutating set { privatePresentation.error = newValue }
@@ -231,8 +237,8 @@ struct MobileMeetingRoot: View {
             Button(AppLocalization.text("OK"), role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
         .sheet(item: $privatePresentation.edit) { draft in
-            MeetingEditSheet(draft: draft, isBusy: isBusy, cancel: { edit = nil }) { kind, updated in
-                guard !isBusy else { return }
+            MeetingEditSheet(draft: draft, isBusy: !canSave(draft), cancel: { edit = nil }) { kind, updated in
+                guard canSave(draft) else { return }
                 edit = nil
                 run(session: draft.session) {
                     let result: MeetingSession
@@ -256,7 +262,7 @@ struct MobileMeetingRoot: View {
         }
         .sheet(item: $privatePresentation.speakerAssignment) { draft in
             MeetingSpeakerAssignmentSheet(draft: draft, cancel: { speakerAssignment = nil }) { segmentIDs, speakerID in
-                guard canChange(draft.session) else { return }
+                guard canCorrect(draft.session) else { return }
                 speakerAssignment = nil
                 run(session: draft.session) {
                     let result: MeetingSession
@@ -268,7 +274,7 @@ struct MobileMeetingRoot: View {
                     acceptCommittedSession(result)
                 }
             }
-            .disabled(!canChange(draft.session))
+            .disabled(!canCorrect(draft.session))
         }
         .confirmationDialog(AppLocalization.text(deletion?.title ?? ""), isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
@@ -874,7 +880,7 @@ struct MobileMeetingRoot: View {
                                         let updated = try await coordinator.undoTranscriptCorrection(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest)
                                         acceptCommittedSession(updated)
                                     }
-                                }.disabled(!canChange(session))
+                                }.disabled(!canCorrect(session))
                                     .accessibilityIdentifier("transcript.undo")
                             }
                             Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
@@ -976,7 +982,7 @@ struct MobileMeetingRoot: View {
                 .frame(maxWidth: expands ? .infinity : nil, minHeight: 44, alignment: .leading)
         }.accessibilityIdentifier("transcript.speaker.\(speaker.id)")
             .accessibilityHint(AppLocalization.text("Speaker name"))
-            .disabled(!canChange(session))
+            .disabled(!canCorrect(session))
     }
 
     /// The same inline editor serves the roster and a fragment's resolved reading owner.
@@ -986,14 +992,14 @@ struct MobileMeetingRoot: View {
                                    segments: [MeetingTranscriptSegment]? = nil) -> some View {
         MeetingParticipantInlineEditor(name: draft.name, isLocalUser: speaker.isLocalUser,
             save: { name in
-                guard canChange(session) else { return }
+                guard canCorrect(session) else { return }
                 run(session: session) {
                     let updated = try await coordinator.renameSpeaker(sessionID: session.id, speakerID: speaker.id, to: name, expectedOwnership: session.profileOwnership ?? .guest)
                     acceptCommittedSession(updated)
                     if canPresent(session) { participantEdit = nil }
                 }
             }, cancel: { participantEdit = nil }, designate: {
-                guard canChange(session) else { return }
+                guard canCorrect(session) else { return }
                 run(session: session) {
                     let updated = try await coordinator.setLocalUserSpeaker(sessionID: session.id,
                         speakerID: speaker.isLocalUser ? nil : speaker.id, expectedOwnership: session.profileOwnership ?? .guest)
@@ -1007,7 +1013,7 @@ struct MobileMeetingRoot: View {
                 }
             })
             .id(draft.id)
-            .disabled(!canChange(session))
+            .disabled(!canCorrect(session))
     }
 
     private func transcriptParagraph(_ paragraph: MeetingTranscriptExporter.DisplayParagraph, session: MeetingSession,
@@ -1038,14 +1044,14 @@ struct MobileMeetingRoot: View {
                             .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: presentation.participantIndex,
                                 theme: theme, colorScheme: colorScheme))
                             .frame(minHeight: 44, alignment: .leading)
-                    }.disabled(!canChange(session))
+                    }.disabled(!canCorrect(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 } else if !names.isEmpty {
                     Button(AppLocalization.text("Change speaker")) {
                         speakerAssignment = MeetingSpeakerAssignmentDraft(session: session, segments: paragraph.segments)
                     }.font(theme.typography.captionStrong)
                         .frame(minHeight: 44)
-                        .disabled(!canChange(session))
+                        .disabled(!canCorrect(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 }
                 Spacer(minLength: 0)
@@ -1065,7 +1071,7 @@ struct MobileMeetingRoot: View {
                         text: paragraph.text)
                 } label: {
                     Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(!coordinator.canMutateSession(session.id)).accessibilityLabel(AppLocalization.text("Edit"))
+                }.disabled(!coordinator.canCorrectTranscript(session.id)).accessibilityLabel(AppLocalization.text("Edit"))
                     .accessibilityIdentifier("transcript.edit.\(segment.id)")
             }.buttonStyle(.borderless)
             if let participant, let draft = participantEdit, draft.sessionID == session.id,

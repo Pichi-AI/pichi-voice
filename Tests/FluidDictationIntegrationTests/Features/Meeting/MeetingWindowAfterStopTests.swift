@@ -319,6 +319,20 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertTrue(canvas(isQuiescent: true, canRename: nil).isRenameEnabled)
     }
 
+    /// The page of a waiting meeting offers the same split as the coordinator.
+    func testResultCanvasOfAWaitingMeetingLocksOnlyCorrections() {
+        let session = self.makeCorrectionSession(state: .completed).session
+        for isWaiting in [false, true] {
+            let canvas = MeetingResultCanvas(session: session, isQuiescent: false, canUndo: true,
+                notes: self.makeUnsavedNotesModel(), canRename: true, canEdit: true, isWaiting: isWaiting,
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
+                onAssignSpeakers: { _ in nil }, onClose: nil)
+            XCTAssertEqual(canvas.isEditEnabled, !isWaiting)
+            XCTAssertTrue(canvas.isRenameEnabled)
+        }
+    }
+
     /// Processing one meeting holds only that meeting: another saved meeting can be renamed,
     /// corrected, undone and deleted meanwhile, while the processed one stays refused.
     func testProcessingOneMeetingLeavesOtherMeetingsEditable() async throws {
@@ -744,7 +758,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id))
         XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id), "Asking twice keeps one turn")
         XCTAssertEqual(coordinator.waitingProcessing.entries.map(\.sessionID), [second.id])
-        XCTAssertTrue(coordinator.canMutateSession(second.id), "A waiting meeting stays editable")
+        XCTAssertTrue(coordinator.canRenameSession(second.id), "A waiting meeting can be renamed")
 
         processing.openGate()
         _ = try await retry.value
@@ -752,6 +766,50 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             (try? await store.load(id: second.id))?.state == .completed
         }
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
+    }
+
+    /// A queued transcription replaces the text and speakers: a correction is refused instead of being lost
+    /// without a word, while the title and notes stay open and survive.
+    func testAWaitingMeetingTakesTitleAndNotesButNoCorrections() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let first = try await self.storeRetryable(in: store, title: "First")
+        let (second, segmentID) = self.makeCorrectionSession(state: .completed)
+        try await store.create(second)
+        try await self.writeFinalizedChunkFiles(of: second, in: store)
+        let processing = GatedProcessingController()
+        processing.stageBeforeGate = .transcribing
+        processing.segments = self.transcript(of:)
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
+        try await self.waitForProcessing(coordinator)
+        _ = try await coordinator.renameSpeaker(sessionID: second.id, speakerID: second.speakers[0].id, to: "Ada")
+        XCTAssertTrue(coordinator.canCorrectTranscript(second.id))
+        XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id))
+
+        XCTAssertFalse(coordinator.canCorrectTranscript(second.id))
+        XCTAssertTrue(coordinator.canRenameSession(second.id))
+        await XCTAssertThrowsErrorAsync(try await coordinator.editTranscriptText(
+            sessionID: second.id, segmentID: segmentID, text: "Lost", expectedRevision: 1))
+        await XCTAssertThrowsErrorAsync(try await coordinator.renameSpeaker(
+            sessionID: second.id, speakerID: second.speakers[1].id, to: "Grace"))
+        await XCTAssertThrowsErrorAsync(try await coordinator.undoTranscriptCorrection(sessionID: second.id))
+        _ = try await coordinator.renameSession(sessionID: second.id, to: "Typed title")
+        _ = try await coordinator.updateNotes(sessionID: second.id, to: "Typed notes")
+        let waiting = try await store.load(id: second.id)
+        XCTAssertEqual(waiting?.transcriptSegments.map(\.text), ["Hello"])
+        XCTAssertEqual(waiting?.speakers.map(\.displayName), ["Ada", "Speaker B"])
+
+        processing.openGate()
+        _ = try await retry.value
+        try await self.waitUntil("The queued meeting must be transcribed") {
+            (try? await store.load(id: second.id))?.transcriptSegments.map(\.text) == ["Transcript of \(second.id)"]
+        }
+        try await self.waitUntil("The meeting must be free again") { coordinator.canCorrectTranscript(second.id) }
+        let finished = try await store.load(id: second.id)
+        XCTAssertEqual(finished?.title, "Typed title")
+        XCTAssertEqual(finished?.notes, "Typed notes")
     }
 
     /// A failure that keeps the active slot holds the queue; deleting that meeting, or setting it aside

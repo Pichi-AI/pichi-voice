@@ -1922,6 +1922,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         else { throw MeetingCoordinatorError.activityInProgress }
     }
 
+    /// A queued transcription replaces the text and its speakers, so a correction made now would be lost.
+    /// The title, notes and calendar link are kept and stay editable.
+    private func assertSafeToCorrect(sessionID: MeetingSessionID) throws {
+        try self.assertSafeToMutate(sessionID: sessionID)
+        guard !self.waitingProcessing.contains(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+    }
+
     /// Starting a recording, interruption and termination may rewrite any meeting's state.
     private var ownsEverySession: Bool {
         self.startReservation != nil || self.interruptionTask != nil || self.terminationTask != nil
@@ -1954,7 +1961,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         var target = try await self.resolveSession(sessionID)
 
         // Re-check after the awaits above: another operation may have started while we waited.
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Task.checkCancellation()
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
 
@@ -1968,7 +1975,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             target = try await self.redactedTranscriptCorrection(target)
         }
         try Task.checkCancellation()
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
         try await self.store.save(target)
 
@@ -2228,7 +2235,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var target = try await self.resolveSession(sessionID)
 
-        try self.assertSafeToMutate(sessionID: sessionID)
+        try self.assertSafeToCorrect(sessionID: sessionID)
         try Task.checkCancellation()
         try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
         guard Self.correctionOwnership(target) == entry.ownership else { throw AccountError.staleOperation }
@@ -2248,7 +2255,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 target = try await self.redactedTranscriptCorrection(target)
             }
             try Task.checkCancellation()
-            try self.assertSafeToMutate(sessionID: sessionID)
+            try self.assertSafeToCorrect(sessionID: sessionID)
             guard Self.correctionOwnership(target) == entry.ownership else { throw AccountError.staleOperation }
             try await self.store.save(target)
         } catch {
@@ -4723,6 +4730,11 @@ extension MeetingSessionCoordinator {
     /// Edits, undo and deletion of one meeting wait only for work on that meeting.
     func canMutateSession(_ sessionID: MeetingSessionID) -> Bool {
         !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    }
+
+    /// Transcript text and speaker names, unlike the title and notes, also wait for a queued transcription.
+    func canCorrectTranscript(_ sessionID: MeetingSessionID) -> Bool {
+        self.canMutateSession(sessionID) && !self.waitingProcessing.contains(sessionID)
     }
 
     @discardableResult

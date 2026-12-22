@@ -799,6 +799,7 @@ struct MeetingTranscriptionView: View {
                 self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
                     && self.coordinator.canMutateSession($0)
             },
+            isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: self.repairRecordingSetup,
             onEditSetup: self.openMeetingSettings,
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
@@ -1311,7 +1312,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.canMutateSession(source.id), self.summaryActivity.selectionLock == nil else { return }
+        guard self.coordinator.canCorrectTranscript(source.id), self.summaryActivity.selectionLock == nil else { return }
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
@@ -2206,6 +2207,7 @@ struct MeetingTranscriptionCanvas: View {
     let isQuiescent: Bool
     var canRenameSession: ((MeetingSessionID) -> Bool)? = nil
     var canEditSession: ((MeetingSessionID) -> Bool)? = nil
+    var isWaitingForProcessing: (MeetingSessionID) -> Bool = { _ in false }
     let onRepairSetup: () -> Void
     var onEditSetup: (() -> Void)? = nil
     var canRetranscribe: Bool? = nil
@@ -2329,6 +2331,16 @@ struct MeetingTranscriptionCanvas: View {
                                 .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-speaker-separation-unavailable")
                         }
+                        if self.isWaitingForProcessing(session.id) {
+                            Label(AppLocalization.text("Your recording is waiting to be processed."), systemImage: "clock")
+                                .font(self.theme.typography.bodySmall)
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, FluidPageLayout.inset)
+                                .padding(.top, FluidPageLayout.inset)
+                                .accessibilityIdentifier("meeting-result-waiting")
+                        }
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,
@@ -2337,6 +2349,7 @@ struct MeetingTranscriptionCanvas: View {
                             canRename: self.canRenameSession?(session.id),
                             canEdit: self.canEditSession?(session.id),
                             canRetranscribe: self.canRetranscribe,
+                            isWaiting: self.isWaitingForProcessing(session.id),
                             onCopyTranscript: self.onCopyTranscript,
                             onExportTranscript: self.onExportTranscript,
                             onReassignSegments: { segmentIDs, speakerID in

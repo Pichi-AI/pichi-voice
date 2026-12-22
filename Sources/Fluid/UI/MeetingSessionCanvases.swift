@@ -559,6 +559,8 @@ struct MeetingResultCanvas: View {
     var canEdit: Bool? = nil
     /// Transcribing again waits its turn when another meeting is being finished.
     var canRetranscribe: Bool? = nil
+    /// A queued transcription will replace this text, so corrections wait for it.
+    var isWaiting = false
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
@@ -634,7 +636,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var canPlayAudio: Bool {
-        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isEditEnabled
+        self.session.retention.audioDeletedAt == nil && self.session.hasFinalizedAudio && self.isAvailable
     }
 
     private var hasEchoSegments: Bool {
@@ -687,7 +689,7 @@ struct MeetingResultCanvas: View {
 
                 switch self.visibleDocumentSection {
                 case .summary:
-                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isEditEnabled)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isAvailable)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
@@ -830,7 +832,7 @@ struct MeetingResultCanvas: View {
                 self.isRenamingSession = false
             }
             .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
-            .onChange(of: self.isEditEnabled) { _, value in if !value { self.playback.stop() } }
+            .onChange(of: self.isAvailable) { _, value in if !value { self.playback.stop() } }
             .onChange(of: self.documentSection) { _, _ in
                 self.playback.stop()
                 self.copied = false
@@ -1153,7 +1155,9 @@ struct MeetingResultCanvas: View {
     }
 
     var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
-    var isEditEnabled: Bool { self.canEdit ?? self.isQuiescent }
+    /// Nothing else is working on this meeting right now.
+    private var isAvailable: Bool { self.canEdit ?? self.isQuiescent }
+    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting }
 
     private var canRegisterUndo: Bool {
         self.canUndo && self.isEditEnabled && self.documentSection == .transcript
