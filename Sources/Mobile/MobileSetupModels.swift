@@ -130,7 +130,14 @@ final class MobileRequiredResources: ObservableObject {
                     // The same canonical operation as enrollment owns the shared encoder
                     // destination. Profile-specific separation stores must not race it.
                     self.phase = .speakerVoice
-                    try await self.voiceStore.prepare(dependencies: [.voiceMatching])
+                    do { try await self.voiceStore.prepare(dependencies: [.voiceMatching]) }
+                    catch {
+                        // Owner recognition is optional: streaming capture needs only the speaker graph,
+                        // and enrollment and Settings install the encoder themselves.
+                        try Task.checkCancellation()
+                        DebugLogger.shared.warning("Optional owner voice model preparation failed; recording remains available.",
+                            source: "MobileRequiredResources")
+                    }
                     try Task.checkCancellation()
                 }
                 self.phase = .ready

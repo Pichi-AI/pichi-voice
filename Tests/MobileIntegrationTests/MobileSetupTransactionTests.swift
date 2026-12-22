@@ -138,6 +138,24 @@ final class MobileSetupTransactionTests: XCTestCase {
         if case .failed = resources.phase {} else { XCTFail("Expected resource failure") }
     }
 
+    func testMissingOwnerVoiceModelDoesNotBlockRecordingPreparation() async throws {
+        let artifact = MeetingNemotronModelArtifact(packageURL: URL(fileURLWithPath: "/synthetic-unused"),
+            totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic",
+            profile: .experimentalFast128FP16CPU)
+        var voiceInstalls = 0
+        let selected = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.unsupportedURL) },
+            installVoice: { _ in throw URLError(.unsupportedURL) })
+        let canonical = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.fileDoesNotExist) },
+            installVoice: { _ in voiceInstalls += 1; throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: {}, voiceStore: canonical, speakerStore: { _ in selected })
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(voiceInstalls, 1, "The optional model is still requested while it can be downloaded")
+        XCTAssertEqual(resources.phase, .ready)
+        XCTAssertFalse(canonical.voiceMatchingReady)
+    }
+
     func testBackgroundAndEnrollmentJoinTheCanonicalVoiceInstallation() async throws {
         let voice = SetupVoiceResourceProbe()
         let started = expectation(description: "Canonical voice installation has started")
