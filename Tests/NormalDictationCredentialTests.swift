@@ -203,6 +203,14 @@ import Foundation
         self.check(await owner.finish(self.normalInput, snapshot: snapshot, slot: .secondary) == "Synthetic summary"
             && AdmissionURLProtocol.lastModel == "profile-model" && AdmissionURLProtocol.lastSystemPrompt == "Frozen secondary app prompt.",
             "Admitted secondary profile retains its prompt and model after app metadata changes")
+        settings.syntheticProfiles = ["synthetic.other": .init(id: "profile", name: "Synthetic profile", prompt: "Unused", providerID: "normal-profile", model: "profile-model")]
+        DictationAppSession.shared.appID = "synthetic.editor"
+        DictationAppSession.shared.selected = .profile("profile")
+        self.check(await owner.finishReprocess(self.normalInput, slot: .secondary, systemPrompt: "Frozen secondary app prompt.") == "Synthetic summary"
+            && AdmissionURLProtocol.lastModel == "profile-model" && AdmissionURLProtocol.lastSystemPrompt == "Frozen secondary app prompt.",
+            "A repeat uses the key, model and prompt of the dictation that failed")
+        self.check(await owner.finishReprocess(self.normalInput) == "Synthetic summary" && AdmissionURLProtocol.lastModel != "profile-model",
+            "A repeat of the main key stays with the main key")
         self.resetNormalMetadata()
         let privateBackend = AdmissionBackend([:])
         let (privateSettings, privateService, _) = self.fixture(privateBackend)

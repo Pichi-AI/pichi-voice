@@ -43,6 +43,7 @@ Path(sys.argv[1]).write_text('import Foundation\nimport SwiftUI\nimport UniformT
     + '@MainActor final class ExporterProbeProjection: ObservableObject {\n'
     + '    @Published var showingExportDialog = false\n'
     + '    @Published var exportDocument: TranscriptionDocument?\n'
+    + '    @Published var exportError: String?\n'
     + '    var isCurrent: Bool { true }\n}\n'
     + 'struct ExporterContractProbe: View {\n'
     + '    @StateObject private var privateProjection = ExporterProbeProjection()\n'

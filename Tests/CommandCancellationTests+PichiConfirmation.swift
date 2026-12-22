@@ -138,6 +138,23 @@ extension CommandCancellationTests {
         await VoiceCommandOwner(readOnly).processCommandWithVoice("voice request", lifecycleID: 7)
         self.check(TerminalService.executed == ["ls -la"] && readOnly.pendingCommand == nil, "A read-only command asked for confirmation")
 
+        // A second spoken command replaces a proposal nobody answered: its approval ended with the new recording.
+        let spokenTwice = self.fixture()
+        SettingsStore.shared.commandModeConfirmBeforeExecute = true
+        LLMClient.shared.delay = false
+        LLMClient.shared.responses = [
+            .init(content: "Proposed", thinking: nil, toolCalls: [.init(id: "first", command: "find ~ -delete")]),
+            .init(content: "Proposed", thinking: nil, toolCalls: [.init(id: "second", command: "echo x > ~/.zshrc")]),
+        ]
+        let owner = VoiceCommandOwner(spokenTwice)
+        await owner.processCommandWithVoice("first request", lifecycleID: 7)
+        owner.overlayLifecycleID = 8
+        await owner.processCommandWithVoice("second request", lifecycleID: 8)
+        self.check(spokenTwice.pendingCommand?.id == "second" && TerminalService.executed.isEmpty,
+                   "The second spoken command was lost behind an unanswered proposal")
+        self.check(!spokenTwice.conversationHistory.contains { $0.content == "first request" },
+                   "The replaced proposal stayed in the conversation")
+
         let disabled = self.fixture()
         LLMClient.shared.delay = false
         LLMClient.shared.responses = [.init(content: "Proposed", thinking: nil, toolCalls: [.init(id: "off", command: "find ~ -delete")])]

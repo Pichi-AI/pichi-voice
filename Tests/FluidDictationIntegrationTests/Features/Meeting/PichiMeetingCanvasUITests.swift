@@ -43,6 +43,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                     XCTAssertTrue(host.popUpButtons().isEmpty, "dark \(dark): nor its calendar chip")
                 } else {
                     XCTAssertTrue(editorShown, "dark \(dark): the notes tab shows the meeting's notes\n\(host.dump())")
+                    let editor = host.textView(showing: notesText, editable: true) as? NSTextView
+                    XCTAssertEqual(editor.map(DictationTextTarget.accepts), true, "dark \(dark): the dictation key writes into the notes")
                     if !PichiMeetingUIHost.menusMayBeDrawnInSwiftUI {
                         XCTAssertFalse(host.popUpButtons().isEmpty, "dark \(dark): the calendar chip offers the choices")
                     }
