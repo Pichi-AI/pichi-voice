@@ -243,3 +243,21 @@ struct MeetingTrackLevel<Meter: View>: View {
         var body: some View { self.meter(self.levels.values[self.kind] ?? 0) }
     }
 }
+
+/// The saved marker for the person at this Mac stays the English "You"; the sheet shows it translated, like the
+/// transcript, and never turns the translation into a name the person typed.
+extension MeetingSpeakerEdits {
+    func label(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        MeetingTranscriptExporter.speakerDisplayName(speaker, language: language)
+    }
+
+    func shownName(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        let name = self.names[speaker.id] ?? speaker.displayName
+        return name == speaker.displayName ? self.label(of: speaker, language: language) : name
+    }
+
+    mutating func setShownName(_ name: String, of speaker: MeetingSessionSpeaker,
+                               language: PichiInterfaceLanguage = AppLocalization.language) {
+        self.names[speaker.id] = name == self.label(of: speaker, language: language) ? speaker.displayName : name
+    }
+}

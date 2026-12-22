@@ -164,6 +164,26 @@ final class PichiMeetingCanvasUITests: XCTestCase {
 
     // MARK: - Assign speakers sheet
 
+    func testSpeakerSheetShowsTheOwnerTranslatedWithoutTurningTheMarkIntoAName() {
+        var owner = MeetingSessionSpeaker(id: UUID(), displayName: "You", diarizationClusterID: nil, trackKind: .microphone,
+                                          isLocalUser: true, identityCandidates: [])
+        let guest = MeetingSessionSpeaker(id: UUID(), displayName: "Ada", diarizationClusterID: nil, trackKind: .microphone,
+                                          isLocalUser: false, identityCandidates: [])
+        var edits = MeetingSpeakerEdits(names: [owner.id: "You", guest.id: "Ada"])
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Вы")
+        XCTAssertEqual(edits.shownName(of: guest, language: .russian), "Ada")
+        // The field writes back what it shows; the saved marker must not become the typed name "Вы".
+        edits.setShownName("Вы", of: owner, language: .russian)
+        XCTAssertEqual(edits.names[owner.id], "You")
+        edits.setShownName("Alex", of: owner, language: .russian)
+        XCTAssertEqual(edits.names[owner.id], "Alex")
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "Alex")
+        // A name the person gave themself is theirs, even when it reads like the marker.
+        owner.usesCustomDisplayName = true
+        edits.names[owner.id] = "You"
+        XCTAssertEqual(edits.shownName(of: owner, language: .russian), "You")
+    }
+
     func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
         // Playback reads from the profile that is current when it is made.
         let profile = try PichiMeetingGuestProfile()

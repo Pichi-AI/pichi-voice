@@ -1715,7 +1715,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     if self.isUnknownSpeaker {
                         Menu {
                             ForEach(self.reassignTargets) { target in
-                                Button(target.displayName) {
+                                Button(MeetingTranscriptExporter.speakerDisplayName(target, language: AppLocalization.language)) {
                                     self.playback.stop()
                                     self.onReassign(target.id)
                                 }
