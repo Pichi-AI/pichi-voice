@@ -302,6 +302,17 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertTrue(MeetingTranscriptExporter.markdown(for: source).contains("## Notes\n\n# Agenda\n- one\n\n## Transcript\n"))
     }
 
+    func testAPlaybackFailureHasARussianText() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("playback-failure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let playback = MeetingSegmentPlayback(store: MeetingSessionStore(rootDirectory: root))
+        playback.toggle(sessionID: UUID(), segmentID: UUID())
+        for _ in 0..<150 where playback.errorMessage == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for message in try [XCTUnwrap(playback.errorMessage), "This audio chunk could not be played."] {
+            XCTAssertNotEqual(AppLocalization.text(message, language: .russian, bundle: .main), message)
+        }
+    }
+
     func testEqualStartTimesUseTheSameStableOrderInEveryReadingSurface() async throws {
         var source = self.session()
         source.transcriptSegments = Array(source.transcriptSegments.prefix(2))

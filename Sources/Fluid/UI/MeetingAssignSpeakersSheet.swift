@@ -447,7 +447,7 @@ private struct MeetingSamplePlaybackError: View {
     var body: some View {
         if let errorMessage = self.playback.errorMessage {
             Divider()
-            Label(errorMessage, systemImage: "exclamationmark.triangle")
+            Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.warning)
                 .padding(.horizontal, self.theme.metrics.spacing.xl)

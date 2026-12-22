@@ -708,7 +708,7 @@ struct MeetingResultCanvas: View {
                                     .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
                             if let errorMessage = self.playback.errorMessage {
-                                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                                     .font(self.theme.typography.caption)
                                     .foregroundStyle(self.theme.palette.warning)
                             }

@@ -1712,7 +1712,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }
             self.meetingStartError = error.localizedDescription
             DebugLogger.shared.error("Menu action: Start meeting recording failed: \(error.localizedDescription)", source: "MenuBarManager")
-            AccessibilityNotification.Announcement("Meeting recording could not start. \(error.localizedDescription)").post()
+            AccessibilityNotification.Announcement(AppLocalization.format("Meeting recording could not start. %@", error.localizedDescription)).post()
         }
     }
 

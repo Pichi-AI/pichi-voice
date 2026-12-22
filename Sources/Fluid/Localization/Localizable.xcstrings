@@ -429,6 +429,40 @@
         }
       }
     },
+    "This audio chunk could not be played.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This audio chunk could not be played."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось воспроизвести этот фрагмент записи."
+          }
+        }
+      }
+    },
+    "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот фрагмент записи недоступен. Возможно, аудио удалено или его время не удалось проверить."
+          }
+        }
+      }
+    },
     "This model does not support weight updates.": {
       "extractionState": "manual",
       "localizations": {
