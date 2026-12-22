@@ -234,6 +234,9 @@ final class AppLocalizationTests: XCTestCase {
             "Try again",
             "Verification failed",
             "Not available yet",
+            "Speaker labels need an Apple silicon Mac.",
+            "Write a custom prompt before generating.",
+            "Meeting recording could not start. %@",
         ]
         for source in sources {
             XCTAssertNotEqual(AppLocalization.text(source, language: .russian, bundle: .main), source, source)

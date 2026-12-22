@@ -196,7 +196,7 @@ final class MeetingDiarizationModelStore: ObservableObject {
             return installed
         }
         guard CPUArchitecture.isAppleSilicon else {
-            self.state = .failed(message: "Speaker labels need an Apple silicon Mac.")
+            self.state = .failed(message: AppLocalization.text("Speaker labels need an Apple silicon Mac."))
             throw MeetingParakeetNemotronRuntimeError.unsupportedArchitecture
         }
         guard self.canDownload() else {

@@ -50052,6 +50052,23 @@
         }
       }
     },
+    "Speaker labels need an Apple silicon Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaker labels need an Apple silicon Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Метки говорящих работают только на Mac с Apple silicon."
+          }
+        }
+      }
+    },
     "Speaker labels update during recording. A short delay is expected.": {
       "extractionState": "manual",
       "localizations": {
