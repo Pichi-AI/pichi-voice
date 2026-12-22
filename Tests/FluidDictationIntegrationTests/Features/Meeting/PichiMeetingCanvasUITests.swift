@@ -184,6 +184,27 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(edits.shownName(of: owner, language: .russian), "You")
     }
 
+    func testAFailedMeetingIsRenamedOnItsPageLikeAnyOther() async throws {
+        let session = PichiMeetingUIFixtures.session("Lost call", state: .failed)
+        var renamed: [String] = []
+        let canvas = MeetingFailureCanvas(session: session, message: "Synthetic failure", isRetrying: false, onRetrySession: { _ in },
+                                          onRevealAudio: { _ in }, onRecordAgain: { _ in }, onClose: nil,
+                                          notes: MeetingNotesModel { _, _ in throw CancellationError() }, onRename: { renamed.append($0) })
+        let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
+        defer { host.close() }
+        await host.settle()
+        let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
+            .compactMap { host.contextMenu(at: NSPoint(x: 60, y: $0)) }.first { !$0.items.isEmpty }
+        let menu = try XCTUnwrap(titleMenu, "The title offers Rename in a context menu\n\(host.dump())")
+        XCTAssertTrue(menu.items[0].isEnabled)
+        menu.performActionForItem(at: 0)
+        await host.settle(timeout: 2) { host.textView(showing: session.displayTitle, editable: true) != nil }
+        try host.type("Budget call", into: XCTUnwrap(host.textView(showing: session.displayTitle, editable: true), host.dump()))
+        host.pressReturn()
+        await host.settle(timeout: 1) { !renamed.isEmpty }
+        XCTAssertEqual(renamed, ["Budget call"])
+    }
+
     func testRedoSheetSaysThatEditsAndNamesAreNotKept() async {
         PichiHostedAccessibility.turnOn(for: self)
         let sheet = MeetingRetranscriptionLanguageSheet(languages: MeetingRetranscriptionLanguage.choices, currentLanguageCode: "en",

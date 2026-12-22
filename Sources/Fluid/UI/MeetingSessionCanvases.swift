@@ -1287,6 +1287,7 @@ struct MeetingFailureCanvas: View {
     let onRecordAgain: (MeetingSession) -> Void
     let onClose: (() -> Void)?
     let notes: MeetingNotesModel
+    var onRename: ((String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
 
@@ -1340,6 +1341,13 @@ struct MeetingFailureCanvas: View {
                 }
             }
             MeetingDocumentTitle(title: self.session?.displayTitle ?? AppLocalization.text("Recording setup"))
+                .editableTitle(
+                    self.session?.displayTitle ?? "",
+                    id: String(describing: self.session?.id),
+                    enabled: self.onRename != nil,
+                    editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                    onRename: { self.onRename?($0) }
+                )
             Divider()
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                 Text(AppLocalization.text(self.message))
