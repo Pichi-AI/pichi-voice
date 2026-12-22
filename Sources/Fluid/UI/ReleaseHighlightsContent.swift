@@ -3,7 +3,7 @@ import Foundation
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
     enum Destination { case history, meetings, meetingSettings, privacy }
-    enum Preview { case updates, history, meeting, privacy, liveTranscript, savedRecording, callDetection }
+    enum Preview { case updates, history, meeting, privacy, liveTranscript, savedRecording, callDetection, meetingList, transcriptPages, browserCalls }
 
     struct Feature: Identifiable {
         let id: Int
@@ -99,6 +99,9 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.5.3", 0): (.liveTranscript, "Meetings", "Open meetings", .meetings)
         case ("v0.5.3", 1): (.savedRecording, "Recording", "", nil)
         case ("v0.5.3", 2): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
+        case ("v0.6.0", 0): (.meetingList, "Meetings", "Open meetings", .meetings)
+        case ("v0.6.0", 1): (.transcriptPages, "Transcript", "", nil)
+        case ("v0.6.0", 2): (.browserCalls, "Call detection", "Open meeting settings", .meetingSettings)
         default: nil
         }
     }
