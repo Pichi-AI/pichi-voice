@@ -14,7 +14,13 @@ enum MobileMeetingDeletionActions {
 
 /// What a confirmed action takes away for good: a recording, its audio, or the text with its edits.
 enum MobileRecordingConfirmation {
-    case meeting(MeetingSession), audio(MeetingSession), transcript(MeetingSession)
+    case meeting(MeetingSession), audio(MeetingSession), transcript(MeetingSession, restarts: Bool = false)
+
+    /// The question before a meeting is transcribed again, from any of its pages. Without text nothing is replaced.
+    static func beforeTranscribing(_ session: MeetingSession, restarts: Bool) -> Self? {
+        session.hasTranscriptText ? .transcript(session, restarts: restarts) : nil
+    }
+
     var title: String {
         switch self {
         case .meeting: return "Delete Recording"
@@ -307,11 +313,7 @@ struct MobileMeetingRoot: View {
         ), titleVisibility: .visible, presenting: deletion) { item in
             Button(AppLocalization.text(item.action), role: .destructive) {
                 deletion = nil
-                if case .transcript(let session) = item {
-                    playback.stop()
-                    run(.recognition, session: session) { _ = try await coordinator.retryProcessing(sessionID: session.id) }
-                    return
-                }
+                if case let .transcript(session, restarts) = item { return transcribeAgain(session, restarts: restarts) }
                 run {
                     playback.stop()
                     switch item {
@@ -672,19 +674,11 @@ struct MobileMeetingRoot: View {
                             .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                     }
                     if session.hasRetryableAudio, !isWaiting {
-                        Button(AppLocalization.text("Retry transcription")) {
-                            playback.stop()
-                            run(.recognition, session: session) {
-                                _ = try await coordinator.retryProcessing(sessionID: session.id)
-                            }
-                        }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.retry")
+                        Button(AppLocalization.text("Retry transcription")) { askToTranscribeAgain(session) }
+                            .disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.retry")
                         if session.audioStorageMode == .retainedFiles {
-                            Button(AppLocalization.text("Start processing again")) {
-                                playback.stop()
-                                run(.recognition, session: session) {
-                                    _ = try await coordinator.restartProcessing(sessionID: session.id)
-                                }
-                            }.disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.restartProcessing")
+                            Button(AppLocalization.text("Start processing again")) { askToTranscribeAgain(session, restarts: true) }
+                                .disabled(isBusy || !coordinator.isQuiescent).accessibilityIdentifier("meeting.restartProcessing")
                             Text(AppLocalization.text("Retry continues from the last saved step. Starting again discards processing progress and keeps your audio."))
                                 .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                         }
@@ -692,6 +686,22 @@ struct MobileMeetingRoot: View {
                 }.padding(24)
             }.frame(maxHeight: session.transcriptSegments.isEmpty ? .infinity : 240)
             if !session.transcriptSegments.isEmpty { transcript(session) }
+        }
+    }
+
+    private func askToTranscribeAgain(_ session: MeetingSession, restarts: Bool = false) {
+        deletion = .beforeTranscribing(session, restarts: restarts)
+        if deletion == nil { transcribeAgain(session, restarts: restarts) }
+    }
+
+    private func transcribeAgain(_ session: MeetingSession, restarts: Bool) {
+        playback.stop()
+        run(.recognition, session: session) {
+            if restarts {
+                _ = try await coordinator.restartProcessing(sessionID: session.id)
+            } else {
+                _ = try await coordinator.retryProcessing(sessionID: session.id)
+            }
         }
     }
 
@@ -892,7 +902,7 @@ struct MobileMeetingRoot: View {
                                 .accessibilityIdentifier("transcript.exportProtected")
                             if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
                                 if session.hasRetryableAudio {
-                                    Button(AppLocalization.text("Retry transcription")) { deletion = .transcript(session) }
+                                    Button(AppLocalization.text("Retry transcription")) { askToTranscribeAgain(session) }
                                         .disabled(!coordinator.isQuiescent)
                                 }
                                 Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
