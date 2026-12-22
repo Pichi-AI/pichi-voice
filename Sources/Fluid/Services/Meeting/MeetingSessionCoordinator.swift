@@ -153,7 +153,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     #endif
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty {
         willSet { self.isPublishingLiveText = true }
-        didSet { self.isPublishingLiveText = false }
+        didSet {
+            self.isPublishingLiveText = false
+            // Every caption route ends here, so the end-of-meeting question hears speech on all of them.
+            if self.liveTranscript.hasNewWords(since: oldValue) { self.lastLiveSpeechAt = Date() }
+        }
     }
     @Published private(set) var pendingSpeech: MeetingPendingSpeechSnapshot = .empty {
         willSet { self.isPublishingLiveText = true }
@@ -3001,7 +3005,6 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func publishLiveTranscript(_ snapshot: MeetingLiveTranscriptSnapshot, generation: UUID, redactor: (any TranscriptTextRedacting)?) {
         guard let redactor else {
-            if snapshot.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
             self.liveTranscript = snapshot
             self.reconcilePendingSpeech()
             return
@@ -3013,7 +3016,6 @@ final class MeetingSessionCoordinator: ObservableObject {
             }, publish: { [weak self] safe, generation in
                 guard let self, self.liveTranscriptionCoordinator != nil,
                       self.liveTranscript.accepts(safe, generation: generation, activeGeneration: self.captureGeneration) else { return }
-                if safe.hasNewWords(since: self.liveTranscript) { self.lastLiveSpeechAt = Date() }
                 self.liveTranscript = safe
                 self.reconcilePendingSpeech()
                 if let trace = MeetingTimelineTrace.shared {
