@@ -523,6 +523,10 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     // Inject synthetic native PCM without opening the microphone or activating a session.
     func acceptForTesting(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) { self.accept(buffer, time: time) }
     var hasClosedAdmissionForTesting: Bool { self.lock.withLock { self.stopping } }
+    /// Returns after every packet delivered before this call has been converted.
+    func settlePCMForTesting() async {
+        await withCheckedContinuation { continuation in self.pcmQueue.async { continuation.resume() } }
+    }
     /// Returns after every signal posted before this call has been handled.
     func settleRecoveryForTesting() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -582,7 +586,8 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
     }
 
     /// A packet that cannot be recorded costs only itself: the next accepted one follows an explicit
-    /// gap. More than two seconds in a row without a recorded packet end capture.
+    /// gap. More than two seconds in a row without a recorded packet end capture, so losses are
+    /// counted in packet order on the PCM queue; only an overflow of that queue is counted at once.
     private func lose(frames: Int, sampleRate: Double, error: Error, kind: MeetingInterruptionKind) {
         guard self.resumesAfterInterruption else { self.fail(error, kind: kind); return }
         let step = self.lock.withLock {
@@ -590,7 +595,6 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
         }
         guard let step else { return }
         if case .exhausted = step { self.fail(error, kind: kind); return }
-        self.pcmQueue.async { self.startEpoch() }
         guard step == .started else { return }
         DebugLogger.shared.warning("capture_packet_lost sessionTrack=\(self.trackID) interruption=\(kind.rawValue) errorType=\(String(reflecting: type(of: error)))", source: "IOSMeetingCaptureEngine")
         self.writer?.recordSkippedInput()
@@ -704,6 +708,7 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                                                    channels: Int(buffer.format.channelCount), sampleRate: sampleRate) else {
             self.lose(frames: frames, sampleRate: sampleRate,
                 error: MeetingCapturePCMError.conversionFailed(AppLocalization.text("The bounded microphone queue is full.")), kind: .writerBackpressure)
+            self.pcmQueue.async { self.startEpoch() }
             return
         }
         do {
@@ -722,12 +727,19 @@ final nonisolated class IOSMeetingMicrophoneRuntime: IOSMeetingCaptureRuntime, @
                         self.startEpoch()
                         converted = try self.convert(input)
                     }
-                    if let converted, self.deliver(converted) { _ = self.lock.withLock { self.timingLoss.resume() } }
-                } catch { self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity) }
+                    guard let converted else { return }
+                    if self.deliver(converted) { _ = self.lock.withLock { self.timingLoss.resume() } } else { self.startEpoch() }
+                } catch {
+                    self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity)
+                    self.startEpoch()
+                }
             }
         } catch {
             self.gate.release(reservation)
-            self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity)
+            self.pcmQueue.async {
+                self.lose(frames: frames, sampleRate: sampleRate, error: error, kind: .clockDiscontinuity)
+                self.startEpoch()
+            }
         }
     }
 

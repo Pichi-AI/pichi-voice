@@ -82,9 +82,9 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         let rig = try RuntimeRig(consumer: consumer)
         defer { rig.remove() }
         try await rig.runtime.start()
-        rig.input.deliver(at: 1_000)
-        rig.input.deliver(at: 1_001.1)
-        rig.input.deliver(at: 1_002.1)
+        await rig.deliver(at: 1_000)
+        await rig.deliver(at: 1_001.1)
+        await rig.deliver(at: 1_002.1)
         try await rig.runtime.stop()
         let track = await rig.writer.stop()
 
@@ -126,6 +126,41 @@ final class MobileCaptureInterruptionTests: XCTestCase {
 
         XCTAssertEqual(rig.events.interruptions, [.transcriptCoverageIncomplete, .clockDiscontinuity, .captureStoppedUnexpectedly])
         XCTAssertEqual(try rig.recordedFrames(track), 16_000)
+    }
+
+    /// The two seconds count a run without usable audio, not every loss of a long recording.
+    func testSeparateUnusablePacketsNeverAddUpToTheEndOfTheRecording() async throws {
+        let rig = try RuntimeRig()
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        for second in 0..<9 { await rig.deliver(at: 1_000 + Double(second), corrupt: second % 2 == 1) }
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, Array(repeating: .transcriptCoverageIncomplete, count: 4))
+        XCTAssertEqual(track.health.droppedSampleCount, 4)
+        XCTAssertEqual(try rig.recordedFrames(track), 5 * 16_000)
+    }
+
+    /// While the microphone is closed, nothing it still sends is recorded, counted or ends the recording.
+    func testNothingFromAClosedMicrophoneEntersTheFile() async throws {
+        let consumer = try TimelineConsumer()
+        let rig = try RuntimeRig(consumer: consumer)
+        defer { rig.remove() }
+        try await rig.runtime.start()
+        rig.input.deliver(at: 1_000)
+        await rig.interrupt()
+        for second in 2...8 { rig.input.deliver(at: 1_000 + Double(second), corrupt: second % 4 != 0) }
+        await rig.endInterruption(shouldResume: true)
+        rig.input.deliver(at: 1_010)
+        try await rig.runtime.stop()
+        let track = await rig.writer.stop()
+
+        XCTAssertEqual(rig.events.interruptions, [.sourceLost, .sourceRecovered])
+        XCTAssertEqual(consumer.rejected, 0)
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        XCTAssertEqual(track.chunks.map { $0.presentationStart.seconds.rounded() }, [1_000, 1_010])
+        XCTAssertEqual(try rig.recordedFrames(track), 32_000)
     }
 
     func testVoiceEnrollmentStillEndsOnAHoleInTheTimeline() async throws {
@@ -406,6 +441,12 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         func post(_ name: Notification.Name, object: AnyObject? = nil, info: [AnyHashable: Any] = [:]) async {
             center.post(name: name, object: object, userInfo: info)
             await runtime.settleRecoveryForTesting()
+        }
+
+        /// Waits for the conversion: the bounded queue holds two seconds of not yet converted audio.
+        func deliver(at seconds: Double, corrupt: Bool = false) async {
+            input.deliver(at: seconds, corrupt: corrupt)
+            await runtime.settlePCMForTesting()
         }
 
         func interrupt() async {
