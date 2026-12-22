@@ -305,12 +305,14 @@ final class AppServices: ObservableObject {
 
     func meetingSummaryController(for sessionID: UUID?) -> PichiMeetingSummaryController {
         self.summaryControllers = self.summaryControllers.filter { $0.value.value != nil }
+        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.generating || $0.value.error != nil }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
         let controller = PichiMeetingSummaryController(sessionID: sessionID)
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.
-            self?.activeSummaryControllers[sessionID] = controller.generating ? controller : nil
+            // A failure stays until the next attempt or another model, so returning to the meeting shows it.
+            self?.activeSummaryControllers[sessionID] = controller.generating || controller.error != nil ? controller : nil
             self?.activeMeetingSummarySession = controller.generating ? controller.sourceSession : nil
         }
         self.summaryControllers[sessionID] = SummaryControllerReference(value: controller)

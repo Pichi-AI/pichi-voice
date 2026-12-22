@@ -46,6 +46,31 @@ final class LocalAPIRequestLifetimeTests: XCTestCase {
         await watcher.value
     }
 
+    func testLargeAnswerArrivesWholeWhenTheClientReadsSlowly() async throws {
+        let settings = SettingsStore.shared
+        let oldEntries = settings.customDictionaryEntries
+        self.addTeardownBlock { @MainActor in settings.customDictionaryEntries = oldEntries }
+        // Far more than a loopback connection buffers while nobody reads.
+        let replacement = String(repeating: "a", count: 3_000_000)
+        settings.customDictionaryEntries = [.init(triggers: ["synthetic"], replacement: replacement)]
+        let port = try Self.availableLoopbackPort()
+        let server = LocalAPIServer()
+        self.addTeardownBlock { @MainActor in await server.stop().value }
+        server.start(configuration: .init(enabled: true, port: port))
+        try await Self.waitUntilAccepting(port: port)
+
+        let client = try RawLoopbackConnection(port: port)
+        try client.send("GET /v1/dictionary/replacements HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
+        try await Task.sleep(for: .milliseconds(500))
+        let response = try await Task.detached { try client.readToEnd() }.value
+
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200 "), String(response.prefix(200)))
+        let body = try XCTUnwrap(response.range(of: "\r\n\r\n")).upperBound
+        let object = try JSONSerialization.jsonObject(with: Data(response[body...].utf8)) as? [String: Any]
+        let items = try XCTUnwrap(object?["items"] as? [[String: Any]])
+        XCTAssertEqual((items.first?["replacement"] as? String)?.count, replacement.count)
+    }
+
     func testCancelledFileRequestKeepsTheModelLeaseUntilInferenceReturnsAndStartsNoFurtherChunk() async throws {
         let settings = SettingsStore.shared
         let oldModel = settings.selectedSpeechModel
