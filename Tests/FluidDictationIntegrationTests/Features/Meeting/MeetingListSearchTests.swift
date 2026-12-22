@@ -47,6 +47,13 @@ final class MeetingListSearchTests: XCTestCase {
         XCTAssertTrue(MeetingListSearch.transcriptMatches("", in: all).isEmpty)
     }
 
+    func testFindsTheMeetingByItsNotes() {
+        var noted = self.session(said: ["Другая тема."])
+        noted.notes = "- Позвонить подрядчику"
+        let silent = self.session(said: [])
+        XCTAssertEqual(MeetingListSearch.transcriptMatches("ПОДРЯДЧИК", in: [noted, silent]), [noted.id])
+    }
+
     func testMatchesForReplacedWordsAreNotShownWhileTheNewOnesAreSearched() {
         let said = self.session(said: ["Обсудили бюджет на квартал."])
         let found = MeetingListSearch.Found(query: "бюджет", sessionIDs: [said.id])
@@ -60,6 +67,7 @@ final class MeetingListSearchTests: XCTestCase {
         hidden.transcriptSegments[0].originalText = "Secret wording before redaction"
         hidden.transcriptSegments[1].isLikelyEcho = true
         var concealed = self.session(said: ["secret"])
+        concealed.notes = "secret"
         concealed.requiresEncryptedPersistence = true
         concealed.profileOwnership = .init(
             profileID: "fixture-account",

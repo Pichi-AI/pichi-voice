@@ -443,6 +443,7 @@ struct CommandModeView: View {
                     .textFieldStyle(.plain)
                     .font(self.theme.typography.statement)
                     .lineLimit(3...8)
+                    .background(DictationTextTarget())
                     .focused(self.$composerFocused)
                     .onSubmit { self.submitCommand() }
                     .accessibilityLabel(AppLocalization.text("Message"))

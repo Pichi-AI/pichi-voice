@@ -24,4 +24,30 @@ final class MeetingMenuBarIconTests: XCTestCase {
         XCTAssertEqual(manager.menuBarIconForTesting.label, idle.label)
         XCTAssertFalse(manager.menuBarIconForTesting.image === recordingImage, "The recording badge must not stay after the meeting")
     }
+
+    /// Recording all computer audio has no single app; the menu used to call it an in-room meeting, in English.
+    func testMenuNamesTheRecordedSourceLikeThePageDoes() throws {
+        let meetingsEnabled = SettingsStore.shared.fluidMeetEnabled
+        defer { SettingsStore.shared.fluidMeetEnabled = meetingsEnabled }
+        SettingsStore.shared.fluidMeetEnabled = true
+        let manager = MenuBarManager()
+        let menu = try XCTUnwrap(manager.menuForTesting)
+        let zoom = MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 100, displayName: "zoom.us")
+        let cases: [(MeetingCaptureMode, MeetingApplicationAudioScope?, MeetingApplicationIdentity?, String)] = [
+            (.onlineCall, .systemAudio, nil, AppLocalization.text("System audio")),
+            (.onlineCall, .selectedApplication, zoom, "zoom.us"),
+            (.inRoom, nil, nil, AppLocalization.text("In-room meeting")),
+        ]
+        for (mode, scope, application, name) in cases {
+            let session = MeetingSession(
+                configuration: .init(mode: mode, title: "Synthetic", application: application, applicationAudioScope: scope,
+                                     microphone: .init(captureDeviceID: "mic", displayName: "Mic")),
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+            XCTAssertEqual(session.captureSourceName, name)
+            manager.configureMeetingShortcutForTesting(state: .recording(session.id), session: session) {}
+            let expected = AppLocalization.format("Recording %@ · %@", name, "")
+            XCTAssertTrue(menu.items.contains { !$0.isHidden && $0.title.hasPrefix(expected) }, "\(menu.items.map(\.title))")
+        }
+        manager.configureMeetingShortcutForTesting(state: .idle) {}
+    }
 }

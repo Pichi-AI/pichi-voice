@@ -1089,6 +1089,14 @@ final class ASRService: ObservableObject {
         self.audioCaptureFailurePresented.send()
     }
 
+    /// A busy microphone or model is not a failure: the key may be pressed by accident during a call,
+    /// so the main window must not come forward and take the keyboard.
+    func presentDictationRefusal(_ message: String) {
+        self.errorTitle = "Dictation Unavailable"
+        self.errorMessage = message
+        self.showError = true
+    }
+
     private func announceCaptureFailureAfterStop() {
         guard self.announcesCaptureFailureAfterStop else { return }
         self.announcesCaptureFailureAfterStop = false
@@ -2959,10 +2967,20 @@ final class ASRService: ObservableObject {
     /// Pichi: a load nobody asked for must not refuse a profile change, for example when the server
     /// rejects the account right after launch. The next window of the app starts it again.
     func cancelLaunchModelLoadAndWait() async {
-        guard let load = self.launchModelLoad, self.activeActivityLease == nil else { return }
+        guard self.activeActivityLease == nil else { return }
+        await self.endLaunchModelLoad()
+    }
+
+    /// Returns the model whose load was cut short, so the caller can keep it owed.
+    @discardableResult
+    private func endLaunchModelLoad() async -> MeetingResidentModel? {
+        guard let load = self.launchModelLoad else { return nil }
         load.cancel()
         await load.value
         if self.launchModelLoad == load { self.launchModelLoad = nil }
+        guard !self.isAsrReady else { return nil }
+        let id = SettingsStore.shared.selectedSpeechModel.id
+        return MeetingResidentModel(id: id, configuration: id)
     }
 
     /// Check if models exist on disk without loading them (synchronous).
@@ -3341,9 +3359,12 @@ final class ASRService: ObservableObject {
                 self.releaseDictationActivityIfNeeded(captureLease)
                 throw error
             }
+        } catch is CancellationError {
+            DebugLogger.shared.info("START() cancelled before capture", source: "ASRService")
+            return .failed
         } catch {
             let message = error.localizedDescription
-            self.presentAudioCaptureFailure(title: "Dictation Unavailable", message: message)
+            self.presentDictationRefusal(message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }
@@ -4751,6 +4772,10 @@ final class ASRService: ObservableObject {
         let task = Task { @MainActor in
             // A restore the previous capture left unfinished stays owed to this capture.
             self.meetingCaptureResidentModel = await self.cancelDictationModelRestoreAndWait()
+            // Pichi: nor may the load at launch refuse a recording. It starts again after the meeting.
+            if let model = await self.endLaunchModelLoad(), self.meetingCaptureResidentModel == nil {
+                self.meetingCaptureResidentModel = model
+            }
             if let resident = try await participant.snapshot() { self.meetingCaptureResidentModel = resident }
             try Task.checkCancellation()
             try await participant.suspend()
@@ -8646,7 +8671,7 @@ private extension ASRService {
     }
 
     static var streamingRecoveryMessage: String {
-        "Speech recognition took too long to finish. This recording could not be transcribed. " +
+        AppLocalization.text("Speech recognition took too long to finish. This recording could not be transcribed.") + " " +
             AppBrand.text("Wait for the model to recover, or restart FluidVoice before recording again.")
     }
 

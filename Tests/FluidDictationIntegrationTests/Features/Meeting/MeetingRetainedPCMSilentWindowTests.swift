@@ -216,6 +216,61 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
                       "No silent window arrived while the projection of the earlier word was running")
     }
 
+    /// The end-of-meeting question waits while somebody is talking. Streaming recordings, with and
+    /// without saved audio, publish their words past the older caption route and must say so too.
+    func testStreamedWordsCountAsRecentSpeechWithAndWithoutSavedAudio() async throws {
+        for storage in [MeetingAudioStorageMode.retainedFiles, .memoryOnly] {
+            let suite = "StreamedSpeechTime.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsStore(defaults: defaults)
+            settings.fluidMeetEnabled = true
+            settings.selectedSpeechModel = .parakeetTDTv2
+            settings.meetingTranscriptionBackendID = .productionDefault
+            let directory = self.makeTempDirectory()
+            let capture = StubCaptureController(), processing = MemoryCheckpointProcessingController()
+            let microphone = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [microphone], firstPresentationTime: nil)
+            let coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: directory), capture: capture,
+                processing: processing, audioArbiter: StubArbiter(), settings: settings,
+                registeredModelsExistOnDisk: { _ in true })
+            self.addTeardownBlock { @MainActor in
+                await coordinator.shutdownForTermination()
+                try? FileManager.default.removeItem(at: directory)
+            }
+            var configuration = self.makeConfiguration()
+            configuration.audioStorageMode = storage
+            configuration.languageCode = "en"
+            if storage == .retainedFiles { configuration.speakerProcessingMode = .streaming }
+            else { configuration.speakerLabelsEnabled = false }
+            _ = try await coordinator.startRecording(configuration: configuration)
+            XCTAssertNil(coordinator.lastLiveSpeechAt, "\(storage): nobody has spoken yet")
+            XCTAssertEqual(coordinator.liveTranscript.availability, .available, "\(storage): a quiet start is listening, not a fault")
+            XCTAssertGreaterThan(coordinator.liveTranscript.revision, 0, "\(storage): a poller learns that captions work")
+
+            var heard: [Date] = []
+            for count in 1...2 {
+                let spokenAfter = Date()
+                var words = MeetingPCMTranscriptBatch(segments: [self.makeTranscriptSegment(sourceTrackID: microphone.id, speakerID: nil)])
+                words.sourceTrack = microphone
+                try await processing.checkpoint(words)
+                for _ in 0..<5_000 where coordinator.liveTranscript.utterances.count < count {
+                    try await Task.sleep(nanoseconds: 1_000_000)
+                }
+                XCTAssertEqual(coordinator.liveTranscript.utterances.count, count, "\(storage)")
+                let time = try XCTUnwrap(coordinator.lastLiveSpeechAt, "\(storage): shown words are speech")
+                XCTAssertGreaterThanOrEqual(time, spokenAfter, "\(storage): every new word moves the time")
+                heard.append(time)
+            }
+
+            // A window without words may republish the captions, but nobody said anything in it.
+            var silent = MeetingPCMTranscriptBatch(segments: [])
+            silent.sourceTrack = microphone
+            try await processing.checkpoint(silent)
+            XCTAssertEqual(coordinator.lastLiveSpeechAt, heard.last, "\(storage): silence is not speech")
+        }
+    }
+
     /// Voiced microphone audio on the session clock, in the 20 ms packets a capture callback delivers.
     private func emitVoicedMicrophoneAudio(_ seconds: Range<Double>, of session: MeetingSession,
                                            through capture: StubCaptureController) throws {

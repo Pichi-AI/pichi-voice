@@ -1,0 +1,79 @@
+import AppKit
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+/// Pichi: one pass over the History page asks the store for the same list many times. The records are
+/// scanned once for it, and again only when the records or the question change.
+@MainActor
+final class HistorySearchReuseTests: XCTestCase {
+    private func addNote(_ text: String, to store: TranscriptionHistoryStore) -> UUID {
+        let id = UUID()
+        store.addEntry(id: id, rawText: text, processedText: text, appName: "Notes", windowTitle: "")
+        return id
+    }
+
+    func testTheSameQuestionIsAnsweredWithoutAnotherScanUntilTheRecordsChange() async throws {
+        let store = TranscriptionHistoryStore.shared
+        try await store.waitUntilLoaded()
+        let tag = "reuse" + String(UUID().uuidString.prefix(8)).lowercased()
+        let first = self.addNote("\(tag) first", to: store)
+        var added = [first]
+        defer { added.forEach { store.deleteEntry(id: $0) } }
+
+        let before = store.searchScansForTesting
+        XCTAssertEqual(store.search(query: tag, pinnedFirst: true).map(\.id), [first])
+        XCTAssertEqual(store.search(query: tag, pinnedFirst: true).map(\.id), [first])
+        XCTAssertEqual(store.searchScansForTesting - before, 1, "A repeated question does not scan the records again")
+
+        let second = self.addNote("\(tag) second", to: store)
+        added.append(second)
+        XCTAssertEqual(store.search(query: tag, pinnedFirst: true).map(\.id), [second, first], "A new record is found at once")
+        store.toggleStar(id: first)
+        XCTAssertEqual(store.search(query: tag, pinnedFirst: true).map(\.id), [first, second], "A pin moves the record at once")
+        XCTAssertEqual(store.search(query: tag, starredOnly: true, pinnedFirst: true).map(\.id), [first], "Another filter is another question")
+        XCTAssertEqual(store.search(query: tag).map(\.id), [second, first], "Another order is another question")
+        store.deleteEntry(id: first)
+        XCTAssertEqual(store.search(query: tag).map(\.id), [second], "A deleted record is gone at once")
+    }
+
+    func testOpeningAndRedrawingThePageScansTheRecordsOnce() async throws {
+        let store = TranscriptionHistoryStore.shared
+        try await store.waitUntilLoaded()
+        let previousSelection = store.selectedEntryID
+        let ids = (0..<3).map { self.addNote("open page note \($0)", to: store) }
+        defer {
+            ids.forEach { store.deleteEntry(id: $0) }
+            store.selectedEntryID = previousSelection
+        }
+        await store.finishPendingWrites()
+
+        let before = store.searchScansForTesting
+        let size = NSSize(width: 900, height: 640)
+        let host = NSHostingView(rootView: TranscriptionHistoryView().frame(width: size.width, height: size.height).appTheme(.dark))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        func draw() async throws {
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                host.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await draw()
+        XCTAssertEqual(store.searchScansForTesting - before, 1, "Opening the page scans the records once")
+
+        // Returning to the app redraws the page to recheck saved audio, with the same records.
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try await draw()
+        XCTAssertEqual(store.searchScansForTesting - before, 1, "A redraw with the same records scans nothing")
+    }
+}

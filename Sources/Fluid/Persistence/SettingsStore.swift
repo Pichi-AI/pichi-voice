@@ -113,6 +113,8 @@ final class SettingsStore: ObservableObject {
     private var providerCredentialCleanupNeedsPersistence = false
     private(set) var launchAtStartupEnabled = false
     private(set) var launchAtStartupErrorMessage: String?
+    /// Pichi: tells an answer from macOS that it is older than the person's choice.
+    var launchAtStartupChanges = 0
     private(set) var launchAtStartupStatusMessage =
         "FluidVoice reflects the actual macOS login item state. Unsigned or development builds may fail to enable this."
 
@@ -4116,7 +4118,8 @@ final class SettingsStore: ObservableObject {
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
             autoSendDictationShortcuts: self.autoSendDictationShortcuts,
-            providerConnectionOptions: self.providerConnectionOptions
+            providerConnectionOptions: self.providerConnectionOptions,
+            pichiPreferences: self.pichiBackupPreferences
         )
     }
 
@@ -4372,6 +4375,7 @@ final class SettingsStore: ObservableObject {
         self.purgeRetiredAppleIntelligenceState()
         self.makeEditModeIndependentIfNeeded()
         if let shortcuts = payload.autoSendDictationShortcuts { self.autoSendDictationShortcuts = shortcuts }
+        self.restorePichiPreferences(from: payload.pichiPreferences)
     }
 
     // MARK: - Private Methods
