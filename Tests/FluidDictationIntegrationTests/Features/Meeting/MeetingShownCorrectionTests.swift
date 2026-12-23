@@ -108,6 +108,31 @@ final class MeetingShownCorrectionTests: XCTestCase {
         XCTAssertEqual(self.words(of: meeting.id, in: snapshot), ["1", "two", "three"])
     }
 
+    /// Sharing and exporting read the meeting from the disk, which has its old title, name and words until the saves end.
+    func testAFileMadeDuringASaveCarriesWhatTheScreenShows() async throws {
+        let folder = PichiMeetingUIFixtures.temporaryDirectory("shown-corrections")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let meeting = self.meeting(), store = MeetingSessionStore(rootDirectory: folder)
+        let snapshot = await self.loaded([meeting])
+        let missing = try await snapshot.storedSource(of: meeting, in: store)
+        XCTAssertNil(missing, "Nothing is stored yet")
+        try await store.save(meeting)
+        let speaker = try XCTUnwrap(meeting.speakers.first)
+        _ = try snapshot.showEdit(of: meeting, self.correction(of: 0, in: meeting, to: "1"))
+        _ = try snapshot.showEdit(of: meeting) { try $0.apply(MeetingSpeakerEdits(names: [speaker.id: "Renamed Ada"])) }
+        _ = snapshot.showTitle("Renamed review", for: meeting.id)
+
+        let source = try await snapshot.storedSource(of: meeting, in: store)
+        let file = try XCTUnwrap(source)
+        XCTAssertEqual(file.session.displayTitle, "Renamed review")
+        XCTAssertEqual(file.session.transcriptSegments.map(\.text), ["1", "two", "three"])
+        XCTAssertEqual(file.session.speakers.first?.displayName, "Renamed Ada")
+        let directory = try await store.sessionDirectory(for: meeting.id)
+        XCTAssertEqual(file.directory, directory)
+        let stored = try await store.load(id: meeting.id)
+        XCTAssertEqual(stored?.transcriptSegments.map(\.text), ["one", "two", "three"], "Making a file saves nothing")
+    }
+
     // MARK: - Undo
 
     /// Saving a whole meeting takes a while. Here it ends when the test says so.

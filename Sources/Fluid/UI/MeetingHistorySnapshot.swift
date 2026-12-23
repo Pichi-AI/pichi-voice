@@ -125,6 +125,13 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         }
     }
 
+    /// The stored meeting and its folder, for a file made from it. The store has the old title and words until a save
+    /// ends, and nobody sends out what the screen no longer shows.
+    func storedSource(of session: MeetingSession, in store: any MeetingSessionStoring) async throws -> (session: MeetingSession, directory: URL)? {
+        let source = try await store.loadExistingSource(id: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        return source.map { (self.edited($0.session), $0.directory) }
+    }
+
     /// Call it from the action itself, before any await, with the meeting as the page shows it. Throws when it cannot
     /// be edited so. Nil when its profile is gone.
     func showEdit(of session: MeetingSession, _ change: @escaping (inout MeetingSession) throws -> Void) throws -> TypedEdit? {

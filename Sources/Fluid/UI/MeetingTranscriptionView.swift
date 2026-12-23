@@ -1632,8 +1632,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.run(isExport: true) { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
-                let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,
-                    expectedOwnership: session.profileOwnership ?? .guest)
+                let loaded = try await self.historySnapshot.storedSource(of: session, in: MeetingSessionStore.shared)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
                     self.privateState.actionErrorMessage = AppLocalization.text("Export failed: recording no longer on disk.")
