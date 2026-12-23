@@ -46,6 +46,30 @@ final class QuitWithoutWaitingTests: XCTestCase {
         transport.release()
     }
 
+    /// The app's own profile change, with a window that takes its time as real ones do. A complete change asks it and
+    /// builds the windows anew, which also asks macOS for the calendar permission on the main thread.
+    func testAnOrdinaryQuitTakesLessThanASecond() async throws {
+        _ = try self.temporaryProfile()
+        let library = try self.library(), window = SlowWindow(), profiles = PrivateProfileService()
+        try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in }, endsWithProcess: true)
+        profiles.register(window)
+        let account = try self.account(StuckTransport(isOpen: true))
+        try account.installLifecycle(profiles)
+        let services = AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
+                                                account: account, profiles: profiles)
+        let windows = profiles.projectionRevision
+        let started = ContinuousClock.now
+        let quit = Quit(services)
+        let didEnd = await self.waitUntil(5) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(1))
+        XCTAssertFalse(window.wasAsked, "A quit asks only those whose work would outlive the app")
+        XCTAssertEqual(profiles.projectionRevision, windows, "The windows are not built anew for a quit")
+        XCTAssertFalse(PrivateProfileStorage.acceptsNewWork, "The quit went through the profile")
+    }
+
     /// The app ends a command after 30 seconds. Without the app nothing does.
     func testACommandStillRunningIsEnded() async throws {
         let root = try self.temporaryProfile(), profiles = PrivateProfileService()
@@ -196,19 +220,6 @@ final class QuitWithoutWaitingTests: XCTestCase {
         XCTAssertEqual(saved?.events.map(\.kind), [.appTermination])
         await store.release()
         await edit.value
-    }
-
-    func testAnOrdinaryQuitTakesLessThanASecond() async throws {
-        let library = try self.library()
-        let services = try AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
-                                                    account: self.account(StuckTransport(isOpen: true)))
-        let started = ContinuousClock.now
-        let quit = Quit(services)
-        let didEnd = await self.waitUntil(5) { quit.result != nil }
-
-        XCTAssertTrue(didEnd)
-        XCTAssertEqual(quit.result, true)
-        XCTAssertLessThan(started.duration(to: .now), .seconds(1))
     }
 
     func testARecordingIsSavedWhileAnotherStepIsStuck() async throws {
@@ -613,6 +624,16 @@ private final class BusyModel: TranscriptionProvider {
     }
 
     func release() { self.isReleased = true }
+}
+
+/// A window that lets go of its readers, but not at once.
+@MainActor private final class SlowWindow: PrivateProfileTransitionParticipant {
+    private(set) var wasAsked = false
+
+    func prepareForPrivateProfileTransition() async throws {
+        self.wasAsked = true
+        try? await Task.sleep(for: .milliseconds(1500))
+    }
 }
 
 /// A disk that takes a moment for each meeting and never answers for one of them.
