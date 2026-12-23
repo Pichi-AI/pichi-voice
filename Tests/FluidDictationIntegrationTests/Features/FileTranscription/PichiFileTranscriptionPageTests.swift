@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 @testable import FluidVoice_Debug
 import SwiftUI
 import XCTest
@@ -542,6 +543,103 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             await host.settle(timeout: 0.4)
             XCTAssertTrue(isThere(), "\(key): \(scroll.documentVisibleRect) of \(scroll.documentView?.frame.height ?? 0)")
         }
+    }
+
+    /// A click on a word plays the transcribed file from there, for as long as the file can be found.
+    func testAClickOnAWordPlaysTheTranscribedFileFromThere() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let folder = PichiMeetingUIFixtures.temporaryDirectory("PichiFileTranscriptionPageTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let recorded = folder.appendingPathComponent("call.wav"), renamed = folder.appendingPathComponent("Call with Vera.wav")
+        let sound = try PichiMeetingUIFixtures.quietBuffer(seconds: 8)
+        try AVAudioFile(forWriting: recorded, settings: sound.format.settings).write(from: sound)
+
+        // A word a second, in a plain transcript and in the parts of two speakers.
+        let first = "Start with queue books", second = "please ask Vera today"
+        var plain = TranscriptionResult(text: "\(first) \(second)", confidence: 0.9, duration: 8, processingTime: 1, fileName: "pichi-\(self.tag)-plain.wav")
+        plain.wordTimes = ["0 100 100 100 100 100 100 100"]
+        var parts = TranscriptionResult(
+            text: "[0:00] Speaker 1: \(first)\n\n[0:04] Speaker 2: \(second)", confidence: 0.9, duration: 8, processingTime: 1,
+            fileName: "pichi-\(self.tag)-parts.wav",
+            speakerSegments: [SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 4, text: first),
+                              SpeakerTranscriptSegment(speaker: "Speaker 2", startSeconds: 4, endSeconds: 8, text: second)])
+        parts.wordTimes = ["0 100 100 100", "400 100 100 100"]
+        let bookmark = try recorded.bookmarkData(includingResourceValuesForKeys: [.fileSizeKey])
+        (plain.sourceBookmark, parts.sourceBookmark) = (bookmark, bookmark)
+        let previousSelection = self.store.selectedEntryID
+        for result in [plain, parts] { self.store.addEntry(result) }
+        defer {
+            for result in [plain, parts] { self.store.deleteEntry(id: result.id) }
+            self.store.selectedEntryID = previousSelection
+        }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        func open(_ id: UUID) -> PichiMeetingUIHost {
+            let reveal = Box<AppSearchHit.Target?>(.transcript(id))
+            let page = FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr),
+                                             revealTarget: Binding(get: { reveal.value }, set: { reveal.value = $0 }))
+            return PichiMeetingUIHost(page.transaction { $0.disablesAnimations = true; $0.animation = nil }, size: NSSize(width: 900, height: 700))
+        }
+
+        for (id, shown) in [(plain.id, plain.text), (parts.id, second)] {
+            let host = open(id)
+            defer { host.close() }
+            await host.settle(timeout: 5) { host.transcript(showing: shown)?.sound != nil }
+            let text = try XCTUnwrap(host.transcript(showing: shown), host.dump()), place = try host.point(of: "Vera", in: text)
+            XCTAssertNotNil(text.sound, "The file is found")
+            host.click(try host.point(of: "Vera", in: text), throughApplication: true)
+            await host.settle(timeout: 10) { host.playerSays("Pause recording") }
+            XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+            XCTAssertTrue((5...8).contains(try XCTUnwrap(host.playerSecond)), "\(String(describing: host.playerSecond))")
+            XCTAssertFalse(host.playerSays("Approximate place"))
+            XCTAssertEqual(try host.point(of: "Vera", in: text), place, "The player moves no word")
+
+            // Two words in the place of one.
+            try host.type("Vera Lane", into: try await host.openCorrection(of: "Vera", in: text))
+            XCTAssertTrue(host.playerSays("Play recording"), "Whoever types does not listen\n\(host.dump())")
+            host.pressReturn()
+            await host.settle(timeout: 5) { host.correctionField == nil && text.string.contains("Vera Lane") }
+            host.click(try host.point(of: "today", in: text), throughApplication: true)
+            await host.settle(timeout: 5) { host.playerSays("Pause recording") && (host.playerSecond ?? 0) >= 6 }
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 6)
+            XCTAssertFalse(host.playerSays("Approximate place"), "A corrected word does not move the others")
+            try await host.closePlayer()
+            // Its owner gives the file another name while the transcript is open.
+            if id == plain.id { try FileManager.default.moveItem(at: recorded, to: renamed) }
+            host.click(try host.point(of: "ask", in: text), throughApplication: true)
+            await host.settle(timeout: 10) { host.playerSays("Pause recording") }
+            XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+        }
+
+        // Without the file a transcript is read and corrected as before.
+        try FileManager.default.removeItem(at: renamed)
+        let host = open(plain.id)
+        defer { host.close() }
+        let shown = try XCTUnwrap(self.entry(plain.id)?.text)
+        await host.settle(timeout: 5) { host.transcript(showing: shown) != nil }
+        await host.settle(timeout: 0.5)
+        let text = try XCTUnwrap(host.transcript(showing: shown), host.dump())
+        XCTAssertNil(text.sound)
+        host.click(try host.point(of: "today", in: text), throughApplication: true)
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        XCTAssertNil(host.player)
+        XCTAssertNil(host.correctionField)
+        let field = try await host.openCorrection(of: "today", in: text)
+        XCTAssertEqual(field.stringValue, "today")
+    }
+
+    func testATranscriptFromAnOlderVersionIsStillRead() throws {
+        let saved = FileTranscriptionEntry(timestamp: Date(timeIntervalSince1970: 0), fileName: "old.wav", duration: 9, processingTime: 1,
+                                           confidence: 0.9, text: "Start with queue books today")
+        let data = try JSONEncoder().encode(saved)
+        XCTAssertFalse(["sourceBookmark", "wordTimes"].contains { String(decoding: data, as: UTF8.self).contains($0) })
+        var entry = try JSONDecoder().decode(FileTranscriptionEntry.self, from: data)
+        XCTAssertNil(entry.sourceBookmark)
+        XCTAssertEqual(entry.wordTimes, [])
+        XCTAssertTrue(entry.correctText(segmentID: nil, from: saved.text, to: "Start with QuickBooks today"))
+        XCTAssertEqual(entry.wordTimes, [], "A correction invents no times")
+        let place = try XCTUnwrap(entry.times(ofSegment: nil).place(of: (entry.text as NSString).range(of: "today")))
+        XCTAssertFalse(place.isExact)
+        XCTAssertTrue((3...9).contains(place.seconds), "\(place)")
     }
 
     // MARK: - Library list

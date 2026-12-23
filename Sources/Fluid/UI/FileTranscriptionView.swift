@@ -154,7 +154,11 @@ struct FileTranscriptionView: View {
                 self.librarySections = []
             }
         }
-        .onChange(of: self.openTranscriptID) { _, _ in self.correctionStatus = nil }
+        .onChange(of: self.openTranscriptID) { _, _ in
+            self.correctionStatus = nil
+            self.privateProjection.findSource(of: self.selectedEntry)
+        }
+        .onDisappear { self.privateProjection.audioEntryID = nil }
     }
 
     @ViewBuilder
@@ -693,6 +697,9 @@ struct FileTranscriptionView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.top, FluidPageLayout.inset)
+            if self.privateProjection.audioEntryID == entry.id {
+                HistoryInlineAudioView(playback: self.privateProjection.playback) { self.privateProjection.audioEntryID = nil }
+            }
         }
         .background(self.theme.palette.contentBackground)
     }
@@ -703,7 +710,8 @@ struct FileTranscriptionView: View {
     private func transcriptText(_ text: String, of entry: FileTranscriptionEntry, segmentID: String? = nil) -> some View {
         CorrectableTranscriptText(
             text: text, identity: self.textIdentity(of: entry, segmentID: segmentID), documentID: segmentID == nil ? entry.id : nil,
-            lineSpacing: 4, status: self.$correctionStatus, showsOffer: segmentID == nil
+            lineSpacing: 4, sound: self.sound(of: entry, segmentID: segmentID),
+            status: self.$correctionStatus, showsOffer: segmentID == nil
         ) { edit, replacement in
             do {
                 let corrected = try MeetingTranscriptTextCorrection.text(for: edit, replacement: replacement)
@@ -714,6 +722,16 @@ struct FileTranscriptionView: View {
                 return error.localizedDescription
             }
         }
+    }
+
+    /// A click on a word plays the transcribed file from there, while it can still be found.
+    private func sound(of entry: FileTranscriptionEntry, segmentID: String?) -> TranscriptSound? {
+        guard self.privateProjection.canPlaySource else { return nil }
+        return TranscriptSound(
+            self.privateProjection.playback, times: { entry.times(ofSegment: segmentID) },
+            isOpen: { self.privateProjection.audioEntryID == entry.id },
+            open: { self.privateProjection.openSource() }, close: { self.privateProjection.audioEntryID = nil }
+        )
     }
 
     private func transcriptMetadata(entry: FileTranscriptionEntry) -> some View {

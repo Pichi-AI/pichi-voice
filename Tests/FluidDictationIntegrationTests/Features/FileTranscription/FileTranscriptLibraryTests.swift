@@ -233,7 +233,7 @@ final class FileTranscriptLibraryTests: XCTestCase {
 }
 
 /// History stays in memory, so these tests never touch a real preferences domain.
-private final class InMemoryTranscriptHistoryDefaults: UserDefaults, @unchecked Sendable {
+final class InMemoryTranscriptHistoryDefaults: UserDefaults, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     private var writes = 0
@@ -244,9 +244,12 @@ private final class InMemoryTranscriptHistoryDefaults: UserDefaults, @unchecked 
         self.lock.withLock { self.writes }
     }
 
-    override func data(forKey key: String) -> Data? {
-        self.lock.withLock { self.values[key] as? Data }
+    /// The settings of a profile ask for the plain object. Without this they would read what other runs have left on this Mac.
+    override func object(forKey key: String) -> Any? {
+        self.lock.withLock { self.values[key] }
     }
+
+    override func data(forKey key: String) -> Data? { self.object(forKey: key) as? Data }
 
     override func set(_ value: Any?, forKey key: String) {
         self.lock.withLock {

@@ -341,6 +341,9 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     private func complete(_ result: TranscriptionResult, profile: PrivateProfileSnapshot,
                           admission: FileTranscriptionHistoryWriteAdmission,
                           callerCancellation: CallerCancellation) throws -> TranscriptionResult {
+        var result = result
+        // Its size tells it later from another file saved under the same name.
+        result.sourceBookmark = try? self.currentFileURL?.bookmarkData(includingResourceValuesForKeys: [.fileSizeKey])
         // Explicit visible cancellation discards output. A provider already completing after
         // logout may commit only through its original hidden-profile write capability. A quit leaves the
         // profile readable and retires this service, so text that was already finished is saved then too.
@@ -495,7 +498,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 try self.requireCurrentOperation()
                 let nativeResult = try await provider.transcribeFile(at: fileURL)
                 let processingTime = Date().timeIntervalSince(startTime)
-                let result = TranscriptionResult(
+                var result = TranscriptionResult(
                     id: output.entryID,
                     text: nativeResult.text,
                     confidence: nativeResult.confidence,
@@ -504,6 +507,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                     fileName: fileURL.lastPathComponent,
                     speakerLabelingNotice: labelingNotice
                 )
+                result.wordTimes = TranscriptWordTimes.stored(for: result.text, heard: nativeResult.heard()).map { [$0] } ?? []
                 return try self.complete(result, profile: profile, admission: output, callerCancellation: callerCancellation)
             }
 
@@ -521,6 +525,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             let samplesPerChunk = Int(chunkDurationSeconds * sampleRate)
 
             var allTranscriptions: [String] = []
+            var heard: [TranscriptWordTimes.Heard] = []
             var totalConfidence: Float = 0
             var chunkCount = 0
 
@@ -585,6 +590,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
                 // Transcribe this chunk using the provider (works for both Parakeet and Whisper)
                 let chunkResult = try await provider.transcribe(samples)
+                heard += chunkResult.heard(from: Double(currentFrame) / fileSampleRate)
 
                 if !chunkResult.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     allTranscriptions.append(chunkResult.text)
@@ -618,7 +624,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
 
             let processingTime = Date().timeIntervalSince(startTime)
 
-            let result = TranscriptionResult(
+            var result = TranscriptionResult(
                 id: output.entryID,
                 text: transcriptionResult.text,
                 confidence: transcriptionResult.confidence,
@@ -627,6 +633,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 fileName: fileURL.lastPathComponent,
                 speakerLabelingNotice: labelingNotice
             )
+            result.wordTimes = TranscriptWordTimes.stored(for: result.text, heard: heard).map { [$0] } ?? []
             return try self.complete(result, profile: profile, admission: output, callerCancellation: callerCancellation)
 
         } catch is CancellationError {
@@ -717,15 +724,16 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         }
 
         var recognizedTurns: [SpeakerRecognizedTurn] = []
+        var wordTimes: [String] = []
 
         for (index, turn) in turns.enumerated() {
             try self.requireCurrentOperation()
             self.status = .transcribingSpeakerSegments(index: index + 1, total: turns.count)
             self.progress = 0.3 + (Double(index) / Double(turns.count)) * 0.65
 
-            let transcribed: SpeakerTurnTranscription
+            let transcribed: SpeakerTurnTranscription, heard: [TranscriptWordTimes.Heard]
             do {
-                transcribed = try await self.transcribeSpeakerTurn(turn, from: audioFile, provider: provider)
+                (transcribed, heard) = try await self.transcribeSpeakerTurn(turn, from: audioFile, provider: provider)
             } catch {
                 if error is CancellationError || !self.privateOperations.isCurrent || Task.isCancelled { throw CancellationError() }
                 // A genuine audio-read or ASR failure can omit an unknown amount of speech.
@@ -737,6 +745,10 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                 return nil
             }
 
+            // A turn without a text gets no part of the transcript.
+            if !transcribed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                wordTimes.append(TranscriptWordTimes.stored(for: transcribed.text, heard: heard) ?? "")
+            }
             recognizedTurns.append(SpeakerRecognizedTurn(
                 speaker: SpeakerLabeledTranscriptionPolicy.speakerName(turn.speakerLabel),
                 startSeconds: turn.startSeconds,
@@ -771,7 +783,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             .joined(separator: "\n\n")
         let processingTime = Date().timeIntervalSince(startTime)
 
-        return TranscriptionResult(
+        var result = TranscriptionResult(
             id: entryID,
             text: labeledText,
             confidence: labeledTranscript.confidence,
@@ -782,6 +794,8 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             speakerLabelingNotice: labeledTranscript.notice,
             speakerLabelingGaps: labeledTranscript.gaps
         )
+        if wordTimes.contains(where: { !$0.isEmpty }) { result.wordTimes = wordTimes }
+        return result
     }
 
     /// Transcribe a single speaker turn, splitting overlong turns into bounded chunks.
@@ -791,7 +805,7 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
         _ turn: SpeakerDiarizationService.SpeakerTurn,
         from audioFile: AVAudioFile,
         provider: TranscriptionProvider
-    ) async throws -> SpeakerTurnTranscription {
+    ) async throws -> (SpeakerTurnTranscription, heard: [TranscriptWordTimes.Heard]) {
         // Bound memory for unusually long single-speaker stretches. Providers remain free to
         // apply their own model-specific, energy-aware chunking within each request.
         let maxChunkSeconds: Double = 20 * 60
@@ -808,7 +822,8 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             ranges.append(SpeakerTranscriptGap(startSeconds: turn.startSeconds, endSeconds: turn.endSeconds))
         }
 
-        return try await SpeakerLabeledTranscriptionPolicy.transcribeChunks(ranges) { range in
+        var heard: [TranscriptWordTimes.Heard] = []
+        let transcribed = try await SpeakerLabeledTranscriptionPolicy.transcribeChunks(ranges) { range in
             try self.requireCurrentOperation()
             let samples = try self.readSamples(
                 from: audioFile,
@@ -819,11 +834,13 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
             guard samples.count >= 16_000 else { return nil }
 
             let chunkResult = try await provider.transcribe(samples)
+            heard += chunkResult.heard(from: range.startSeconds)
             return SpeakerChunkTranscription(
                 text: chunkResult.text,
                 confidence: chunkResult.confidence
             )
         }
+        return (transcribed, heard)
     }
 
     /// Read a time range from an audio file as 16kHz mono Float32 samples.

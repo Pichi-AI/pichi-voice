@@ -136,7 +136,8 @@ nonisolated final class SyntheticFileProvider: TranscriptionProvider, @unchecked
         lock.withLock { returnedCanceled = Task.isCancelled }
         if throwsAfterGate { throw NSError(domain: "SyntheticPrivateAError", code: 1) }
         // Deliberately ignores Task cancellation to exercise the production owner join.
-        return .init(text: "\(name) result \(ordinal)", confidence: 1)
+        let text = "\(name) result \(ordinal)"
+        return .init(text: text, confidence: 1, segmentTimings: [.init(text: text, start: 0.25, end: 1)])
     }
 }
 

@@ -31,6 +31,10 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     private(set) var speakerNames: [String: String] = [:]
     let speakerLabelingNotice: String?
     let speakerLabelingGaps: [SpeakerTranscriptGap]
+    /// Pichi: finds the transcribed file again to play it from a word.
+    private(set) var sourceBookmark: Data?
+    /// Pichi: `TranscriptWordTimes` of the text, or of each speaker's part in turn.
+    private(set) var wordTimes: [String] = []
     /// Made while history saving was off: kept in memory until the app quits, never written.
     var isSessionOnly = false
 
@@ -69,11 +73,14 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         self.speakerSegments = result.speakerSegments
         self.speakerLabelingNotice = result.speakerLabelingNotice
         self.speakerLabelingGaps = result.speakerLabelingGaps
+        self.sourceBookmark = result.sourceBookmark
+        self.wordTimes = result.wordTimes
     }
 
     enum CodingKeys: String, CodingKey {
         case id, timestamp, fileName, duration, processingTime, confidence, text, speakerSegments
         case speakerLabelingNotice, speakerLabelingGaps, speakerNames, customTitle, searchRevision
+        case sourceBookmark, wordTimes
     }
 
     init(from decoder: Decoder) throws {
@@ -92,6 +99,8 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         self.speakerNames = try c.decodeIfPresent([String: String].self, forKey: .speakerNames) ?? [:]
         self.speakerLabelingNotice = try c.decodeIfPresent(String.self, forKey: .speakerLabelingNotice)
         self.speakerLabelingGaps = try c.decodeIfPresent([SpeakerTranscriptGap].self, forKey: .speakerLabelingGaps) ?? []
+        self.sourceBookmark = try c.decodeIfPresent(Data.self, forKey: .sourceBookmark)
+        self.wordTimes = try c.decodeIfPresent([String].self, forKey: .wordTimes) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -114,6 +123,10 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(self.speakerLabelingNotice, forKey: .speakerLabelingNotice)
         if !self.speakerLabelingGaps.isEmpty {
             try c.encode(self.speakerLabelingGaps, forKey: .speakerLabelingGaps)
+        }
+        try c.encodeIfPresent(self.sourceBookmark, forKey: .sourceBookmark)
+        if !self.wordTimes.isEmpty {
+            try c.encode(self.wordTimes, forKey: .wordTimes)
         }
     }
 
@@ -155,6 +168,7 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         guard let segmentID else {
             guard self.speakerSegments.isEmpty, self.text == expected else { return false }
             self.text = corrected
+            self.keepTimes(ofPart: 0, from: expected, to: corrected)
             return true
         }
         guard let index = self.speakerSegments.firstIndex(where: { $0.id == segmentID && $0.text == expected }) else { return false }
@@ -163,7 +177,22 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
             speaker: segment.speaker, startSeconds: segment.startSeconds, endSeconds: segment.endSeconds, text: corrected
         )
         self.text = self.speakerSegments.map { self.namedSegment($0).plainText }.joined(separator: "\n\n")
+        self.keepTimes(ofPart: index, from: expected, to: corrected)
         return true
+    }
+
+    private mutating func keepTimes(ofPart index: Int, from expected: String, to corrected: String) {
+        guard self.wordTimes.indices.contains(index) else { return }
+        self.wordTimes[index] = TranscriptWordTimes.stored(self.wordTimes[index], for: expected, corrected: corrected)
+    }
+
+    /// Where the words of the whole text, or of one speaker's part, are in the file.
+    func times(ofSegment segmentID: String?) -> TranscriptWordTimes {
+        let index = segmentID.flatMap { id in self.speakerSegments.firstIndex { $0.id == id } }
+        let part = index.map { self.speakerSegments[$0] }, place = index ?? 0
+        let text = part?.text ?? self.text, start = part?.startSeconds ?? 0
+        return TranscriptWordTimes(text, stored: self.wordTimes.indices.contains(place) ? self.wordTimes[place] : nil, for: text,
+                                   during: start...max(start, part?.endSeconds ?? self.duration))
     }
 
     /// Preview text for list display (first 80 chars)
