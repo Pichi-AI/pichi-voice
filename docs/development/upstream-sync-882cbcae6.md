@@ -2,9 +2,9 @@
 
 ## 1. Status
 
-The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.0. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). Three newer parent commits (23 December 2026) are left for step 3: `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), `4bcb3ba29` (#1647) and `9cfed1e0c` (#1656). Section 12 says what each needs.
+The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.1. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). Four newer parent commits (23 December 2026) are step 3, on a branch of its own on top of this one: `d0fe3cc5a` (#1646), `4bcb3ba29` (#1647), `9cfed1e0c` (#1656) and `683edfa3e` (#1659, version 1.6.16).
 
-The branch is local and goes into the release after 0.7.0. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
+The branch goes into the release after 0.7.1. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
 
 This step changes how the app looks: flat cards and buttons, a new Settings window, one "Speech & AI" page instead of three, meeting settings inside Settings. The owner should see it before a release.
 
@@ -14,11 +14,11 @@ This step changes how the app looks: flat cards and buttons, a new Settings wind
 | --- | --- |
 | Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
 | Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08`, `5e028d769` |
-| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it; then `6641d642a` with the corrections of the independent 0.7.0 review |
+| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it; then `6641d642a` with the corrections of the independent 0.7.0 review, then `b9421a762`: 0.7.1 and the phone's consent to sharing |
 | Common ancestor with the parent | `39b49777b` |
 | Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
 | Fetched `upstream/main` at the time | `d0fe3cc5a` |
-| Branch | `codex/upstream-sync-step-2-rest-20261222`, local |
+| Branch | `codex/upstream-sync-step-2-rest-20261222` |
 
 Parent commits:
 
@@ -71,6 +71,8 @@ Commits on the branch, first parent order:
 | `843cf0e18` | Merge of `main` at `6641d642a` (section 4) |
 | `dac778342`, `4cdd7c6a6` | Two rows of the Settings window (section 5) |
 | `c4bfa30f1`, `32d93f759` | One test and two entries of the skip registry, after the whole macOS run (section 8) |
+| `8f9db6dee` | Merge of `main` at `b9421a762` (section 4) |
+| `79ca99a87` | The parent's two tests of its own models are the parent's again; their skip comes from a Pichi file (section 7) |
 
 ## 3. Owner decisions
 
@@ -81,8 +83,6 @@ Commits on the branch, first parent order:
 | Installation events in analytics | Unchanged: they do not depend on the analytics switches |
 | Order | Quality before the date: the step goes into the release after 0.7.0 |
 
-Two narrowed guards in parent tests wait for the owner's approval (section 11).
-
 ## 4. Conflicts
 
 | Merge | Conflicted files | Hunks |
@@ -92,6 +92,7 @@ Two narrowed guards in parent tests wait for the owner's approval (section 11).
 | Later heads of the common branch | 1 (`MeetingHomeList.swift`) | |
 | `main` at `5f888a39f` | 12 | 21 |
 | `main` at `6641d642a` | 3 | 3 |
+| `main` at `b9421a762` | 2 (`privacy.md`, `project.pbxproj`) | |
 
 ### `abbf49907`
 
@@ -191,6 +192,15 @@ Places that joined without a conflict and were wrong, fixed in the same commit:
 
 Two of `main`'s new tests looked at the old meetings page: the row menu is searched up to the higher first row, and "More" is found by its name instead of a fixed point.
 
+### `main` at `b9421a762`
+
+| File | Choice |
+| --- | --- |
+| `privacy.md` | Both: this branch's two report switches and `main`'s sentence that an answer goes to the team's Slack channel |
+| `project.pbxproj` | Ours, rebuilt with `update-mobile-project.py` for the two new files of the phone. Git had joined both versions of two lines without a conflict |
+
+0.7.1 keeps the page toolbar from changing while SwiftUI takes a page apart, which crashed the app when the main window closed. This step had the same defect; the merged `FluidPageLayout.swift` has the correction, and `PageToolbarTeardownTests` passes the page input that this step added.
+
 ## 5. Parent changes and Pichi behaviour
 
 ### Accepted, and they change Pichi behaviour
@@ -274,13 +284,14 @@ Kept on purpose:
 
 | Test file | Change |
 | --- | --- |
-| `ModelPickerTests.swift`, `PrivateAIProviderPromptFormatTests.swift` | Two tests of the parent's Fluid Intelligence models also skip when the registered provider is Pichi's S1 Mini. The checks are unchanged. **Waits for the owner's approval**; the row is in `upstream.md`, the reason in `Tests/skip-registry.json` |
 | `AnalyticsDatabaseTests.swift` | Pichi's trusted test configuration, `summary_date` and the deletion of both reports |
 | `SettingsNavigationStateTests.swift` | The brand's name of the meetings page; the screen-context row is hidden where the provider cannot use it |
 | `ReleaseHighlightsPolicyTests.swift` | Pichi's release notes policy instead of the parent's highlights in code |
 | `PrivateAIDictationTokenBudgetTests.swift` | One parameter of Pichi's provider initializer |
 | `MeetingRecoveryTests.swift`, `SpeakerTurnMergingTests.swift` | Position and indentation only |
 | `OverlayCaptionPresentationTests.swift` | The parent's test again; Pichi's additions moved to a file of its own |
+
+Two parent tests are about the parent's own Fluid Intelligence models and skip themselves when no provider is registered, as in the parent's public build. Pichi registers S1 Mini at that boundary, which has none of those models. Neither test is changed: `Features/TextModels/ParentCleanupModelTests+Pichi.swift` leaves the registry empty while one of the two runs, so the parent's own condition decides, and a test of its own fails once Pichi has such models. `Tests/skip-registry.json` lists both with the reason.
 
 ### New Pichi tests
 
@@ -390,7 +401,6 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 
 | Question | Recommendation |
 | --- | --- |
-| Two parent tests of the Fluid Intelligence models skip for Pichi's own provider (section 7) | Approve; the checks are unchanged |
 | The new look | See it in a test build before the release |
 | Analytics (#1639): a person who had turned detailed analytics off will also stop sending the daily activity, error and crash reports, because one switch became two and both take the old answer. The page about privacy promised so far that these reports stay on. A person who never answered keeps both on, as before | Accept, off then means off. The other way is to leave the daily switch on for them, one condition in `AnalyticsIdentityStore`. The charts of active profiles move from `daily_summary` to `active_user`, whose random ID is a new one (`analytics.md` describes the counting across the update) |
 | The casual style drops the final full stop in Telegram, WhatsApp, Messages and Discord when on-device cleanup is on | Accept as the parent's default, or set the built-in "Personal" style to a neutral tone for Pichi |
@@ -398,15 +408,13 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 
 ## 12. Follow-ups
 
-- Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
-- After it `4bcb3ba29` (#1647), a "Year in Review" in Stats: about 3000 lines of English pages, an invitation by notification and new analytics events. Its words need Russian, its data and invitation the private profile, its events Pichi's upload allowlist.
-- Then `9cfed1e0c` (#1656): one shared button, switch and pop-up frame, and 124 files with 9473 deleted lines. It finishes the look that step 2 brings. It deletes `FluidOutlinedButtonStyle.swift`, which the theme of the phone app uses.
+- Step 3 (section 1) follows on its own branch. It finishes the look that this step brings, so both belong in one release.
 - Generated meeting titles on iPhone and iPad are not switched on.
 - Tell the parent about findings 4, 6, 9 and 10 of section 9.
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
 - The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
 - Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».
-- The probe `history_persistence`, the same in `main`, waits a fixed 100 ms in its scenario of an import that finishes during a clean-up. On a busy Mac that is too short. `2c8d61430` corrected the same wait in the scenario before it.
+- The probe `history_persistence`, the same in `main`, waits a fixed 100 ms in its scenario of an import that finishes during a clean-up. On a busy Mac that is too short. `2c8d61430` corrected the same wait in the scenario before it; this one is corrected on a test branch of its own.
 
 ## 13. Divergence from the parent
 

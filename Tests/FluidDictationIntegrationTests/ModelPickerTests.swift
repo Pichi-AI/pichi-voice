@@ -276,9 +276,7 @@ final class ModelPickerTests: XCTestCase {
     }
 
     func testOnlySplash12CarriesTheNewLabelInTheCleanupCatalog() throws {
-        // Pichi: S1 Mini is available here, but it is not Fluid Intelligence and has none of its models.
-        guard PrivateAIProviderFeature.shared.isAvailable, PrivateAIProviderFeature.shared.providerID != S1MiniProviderFeature.shared.providerID
-        else { throw XCTSkip("Needs Fluid Intelligence") }
+        guard PrivateAIProviderFeature.shared.isAvailable else { throw XCTSkip("Needs Fluid Intelligence") }
         let preview = try XCTUnwrap(PrivateAIModelRegistry.model(id: "fluid-1.2-splash"))
         XCTAssertEqual(preview.cleanupPickerBadges, ["New", "Experimental"])
         for (id, name) in [("fluid-1.1-ripple", "Ripple"), ("fluid-1.1-splash", "Splash")] {
