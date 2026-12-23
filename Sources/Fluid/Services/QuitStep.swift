@@ -30,14 +30,18 @@ enum QuitStep {
         return finished
     }
 
-    /// The same step for `applicationWillTerminate`, which must not return before the work is done.
+    /// The same step for `applicationWillTerminate`, which must not return before the work is done. The limit of the step
+    /// is a task as well, and no task starts while a block of the main queue is what asked for the quit. So this wait has
+    /// its own clock, a second behind that limit.
     static func runBlocking(_ name: StaticString, limit: Duration, _ work: @escaping @MainActor () async -> Void) -> Bool {
         var finished: Bool?
         Task { @MainActor in finished = await self.run(name, limit: limit, work) }
-        while true {
-            if let finished { return finished }
+        let deadline = ContinuousClock.now.advanced(by: limit + .seconds(1))
+        while finished == nil, ContinuousClock.now < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
+        if finished == nil { DebugLogger.shared.warning("Quit step \(name) could not run", source: "Quit") }
+        return finished ?? false
     }
 
     /// The last thing a quit does. `exit` runs the C++ destructors of ggml, and they abort the app while a GGUF model is

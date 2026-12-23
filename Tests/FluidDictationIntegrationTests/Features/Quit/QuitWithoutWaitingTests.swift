@@ -368,6 +368,35 @@ final class QuitWithoutWaitingTests: XCTestCase {
         release?.resume()
     }
 
+    /// "Restart now" ends in a task, and a task occupies the main queue. No other task starts there, not even the limit.
+    func testTheBlockingStepEndsEvenWhereNoTaskCanStart() async throws {
+        let started = ContinuousClock.now
+        var ran = false
+        let finished = await Task { @MainActor in
+            QuitStep.runBlocking("no queue", limit: .milliseconds(200)) { ran = true }
+        }.value
+        XCTAssertFalse(finished)
+        XCTAssertFalse(ran, "Otherwise this is not the situation of the restart")
+        XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+
+        // The way the restart asks for the quit now: the same step runs.
+        let finishedFromRunLoop = await withCheckedContinuation { result in
+            RunLoop.main.perform {
+                MainActor.assumeIsolated {
+                    result.resume(returning: QuitStep.runBlocking("run loop", limit: .seconds(5)) { await Task.yield() })
+                }
+            }
+        }
+        XCTAssertTrue(finishedFromRunLoop)
+        // Ending the test host for real is not possible here, so the call itself is read.
+        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/AppDelegate.swift"), encoding: .utf8)
+        let restart = try XCTUnwrap(source.components(separatedBy: "static func restartAfterSaving() {").last?
+            .components(separatedBy: "private let updatePromptPresenter").first)
+        XCTAssertTrue(restart.contains("UpdateTerminationScheduler.requestTermination()"))
+        XCTAssertFalse(restart.contains("NSApp.terminate"))
+    }
+
     /// The abort came from `exit`. With a model still in use the process ends without it, after the log is written.
     func testTheProcessSkipsTheDestructorsOnlyWhenAStepIsStillRunning() throws {
         var codes: [Int32] = []

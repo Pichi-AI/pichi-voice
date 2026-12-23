@@ -34,7 +34,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             let servicesFinished = await AppServices.shared.shutdownForTermination()
             self.everyQuitStepFinished = privateAIFinished && servicesFinished
             self.restartPrepared = true
-            NSApp.terminate(nil)
+            // Not from this task: it holds the main queue, and the last steps of the quit need it.
+            UpdateTerminationScheduler.requestTermination()
         }
     }
 
