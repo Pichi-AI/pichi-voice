@@ -62,6 +62,24 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(try self.corrected("ксорелто", by: dictionary), "Ксарелто")
     }
 
+    /// After a launch no file has been read yet. A long recording ends when its dictionary may be another one or gone.
+    func testARecordingKeepsTheWordsOfAFileThatIsReplacedOrRemovedMeanwhile() async throws {
+        let file = self.root.appendingPathComponent("Проект.txt"), heard = "Эфремцеву ксорелто"
+        try Data("Ефремцев".utf8).write(to: file)
+        _ = try await self.dictionary().load(file)
+
+        let replacing = self.dictionary(), first = try XCTUnwrap(replacing.correction())
+        try Data("Ксарелто".utf8).write(to: file)
+        _ = try await replacing.load(file)
+        XCTAssertEqual(first([([heard], heard)], "ru"), [["Ефремцеву ксорелто"]])
+        XCTAssertEqual(try self.corrected(heard, by: replacing), "Эфремцеву Ксарелто")
+
+        let removing = self.dictionary(), second = try XCTUnwrap(removing.correction())
+        try removing.remove(XCTUnwrap(removing.lists.last))
+        XCTAssertEqual(second([([heard], heard)], "ru"), [["Эфремцеву Ксарелто"]])
+        XCTAssertNil(removing.correction())
+    }
+
     func testTheWordsTellRussianWhenTheModelChoseTheLanguage() {
         for (text, languageCode, isRussian) in [
             ("Назначили амлодипин на месяц", "auto", true), ("We should call him today", "auto", false),

@@ -483,7 +483,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Seconds after recording starts to look again when no meeting was found: an invite made
     /// just before the call may not have synced to this Mac yet.
     private let calendarRetryDelays: [TimeInterval]
-    private static let correctionUndoStackCap = 50
+    static let correctionUndoStackCap = 50
 
     init(
         store: any MeetingSessionStoring,

@@ -21,7 +21,8 @@ code.
 | A dictionary in that list | A tap on its name shows its words under their first letters, with a search by any part of a word |
 
 Saving needs no confirmation. Undo takes back the text together with what the dictionary learned from that
-correction, also after the page of the recording was left. Words the person added or changed since then stay.
+correction, also after the page of the recording was left or other recordings were corrected. Words the person added
+or changed since then stay.
 
 ## One dictionary for every speech model
 
@@ -129,7 +130,8 @@ UTF-16 and Windows-1251, headings in Russian (`слово`, `слышится к
 Mac app. A table with several filled columns needs a heading, otherwise its meaning would be a guess.
 Bullets, list numbers, quotes around a word and trademark signs are dropped. Limits: 5 MB, 20,000 words, 80
 characters in a word, 50 variants. A loaded file is checked and stored as a clean copy in the private profile;
-the original is not needed again.
+the original is not needed again. A file with the same name replaces the one loaded before. A recording that is being
+transcribed at that moment keeps the words it began with.
 
 A ready-made dictionary of the app is the same kind of file in `Sources/Mobile/Resources`, named in
 `MobileWordDictionary` and titled by `dictionary.<name>` in the String Catalog. It is off until the person

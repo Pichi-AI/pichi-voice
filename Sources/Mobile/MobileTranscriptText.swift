@@ -231,9 +231,12 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     /// Marks the word at once. Its menu follows as soon as the dictionary has answered.
     @discardableResult func point(at place: NSRange) -> Task<Void, Never> {
         self.marked = place
+        let paragraph = self.paragraph
         return Task {
-            let offer = await self.words.offer(at: place, of: self.paragraph.id)
-            guard self.editing == nil, self.menu == nil, self.window != nil, let offer,
+            let offer = await self.words.offer(at: place, in: paragraph)
+            // Another correction may have changed the text meanwhile. Even the same word in this place could be another one then.
+            guard self.paragraph.text == paragraph.text, self.words.paragraph(paragraph.id)?.text == paragraph.text,
+                  self.editing == nil, self.menu == nil, self.window != nil, let offer,
                   let shown = self.text(at: offer.place) else { return self.marked = nil }
             self.marked = offer.place
             self.open(UIMenu(children: self.items(offer, for: shown)))

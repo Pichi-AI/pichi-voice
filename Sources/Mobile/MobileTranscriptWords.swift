@@ -135,8 +135,9 @@ import Foundation
 
     func paragraph(_ id: Paragraph.ID) -> Paragraph? { self.paragraphs.first { $0.id == id } }
 
-    func offer(at place: NSRange, of id: Paragraph.ID) async -> Offer? {
-        guard let words = self.paragraph(id).map(TranscriptWords.init), let range = Range(place, in: words.text) else { return nil }
+    func offer(at place: NSRange, in paragraph: Paragraph) async -> Offer? {
+        let words = TranscriptWords(paragraph)
+        guard let range = Range(place, in: words.text) else { return nil }
         // People in the recording are the likeliest to be spoken of.
         let names = self.session.speakers.filter { $0.usesCustomDisplayName == true }
             .flatMap { $0.displayName.split(separator: " ") }.map { WordDictionaryFile.Word(text: String($0)) }
@@ -359,7 +360,7 @@ import Foundation
             )
         }
         step.correction = self.coordinator.latestCorrectionID(sessionID: session.id)
-        self.dictionary.remember(step)
+        self.dictionary.remember(step, of: session.id)
         self.take(session)
         return session
     }

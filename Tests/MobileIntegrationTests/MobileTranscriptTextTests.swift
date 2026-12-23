@@ -98,6 +98,30 @@ final class MobileTranscriptTextTests: XCTestCase {
         XCTAssertEqual(stage.view.textView.text, "Откройте Pichi Voice и ксорелто.")
     }
 
+    /// The dictionary takes a moment to answer, and an earlier word may change just before that or meanwhile.
+    func testAWordThatMovedBeforeItsMenuOpenedIsNotTakenForAnother() async throws {
+        for isAsked in [false, true] {
+            let fixture = try await MobileWordFixture("Пичи напомнил Эликвиз Эликвиз.", for: self), stage = try Stage(fixture)
+            defer { stage.close() }
+            var place = try fixture.place(of: "Эликвиз", in: 0)
+            place.location += 8
+            let pointing = stage.view.point(at: place)
+            if isAsked { await Task.yield() }
+            try fixture.correct("Пичи", in: 0, to: "Pichi Record")
+            XCTAssertEqual(try fixture.place(of: "Эликвиз", in: 0), place, "The first one stands where the second one was")
+            stage.show()
+            await pointing.value
+            XCTAssertEqual(stage.choices, [])
+            XCTAssertNil(stage.view.marked)
+
+            place.location += 8
+            await stage.view.point(at: place).value
+            XCTAssertEqual(stage.view.marked, place)
+            XCTAssertEqual(stage.choices.first, "Эликвис", "The next touch is answered")
+            await fixture.words.settle()
+        }
+    }
+
     func testAWordIsTypedInItsPlaceAndReturnSavesIt() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self), stage = try Stage(fixture)
         defer { stage.close() }

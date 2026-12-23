@@ -306,6 +306,27 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(saved, fixture.original)
     }
 
+    /// Every recording takes back its own latest corrections, however many others were made elsewhere since.
+    func testUndoForgetsTheWordAfterManyCorrectionsOfAnotherRecording() async throws {
+        let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self)
+        try fixture.correct("Пичи", in: 0, to: "Pichi")
+        await fixture.words.settle()
+        let other = try await fixture.another("Придём сегодня."), words = ["сегодня", "завтра"]
+        for count in 0..<50 {
+            let shown = words[count % 2], place = NSRange(location: 7, length: shown.count)
+            other.correct(shown, at: place, of: other.paragraphs[0].id, to: words[(count + 1) % 2])
+            await other.settle()
+        }
+        XCTAssertEqual(other.paragraphs.map(\.text), ["Придём сегодня."])
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["Pichi"])
+
+        let page = try await fixture.openAgain()
+        page.undoLatest()
+        await page.settle()
+        XCTAssertEqual(page.paragraphs.map(\.text), fixture.original)
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), [], "The word would come back in the next recording")
+    }
+
     func testCorrectionsMadeOneAfterAnotherAllArrive() async throws {
         let fixture = try await MobileWordFixture("Звонил Эфремцев про ксорелто и Пичи.", for: self)
         try fixture.correct("Эфремцев", in: 0, to: "Олег Ефремцев")
@@ -336,14 +357,14 @@ final class MobileTranscriptWordsTests: XCTestCase {
     func testATapOffersPeopleOfTheRecordingAndTheHeardWord() async throws {
         let fixture = try await MobileWordFixture("Звонил Эфремцев вчера.", speaker: "Олег Ефремцев", for: self), words = fixture.words
         let place = try fixture.place(of: "Эфремцев", in: 0)
-        let offer = await words.offer(at: place, of: words.paragraphs[0].id)
+        let offer = await words.offer(at: place, in: words.paragraphs[0])
         XCTAssertEqual(offer, .init(place: place, words: ["Ефремцев"], heard: nil))
         try fixture.correct("Эфремцев", in: 0, to: "Ефремцев")
         await words.settle()
-        let corrected = await words.offer(at: place, of: words.paragraphs[0].id)
+        let corrected = await words.offer(at: place, in: words.paragraphs[0])
         XCTAssertEqual(corrected?.heard, "Эфремцев")
         XCTAssertEqual(corrected?.words, [], "The word that stands there is no suggestion")
-        let ordinary = try await words.offer(at: fixture.place(of: "вчера", in: 0), of: words.paragraphs[0].id)
+        let ordinary = try await words.offer(at: fixture.place(of: "вчера", in: 0), in: words.paragraphs[0])
         XCTAssertEqual(ordinary?.words, [])
         XCTAssertNil(ordinary?.heard)
     }
@@ -351,11 +372,11 @@ final class MobileTranscriptWordsTests: XCTestCase {
     /// Someone who never needs medicines should not see them, unless one was clearly said.
     func testADictionaryThatIsOffOffersOnlyACertainWordAndThenItself() async throws {
         let fixture = try await MobileWordFixture("Назначили Эликвиз и ксорелту.", "Омепрозол отменили.", for: self), words = fixture.words
-        let medicine = try XCTUnwrap(fixture.dictionary.lists.first), first = words.paragraphs[0].id
+        let medicine = try XCTUnwrap(fixture.dictionary.lists.first)
         XCTAssertFalse(words.hasDictionary)
-        let certain = try await words.offer(at: fixture.place(of: "Эликвиз", in: 0), of: first)
+        let certain = try await words.offer(at: fixture.place(of: "Эликвиз", in: 0), in: words.paragraphs[0])
         XCTAssertEqual(certain?.words, ["Эликвис"])
-        let doubtful = try await words.offer(at: fixture.place(of: "ксорелту", in: 0), of: first)
+        let doubtful = try await words.offer(at: fixture.place(of: "ксорелту", in: 0), in: words.paragraphs[0])
         XCTAssertEqual(doubtful?.words, [])
 
         try fixture.correct("Эликвиз", in: 0, to: "Эликвис")
@@ -366,7 +387,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(fixture.texts, ["Назначили Эликвис и ксорелту.", "Омепразол отменили."])
         XCTAssertEqual(words.notice?.kind, .turnedOn(medicine, places: 1))
         XCTAssertTrue(words.hasDictionary)
-        let sure = try await words.offer(at: fixture.place(of: "ксорелту", in: 0), of: first)
+        let sure = try await words.offer(at: fixture.place(of: "ксорелту", in: 0), in: words.paragraphs[0])
         XCTAssertEqual(sure?.words.first, "Ксарелто", "A dictionary that is on may guess")
 
         words.undoNotice()
@@ -562,8 +583,17 @@ final class MobileWordFixture {
     }
 
     /// The page of the same recording, opened once more.
-    func openAgain() async throws -> MobileTranscriptWords {
-        let saved = try await self.store.load(id: self.session.id), session = try XCTUnwrap(saved)
+    func openAgain() async throws -> MobileTranscriptWords { try await self.open(self.session.id) }
+
+    /// The page of another recording, corrected by the same dictionary.
+    func another(_ paragraph: String) async throws -> MobileTranscriptWords {
+        let session = Self.session([paragraph], speaker: nil, hasLongRows: false)
+        try await self.store.create(session)
+        return try await self.open(session.id)
+    }
+
+    private func open(_ id: MeetingSessionID) async throws -> MobileTranscriptWords {
+        let saved = try await self.store.load(id: id), session = try XCTUnwrap(saved)
         return try await MobileTranscriptWords(
             MeetingTranscriptExporter.readingParagraphs(for: session), of: session, coordinator: self.coordinator, dictionary: self.dictionary
         ) { _ in }

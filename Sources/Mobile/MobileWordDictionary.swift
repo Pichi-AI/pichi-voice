@@ -8,11 +8,14 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     /// The name of its file. A loaded file keeps its ending and so never meets one of ours.
     let id: String
-    let url: URL
+    fileprivate let file: WordListFile
 
     var isLoaded: Bool { self.id.hasSuffix(Self.ending) }
 
     @MainActor var title: String { self.isLoaded ? String(self.id.dropLast(Self.ending.count)) : AppLocalization.text("dictionary.\(self.id)") }
+
+    static func == (first: Self, second: Self) -> Bool { first.id == second.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(self.id) }
 }
 
 /// The words the app writes right in the open profile: the person's own ones and ready-made dictionaries.
@@ -40,7 +43,6 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     private let folder: URL
     private let settings: SettingsStore
-    private let files = WordListFiles()
     private var loading: Task<(name: String, file: WordDictionaryFile), Error>?
 
     /// What recordings are corrected by, and everything the app knows, to suggest from.
@@ -50,9 +52,8 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     private var enabledLists = WordIndex()
     private var allLists = WordIndex()
 
-    /// Corrections of recordings, the latest last. They stay here because the page of a recording comes and goes.
-    private var steps: [Step] = []
-    private static let rememberedSteps = 50
+    /// What each recording can still take back, the latest last. It stays here because the page of a recording comes and goes.
+    private var steps: [MeetingSessionID: [Step]] = [:]
 
     init(folder: URL, settings: SettingsStore) {
         self.folder = folder
@@ -61,16 +62,16 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         self.enabled = settings.enabledWordLists
         let loaded = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         self.lists = ["medicine"].compactMap { name in
-            Bundle.main.url(forResource: name, withExtension: "csv").map { MobileWordList(id: name, url: $0) }
-        } + loaded.filter { $0.lastPathComponent.hasSuffix(MobileWordList.ending) }.map { MobileWordList(id: $0.lastPathComponent, url: $0) }
+            Bundle.main.url(forResource: name, withExtension: "csv").map { MobileWordList(id: name, file: .init($0)) }
+        } + loaded.filter { $0.lastPathComponent.hasSuffix(MobileWordList.ending) }.map { MobileWordList(id: $0.lastPathComponent, file: .init($0)) }
         self.arrangeLists()
     }
 
     private func arrangeLists() {
         self.lists.sort { ($0.isLoaded ? 1 : 0, $0.id.localizedLowercase) < ($1.isLoaded ? 1 : 0, $1.id.localizedLowercase) }
-        let files = self.files, lists = self.lists, enabled = lists.filter { self.enabled.contains($0.id) }
-        self.allLists = WordIndex { lists.flatMap(files.words) }
-        self.enabledLists = enabled == lists ? self.allLists : WordIndex { enabled.flatMap(files.words) }
+        let lists = self.lists, enabled = lists.filter { self.enabled.contains($0.id) }
+        self.allLists = WordIndex { lists.flatMap(\.file.words) }
+        self.enabledLists = enabled == lists ? self.allLists : WordIndex { enabled.flatMap(\.file.words) }
         self.arrangeWords()
     }
 
@@ -157,7 +158,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
             correction = .init(heard: heard, shown: shown, written: correction.written, startsSentence: correction.startsSentence)
         }
         // The corrections that wrote what is shown there now. The app may have written the word alone, without the dose beside it.
-        let writers = self.steps.filter { step in
+        let writers = self.steps.values.joined().filter { step in
             guard let last = step.lesson?.correction else { return false }
             return [last.written, WordDictionaryLearning.said(last.written, as: last.heard)].contains {
                 WordDictionaryIndex.folded($0) == WordDictionaryIndex.folded(shown)
@@ -181,13 +182,16 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         return Lesson(words: after == before ? [] : words, correction: correction, row: row, start: start, before: before, after: after)
     }
 
-    func remember(_ step: Step) { self.steps = self.steps.suffix(Self.rememberedSteps - 1) + [step] }
+    /// Kept as long as the recording itself can take the change back.
+    func remember(_ step: Step, of recording: MeetingSessionID) {
+        self.steps[recording] = self.steps[recording, default: []].suffix(MeetingSessionCoordinator.correctionUndoStackCap - 1) + [step]
+    }
 
     /// What goes back together with a change of a recording.
-    func step(of correction: UUID) -> Step { self.steps.last { $0.correction == correction } ?? Step(correction: correction) }
+    func step(of correction: UUID) -> Step { self.steps.values.joined().first { $0.correction == correction } ?? Step(correction: correction) }
 
     func undo(_ step: Step) throws {
-        self.steps.removeAll { $0 == step }
+        self.steps = self.steps.mapValues { $0.filter { $0 != step } }
         if let lesson = step.lesson { self.undo(lesson) }
         if let list = step.list { try self.setEnabled(list, false) }
     }
@@ -232,8 +236,8 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     func listToOffer(for word: String) async -> MobileWordList? {
         let index = await self.everything.prepared()
         guard let position = index.position(of: word) else { return nil }
-        let text = index.words[position].text, files = self.files, lists = self.lists.filter { !self.enabled.contains($0.id) }
-        return await Task.detached { lists.first { files.words(of: $0).contains { $0.text == text } } }.value
+        let text = index.words[position].text, lists = self.lists.filter { !self.enabled.contains($0.id) }
+        return await Task.detached { lists.first { $0.file.words.contains { $0.text == text } } }.value
     }
 
     // MARK: - Settings
@@ -274,16 +278,15 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     }
 
     func count() async {
-        let files = self.files, lists = self.lists
-        let counts = await Task.detached(priority: .userInitiated) { lists.map { ($0.id, files.words(of: $0).count) } }.value
+        let lists = self.lists
+        let counts = await Task.detached(priority: .userInitiated) { lists.map { ($0.id, $0.file.words.count) } }.value
         self.counts = Dictionary(uniqueKeysWithValues: counts)
     }
 
     /// The words of a dictionary as they are written, in alphabetical order.
     func words(of list: MobileWordList) async -> [String] {
-        let files = self.files
-        return await Task.detached(priority: .userInitiated) {
-            Set(files.words(of: list).map(\.text)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        await Task.detached(priority: .userInitiated) {
+            Set(list.file.words.map(\.text)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }.value
     }
 
@@ -291,17 +294,18 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     func load(_ url: URL) async throws -> (list: MobileWordList, count: Int) {
         try self.settings.requireDictionaryAdmission()
         self.loading?.cancel()
-        let folder = self.folder
+        let folder = self.folder, lists = self.lists
         // The file may still be in the cloud. The coordinator stops waiting for it from any thread.
         nonisolated(unsafe) let coordinator = NSFileCoordinator()
         let task = Task.detached(priority: .userInitiated) {
-            try await withTaskCancellationHandler { try WordListFiles.copy(url, into: folder, by: coordinator) } onCancel: { coordinator.cancel() }
+            // A recording keeps the words it began with, even those of the file that is replaced now.
+            for list in lists where list.isLoaded { _ = list.file.words }
+            return try await withTaskCancellationHandler { try WordListFile.copy(url, into: folder, by: coordinator) } onCancel: { coordinator.cancel() }
         }
         self.loading = task
         let (name, file) = try await task.value
-        let list = MobileWordList(id: name, url: folder.appendingPathComponent(name))
-        self.files.forget(list)
-        self.lists.removeAll { $0.id == name }
+        let list = MobileWordList(id: name, file: .init(folder.appendingPathComponent(name), words: file.words))
+        self.lists.removeAll { $0 == list }
         self.lists.append(list)
         try self.setEnabled(list, true)
         await self.count()
@@ -311,8 +315,9 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     func remove(_ list: MobileWordList) throws {
         guard list.isLoaded else { return }
         try self.settings.requireDictionaryAdmission()
-        try FileManager.default.removeItem(at: list.url)
-        self.files.forget(list)
+        // A recording keeps the words it began with. The page has counted them, so they have been read by now.
+        _ = list.file.words
+        try FileManager.default.removeItem(at: list.file.url)
         self.lists.removeAll { $0 == list }
         try self.setEnabled(list, false)
     }
@@ -343,22 +348,26 @@ private extension SettingsStore {
     }
 }
 
-/// Dictionaries on disk. Each is read once.
-private final nonisolated class WordListFiles: @unchecked Sendable {
+/// A dictionary on disk. It is read once, and whoever holds it keeps its words when the file is replaced or removed.
+private final nonisolated class WordListFile: @unchecked Sendable {
+    let url: URL
     private let lock = NSLock()
-    private var words: [String: [WordDictionaryFile.Word]] = [:]
+    private var known: [WordDictionaryFile.Word]?
 
-    @Sendable func words(of list: MobileWordList) -> [WordDictionaryFile.Word] {
+    init(_ url: URL, words: [WordDictionaryFile.Word]? = nil) {
+        self.url = url
+        self.known = words
+    }
+
+    var words: [WordDictionaryFile.Word] {
         self.lock.withLock {
-            if let words = self.words[list.id] { return words }
+            if let known = self.known { return known }
             // A file that cannot be read now may be readable later, so the failure is not remembered.
-            guard let data = try? Data(contentsOf: list.url), let file = try? WordDictionaryFile(data: data) else { return [] }
-            self.words[list.id] = file.words
+            guard let file = try? WordDictionaryFile(data: Data(contentsOf: self.url)) else { return [] }
+            self.known = file.words
             return file.words
         }
     }
-
-    func forget(_ list: MobileWordList) { self.lock.withLock { self.words[list.id] = nil } }
 
     /// Checks a file from outside and keeps its words in our own format, so that it always reads back.
     static func copy(_ url: URL, into folder: URL, by coordinator: NSFileCoordinator) throws -> (name: String, file: WordDictionaryFile) {
@@ -375,10 +384,9 @@ private final nonisolated class WordListFiles: @unchecked Sendable {
         }
         try Task.checkCancellation()
         if let failure { throw failure }
-        let file = try WordDictionaryFile(data: data.get())
-        let name = Self.title(of: url) + MobileWordList.ending, written = file.data()
+        let name = Self.title(of: url) + MobileWordList.ending, written = try WordDictionaryFile(data: data.get()).data()
         // What cannot be read again would be a dictionary without words.
-        _ = try WordDictionaryFile(data: written)
+        let file = try WordDictionaryFile(data: written)
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let copy = folder.appendingPathComponent(name)
