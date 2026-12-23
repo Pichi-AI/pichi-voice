@@ -39,11 +39,11 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
             self.text = (before as NSString).replacingCharacters(in: range, with: new)
             guard let change = AutomaticDictionaryCorrectionDetector.textChange(before: before, after: self.text) else { return nil }
             XCTAssertTrue(self.map.replace(range: NSRange(location: change.oldRange.location - scope.location, length: change.oldRange.length),
-                                           replacement: (self.text as NSString).substring(with: change.newRange)))
+                                           replacement: (self.text as NSString).substring(with: change.newRange), isTyped: true))
+            defer { if !isFollowedAtOnce { self.repeatCorrections() } }
             guard let found = AutomaticDictionaryCorrectionDetector.candidate(before: before, after: self.text, insertedRange: scope, allowsInsertionAtEnd: true),
                   let sourceRange = found.sourceUTF16Range.flatMap({ source.originalRange(for: $0) }) else { return nil }
             self.repeats.accept(heard: found.heardText, corrected: found.correctedText, sourceRange: sourceRange, isRepeated: !isDictionaryWord)
-            if !isFollowedAtOnce { self.repeatCorrections() }
             return found
         }
 
@@ -55,7 +55,7 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         private mutating func repeatCorrections() {
             while self.writes < 100, let next = self.repeats.next(
                 in: self.text, scope: self.scope, selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
-                protectedRanges: []) {
+                protectedRanges: [], map: self.map) {
                 for range in next.plan.ranges.reversed() {
                     XCTAssertTrue(self.map.replace(range: NSRange(location: range.location - self.prefix.utf16.count, length: range.length),
                                                    replacement: next.plan.replacement))
@@ -132,6 +132,62 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         XCTAssertEqual(field.writes, 0)
     }
 
+    func testAWordTypedRightAfterItsCorrectionStays() {
+        // The space after "Orbit" finishes the correction of "Desk". The "Desk" typed next is meant, so "Desk" was heard well.
+        for (dictated, typed, result) in [
+            ("Open Desk now.", "Orbit Desk", "Open Orbit Desk now."),
+            ("Ask Desk about it and call Desk again.", "Orbit Desk", "Ask Orbit Desk about it and call Desk again."),
+            ("Call on Desk.", "Orbit, not Desk,", "Call on Orbit, not Desk,."),
+        ] {
+            var field = Field(dictated, after: "Desk stays. ")
+            field.type("Orbit", over: "Desk", isFollowedAtOnce: true)
+            field.type(typed, over: "Orbit")
+            XCTAssertEqual(field.text, "Desk stays. " + result)
+            XCTAssertEqual(field.writes, 0)
+        }
+
+        // The same word typed anywhere else in the dictated text counts as well, but a word typed beside it does not.
+        var field = Field("Alfa, Orbis and Orbis.")
+        field.type("Orbis too", over: "Alfa")
+        field.type("Orbit", over: "Orbis", occurrence: 1)
+        XCTAssertEqual(field.text, "Orbis too, Orbit and Orbis.")
+        field = Field("Alfa, Orbis and Orbis.")
+        field.type("Betta", over: "Alfa")
+        field.type("Orbit", over: "Orbis")
+        XCTAssertEqual(field.text, "Betta, Orbit and Orbit.")
+    }
+
+    func testTheTextMapFollowsWhatWasTyped() {
+        var map = DictionaryCorrectionTextMap(originalText: "Ask Desk, call Desk.")
+        func edit(_ old: String, _ new: String, isTyped: Bool) {
+            let place = (map.text as NSString).range(of: old)
+            XCTAssertTrue(map.replace(range: place, replacement: new, isTyped: isTyped))
+        }
+        XCTAssertFalse(map.hasTyped("Desk", outside: "Orbit"))
+        edit("Desk", "Orbit Desk", isTyped: true)
+        XCTAssertTrue(map.hasTyped("Desk", outside: "Orbit"))
+        XCTAssertFalse(map.hasTyped("Desk", outside: "Orbit Desk"), "A finished replacement holds the word it replaces")
+        XCTAssertFalse(map.hasTyped("call", outside: "tell"))
+        // The mark moves with its word when the text in front of it grows or shrinks.
+        edit("Ask", "Please ask", isTyped: false)
+        XCTAssertTrue(map.hasTyped("Desk", outside: "Orbit"))
+        edit("Please ask", "A", isTyped: false)
+        XCTAssertEqual(map.text, "A Orbit Desk, call Desk.")
+        XCTAssertTrue(map.hasTyped("Desk", outside: "Orbit"))
+        XCTAssertFalse(map.hasTyped("A", outside: "The"))
+        // What the application writes over it is not typed, and neither is the dictated place that is left.
+        edit("Orbit Desk", "Desk", isTyped: false)
+        XCTAssertFalse(map.hasTyped("Desk", outside: "Orbit"))
+
+        // A name that only grew is repeated although it was typed anew with its old form inside.
+        map = DictionaryCorrectionTextMap(originalText: "Orbit, Orbit.")
+        edit("Orbit", "Orbit.js", isTyped: true)
+        var repeats = DictionaryCorrectionRepeats()
+        repeats.accept(heard: "Orbit", corrected: "Orbit.js", sourceRange: NSRange(location: 0, length: 5), isRepeated: true)
+        let whole = NSRange(location: 0, length: map.text.utf16.count), end = NSRange(location: whole.length, length: 0)
+        XCTAssertEqual(repeats.next(in: map.text, scope: whole, selection: end, protectedRanges: [], map: map)?.plan.text, "Orbit.js, Orbit.js.")
+    }
+
     func testAnEditTakenBackBeforeItsRepetitionIsNotRepeated() {
         var field = Field("Open Orbis, close Orbis.")
         field.type("Orbit", over: "Orbis", isFollowedAtOnce: true)
@@ -172,29 +228,31 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         // A word typed by hand is recognized in either spelling.
         var repeats = DictionaryCorrectionRepeats()
         repeats.accept(heard: "and", corrected: "Cafe\u{301}", sourceRange: NSRange(location: 0, length: 3), isRepeated: true)
-        XCTAssertFalse(repeats.canRepeat("Caf\u{e9}", correctedAt: NSRange(location: 10, length: 4)))
-        XCTAssertTrue(repeats.canRepeat("Orbis", correctedAt: NSRange(location: 10, length: 5)))
+        let map = DictionaryCorrectionTextMap(originalText: composed)
+        XCTAssertFalse(repeats.canRepeat("Caf\u{e9}", as: "Orbit", correctedAt: NSRange(location: 10, length: 4), in: map))
+        XCTAssertTrue(repeats.canRepeat("Orbis", as: "Orbit", correctedAt: NSRange(location: 10, length: 5), in: map))
     }
 
     func testARepetitionThatWasNotSentWaitsForTheNextEdit() {
         let text = "Open Orbit, close Orbis.", scope = NSRange(location: 0, length: text.utf16.count)
         let end = NSRange(location: text.utf16.count, length: 0), place = NSRange(location: 5, length: 5)
+        let map = DictionaryCorrectionTextMap(originalText: text)
         var repeats = DictionaryCorrectionRepeats()
         repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: place, isRepeated: true)
         // Even a field that never lets a write through is asked a limited number of times.
         for _ in 0..<DictionaryCorrectionRepeats.maximumWrites {
-            XCTAssertEqual(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [])?.plan.text, "Open Orbit, close Orbit.")
+            XCTAssertEqual(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map)?.plan.text, "Open Orbit, close Orbit.")
             repeats.keepWaiting()
         }
-        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map))
 
         // Only the repetition offered last waits again, not a correction accepted after it.
         repeats = DictionaryCorrectionRepeats()
         repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: place, isRepeated: true)
-        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map))
         repeats.accept(heard: "Orbis", corrected: "Orbita", sourceRange: place, isRepeated: false)
         repeats.keepWaiting()
-        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map))
     }
 
     func testAWordTakenAwayRejectsASubstitutionAndAWordAddedDoesNot() async throws {
@@ -259,8 +317,8 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         let text = "Open Orbit, close Orbis.", end = NSRange(location: text.utf16.count, length: 0)
         var repeats = DictionaryCorrectionRepeats()
         repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: NSRange(location: 5, length: 5), isRepeated: true)
-        let scope = NSRange(location: 0, length: text.utf16.count)
-        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
-        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        let scope = NSRange(location: 0, length: text.utf16.count), map = DictionaryCorrectionTextMap(originalText: text)
+        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map))
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], map: map))
     }
 }

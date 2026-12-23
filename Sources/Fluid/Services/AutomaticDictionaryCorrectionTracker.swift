@@ -535,7 +535,7 @@ final class AutomaticDictionaryCorrectionTracker {
         let sourceMap = session.textMap
         let local = NSRange(location: change.oldRange.location - session.insertedRange.location, length: change.oldRange.length)
         let inserted = (currentValue as NSString).substring(with: change.newRange)
-        guard session.textMap.replace(range: local, replacement: inserted) else {
+        guard session.textMap.replace(range: local, replacement: inserted, isTyped: true) else {
             self.skipped("unmappable_edit")
             self.stopObservation()
             return
@@ -869,7 +869,8 @@ final class AutomaticDictionaryCorrectionTracker {
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
             let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
                 replacesAllOccurrences: detected != nil && dictionaryRejection == nil &&
-                    self.session?.repeats.canRepeat(historyCandidate.heardText, correctedAt: originalRange) != false) == true
+                    self.session.map { $0.repeats.canRepeat(historyCandidate.heardText, as: historyCandidate.correctedText,
+                        correctedAt: originalRange, in: $0.textMap) } != false) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
                 approval.originalRange = original
@@ -1074,7 +1075,8 @@ final class AutomaticDictionaryCorrectionTracker {
         let next = session.repeats.next(in: session.lastValue,
             scope: session.insertedRange,
             selection: session.lastSelection,
-            protectedRanges: protected)
+            protectedRanges: protected,
+            map: session.textMap)
         self.session = session
         guard let next, let id = session.repeats.dispatchedID else { return }
         let pending = PendingRepeat(id: id, plan: next.plan, selectionBefore: session.lastSelection, selectionAfter: next.selection)
