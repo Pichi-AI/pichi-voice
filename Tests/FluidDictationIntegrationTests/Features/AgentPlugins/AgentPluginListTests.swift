@@ -147,11 +147,6 @@ final class AgentPluginListTests: XCTestCase {
         XCTAssertTrue(lines[9].text.contains("/theirs"))
     }
 
-    func testPermissionNamesWhatAgentsCanRead() {
-        XCTAssertTrue(AgentPluginList.permission(["Meetings", "Dictations"]).contains("Meetings, Dictations"))
-        XCTAssertNotEqual(AgentPluginList.permission([]), AgentPluginList.permission([""]))
-    }
-
     // MARK: - The page
 
     /// The real list, the real installer and a stand-in for the agent: a click connects it and a second click takes it away.
@@ -159,7 +154,7 @@ final class AgentPluginListTests: XCTestCase {
         PichiHostedAccessibility.turnOn(for: self)
         let fixture = try AgentPluginFixture(self, agents: [.codex])
         let model = self.model(fixture)
-        let view = NSHostingView(rootView: AgentPluginList(readable: ["Meetings"], model: model).appTheme(.dark).frame(width: 640, height: 320))
+        let view = NSHostingView(rootView: AgentPluginList(model: model).appTheme(.dark).frame(width: 640, height: 320))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -170,7 +165,6 @@ final class AgentPluginListTests: XCTestCase {
 
         func texts() -> [String] { AccessibilityTree.texts(under: view) }
         func shows(_ text: String) async throws { try await self.wait("\(text) in \(texts())") { texts().contains { $0.contains(text) } } }
-        try await shows(AgentPluginList.permission(["Meetings"]))
         try await shows(AgentPluginList.absence([.claudeCode, .claudeApp], nothingElse: false))
         XCTAssertNil(AccessibilityTree.element("agentPlugin.claudeCode", under: view), "An agent that is not here takes no row")
 

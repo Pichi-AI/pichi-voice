@@ -2,41 +2,33 @@ import AppKit
 import SwiftUI
 
 /// The AI agents on this Mac, one quiet row each: a switch connects the plugin or takes it away.
-/// The page that shows the list also holds the permissions; the list only repeats what they allow.
+/// It stands on the page right below the permissions, so what an agent can read is seen before it is connected.
 struct AgentPluginList: View {
     @Environment(\.theme) private var theme
     @StateObject private var model: AgentPluginListModel
-    private let readable: [String]
 
-    /// - Parameter readable: the kinds of recordings that agents may read now, already in the interface language.
-    init(readable: [String], model: AgentPluginListModel? = nil) {
-        self.readable = readable
+    init(model: AgentPluginListModel? = nil) {
         _model = StateObject(wrappedValue: model ?? AgentPluginListModel())
     }
 
     var body: some View {
         FluidManagementGroup(title: "Agents on this Mac") {
-            self.caption(Self.permission(self.readable))
             ForEach(self.model.present) { host in
-                Divider()
+                if host != self.model.present.first { Divider() }
                 self.row(host)
             }
             if !self.model.absent.isEmpty {
-                Divider()
-                self.caption(Self.absence(self.model.absent, nothingElse: self.model.present.isEmpty))
+                if !self.model.present.isEmpty { Divider() }
+                Text(Self.absence(self.model.absent, nothingElse: self.model.present.isEmpty))
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .task { await self.model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await self.model.applicationBecameActive() }
         }
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(self.theme.typography.caption)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func row(_ host: AgentPluginHost) -> some View {
@@ -122,14 +114,6 @@ struct AgentPluginList: View {
         case .claudeApp: AppLocalization.text("Chats in the Claude app")
         case .codex: AppLocalization.text("Codex in the terminal and in the ChatGPT app")
         }
-    }
-
-    /// Said before anything is connected, so nobody learns afterwards what an agent can see.
-    static func permission(_ readable: [String]) -> String {
-        guard !readable.isEmpty else {
-            return AppLocalization.text("Agents cannot read anything yet: you have not allowed any recordings on this page.")
-        }
-        return AppLocalization.format("A connected agent can read: %@. It cannot change or delete anything.", readable.joined(separator: ", "))
     }
 
     static func absence(_ hosts: [AgentPluginHost], nothingElse: Bool) -> String {

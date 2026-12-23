@@ -6835,40 +6835,6 @@
         }
       }
     },
-    "Agents cannot read anything yet: you have not allowed any recordings on this page.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents cannot read anything yet: you have not allowed any recordings on this page."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Агенты пока ничего не могут прочитать: на этой странице не разрешён ни один вид записей."
-          }
-        }
-      }
-    },
-    "A connected agent can read: %@. It cannot change or delete anything.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A connected agent can read: %@. It cannot change or delete anything."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключённый агент сможет читать: %@. Изменить или удалить он ничего не может."
-          }
-        }
-      }
-    },
     "None of these agents is on this Mac: %@. Install one and open this page again.": {
       "extractionState": "manual",
       "localizations": {
