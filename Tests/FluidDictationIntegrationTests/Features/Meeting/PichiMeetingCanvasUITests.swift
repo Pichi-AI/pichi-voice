@@ -122,7 +122,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             await host.settle(timeout: 0.2)
             // Command-Return saves through the Save button; Return in the field saves too.
             host.keyEquivalent("\r", keyCode: 36)
-            if await !host.settle(timeout: 1, until: { !edited.isEmpty }) {
+            if await !host.settle(atMost: 5, until: { !edited.isEmpty }) {
                 host.pressReturn()
                 await host.settle(timeout: 1) { !edited.isEmpty }
             }
@@ -345,7 +345,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         availability.canEdit = true
         await host.settle(timeout: 0.3)
         host.keyEquivalent("\r", keyCode: 36)
-        if await !host.settle(timeout: 1, until: { !saved.isEmpty }) {
+        if await !host.settle(atMost: 5, until: { !saved.isEmpty }) {
             host.pressReturn()
             await host.settle(timeout: 1) { !saved.isEmpty }
         }

@@ -59,7 +59,8 @@ final class PichiMeetingUIHost {
         await self.settle(atMost: timeout < 1 ? timeout : max(timeout, 30), until: condition)
     }
 
-    private func settle(atMost limit: TimeInterval, until condition: () -> Bool) async -> Bool {
+    /// The same with exactly this limit, for a question whose answer may also be no.
+    func settle(atMost limit: TimeInterval, until condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(limit)
         repeat {
             self.view.layoutSubtreeIfNeeded()
