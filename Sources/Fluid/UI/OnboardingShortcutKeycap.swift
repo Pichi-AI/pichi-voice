@@ -28,7 +28,6 @@ struct OnboardingShortcutKeycaps: View {
                     .id(self.shortcuts)
             }
             .offset(y: self.isPressed ? spacing.xs : 0)
-            .environment(\.theme, .dark)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Dictation shortcut")
             .accessibilityValue(self.shortcuts.joined(separator: AppLocalization.text(" or ")))

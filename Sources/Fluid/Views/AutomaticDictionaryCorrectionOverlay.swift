@@ -611,14 +611,7 @@ private struct MicrophoneChangeOverlayView: View {
                 .minimumScaleFactor(0.72)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 8) {
-                Text(AppLocalization.text(self.explanation, locale: self.interfaceLocale))
-                    .font(.fluidSystem(size: 11))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
+            TransientOverlayFooter(note: AppLocalization.text(self.explanation, locale: self.interfaceLocale)) {
                 Button("Do not show again", action: self.onDisable)
                     .fluidAction()
                     .help("Turn off microphone change alerts")

@@ -268,14 +268,7 @@ private struct DeliveryFailureOverlayView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 8) {
-                Text(AppLocalization.text(self.kind.footnote))
-                    .font(.fluidSystem(size: 11))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
+            TransientOverlayFooter(note: AppLocalization.text(self.kind.footnote)) {
                 if self.kind.offersAccessibilitySettings {
                     Button("Open Settings", systemImage: "gear", action: self.openAccessibilitySettings)
                         .fluidAction()

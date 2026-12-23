@@ -1809,7 +1809,7 @@ struct OnboardingFlowView: View {
 
             Text("\(Int(fillPercent * 100))%")
                 .font(self.theme.typography.bodySmallStrong)
-                .foregroundStyle(fillPercent > 0 ? color : self.theme.palette.secondaryText)
+                .foregroundStyle(fillPercent > 0 ? self.theme.palette.readableText(color, minimumContrast: 4.5) : self.theme.palette.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
                 .contentTransition(.numericText())
