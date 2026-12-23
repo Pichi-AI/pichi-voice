@@ -229,7 +229,7 @@ final class AutomaticDictionaryCorrectionTracker {
         var pendingCorrection: PendingCorrection?
         var textMap: DictionaryCorrectionTextMap
         var approvals: [CorrectionApproval] = []
-        var acceptedCorrections: [(heard: String, corrected: String, sourceRange: NSRange)] = []
+        var repeats = DictionaryCorrectionRepeats()
         var pendingRepeat: PendingRepeat?
     }
 
@@ -776,7 +776,8 @@ final class AutomaticDictionaryCorrectionTracker {
                 originalRange: originalRange, replacement: historyCandidate.correctedText) ??
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
             let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
-                replacesAllOccurrences: dictionaryRejection == nil) == true
+                replacesAllOccurrences: dictionaryRejection == nil &&
+                    self.session?.repeats.canRepeat(historyCandidate.heardText, correctedAt: originalRange) != false) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
                 self.session?.approvals.removeAll { !$0.isValid }
@@ -789,13 +790,8 @@ final class AutomaticDictionaryCorrectionTracker {
 
         if let repeated, let range = repeated.sourceUTF16Range,
            let originalRange = pending.sourceMap.originalRange(for: range) {
-            // The same spoken span has one current correction. In particular,
-            // restoring the original spelling must not reapply an earlier typo.
-            self.session?.acceptedCorrections.removeAll { NSIntersectionRange($0.sourceRange, originalRange).length > 0 }
-            if dictionaryRejection == nil {
-                self.session?.acceptedCorrections.append((repeated.heardText, repeated.correctedText, originalRange))
-            }
-            if self.session?.acceptedCorrections.count ?? 0 > 64 { self.session?.acceptedCorrections.removeFirst() }
+            self.session?.repeats.accept(heard: repeated.heardText, corrected: repeated.correctedText,
+                                         sourceRange: originalRange, isRepeated: dictionaryRejection == nil)
         }
 
         // Rejecting a proven substitution is negative feedback for that word,
@@ -990,15 +986,10 @@ final class AutomaticDictionaryCorrectionTracker {
             guard current.isValid(in: session.textMap.text) else { return nil }
             return NSRange(location: session.insertedRange.location + range.location, length: range.length)
         }
-        for correction in session.acceptedCorrections {
-            guard correction.heard != correction.corrected,
-                  let first = DictionaryCorrectionReplacementPlan.exactTermRanges(
-                    of: correction.heard, in: session.lastValue, scope: session.insertedRange).first(where: { candidate in
-                        protected.allSatisfy { NSIntersectionRange($0, candidate).length == 0 }
-                    }),
-                  let plan = DictionaryCorrectionReplacementPlan(sourceText: session.lastValue, range: first,
-                    replacement: correction.corrected, scope: session.insertedRange, protectedRanges: protected),
-                  let restoredSelection = plan.mappedRange(selection) else { continue }
+        let waiting = session.repeats
+        let next = session.repeats.next(in: session.lastValue, scope: session.insertedRange, selection: selection, protectedRanges: protected)
+        self.session = session
+        if let (plan, restoredSelection) = next {
             let delta = plan.text.utf16.count - session.lastValue.utf16.count
             let updatedInsertion = NSRange(location: session.insertedRange.location, length: session.insertedRange.length + delta)
             let replacement = (plan.text as NSString).substring(with: updatedInsertion)
@@ -1028,6 +1019,7 @@ final class AutomaticDictionaryCorrectionTracker {
                 writeSelectedText: selectedWrite, writeValue: valueWrite)
             guard dispatched else {
                 session.pendingRepeat = nil
+                session.repeats = waiting
                 self.session = session
                 if selectionWasChanged, isCurrent() { _ = Self.setSelectedRange(selection, of: target) }
                 DebugLogger.shared.info("DICTIONARY_CORRECTION repeats_skipped reason=write_rejected_or_editor_changed", source: "DictionaryLearning")
